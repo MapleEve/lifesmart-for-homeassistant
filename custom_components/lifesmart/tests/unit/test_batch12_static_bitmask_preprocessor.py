@@ -1,4 +1,4 @@
-"""Batch12 coverage for static preprocessor and bitmask registry behavior."""
+"""Batch12 coverage for bitmask registry behavior."""
 
 import re
 from unittest.mock import patch
@@ -6,160 +6,12 @@ from unittest.mock import patch
 import pytest
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 
-from custom_components.lifesmart.core.config.static_config_preprocessor import (
-    StaticConfigPreprocessor,
-)
 from custom_components.lifesmart.core.config.bitmask_platform_mapping_registry import (
     BitmaskConfig,
     BitmaskPlatformMappingRegistry,
     get_bitmask_platform_mapping_registry,
     reset_global_registry,
 )
-
-
-def test_static_config_preprocessor_expands_dynamic_versioned_and_bitmask_devices():
-    """PURE UNIT/SYNTHETIC legacy input schema 覆盖，不作为 release-positive。"""
-    raw_data = {
-        "SL_NATURE": {
-            "name": "Nature Panel",
-            "dynamic": True,
-            "switch_mode": {
-                "condition": "P5 == 1",
-                "io": ["P1"],
-                "sensor_io": ["P2"],
-            },
-            "climate_mode": {
-                "condition": "P5 in (2, 3, 6)",
-                "climate": {"P3": {"data_type": "climate"}},
-            },
-        },
-        "SL_LI_WW": {
-            "name": "Dimmer",
-            "versioned": True,
-            "version_modes": {
-                "V1": {
-                    "name": "Dimmer V1",
-                    "light": {"P1": {"data_type": "dimmer"}},
-                },
-                "V2": {
-                    "name": "Dimmer V2",
-                    "light": {"P1": {"data_type": "rgbw_light"}},
-                },
-            },
-        },
-        "ALARM_DEVICE": {
-            "name": "Alarm Device",
-            "binary_sensor": {"ALM": {"data_type": "alarm_bitmask"}},
-        },
-        "OD_WE_QUAN": {
-            "name": "Quantum Light",
-            "light": {"P1": {"data_type": "rgbw_light"}},
-        },
-    }
-
-    preprocessor = StaticConfigPreprocessor(raw_data)
-    configs = preprocessor.generate_static_configs()
-
-    nature = configs["SL_NATURE"]
-    assert nature["_features"]["is_dynamic"] is True
-    assert nature["_features"]["default_mode"] == "switch_mode"
-    assert nature["_mode_configs"]["switch_mode"]["condition"] == {"P5": [1]}
-    assert nature["_mode_configs"]["switch_mode"]["platforms"]["switch"] == {
-        "P1": {
-            "description": "开关控制口 P1",
-            "rw": "RW",
-            "data_type": "binary_switch",
-        }
-    }
-    assert nature["_mode_configs"]["switch_mode"]["platforms"]["sensor"] == {
-        "P2": {"description": "传感器 P2", "rw": "R", "data_type": "sensor"}
-    }
-
-    assert configs["SL_LI_WW_V1"]["_features"]["has_dimmer"] is True
-    assert configs["SL_LI_WW_V2"]["_features"]["has_color_temp"] is True
-    assert configs["SL_LI_WW_V2"]["_features"]["has_dyn_color"] is True
-    assert configs["OD_WE_QUAN"]["_features"]["effect_support"] is True
-
-    bitmask_config = configs["ALARM_DEVICE"]["platforms"]["binary_sensor"]
-    assert bitmask_config["ALM_bit0"]["parent_io"] == "ALM"
-    assert bitmask_config["ALM_bit9"]["bit_position"] == 9
-
-    stats = preprocessor.get_preprocessing_stats()
-    assert stats["total_devices"] == 4
-    assert stats["dynamic_devices"] == 1
-    assert stats["versioned_devices"] == 2
-    assert stats["virtual_subdevices"] == 1
-    assert stats["special_devices"] >= 2
-
-
-def test_static_config_preprocessor_private_helpers_cover_edge_paths(caplog):
-    """Helper branches should be deterministic for unknown and invalid configs."""
-    preprocessor = StaticConfigPreprocessor({})
-
-    assert (
-        preprocessor._extract_static_condition("unknown_mode", {"condition": "x"}) == {}
-    )
-    assert preprocessor._process_platforms(
-        {"camera": {"P1": {}}, "select": {"P2": {}}}
-    ) == {"camera": {"P1": {}}}
-    assert preprocessor._process_mode_platforms({"binary_sensor": {"P1": {}}}) == {
-        "binary_sensor": {"P1": {}}
-    }
-    assert preprocessor._process_dynamic_modes(
-        {
-            "control_modes": {
-                "cover_mode": {"condition": "P1 == 1", "cover": {"P1": {}}},
-                "sensor_mode": {"sensor_io": ["P8"]},
-            }
-        }
-    )["cover_mode"]["condition"] == {"P1": [1]}
-    assert preprocessor._detect_positioning_capability("SL_DOOYA") is True
-    assert preprocessor._detect_positioning_capability("UNKNOWN") is False
-    assert preprocessor._get_cover_type("SL_SW_WIN") == "non_positional"
-    assert preprocessor._get_light_type("SL_LI_CW") == "color_temp"
-    assert (
-        preprocessor._get_virtual_subdevice_type({"binary_sensor": {"EVTLO": {}}})
-        == "bitmask"
-    )
-    assert preprocessor._get_virtual_subdevice_type({"sensor": {"P1": {}}}) is None
-
-    config = preprocessor._process_device(
-        "PLAIN",
-        {"name": "Plain", "sensor": {"P1": {"data_type": "sensor"}}},
-    )
-    assert config["name"] == "Plain"
-    assert config["platforms"] == {"sensor": {"P1": {"data_type": "sensor"}}}
-
-    preprocessor.static_configs = {"BROKEN": {"_features": {"is_dynamic": True}}}
-    preprocessor._validate_all_configs()
-    assert "动态设备缺少模式配置" in caplog.text
-
-    legacy_base = {
-        "name": "Legacy Dimmer",
-        "_features": {"is_versioned": False, "light_type": "dimmer"},
-    }
-    legacy_v2 = preprocessor._create_version_config("SL_LI_WW", legacy_base, "V2")
-    assert legacy_v2["_features"]["has_color_temp"] is True
-    assert legacy_v2["name"] == "Legacy Dimmer V2"
-    legacy_v1 = preprocessor._create_version_config("SL_LI_WW", legacy_base, "V1")
-    assert legacy_v1["_features"]["has_dimmer"] is True
-
-    preprocessor.static_configs = {
-        "SL_SW_WIN": {"_features": {"cover_type": "non_positional"}},
-        "SL_DOOYA": {"_features": {"cover_type": "positional"}},
-    }
-    preprocessor._preprocess_special_devices()
-    assert preprocessor.static_configs["SL_SW_WIN"]["_features"][
-        "cover_operations"
-    ] == [
-        "open",
-        "close",
-        "stop",
-    ]
-    assert (
-        "set_position"
-        in preprocessor.static_configs["SL_DOOYA"]["_features"]["cover_operations"]
-    )
 
 
 def test_bitmask_registry_default_lookup_cache_dynamic_and_singleton_paths():

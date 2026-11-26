@@ -13,6 +13,7 @@ from custom_components.lifesmart.core.const import (
     DEVICE_TYPE_KEY,
     DOMAIN,
     HUB_ID_KEY,
+    LIFESMART_SIGNAL_UPDATE_ENTITY,
 )
 
 
@@ -380,6 +381,7 @@ class TestBatch13EventEdges:
             "P1",
             {"device_class": "not_real"},
             MagicMock(),
+            mock_config_entry.entry_id,
         )
         assert invalid._attr_device_class == "generic"
         assert invalid._raw_device is invalid._device
@@ -388,10 +390,24 @@ class TestBatch13EventEdges:
         monkeypatch.setattr(
             entity_module.LifeSmartEntity, "async_added_to_hass", AsyncMock()
         )
+        connected = []
+
+        def fake_dispatcher_connect(hass_arg, signal, target):
+            connected.append((hass_arg, signal, target))
+            return "remove"
+
         monkeypatch.setattr(
-            event_module, "async_dispatcher_connect", lambda *args: "remove"
+            event_module, "async_dispatcher_connect", fake_dispatcher_connect
         )
         invalid.hass = hass
         invalid.async_on_remove = MagicMock()
         await invalid.async_added_to_hass()
-        invalid.async_on_remove.assert_called_once()
+        assert connected == [
+            (
+                hass,
+                f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{invalid.unique_id}",
+                invalid._handle_update,
+            ),
+            (hass, LIFESMART_SIGNAL_UPDATE_ENTITY, invalid._handle_global_refresh),
+        ]
+        assert invalid.async_on_remove.call_count == 2

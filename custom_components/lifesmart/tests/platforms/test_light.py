@@ -412,7 +412,9 @@ class TestLifeSmartDimmerLight:
         assert state.state == STATE_ON
         assert state.attributes.get("color_mode") == ColorMode.COLOR_TEMP
         assert state.attributes.get(ATTR_BRIGHTNESS) == 100
-        expected_kelvin = DEFAULT_MIN_KELVIN + ((255 - 27) / 255.0) * (
+        # 规格基线 2.4.3 SL_LI_WW P2（raw:1886-1887）：[0,255]，0 表示暖光，
+        # 255 表示冷光；工厂 P2 val=27 按线性插值映射到 [min_kelvin, max_kelvin]。
+        expected_kelvin = DEFAULT_MIN_KELVIN + (27 / 255.0) * (
             DEFAULT_MAX_KELVIN - DEFAULT_MIN_KELVIN
         )
         assert state.attributes.get(ATTR_COLOR_TEMP_KELVIN) == pytest.approx(
@@ -438,15 +440,11 @@ class TestLifeSmartDimmerLight:
     ):
         device = _device_for_entity(hass, self.ENTITY_ID)
         kelvin = 3726
+        # 规格基线 2.4.3 SL_LI_WW P2（raw:1886-1887）：0 暖光、255 冷光，
+        # 下发 type=0xcf,val=色温值；Kelvin 按线性比例映射到 [0,255]。
         expected_temp_val = round(
-            255
-            - (
-                (
-                    (kelvin - DEFAULT_MIN_KELVIN)
-                    / (DEFAULT_MAX_KELVIN - DEFAULT_MIN_KELVIN)
-                )
-                * 255
-            )
+            ((kelvin - DEFAULT_MIN_KELVIN) / (DEFAULT_MAX_KELVIN - DEFAULT_MIN_KELVIN))
+            * 255
         )
         await _call_light(
             hass,
@@ -475,6 +473,83 @@ class TestLifeSmartDimmerLight:
                 ),
             ],
         )
+
+    @pytest.mark.asyncio
+    async def test_color_temp_state_follows_spec_direction(
+        self, hass: HomeAssistant, setup_integration_light_only
+    ):
+        """规格基线 2.4.3 SL_LI_WW P2（raw:1886-1887）：0 暖光，255 冷光。"""
+        # P2 val=0（暖光）→ min_kelvin
+        await _dispatch_entity_update(
+            hass,
+            self.ENTITY_ID,
+            {"P1": {"type": CMD_TYPE_ON, "val": 100}, "P2": {"val": 0}},
+        )
+        assert (
+            _state(hass, self.ENTITY_ID).attributes.get(ATTR_COLOR_TEMP_KELVIN)
+            == DEFAULT_MIN_KELVIN
+        )
+
+        # P2 val=255（冷光）→ max_kelvin
+        await _dispatch_entity_update(
+            hass,
+            self.ENTITY_ID,
+            {"P1": {"type": CMD_TYPE_ON, "val": 100}, "P2": {"val": 255}},
+        )
+        assert (
+            _state(hass, self.ENTITY_ID).attributes.get(ATTR_COLOR_TEMP_KELVIN)
+            == DEFAULT_MAX_KELVIN
+        )
+
+        # 中间值按线性插值
+        await _dispatch_entity_update(
+            hass,
+            self.ENTITY_ID,
+            {"P1": {"type": CMD_TYPE_ON, "val": 100}, "P2": {"val": 128}},
+        )
+        expected_kelvin = DEFAULT_MIN_KELVIN + (128 / 255.0) * (
+            DEFAULT_MAX_KELVIN - DEFAULT_MIN_KELVIN
+        )
+        assert _state(hass, self.ENTITY_ID).attributes.get(
+            ATTR_COLOR_TEMP_KELVIN
+        ) == pytest.approx(expected_kelvin, abs=1)
+
+    @pytest.mark.asyncio
+    async def test_color_temp_command_follows_spec_direction(
+        self, hass: HomeAssistant, mock_client: MagicMock, setup_integration
+    ):
+        """规格基线 2.4.3 SL_LI_WW P2（raw:1886-1887）：下发 type=0xcf,val=色温值，
+        0 表示暖光，255 表示冷光。"""
+        device = _device_for_entity(hass, self.ENTITY_ID)
+        for kelvin, expected_temp_val in (
+            (DEFAULT_MIN_KELVIN, 0),
+            (DEFAULT_MAX_KELVIN, 255),
+        ):
+            await _call_light(
+                hass,
+                SERVICE_TURN_ON,
+                self.ENTITY_ID,
+                **{ATTR_BRIGHTNESS: 200, ATTR_COLOR_TEMP_KELVIN: kelvin},
+            )
+            _assert_last_light_multi_command(
+                mock_client,
+                device,
+                [
+                    ("P1", ("set_brightness_on", "set_brightness", "set_value"), 200),
+                    (
+                        "P2",
+                        (
+                            "set_color_temp",
+                            "set_brightness_on",
+                            "set_brightness",
+                            "set_value",
+                        ),
+                        expected_temp_val,
+                    ),
+                ],
+            )
+            io_list = mock_client.async_send_multi_command.call_args.args[2]
+            assert io_list[1] == {"idx": "P2", "type": 0xCF, "val": expected_temp_val}
 
     @pytest.mark.asyncio
     async def test_state_update(

@@ -120,7 +120,7 @@ class StaticDeviceResolver:
         初始化静态解析器
 
         Args:
-            static_configs: 由StaticConfigPreprocessor生成的静态配置
+            static_configs: 由ExtendedStaticConfigPreprocessor生成的静态配置
         """
         self.configs = dict(static_configs)
         self._stats = {

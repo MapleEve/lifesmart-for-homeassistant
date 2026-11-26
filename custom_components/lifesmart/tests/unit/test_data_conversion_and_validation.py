@@ -2,7 +2,12 @@
 
 import pytest
 
-from homeassistant.components.climate.const import FAN_AUTO, FAN_HIGH, FAN_LOW, FAN_MEDIUM
+from homeassistant.components.climate.const import (
+    FAN_AUTO,
+    FAN_HIGH,
+    FAN_LOW,
+    FAN_MEDIUM,
+)
 
 from custom_components.lifesmart.core.const import IO_TYPE_EXCEPTION
 from custom_components.lifesmart.core.data.conversion import (
@@ -14,6 +19,7 @@ from custom_components.lifesmart.core.data.conversion import (
     get_binary_sensor_attributes,
     get_f_fan_mode,
     get_io_friendly_val,
+    get_io_friendly_val_spec,
     get_io_precision,
     get_tf_fan_mode,
     is_ieee754_float_type,
@@ -84,6 +90,42 @@ def test_io_precision_and_friendly_value_cover_float_exception_and_scaled_ints()
     assert get_io_friendly_val(IO_TYPE_EXCEPTION, 42) is None
     assert get_io_friendly_val("bad", 42) is None
     assert get_io_friendly_val(0x02, 1 << 40) is None
+
+
+def test_io_friendly_val_spec_follows_appendix_3_5_1_java_sample():
+    """Spec conversion follows the baseline appendix 3.5.1 Java sample literally.
+
+    出处：规格基线《LifeSmart 智慧设备规格属性说明》附录 3.5.1 及其「如何转换IO的
+    实际值」Java 样例 getIoValPrecision / getIoFriendVal（PDF 中另编号 3.4.2）。
+    """
+    # 附录示例：IO.v = getIoFriendVal(136, 250) // 返回 25.00
+    assert get_io_friendly_val_spec(136, 250) == 25.0
+    # 附录 V_485_P 示例：TVOC {type:10, val:23, v:0.23}；PM {type:94, val:26, v:26}
+    assert get_io_friendly_val_spec(10, 23) == 0.23
+    assert get_io_friendly_val_spec(94, 26) == 26.0
+    # 附录 getIoValPrecision：(type & 0x78) == 0x08 时按 (type & 0x06) / 2
+    # 取 10/100/1000/10000，否则为 1
+    assert get_io_friendly_val_spec(0x8C, 1000) == 1.0
+    assert get_io_friendly_val_spec(0x8E, 10000) == 1.0
+    assert get_io_friendly_val_spec(1 << 8, 235) == 235.0
+
+    # 附录：if (ioType == 0x1E) return null;
+    assert get_io_friendly_val_spec(0x1E, 42) is None
+    # 附录：(ioType & 0x7e) == 0x2 时 Float.intBitsToFloat(ioVal)；
+    # 规格基线正文 IEEE754 示例：1024913643 表示的是浮点值 0.03685085
+    assert get_io_friendly_val_spec(0x02, 1024913643) == pytest.approx(0.03685085)
+
+    # 符号处理：按附录公式 (ioVal>0x7fff ? (ioVal-0x10000) : ioVal)/precision 推出，
+    # 规格基线没有这两个例子
+    assert get_io_friendly_val_spec(136, 65526) == -1.0
+    assert get_io_friendly_val_spec(0, 40000) == -25536.0
+
+    # 附录 Java 签名为 (int ioType, int ioVal)，Python 样例对非 int 入参判非法
+    assert get_io_friendly_val_spec("bad", 7) is None
+    assert get_io_friendly_val_spec(136, 25.5) is None
+    assert get_io_friendly_val_spec(136, "23") is None
+    # 推论（编排层）：bool 不算 int，附录没有布尔取值
+    assert get_io_friendly_val_spec(136, True) is None
 
 
 def test_fan_mode_conversions_cover_boundaries():

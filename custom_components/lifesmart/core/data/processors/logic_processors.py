@@ -19,7 +19,11 @@ import struct
 from abc import ABC, abstractmethod
 from typing import Any, Optional
 
-from ..conversion import convert_ieee754_float, get_io_friendly_val
+from ..conversion import (
+    convert_ieee754_float,
+    get_io_friendly_val,
+    get_io_friendly_val_spec,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -256,6 +260,61 @@ class IEEE754OrFriendlyProcessor(DirectProcessor):
 
     def get_processor_type(self) -> str:
         return "ieee754_or_friendly"
+
+
+class VFieldProcessor(DirectProcessor):
+    """按规格基线附录 3.5.1 取 IO 实际值：优先 v，缺 v 按附录换算，换算不出取 val。
+
+    附录 3.5.1 伪代码：IO 存在实际值 IO.v 时不需要转换；不存在时
+    ``IO.v = getIoFriendVal(IO_TYPE, IO_VAL)``，换算结果非法时 ``IO.v = IO_VAL``。
+
+    - type 从 IO dict 自身的 ``type`` 取，不使用 ``type_value`` 参数
+      （``process_io_data`` 传入的 ``type_value`` 会把缺 type 变成 0）。
+    - 缺 type、或 type/val 不是 int（val 为浮点、字符串等）时视为无法换算，
+      原样返回 val，不做截断或字符串转数。
+    - v 存在但不能转成数值时，记 debug 日志并按 v 不存在处理。
+    """
+
+    use_raw_data = True
+
+    def process_value(self, raw_value: Any, type_value: int = 0) -> Any:
+        if not isinstance(raw_value, dict):
+            return None
+
+        # 附录：IO 数据存在实际值 IO.v 时不需要手动转换（v=0 也算存在）
+        friendly_value = raw_value.get("v")
+        if friendly_value is not None:
+            try:
+                return float(friendly_value)
+            except (TypeError, ValueError, OverflowError):
+                _LOGGER.debug(
+                    "v_field: non-numeric v %r, falling back to val conversion",
+                    friendly_value,
+                )
+
+        raw_val = raw_value.get("val")
+        if raw_val is None:
+            return None
+
+        # 缺 type 视为无法换算，直接取 val
+        raw_type = raw_value.get("type")
+        if raw_type is None:
+            return raw_val
+
+        # 附录：IO.v = getIoFriendVal(IO_TYPE, IO_VAL)；非法时 IO.v = IO_VAL
+        if (
+            isinstance(raw_type, int)
+            and not isinstance(raw_type, bool)
+            and isinstance(raw_val, int)
+            and not isinstance(raw_val, bool)
+        ):
+            converted = get_io_friendly_val_spec(raw_type, raw_val)
+            if converted is not None:
+                return converted
+        return raw_val
+
+    def get_processor_type(self) -> str:
+        return "v_field"
 
 
 class CO2ScaledProcessor(DirectProcessor):
@@ -572,6 +631,7 @@ class ProcessorRegistry:
             ValDiv1000Processor(),
             FriendlyValueProcessor(),
             IEEE754OrFriendlyProcessor(),
+            VFieldProcessor(),
             CO2ScaledProcessor(),
             # 专用业务逻辑处理器
             LockEventProcessor(),

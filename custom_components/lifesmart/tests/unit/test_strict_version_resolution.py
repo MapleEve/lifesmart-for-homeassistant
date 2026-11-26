@@ -1,10 +1,5 @@
 """Strict Gen2 version selection regression tests."""
 
-from custom_components.lifesmart.core.config.special_device_handler import (
-    SpecialDeviceType,
-    VersionedDeviceResolver,
-    create_special_device_handler,
-)
 from custom_components.lifesmart.core.config.third_party_mapping import (
     get_third_party_device_info,
     get_versioned_device_info,
@@ -13,16 +8,6 @@ from custom_components.lifesmart.core.resolver.static_device_resolver import (
     ResolutionStatus,
     StaticDeviceResolver,
 )
-
-
-VERSIONED_SPEC = {
-    "name": "Strict version test device",
-    "versioned": True,
-    "version_modes": {
-        "V1": {"platforms": {"switch": {"P1": {}}}, "features": ["v1"]},
-        "V2": {"platforms": {"light": {"L1": {}}}, "features": ["v2"]},
-    },
-}
 
 
 STATIC_CONFIGS = {
@@ -35,29 +20,6 @@ STATIC_CONFIGS = {
         },
     }
 }
-
-
-def test_special_device_handler_requires_explicit_version():
-    resolver = VersionedDeviceResolver()
-
-    assert resolver.resolve_version_config("SL_STRICT", VERSIONED_SPEC, None) is None
-    assert resolver.resolve_version_config("SL_STRICT", VERSIONED_SPEC, "V9") is None
-
-    resolved = resolver.resolve_version_config("SL_STRICT", VERSIONED_SPEC, "v2")
-    assert resolved is not None
-    assert resolved["resolved_version"] == "V2"
-    assert resolved["platforms"] == {"light": {"L1": {}}}
-
-
-def test_special_device_handler_process_records_strict_failure():
-    handler = create_special_device_handler()
-    device_info = handler.classify_device("SL_STRICT", VERSIONED_SPEC)
-
-    processed = handler.process_special_device(device_info, VERSIONED_SPEC)
-
-    assert processed.special_type is SpecialDeviceType.VERSIONED
-    assert processed.resolved_config is None
-    assert "版本配置解析失败：缺少或不支持明确版本" in processed.processing_notes
 
 
 def test_third_party_mapping_requires_exact_version_key():

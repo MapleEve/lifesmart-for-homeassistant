@@ -541,8 +541,8 @@ class TestBatch12EventRuntime:
         created = []
 
         class FakeEvent:
-            def __init__(self, device, event_key, event_cfg, hub):
-                created.append((device, event_key, event_cfg, hub))
+            def __init__(self, device, event_key, event_cfg, hub, entry_id):
+                created.append((device, event_key, event_cfg, hub, entry_id))
 
         monkeypatch.setattr(event_module, "LifeSmartEvent", FakeEvent)
         event_platform_config = {
@@ -586,88 +586,123 @@ class TestBatch12EventRuntime:
         add_entities.assert_called_once()
         assert len(add_entities.call_args[0][0]) == 1
         assert created[0][1] == "P1"
+        assert created[0][4] == mock_config_entry.entry_id
 
-    def test_event_properties_trigger_determine_and_coordinator_update(
-        self, monkeypatch
-    ):
+    def test_event_properties_trigger_value_map_and_signal_paths(self, caplog):
         import custom_components.lifesmart.event as event_module
+        from custom_components.lifesmart.core.resolver import get_device_resolver
         from custom_components.lifesmart.event import LifeSmartEvent
 
-        initialized = LifeSmartEvent(
-            _device(devtype="SL_SW_B", data={"P1": {"val": 1}}),
-            "P1",
-            {"event_types": ["button_press"], "device_class": "button"},
-            MagicMock(),
+        from ..utils.typed_factories import create_gen2_devices
+
+        device = create_gen2_devices(["SL_SC_BB"])[0]
+        event_cfg = get_device_resolver().get_platform_config(device, "event")["B"]
+        # 规格基线 2.2.4 SL_SC_BB B 按键状态：val 0 未按下按键，1 按下按键。
+        assert event_cfg["event_value_map"] == {1: "button_press"}
+
+        event = _ready(
+            LifeSmartEvent(device, "B", event_cfg, MagicMock(), "entry1"),
+            entity_id="event.button_switch_b",
         )
-        assert initialized._attr_device_class == event_module.EventDeviceClass.BUTTON
-        assert initialized._raw_device is initialized._device
-        assert initialized._sub_key == "P1"
-
-        event = object.__new__(LifeSmartEvent)
-        event._device = _device(devtype="SL_DOOR", data={"P1": {"val": 1}})
-        event._sub_key = "P1"
-        event._event_config = {
-            "name": "Door Event",
-            "event_types": [
-                "door_opened",
-                "door_closed",
-                "button_press",
-                "data_updated",
-            ],
-        }
-        event._attr_event_types = event._event_config["event_types"]
-        event._last_event_data = None
-        event._trigger_event_with_data = MagicMock()
-        event.async_write_ha_state = MagicMock()
-
-        assert event.unique_id == "sl_door_hub1_dev1_p1"
-        assert event.name == "Batch12 Device Door Event"
+        assert event._attr_device_class == event_module.EventDeviceClass.BUTTON
+        assert event._raw_device is event._device
+        assert event._sub_key == "B"
+        assert event._entry_id == "entry1"
+        assert event.unique_id == "sl_sc_bb_a3eaaabgaewqrzmonjg1na_sl_sc_bb_b"
+        assert event.name == "Button Switch B"
         assert event.available is True
-        assert event.device_info["model"] == "SL_DOOR"
-
-        event._trigger_event("door_opened", {"value": 1})
-        event._trigger_event_with_data.assert_called_once_with(
-            "door_opened", {"value": 1}
+        assert event.device_info["model"] == "SL_SC_BB"
+        named = LifeSmartEvent(
+            device, "B", {**event_cfg, "name": "Button"}, MagicMock(), "entry1"
         )
+        assert named.name == "Button Switch Button"
+        # 构造时设备数据里已有 B val=1，启动不补发按键事件。
+        assert event.state is None
+
+        # _trigger_event：支持的事件类型交给 EventEntity 记录，不支持的类型丢弃。
+        event._trigger_event("button_press", {"value": 1})
+        assert event.state is not None
+        assert event.state_attributes == {"event_type": "button_press", "value": 1}
         event._trigger_event("unsupported", {"value": 2})
-        event._trigger_event_with_data.assert_called_once()
+        assert event.state_attributes == {"event_type": "button_press", "value": 1}
 
-        assert event._determine_event(
-            {"event_type": "door_opened", "event_data": {"x": 1}}
-        ) == (
-            "door_opened",
-            {"x": 1, "device_type": "SL_DOOR", "sub_key": "P1"},
+        event._trigger_event = MagicMock(wraps=event._trigger_event)
+        flat = {
+            DEVICE_TYPE_KEY: "SL_SC_BB",
+            HUB_ID_KEY: device[HUB_ID_KEY],
+            DEVICE_ID_KEY: device[DEVICE_ID_KEY],
+            "idx": "B",
+            "type": 129,
+        }
+
+        # map 内的值触发对应事件，event_data 带 value/device_type/sub_key。
+        event._handle_update({**flat, "val": 1})
+        event._trigger_event.assert_called_once_with(
+            "button_press", {"value": 1, "device_type": "SL_SC_BB", "sub_key": "B"}
         )
-        assert event._determine_event(True)[0] == "button_press"
-        assert event._determine_event(False)[0] is None
-        assert event._determine_event(1)[0] == "door_opened"
-        assert event._determine_event(2)[0] == "door_closed"
-        event._device[DEVICE_TYPE_KEY] = "SL_PIR"
-        assert event._determine_event(1)[0] == "motion_detected"
-        event._device[DEVICE_TYPE_KEY] = "SL_SENSOR"
-        assert event._determine_event(1)[0] == "sensor_triggered"
-        assert event._determine_event(0)[0] is None
-        assert event._determine_event("raw")[0] == "data_updated"
-
-        processed = iter([True, True])
-        process_calls = []
-
-        def fake_process_io_data(cfg, raw_data):
-            process_calls.append((cfg, raw_data))
-            return next(processed)
-
-        monkeypatch.setattr(event_module, "process_io_data", fake_process_io_data)
-        event._device[DEVICE_TYPE_KEY] = "SL_SW_B"
-        event._device[DEVICE_DATA_KEY] = {"P1": {"val": 1}}
-        event._handle_coordinator_update()
-        assert event._last_event_data is True
-        assert process_calls[0] == (event._event_config, {"val": 1})
+        assert event.state_attributes == {
+            "event_type": "button_press",
+            "value": 1,
+            "device_type": "SL_SC_BB",
+            "sub_key": "B",
+        }
         event.async_write_ha_state.assert_called_once()
 
-        # Unchanged processed data should still write HA state but not retrigger.
-        event._trigger_event_with_data.reset_mock()
-        event._handle_coordinator_update()
-        event._trigger_event_with_data.assert_not_called()
+        # 0 未按下：不触发；1→0→1 触发两次；连发两次 1 也触发两次（不按值去重）。
+        event._handle_update({**flat, "val": 0})
+        assert event._trigger_event.call_count == 1
+        event._handle_update({**flat, "val": 1})
+        assert event._trigger_event.call_count == 2
+        event._handle_update({**flat, "val": 1})
+        assert event._trigger_event.call_count == 3
+        assert event.async_write_ha_state.call_count == 3
 
-        event._device[DEVICE_DATA_KEY] = {}
-        event._handle_coordinator_update()
+        # map 以外的值、None、非整数都不触发。
+        event._handle_update({**flat, "val": 2})
+        event._handle_update(dict(flat))
+        event._handle_update({**flat, "val": 1.5})
+        event._handle_update({**flat, "val": "pressed"})
+        event._handle_update({})
+        event._handle_update({"msg": {"V": {"type": 129, "val": 1}}})
+        assert event._trigger_event.call_count == 3
+        assert event.async_write_ha_state.call_count == 3
+
+        # msg 包装、sub_key 包装两种载荷同样解析。
+        event._handle_update({"msg": {"B": {"type": 129, "val": 1}}})
+        event._handle_update({"B": {"type": 129, "val": 1}})
+        assert event._trigger_event.call_count == 5
+
+        # 全局刷新只按 hub 当前设备表更新可用性，不触发事件；
+        # 不读装载时存入的 devices 列表。
+        stale_device = {**device, DEVICE_DATA_KEY: dict(device[DEVICE_DATA_KEY])}
+        hub_devices = [{**device, DEVICE_DATA_KEY: dict(device[DEVICE_DATA_KEY])}]
+        hub = SimpleNamespace(get_devices=MagicMock(side_effect=lambda: hub_devices))
+        event.hass = SimpleNamespace(
+            data={DOMAIN: {"entry1": {"hub": hub, "devices": [stale_device]}}}
+        )
+        event.async_write_ha_state.reset_mock()
+
+        event._handle_global_refresh()
+        assert event.available is True
+        hub_devices[0][DEVICE_DATA_KEY] = {"V": {"val": 95}}
+        event._handle_global_refresh()
+        assert event.available is False
+        hub_devices[0][DEVICE_DATA_KEY] = {"B": {"val": 1}, "V": {"val": 95}}
+        event._handle_global_refresh()
+        assert event.available is True
+        hub_devices.clear()
+        event._handle_global_refresh()
+        assert event.available is False
+        assert event.async_write_ha_state.call_count == 4
+        assert event._trigger_event.call_count == 5
+
+        # 缺 event_value_map 的配置：记录配置错误日志，推送不触发。
+        no_map_cfg = {k: v for k, v in event_cfg.items() if k != "event_value_map"}
+        with caplog.at_level("ERROR", logger=event_module.__name__):
+            no_map = _ready(LifeSmartEvent(device, "B", no_map_cfg, MagicMock(), "e1"))
+        assert "no event_value_map" in caplog.text
+        no_map._trigger_event = MagicMock()
+        no_map._handle_update({**flat, "val": 1})
+        no_map._trigger_event.assert_not_called()
+        no_map.async_write_ha_state.assert_not_called()
+        assert no_map.state is None
