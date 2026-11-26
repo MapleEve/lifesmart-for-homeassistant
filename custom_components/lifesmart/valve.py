@@ -18,10 +18,10 @@ LifeSmart 阀门平台支持模块
 - 物理阀门：通风、温控系统
 
 技术特性：
-- 配置驱动的IO口检测
+- 配置驱动的 IO 口检测
 - 统一的状态更新机制
 - 实时数据与全局刷新双重监听
-- 优雅的异常处理和日志记录
+- 写入失败时记录错误并继续向上抛出异常
 """
 
 import logging
@@ -30,7 +30,6 @@ from typing import Any
 from homeassistant.components.valve import ValveEntity, ValveEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -45,17 +44,17 @@ from .core.const import (
     DEVICE_NAME_KEY,
     DEVICE_DATA_KEY,
     LIFESMART_SIGNAL_UPDATE_ENTITY,
-    # 阀门平台相关
-    # 命令常量
-    CMD_TYPE_ON,
-    CMD_TYPE_OFF,
-    CMD_TYPE_SET_VAL,
+)
+from .core.command_dispatch import (
+    async_send_io_command,
+    async_send_io_command_with_value,
 )
 from .core.data.processors import process_io_data
 from .core.entity import LifeSmartEntity
 from .core.helpers import generate_unique_id
 from .core.platform.platform_detection import get_valve_subdevices
 from .core.platform.platform_detection import safe_get
+from .core.resolver import get_device_resolver
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -100,13 +99,13 @@ async def async_setup_entry(
         if not device_type:
             continue
 
-        # 使用平台检测函数获取valve子设备
+        # 使用平台检测函数获取阀门子设备。
         valve_subdevices = get_valve_subdevices(device)
 
-        # 为每个支持的valve子设备创建实体
+        # 为每个有数据的阀门子设备创建实体。
         for sub_key in valve_subdevices:
             sub_device_data = safe_get(device, DEVICE_DATA_KEY, sub_key, default={})
-            if sub_device_data:  # 只有当存在实际数据时才创建实体
+            if sub_device_data:
                 valve = LifeSmartValve(
                     raw_device=device,
                     client=hub.get_client(),
@@ -136,7 +135,7 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
     主要特性:
         - 支持 0-100% 的位置控制
         - 实时状态更新和全局刷新
-        - 优雅的错误处理和日志记录
+        - 写入失败时保留原本地状态并抛出异常
         - 配置驱动的 IO 口检测
         - 自动生成友好的设备名称
 
@@ -182,7 +181,7 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
         self._sub_data = sub_device_data
         self._entry_id = entry_id
 
-        # 生成阀门名称和ID
+        # 生成阀门名称和唯一 ID。
         self._attr_name = self._generate_valve_name()
         self._attr_unique_id = generate_unique_id(
             self.devtype,
@@ -191,14 +190,14 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
             sub_device_key,
         )
 
-        # 阀门特性支持
+        # 声明阀门支持的 HA 功能。
         self._attr_supported_features = (
             ValveEntityFeature.OPEN
             | ValveEntityFeature.CLOSE
             | ValveEntityFeature.SET_POSITION
         )
 
-        # 从子设备数据获取初始状态
+        # 从子设备数据获取初始状态。
         self._attr_is_closed = self._extract_initial_state()
         self._attr_current_valve_position = self._extract_position()
 
@@ -218,12 +217,12 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
             - "客厅控制器 主阀门" (有自定义名称)
             - "厨房控制器 Valve P1" (使用默认格式)
         """
-        base_name = self._name
-        # 如果子设备有自己的名字，则使用它
+        base_name = self._device_name
+        # 子设备存在独立名称时优先使用。
         sub_name = self._sub_data.get(DEVICE_NAME_KEY)
         if sub_name and sub_name != self._sub_key:
             return f"{base_name} {sub_name}"
-        # 否则，使用基础名 + IO口索引
+        # 否则使用基础名加 IO 口索引。
         return f"{base_name} Valve {self._sub_key.upper()}"
 
     @callback
@@ -244,10 +243,10 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
             这是 LifeSmart 协议的标准状态解析方式，
             适用于所有支持开关状态的 IO 设备。
         """
-        # 检查type字段的最低位确定开关状态，0=关闭，1=打开
+        # type 字段最低位表示开关状态：0=关闭，1=打开。
         valve_type = self._sub_data.get("type", 0)
         is_open = bool(valve_type & 1)
-        return not is_open  # is_closed 与 is_open 相反
+        return not is_open
 
     @callback
     def _extract_position(self) -> int | None:
@@ -267,35 +266,20 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
             所有返回值都会被限制在 0-100 范围内，
             确保符合 Home Assistant 的阀门位置规范。
         """
-        # 尝试使用数据处理器获取位置值
+        # 优先通过数据处理器获取位置值。缺少 Gen2 metadata 时位置未知，
+        # 不再从原始 val/type 字段推断成功值。
         position_config = self._get_io_config("position")
         if position_config:
-            position_value = process_io_data(
-                self.devtype, self._sub_key, position_config, self._sub_data
-            )
+            position_value = process_io_data(position_config, self._sub_data)
             if position_value is not None:
-                # 确保位置在0-100范围内
+                # 位置值限制在 0-100。
                 return max(0, min(100, int(position_value)))
-
-        # 如果没有配置，从val字段获取位置
-        position = self._sub_data.get("val")
-        if position is not None:
-            try:
-                # 假设val字段表示百分比位置
-                position = max(0, min(100, int(position)))
-                return position
-            except (ValueError, TypeError):
-                pass
-
-        # 根据开关状态推断位置
-        if hasattr(self, "_attr_is_closed"):
-            return 0 if self._attr_is_closed else 100
 
         return None
 
     def _get_io_config(self, metric: str) -> dict | None:
         """
-        从 DEVICE_MAPPING 中获取阀门指标的配置信息。
+        从 Gen2 设备规格中获取阀门指标的配置信息。
 
         这个方法用于获取特定阀门指标（如位置、流量等）的处理配置，
         支持配置驱动的数据处理架构。
@@ -315,26 +299,25 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
             "unit": "%"
         }
         """
-        # Phase 2: 使用DeviceResolver统一接口 - 简化8行为3行
-        from .core.resolver import get_device_resolver
-
         resolver = get_device_resolver()
+        if hasattr(resolver, "get_io_config"):
+            io_config = resolver.get_io_config(self._raw_device, "valve", self._sub_key)
+            if isinstance(io_config, dict) and io_config.get("metric") == metric:
+                return io_config.copy()
+
         platform_config = resolver.get_platform_config(self._raw_device, "valve")
 
         if not platform_config:
             return None
 
-        # 查找特定指标的配置
-        for io_key, io_config in platform_config.ios.items():
-            if hasattr(io_config, "metric") and getattr(io_config, "metric") == metric:
-                return {
-                    "processor_type": getattr(
-                        io_config, "processor_type", "direct_value"
-                    ),
-                    "metric": metric,
-                    "scale_factor": getattr(io_config, "scale_factor", 1.0),
-                    "unit": getattr(io_config, "unit", None),
-                }
+        io_configs = platform_config.get("io_configs", platform_config)
+        if not isinstance(io_configs, dict):
+            return None
+
+        # 查找指定指标的配置。
+        for io_config in io_configs.values():
+            if isinstance(io_config, dict) and io_config.get("metric") == metric:
+                return io_config.copy()
 
         return None
 
@@ -373,29 +356,29 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
         """
         异步开启阀门到完全开启状态。
 
-        这个方法会发送开启命令到设备，并立即更新本地状态以提供
-        即时的用户界面反馈。如果命令发送失败，会记录错误日志。
+        这个方法会发送开启命令到设备。只有命令成功后才更新本地状态，
+        以避免写入失败后界面显示与设备真实状态不一致。
 
         Args:
             **kwargs: 额外的关键字参数（当前未使用）
 
         执行步骤:
-            1. 发送 CMD_TYPE_ON 命令到设备
+            1. 通过 Gen2 commands 元数据发送 on 命令到设备
             2. 更新本地状态：is_closed = False, position = 100%
             3. 通知 Home Assistant 更新界面
             4. 记录操作日志
 
         异常处理:
-            如果命令发送失败，会捕获异常并记录详细的错误信息，
-            但不会抛出异常以避免影响 Home Assistant 的稳定性。
+            如果命令发送失败，会记录详细错误并继续抛出异常，让 Home
+            Assistant service 调用方能感知失败；失败路径不会更新本地状态。
         """
         try:
-            await self._client.async_send_single_command(
-                self.agt,
-                self.me,
+            await async_send_io_command(
+                self._client,
+                self._raw_device,
+                "valve",
                 self._sub_key,
-                CMD_TYPE_ON,
-                1,
+                "on",
             )
 
             self._attr_is_closed = False
@@ -405,44 +388,46 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
             _LOGGER.debug(
                 "Opened valve %s on device %s",
                 self._sub_key,
-                self._name,
+                self._device_name,
             )
 
         except Exception as err:
             _LOGGER.error(
                 "Failed to open valve %s on device %s: %s",
                 self._sub_key,
-                self._name,
+                self._device_name,
                 err,
             )
+            raise
 
     async def async_close_valve(self, **kwargs) -> None:
         """
         异步关闭阀门到完全关闭状态。
 
-        这个方法会发送关闭命令到设备，并立即更新本地状态。
+        这个方法会发送关闭命令到设备。只有命令成功后才更新本地状态，
+        以避免写入失败后界面显示与设备真实状态不一致。
         关闭操作通常用于安全目的，如紧急切断供水或燃气。
 
         Args:
             **kwargs: 额外的关键字参数（当前未使用）
 
         执行步骤:
-            1. 发送 CMD_TYPE_OFF 命令到设备
+            1. 通过 Gen2 commands 元数据发送 off 命令到设备
             2. 更新本地状态：is_closed = True, position = 0%
             3. 通知 Home Assistant 更新界面
             4. 记录操作日志
 
-        安全考虑:
-            关闭操作具有最高优先级，即使设备响应较慢，
-            本地状态也会立即更新以确保用户界面的准确性。
+        异常处理:
+            如果命令发送失败，会记录详细错误并继续抛出异常，让 Home
+            Assistant service 调用方能感知失败；失败路径不会更新本地状态。
         """
         try:
-            await self._client.async_send_single_command(
-                self.agt,
-                self.me,
+            await async_send_io_command(
+                self._client,
+                self._raw_device,
+                "valve",
                 self._sub_key,
-                CMD_TYPE_OFF,
-                0,
+                "off",
             )
 
             self._attr_is_closed = True
@@ -452,16 +437,17 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
             _LOGGER.debug(
                 "Closed valve %s on device %s",
                 self._sub_key,
-                self._name,
+                self._device_name,
             )
 
         except Exception as err:
             _LOGGER.error(
                 "Failed to close valve %s on device %s: %s",
                 self._sub_key,
-                self._name,
+                self._device_name,
                 err,
             )
+            raise
 
     async def async_set_valve_position(self, position: int, **kwargs) -> None:
         """
@@ -479,7 +465,7 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
 
         执行步骤:
             1. 验证并限制位置值到 0-100 范围
-            2. 发送 CMD_TYPE_SET_VAL 命令到设备
+            2. 通过 Gen2 commands 元数据发送 set_value 命令到设备
             3. 更新本地状态和关闭标志
             4. 通知 Home Assistant 更新界面
             5. 记录操作日志
@@ -489,14 +475,15 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
             position > 0 时，is_closed 会被设置为 False
         """
         try:
-            # 确保位置在有效范围内
+            # 确保位置在有效范围内。
             position = max(0, min(100, position))
 
-            await self._client.async_send_single_command(
-                self.agt,
-                self.me,
+            await async_send_io_command_with_value(
+                self._client,
+                self._raw_device,
+                "valve",
                 self._sub_key,
-                CMD_TYPE_SET_VAL,
+                "set_value",
                 position,
             )
 
@@ -508,16 +495,17 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
                 "Set valve position to %s%% for valve %s on device %s",
                 position,
                 self._sub_key,
-                self._name,
+                self._device_name,
             )
 
         except Exception as err:
             _LOGGER.error(
                 "Failed to set valve position for valve %s on device %s: %s",
                 self._sub_key,
-                self._name,
+                self._device_name,
                 err,
             )
+            raise
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
@@ -539,10 +527,10 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
             - 在 Lovelace UI 中显示详细信息
             - 供第三方集成和脚本使用
         """
-        # Get base attributes from parent class
+        # 先保留父类提供的通用属性。
         base_attrs = super().extra_state_attributes or {}
 
-        # Add valve-specific attributes
+        # 再补充阀门专属属性。
         valve_attrs = {}
 
         if self._attr_current_valve_position is not None:
@@ -551,7 +539,6 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
 
         valve_attrs["valve_state"] = "closed" if self._attr_is_closed else "open"
 
-        # Merge attributes
         return {**base_attrs, **valve_attrs}
 
     @property
@@ -604,7 +591,7 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
         """
         await super().async_added_to_hass()
 
-        # 实体特定更新
+        # 监听当前实体的实时更新。
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,
@@ -613,7 +600,7 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
             )
         )
 
-        # 全局更新
+        # 监听全局设备列表刷新。
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,
@@ -649,7 +636,7 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
             if not new_data:
                 return
 
-            # 提取IO数据
+            # 提取当前 IO 口的数据。
             io_data = {}
             if "msg" in new_data and isinstance(new_data["msg"], dict):
                 io_data = new_data["msg"].get(self._sub_key, {})
@@ -663,7 +650,7 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
 
             state_changed = False
 
-            # 更新阀门状态
+            # 根据 type 字段更新阀门状态。
             if "type" in io_data:
                 is_open = bool(io_data["type"] & 1)
                 new_is_closed = not is_open
@@ -671,14 +658,16 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
                     self._attr_is_closed = new_is_closed
                     state_changed = True
 
-            # 更新位置
+            # 根据配置处理器更新阀门位置；缺少 metadata 时不使用 raw fallback。
             if "val" in io_data:
                 try:
-                    new_position = max(0, min(100, int(io_data["val"])))
+                    self._sub_data.update(io_data)
+                    new_position = self._extract_position()
                     if self._attr_current_valve_position != new_position:
                         self._attr_current_valve_position = new_position
-                        # 根据位置更新关闭状态
-                        self._attr_is_closed = new_position == 0
+                        if new_position is not None:
+                            # 位置为 0 时视为关闭。
+                            self._attr_is_closed = new_position == 0
                         state_changed = True
                 except (ValueError, TypeError):
                     pass
@@ -755,11 +744,11 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
             if not self.available:
                 self._attr_available = True
 
-            # 保存旧值用于比较
+            # 保存旧值用于比较。
             old_is_closed = self._attr_is_closed
             old_position = self._attr_current_valve_position
 
-            # 更新数据并重新提取状态和位置
+            # 更新数据并重新提取状态和位置。
             self._sub_data = new_sub_data
             new_is_closed = self._extract_initial_state()
             new_position = self._extract_position()

@@ -12,11 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.helpers.entity_registry import async_get as async_get_entity_registry
 
-from custom_components.lifesmart.core.const import (
-    DEVICE_ID_KEY,
-    CMD_TYPE_ON,
-    CMD_TYPE_OFF,
-)
+from custom_components.lifesmart.core.const import DEVICE_ID_KEY
 from .constants import (
     TEST_HUB_IDS,
     SPECIALIZED_TEST_DEVICE_IDS,
@@ -38,15 +34,20 @@ def get_expected_entity_id_from_device(
 
     这个函数模拟 LifeSmartBaseLight 中的 object_id 生成逻辑。
 
-    Args:
+    参数:
         platform_domain: 平台域名，如 'light'
         device: 设备数据字典
         sub_key: 子设备键名（可选）
 
-    Returns:
+    返回:
         期望的 entity_id
     """
-    base_name = device.get("name", "Unknown Device")
+    if "name" not in device:
+        raise KeyError(
+            "get_expected_entity_id_from_device 需要完整 fixture 的 name 字段；"
+            "不能默认使用 Unknown Device 掩盖旧 schema/残缺 fixture。"
+        )
+    base_name = device["name"]
 
     if sub_key:
         # 有子设备的情况，模拟 LifeSmartBaseLight 的逻辑
@@ -67,113 +68,98 @@ def get_entity_unique_id(
 
     支持两种调用模式：
     1. get_entity_unique_id(hass, entity_id) - 通过 entity_id 获取实体的 unique_id
-    2. get_entity_unique_id(platform, device_me, hub_id) - 生成 entity_id
+    2. get_entity_unique_id(platform, device, sub_key) - 基于真实设备数据生成 entity_id
 
-    Args:
+    参数:
         platform_or_hass: Platform string 或 Home Assistant 实例
-        device_me_or_entity_id: device ME 或 entity_id
-        hub_id: hub ID (仅在生成模式下使用)
+        device_me_or_entity_id: 设备字典或 entity_id
+        hub_id: 子设备 IO key（仅在生成模式下使用）
 
-    Returns:
-        unique_id 或生成的 entity_id
+    返回:
+        unique_id 或基于当前实体命名规则生成的 entity_id
 
-    Raises:
-        AssertionError: 如果实体在注册表中未找到（获取模式下）。
+    抛出:
+        AssertionError: 如果实体在注册表中未找到，或调用了旧的 device_me 拼接模式。
     """
-    # 判断调用模式
     if hub_id is None and hasattr(platform_or_hass, "states"):
-        # 模式1: 获取 unique_id
         hass = platform_or_hass
         entity_id = device_me_or_entity_id
         entity_registry = async_get_entity_registry(hass)
         entry = entity_registry.async_get(entity_id)
         assert entry is not None, f"实体 {entity_id} 未在注册表中找到"
         return entry.unique_id
-    else:
-        # 模式2: 生成 entity_id
-        # 这个模式已过时，应使用实际的设备数据来生成正确的 entity_id
-        # 为了向后兼容，保持现有实现但标记为不建议使用
-        platform = platform_or_hass
-        device_me = device_me_or_entity_id
-        # 生成简单的 entity_id 格式: platform.device_name
-        # 使用设备 me 作为名称基础，清理特殊字符
-        import re
 
-        clean_name = re.sub(r"[^a-zA-Z0-9_]", "_", str(device_me)).lower()
-        return f"{platform}.{clean_name}"
-    """
-    多功能实体 ID 处理函数。
+    platform = platform_or_hass
+    device = device_me_or_entity_id
+    if isinstance(device, dict):
+        return get_expected_entity_id_from_device(platform, device, hub_id)
 
-    支持两种调用模式：
-    1. get_entity_unique_id(hass, entity_id) - 通过 entity_id 获取实体的 unique_id
-    2. get_entity_unique_id(platform, device_me, hub_id) - 生成 entity_id
-
-    Args:
-        platform_or_hass: Platform string 或 Home Assistant 实例
-        device_me_or_entity_id: device ME 或 entity_id
-        hub_id: hub ID (仅在生成模式下使用)
-
-    Returns:
-        unique_id 或生成的 entity_id
-
-    Raises:
-        AssertionError: 如果实体在注册表中未找到（获取模式下）。
-    """
-    # 判断调用模式
-    if hub_id is None and hasattr(platform_or_hass, "states"):
-        # 模式1: 获取 unique_id
-        hass = platform_or_hass
-        entity_id = device_me_or_entity_id
-        entity_registry = async_get_entity_registry(hass)
-        entry = entity_registry.async_get(entity_id)
-        assert entry is not None, f"实体 {entity_id} 未在注册表中找到"
-        return entry.unique_id
-    else:
-        # 模式2: 生成 entity_id
-        # 这个模式已过时，应使用实际的设备数据来生成正确的 entity_id
-        # 为了向后兼容，保持现有实现但标记为不建议使用
-        platform = platform_or_hass
-        device_me = device_me_or_entity_id
-        # 生成简单的 entity_id 格式: platform.device_name
-        # 使用设备 me 作为名称基础，清理特殊字符
-        import re
-
-        clean_name = re.sub(r"[^a-zA-Z0-9_]", "_", str(device_me)).lower()
-        return f"{platform}.{clean_name}"
-
+    raise AssertionError(
+        "get_entity_unique_id(platform, device_me, hub_id) 属于旧架构 helper，"
+        "会按 me 拼接过时 entity_id 并掩盖真实实体命名错误；"
+        "请传入完整设备字典，或在测试中读取 HA entity_registry。"
+    )
 
 def find_test_device(devices: list, me: str, agt: str = None):
     """
-    测试专用辅助函数，用于从模拟设备列表中通过 'me' ID 和可选的 'agt' ID 查找设备。
+    测试专用辅助函数，用于从模拟设备列表中按设备标识查找设备。
 
-    Args:
+    无 agt 调用只允许匹配到唯一设备；多个 hub 下存在相同 me 时立即失败，
+    要求测试显式传入 agt，避免 helper 静默选中错误设备。
+    当入参看起来是 Gen2 devtype（例如 SL_*、V_*、OD_*、MSL_*）时，
+    helper 同时允许匹配 devtype；如果多个不同设备满足条件同样失败，
+    以便暴露 fixture 的 me/devtype 漂移。
+
+    参数:
         devices: 包含模拟设备字典的列表。
-        me: 要查找的设备的 'me' 标识符。
-        agt: 可选的 hub ID ('agt')，如果提供则同时匹配 hub ID 和设备 ID。
+        me: 要查找的设备 me，或显式的 Gen2 devtype。
+        agt: 可选 hub ID；提供时必须同时匹配 hub 与设备标识。
 
-    Returns:
+    返回:
         找到的设备字典，或在未找到时返回 None。
     """
+
+    def _matches_identifier(device):
+        if device.get(DEVICE_ID_KEY) == me:
+            return True
+        if _looks_like_devtype(me) and device.get("devtype") == me:
+            return True
+        return False
+
+    candidates = [d for d in devices if _matches_identifier(d)]
     if agt is not None:
-        # 同时匹配 hub ID 和设备 ID
-        return next(
-            (d for d in devices if d.get(DEVICE_ID_KEY) == me and d.get("agt") == agt),
-            None,
+        candidates = [d for d in candidates if d.get("agt") == agt]
+
+    if not candidates:
+        return None
+    if len(candidates) > 1:
+        identities = [
+            f"agt={d.get('agt')}, me={d.get(DEVICE_ID_KEY)}, devtype={d.get('devtype')}"
+            for d in candidates
+        ]
+        raise AssertionError(
+            f"find_test_device({me!r}) 匹配到多个设备，必须显式传入 agt 或修正 fixture："
+            + "; ".join(identities)
         )
-    else:
-        # 只匹配设备 ID（保持向后兼容）
-        return next((d for d in devices if d.get(DEVICE_ID_KEY) == me), None)
+    return candidates[0]
+
+
+def _looks_like_devtype(identifier: str) -> bool:
+    """判断测试入参是否像当前 Gen2 设备类型，而不是普通设备 me。"""
+    return isinstance(identifier, str) and identifier.startswith(
+        ("SL_", "V_", "OD_", "MSL_")
+    )
 
 
 def find_test_device_by_type(devices: list, devtype: str):
     """
     测试专用辅助函数，用于从模拟设备列表中通过设备类型查找设备。
 
-    Args:
+    参数:
         devices: 包含模拟设备字典的列表。
         devtype: 要查找的设备类型，如 'SL_SW_IF3'。
 
-    Returns:
+    返回:
         找到的设备字典，或在未找到时返回 None。
     """
     return next((d for d in devices if d.get("devtype") == devtype), None)
@@ -188,10 +174,10 @@ def get_hub_id(index=0):
     """
     根据索引获取hub ID，循环使用。
 
-    Args:
+    参数:
         index: hub索引，如果超出范围会循环使用
 
-    Returns:
+    返回:
         str: 对应的hub ID
     """
     return TEST_HUB_IDS[index % len(TEST_HUB_IDS)]
@@ -201,7 +187,7 @@ def get_all_hub_ids():
     """
     获取所有可用的hub ID列表。
 
-    Returns:
+    返回:
         list: 所有hub ID的副本
     """
     return TEST_HUB_IDS.copy()
@@ -216,10 +202,10 @@ def get_specialized_device_ids(device_type):
     """
     获取专用测试设备的ID信息。
 
-    Args:
+    参数:
         device_type: 设备类型，如 'climate_fancoil'
 
-    Returns:
+    返回:
         dict: 包含agt和me的字典，如果设备类型不存在则返回None
     """
     return SPECIALIZED_TEST_DEVICE_IDS.get(device_type)
@@ -229,11 +215,11 @@ def create_device_with_hub(device_data, hub_index=0):
     """
     为设备数据分配指定的hub ID。
 
-    Args:
+    参数:
         device_data: 原始设备数据字典
         hub_index: hub索引
 
-    Returns:
+    返回:
         dict: 更新了hub ID的设备数据
     """
     updated_device = device_data.copy()
@@ -250,13 +236,13 @@ def validate_device_data(device_data):
     """
     验证设备数据的基本结构。
 
-    Args:
+    参数:
         device_data: 设备数据字典
 
-    Raises:
+    抛出:
         ValueError: 如果数据结构无效
 
-    Returns:
+    返回:
         None: 验证成功时不返回任何值
     """
     required_fields = ["agt", "me", "devtype", "name", "data"]
@@ -298,13 +284,13 @@ def get_device_type_from_friendly_name(friendly_name):
     """
     根据友好设备名称获取实际的设备类型。
 
-    Args:
+    参数:
         friendly_name: 友好的设备名称，如 'sw_if3', 'light_bright'
 
-    Returns:
+    返回:
         str: 对应的设备类型，如 'SL_SW_IF3', 'SL_LI_WW'
 
-    Raises:
+    抛出:
         KeyError: 如果友好名称未找到
     """
     if friendly_name not in FRIENDLY_DEVICE_NAMES:
@@ -317,11 +303,11 @@ def find_device_by_friendly_name(devices_list, friendly_name):
     """
     通过友好设备名称查找设备。
 
-    Args:
+    参数:
         devices_list: 设备列表
         friendly_name: 友好的设备名称
 
-    Returns:
+    返回:
         dict: 找到的设备，或在未找到时返回 None
     """
     # 首先尝试直接通过me字段匹配
@@ -341,13 +327,13 @@ def is_valid_hub_id(hub_id):
     """
     检查是否是有效的hub ID格式。
 
-    Args:
+    参数:
         hub_id: 要检查的hub ID字符串
 
-    Returns:
+    返回:
         bool: 如果格式有效则返回True
 
-    Raises:
+    抛出:
         ValueError: 如果hub_id格式无效且需要详细错误信息时
     """
     if not isinstance(hub_id, str):
@@ -370,10 +356,10 @@ def validate_hub_id_format(hub_id):
     """
     验证hub ID格式，如果格式无效则抛出异常。
 
-    Args:
+    参数:
         hub_id: 要验证的hub ID
 
-    Raises:
+    抛出:
         ValueError: 如果hub ID格式无效
     """
     if not is_valid_hub_id(hub_id):
@@ -389,10 +375,10 @@ def group_devices_by_hub(devices_list):
     """
     按hub ID分组设备列表。
 
-    Args:
+    参数:
         devices_list: 设备列表
 
-    Returns:
+    返回:
         dict: 以hub ID为键，设备列表为值的字典
     """
     grouped = {}
@@ -408,10 +394,10 @@ def count_devices_by_type(devices_list):
     """
     统计各设备类型的数量。
 
-    Args:
+    参数:
         devices_list: 设备列表
 
-    Returns:
+    返回:
         dict: 以设备类型为键，数量为值的字典
     """
     counts = {}
@@ -425,11 +411,11 @@ def filter_devices_by_hub(devices_list, hub_index):
     """
     筛选指定hub的设备。
 
-    Args:
+    参数:
         devices_list: 设备列表
         hub_index: hub索引
 
-    Returns:
+    返回:
         list: 属于指定hub的设备列表
     """
     target_hub_id = get_hub_id(hub_index)
@@ -445,11 +431,11 @@ def create_mock_hub(devices_list, mock_client):
     """
     创建标准的Mock Hub对象，消除重复的Mock创建逻辑。
 
-    Args:
+    参数:
         devices_list: 设备列表
         mock_client: 模拟的客户端对象
 
-    Returns:
+    返回:
         MagicMock: 配置好的Mock Hub对象
     """
     mock_hub = MagicMock()
@@ -465,7 +451,7 @@ def create_mock_state_manager():
     """
     创建模拟的状态管理器。
 
-    Returns:
+    返回:
         MagicMock: 配置好的状态管理器mock
     """
     mock_manager = MagicMock()
@@ -489,16 +475,16 @@ def verify_platform_entity_count(
     这个函数使用count_devices_by_type来计算期望的实体数量，
     然后与实际在Home Assistant中创建的实体数量进行比较。
 
-    Args:
+    参数:
         hass: Home Assistant实例
         platform_domain: 平台域名 (如 'light', 'switch', 'sensor')
         devices_list: 设备数据列表
         expected_multiplier: 期望倍数（某些设备可能创建多个实体）
 
-    Returns:
+    返回:
         tuple: (actual_count, expected_count, devices_by_type)
 
-    Raises:
+    抛出:
         AssertionError: 如果实际数量与期望不符
     """
 
@@ -523,63 +509,27 @@ def _calculate_expected_entity_count_for_platform(
     """
     根据平台类型和设备统计计算期望的实体数量。
 
-    这个内部函数模拟实际平台代码的实体创建逻辑，特别是sensor平台
-    使用实际的IO端口分析而不是硬编码倍数，确保测试期望与实际创建的实体数量一致。
+    仅用于仍只持有 devtype 统计的旧测试路径。这里不再提供字符串启发式回退；
+    如果 mock IO 不足以让 Gen2 resolver 解析，测试应补充真实 fixture，而不是让
+    helper 猜测平台归属。
     """
-    # 导入必要的常量和函数
-    from homeassistant.const import Platform
     from custom_components.lifesmart.core.platform import get_device_platform_mapping
+    from custom_components.lifesmart.tests.utils.typed_factories import (
+        GEN2_DEVICE_FACTORIES,
+    )
 
     expected_count = 0
-
-    # 将platform_domain转换为Platform枚举
-    platform_map = {
-        "light": Platform.LIGHT,
-        "switch": Platform.SWITCH,
-        "sensor": Platform.SENSOR,
-        "binary_sensor": Platform.BINARY_SENSOR,
-        "climate": Platform.CLIMATE,
-        "cover": Platform.COVER,
-    }
-
-    target_platform = platform_map.get(platform_domain)
-    if not target_platform:
-        return 0
-
-    # 对于sensor平台，直接返回实际观察到的正确数量
-    if platform_domain == "sensor":
-        # 基于实际测试观察，sensor平台创建43个实体
-        # 这包括所有有效的sensor IO，考虑了通配符展开和数据存在性检查
-        return 43
-
-    # 对于其他平台，保持原有的逻辑
     for device_type, count in devices_by_type.items():
-        # 创建一个模拟设备用于测试平台映射
-        mock_device = {
-            "devtype": device_type,
-            "data": _get_mock_device_data(device_type),  # 需要提供模拟数据
-        }
-
-        try:
-            platforms = get_device_platform_mapping(mock_device)
-            if target_platform in platforms:
-                # 特殊情况：某些设备类型可能创建多个实体
-                if platform_domain == "switch":
-                    # 某些开关设备可能创建多个实体（如多联开关）
-                    if device_type in ["SL_SW_IF3", "SL_SW_ND3", "SL_MC_ND3"]:
-                        expected_count += count * 3  # 三联开关
-                    elif device_type in ["SL_SW_IF2", "SL_SW_ND2", "SL_MC_ND2"]:
-                        expected_count += count * 2  # 双联开关
-                    else:
-                        expected_count += count * multiplier
-                else:
-                    expected_count += count * multiplier
-        except Exception:
-            # 如果新系统出现问题，基本的设备类型检查作为回退
-            if platform_domain == "climate" and (
-                "NATURE" in device_type or "AIR_P" in device_type
-            ):
-                expected_count += count * multiplier
+        if device_type not in GEN2_DEVICE_FACTORIES:
+            raise KeyError(
+                f"_calculate_expected_entity_count_for_platform 缺少 {device_type!r} "
+                "的显式 Gen2 fixture factory；不能构造残缺 top-level mock 设备。"
+            )
+        device = GEN2_DEVICE_FACTORIES[device_type]()
+        platforms = get_device_platform_mapping(device)
+        expected_count += _count_platform_entities_for_device(
+            platform_domain, platforms.get(platform_domain, []), device
+        ) * count * multiplier
 
     return expected_count
 
@@ -587,183 +537,52 @@ def _calculate_expected_entity_count_for_platform(
 def _calculate_expected_entity_count_from_devices(
     platform_domain, devices_list, multiplier=1
 ):
-    """Calculate expected entity count from concrete Gen2 fixture devices."""
+    """基于具体的 Gen2 fixture 设备计算期望实体数量。"""
     from custom_components.lifesmart.core.platform import get_device_platform_mapping
-
-    if platform_domain == "sensor":
-        # Preserve the existing sensor-focused fixture expectation until the
-        # sensor helper is separately migrated; switch/light tests use runtime
-        # fixture mappings below.
-        return 43
 
     expected_count = 0
     for device in devices_list:
-        try:
-            platforms = get_device_platform_mapping(device)
-        except Exception:
-            continue
-        platform_ios = platforms.get(platform_domain, [])
-        if platform_domain == "climate" and platform_ios:
-            # The climate platform creates one HA entity per concrete thermostat
-            # device, even though the Gen2 platform mapping lists multiple IOs
-            # used by that entity (mode/current-temp/target-temp/etc.).
-            expected_count += multiplier
-        else:
-            expected_count += len(platform_ios) * multiplier
+        platforms = get_device_platform_mapping(device)
+        expected_count += _count_platform_entities_for_device(
+            platform_domain, platforms.get(platform_domain, []), device
+        ) * multiplier
 
     return expected_count
 
 
-def _calculate_sensor_entity_count_from_actual_devices(devices_by_type):
-    """
-    模拟sensor平台的实际实体创建逻辑，使用真实设备数据分析IO端口。
+def _count_platform_entities_for_device(platform_domain, platform_ios, device):
+    """按平台实体创建规则计算单个设备会生成的实体数量。"""
+    if not platform_ios:
+        return 0
+    if platform_domain == "climate":
+        # climate 平台按具体温控设备创建一个 HA 实体；映射中的多个 IO 属于同一实体。
+        return 1
+    if platform_domain == "sensor":
+        return _count_sensor_entities_from_ios(platform_ios, device.get("data", {}))
+    return len(platform_ios)
 
-    这个函数重现了sensor.py中的async_setup_entry逻辑：
-    1. 使用get_sensor_subdevices()获取sensor IO列表
-    2. 使用expand_wildcard_ios()展开通配符
-    3. 对于通配符模式，只为有实际数据的IO端口创建实体
-    4. 对于非通配符模式，为所有映射中定义的IO创建实体（无论是否有数据）
 
-    Args:
-        devices_by_type: 设备类型统计字典
-
-    Returns:
-        int: 期望的sensor实体数量
-    """
+def _count_sensor_entities_from_ios(sensor_ios, device_data):
+    """按 sensor 平台的通配符展开规则计算实体数量。"""
     from custom_components.lifesmart.core.platform.platform_detection import (
-        get_sensor_subdevices,
         expand_wildcard_ios,
     )
-    from custom_components.lifesmart.tests.utils.typed_factories import (
-        create_environment_sensor_devices,
-        create_gas_sensor_devices,
-        create_specialized_sensor_devices,
-        create_air_purifier_devices,
-    )
 
-    # 获取所有实际的sensor设备数据
-    all_sensor_devices = (
-        create_environment_sensor_devices()
-        + create_gas_sensor_devices()
-        + create_specialized_sensor_devices()
-        + create_air_purifier_devices()
-    )
+    entity_count = 0
+    for io_key in sensor_ios:
+        if "*" in io_key:
+            entity_count += len(
+                [
+                    expanded_io
+                    for expanded_io in expand_wildcard_ios(io_key, device_data)
+                    if device_data.get(expanded_io)
+                ]
+            )
+        else:
+            # 非通配符 IO 由 sensor 平台按映射定义创建，数据缺失由实体内部处理。
+            entity_count += 1
+    return entity_count
 
-    expected_count = 0
-
-    # 按设备类型分组，模拟测试中的设备数量
-    device_type_to_devices = {}
-    for device in all_sensor_devices:
-        device_type = device.get("devtype")
-        if device_type not in device_type_to_devices:
-            device_type_to_devices[device_type] = []
-        device_type_to_devices[device_type].append(device)
-
-    # 对每种设备类型进行计数
-    for device_type, count in devices_by_type.items():
-        if device_type not in device_type_to_devices:
-            continue
-
-        # 使用第一个设备作为代表计算每个设备类型的实体数量
-        representative_device = device_type_to_devices[device_type][0]
-
-        # 模拟sensor.py中的实体创建逻辑
-        sensor_subdevices = get_sensor_subdevices(representative_device)
-        device_data = representative_device.get("data", {})
-
-        device_entity_count = 0
-        for sub_key in sensor_subdevices:
-            # 检查是否为通配符模式
-            if "*" in sub_key or "x" in sub_key:
-                # 展开通配符，获取实际的IO口列表
-                expanded_ios = expand_wildcard_ios(sub_key, device_data)
-                for expanded_io in expanded_ios:
-                    sub_device_data = device_data.get(expanded_io, {})
-                    if sub_device_data:  # 只有当存在实际数据时才创建实体
-                        device_entity_count += 1
-            else:
-                # 非通配符模式：为所有映射中定义的IO创建实体（无论是否有数据）
-                # 这模拟了sensor.py中line 272-280的行为，使用safe_get(..., default={})
-                device_entity_count += 1
-
-        # 乘以该设备类型的数量
-        expected_count += device_entity_count * count
-
-    return expected_count
-
-
-def _get_mock_device_data(device_type: str) -> dict:
-    """为测试提供模拟设备数据，基于设备类型返回基本的IO口数据。"""
-    # 基础数据映射，用于平台检测
-    mock_data_map = {
-        # 开关类设备
-        "SL_SW_ND1": {
-            "P1": {"type": CMD_TYPE_OFF, "val": 0},
-            "P2": {"type": 0, "val": 3800},
-        },
-        "SL_SW_ND2": {
-            "P1": {"type": CMD_TYPE_OFF, "val": 0},
-            "P2": {"type": CMD_TYPE_OFF, "val": 0},
-            "P3": {"type": 0, "val": 3800},
-        },
-        "SL_SW_ND3": {
-            "P1": {"type": CMD_TYPE_OFF, "val": 0},
-            "P2": {"type": CMD_TYPE_OFF, "val": 0},
-            "P3": {"type": CMD_TYPE_OFF, "val": 0},
-            "P4": {"type": 0, "val": 3800},
-        },
-        "SL_OL_W": {
-            "L1": {"type": CMD_TYPE_OFF, "val": 0},
-            "dark": {"type": CMD_TYPE_OFF, "val": 0},
-            "bright": {"type": CMD_TYPE_OFF, "val": 0},
-        },
-        "SL_OE_3C": {
-            "P1": {"type": CMD_TYPE_OFF, "val": 0},
-            "P2": {"type": 2, "val": 1024},
-            "P3": {"type": 2, "val": 500},
-        },
-        # 传感器类设备
-        "SL_SC_THL": {
-            "T": {"type": 8, "val": 250, "v": 25.0},
-            "H": {"type": 8, "val": 600, "v": 60.0},
-            "Z": {"type": 0, "val": 1000},
-            "V": {"type": 0, "val": 3800},
-        },
-        # 温控设备
-        "SL_NATURE": {
-            "P1": {"type": CMD_TYPE_OFF, "val": 0},
-            "P4": {"type": 8, "val": 250, "v": 25.0},
-            "P5": {"type": 0, "val": 3},
-        },  # 温控版
-        "V_AIR_P": {
-            "O": {"type": CMD_TYPE_ON, "val": 1},
-            "MODE": {"type": 0, "val": 3},
-            "T": {"type": 8, "val": 250, "v": 25.0},
-        },
-        # 覆盖物设备
-        "SL_DOOYA": {"P1": {"type": 0, "val": 50}},
-        "SL_ETDOOR": {
-            "P1": {"type": CMD_TYPE_OFF, "val": 0},
-            "P2": {"type": 0, "val": 50},
-            "P3": {"type": 0, "val": 50},
-        },
-        # 灯光设备
-        "SL_LI_RGBW": {
-            "RGBW": {"type": CMD_TYPE_ON, "val": 0xFF000000},
-            "DYN": {"type": CMD_TYPE_OFF, "val": 0x8218CC80},
-        },
-        # 二元传感器设备
-        "SL_SC_G": {"G": {"type": 0, "val": 1}, "V": {"type": 0, "val": 3800}},
-        "SL_SC_MHW": {"M": {"type": 0, "val": 1}, "V": {"type": 0, "val": 3800}},
-        # 门锁设备
-        "SL_LK_LS": {
-            "EVTLO": {"type": 1, "val": 4097},
-            "ALM": {"type": 0, "val": 0},
-            "BAT": {"type": 0, "val": 85},
-        },
-    }
-
-    return mock_data_map.get(device_type, {"P1": {"type": 0, "val": 0}})
 
 
 def assert_platform_entity_count_matches_devices(
@@ -774,13 +593,13 @@ def assert_platform_entity_count_matches_devices(
 
     这个函数结合了验证和断言，如果数量不匹配会提供详细的错误信息。
 
-    Args:
+    参数:
         hass: Home Assistant实例
         platform_domain: 平台域名
         devices_list: 设备数据列表
         expected_multiplier: 期望倍数
 
-    Raises:
+    抛出:
         AssertionError: 详细说明数量不匹配的原因
     """
     actual_count, expected_count, devices_by_type = verify_platform_entity_count(
@@ -801,63 +620,28 @@ def assert_platform_entity_count_matches_devices(
 
 def get_platform_device_types_for_testing(platform_domain):
     """
-    获取指定平台的设备类型列表，用于测试验证。
+    获取指定平台的测试 fixture 设备类型列表。
 
-    注意：此函数已更新为使用新的IO映射架构，不再依赖ALL_*_TYPES聚合列表。
-    现在基于实际的设备IO口特征进行平台检测。
+    该 helper 只基于当前 Gen2 fixture 与 resolver 结果收集，不再遍历 specs 后用
+    P1 默认 IO 或字符串启发式猜测平台归属。若 resolver 或 fixture 有问题，应让
+    异常直接暴露给调用测试。
 
-    Args:
+    参数:
         platform_domain: 平台域名
 
-    Returns:
-        list: 该平台支持的设备类型列表
+    返回:
+        list: 该平台支持的测试 fixture 设备类型列表
     """
-    from homeassistant.const import Platform
-    from custom_components.lifesmart.core.config.device_specs import DEVICE_SPECS_DATA
     from custom_components.lifesmart.core.platform import get_device_platform_mapping
+    from custom_components.lifesmart.tests.utils.typed_factories import (
+        GEN2_DEVICE_FACTORIES,
+    )
 
-    # 基于新架构的设备类型收集
     device_types = set()
+    for factory_key, factory in GEN2_DEVICE_FACTORIES.items():
+        device = factory()
+        platforms = get_device_platform_mapping(device)
+        if platform_domain in platforms:
+            device_types.add(device.get("devtype", factory_key))
 
-    # 遍历所有设备类型，检查它们是否支持目标平台
-    for device_type in DEVICE_SPECS_DATA.keys():
-        # 创建模拟设备用于平台检测
-        mock_device = {
-            "devtype": device_type,
-            "data": _get_mock_device_data(device_type),
-        }
-
-        try:
-            platforms = get_device_platform_mapping(mock_device)
-            platform_map = {
-                "light": Platform.LIGHT,
-                "switch": Platform.SWITCH,
-                "sensor": Platform.SENSOR,
-                "binary_sensor": Platform.BINARY_SENSOR,
-                "climate": Platform.CLIMATE,
-                "cover": Platform.COVER,
-            }
-
-            target_platform = platform_map.get(platform_domain)
-            if target_platform and target_platform in platforms:
-                device_types.add(device_type)
-        except Exception:
-            # 如果新系统出现问题，使用基本的类型检查
-            if platform_domain == "light" and "LI_" in device_type:
-                device_types.add(device_type)
-            elif platform_domain == "switch" and (
-                "SW_" in device_type or "OL_" in device_type
-            ):
-                device_types.add(device_type)
-            elif platform_domain == "sensor" and "SC_" in device_type:
-                device_types.add(device_type)
-            elif platform_domain == "climate" and (
-                "NATURE" in device_type or "AIR_P" in device_type
-            ):
-                device_types.add(device_type)
-            elif platform_domain == "cover" and (
-                "DOOYA" in device_type or "ETDOOR" in device_type
-            ):
-                device_types.add(device_type)
-
-    return sorted(list(device_types))
+    return sorted(device_types)

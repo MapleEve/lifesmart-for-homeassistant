@@ -55,7 +55,7 @@ LifeSmart 客户端抽象基类模块 (Abstract Base Class Module)
 
 2. **模板方法模式 (Template Method Pattern)**：
    - 基类定义操作的骨架，子类实现具体步骤
-   - 例如：turn_on_light_switch_async 定义了开灯的标准流程
+   - 例如：cover/climate helper 定义各自平台的标准流程
 
 3. **策略模式 (Strategy Pattern)**：
    - 不同的客户端实现代表不同的通信策略
@@ -73,9 +73,9 @@ LifeSmart 客户端抽象基类模块 (Abstract Base Class Module)
    - 通过 TCP Socket 与本地智慧中心直接通信
    - 提供更快的响应速度和更好的可靠性
 
-3. **混合模式 (Hybrid Mode)**：
-   - 可以根据网络状况和设备可达性动态选择通信方式
-   - 优先使用本地通信，必要时回退到云端通信
+3. **多通道通信 (Multi-Channel Communication)**：
+   - 可以根据网络状况和设备可达性选择通信方式
+   - 支持本地通信与云端通信两类客户端实现
 
 🔒 错误处理规范 (Error Handling Standards)
 ------------------------------------------------------------
@@ -147,14 +147,6 @@ from homeassistant.components.climate import HVACMode
 from homeassistant.exceptions import HomeAssistantError
 
 from . import const as lifesmart_const
-from .const import (
-    # --- 命令类型常量 ---
-    CMD_TYPE_ON,
-    CMD_TYPE_OFF,
-    CMD_TYPE_PRESS,
-    CMD_TYPE_SET_VAL,
-    CMD_TYPE_SET_CONFIG,
-)
 from .const import HTTP_TIMEOUT
 from .config.device_specs import (
     REVERSE_F_HVAC_MODE_MAP,
@@ -162,7 +154,6 @@ from .config.device_specs import (
     REVERSE_LIFESMART_HVAC_MODE_MAP,
 )
 from .platform.platform_detection import (
-    safe_get,
     is_cover,
     get_device_effective_type,
 )
@@ -174,16 +165,30 @@ _LOGGER = logging.getLogger(__name__)
 COVER_PLATFORM_NOT_SUPPORTED = "设备不支持cover平台操作"
 
 
+def _ha_mode_key(hvac_mode: Any) -> str:
+    """返回用于数据层映射表查询的 HVAC 模式字符串。"""
+    return hvac_mode.value if isinstance(hvac_mode, HVACMode) else str(hvac_mode)
+
+
+def _reverse_hvac_lookup(mapping: dict[str, int], hvac_mode: Any) -> int | None:
+    """从字符串键映射表查找 LifeSmart 模式值。"""
+    return mapping.get(_ha_mode_key(hvac_mode))
+
+
 def _iter_typed_platform_ios(platform_config: Any):
-    """Iterate Gen2 typed PlatformConfig IO entries; no legacy dict fallback."""
+    """遍历原生 Gen2 平台 IO 条目。"""
     if platform_config is None:
         return iter(())
-    return platform_config.ios.items()
+    if isinstance(platform_config, dict):
+        return platform_config.items()
+    return iter(())
 
 
 def _typed_io_commands(io_config: Any) -> dict[str, Any]:
-    """Return commands from a Gen2 typed IOConfig; no legacy dict fallback."""
-    return io_config.commands
+    """Return commands from a native Gen2 IO config."""
+    if isinstance(io_config, dict):
+        return io_config.get("commands", {})
+    return {}
 
 
 def _resolve_command_type(command_type: Any) -> int:
@@ -195,6 +200,17 @@ def _resolve_command_type(command_type: Any) -> int:
         if isinstance(resolved, int):
             return resolved
     raise ValueError(f"Invalid Gen2 command type: {command_type!r}")
+
+
+def _require_command_value(
+    command: dict[str, Any], command_name: str, io_port: str
+) -> Any:
+    """Return an explicitly modeled Gen2 command value; never synthesize one."""
+    if "val" not in command:
+        raise ValueError(
+            f"Gen2 command {command_name!r} on IO {io_port!r} is missing required val"
+        )
+    return command["val"]
 
 
 class LifeSmartClientBase(ABC):
@@ -230,7 +246,7 @@ class LifeSmartClientBase(ABC):
                                      │
     ┌─────────────────────────────────────────────────────────────┐
     │                  设备控制层 (Device Control Layer)            │
-    │  turn_on_light_switch_async(), open_cover_async(), ...       │
+    │  open_cover_async(), async_set_climate_hvac_mode(), ...      │
     └─────────────────────────────────────────────────────────────┘
     ```
 
@@ -283,8 +299,8 @@ class LifeSmartClientBase(ABC):
     # 获取所有设备
     devices = await client.async_get_all_devices()
 
-    # 控制灯光开关
-    result = await client.turn_on_light_switch_async("P1", "hub_id", "device_id")
+    # 直接发送底层命令（平台实体通常应优先使用 resolver command metadata）
+    result = await client.async_send_single_command("hub_id", "device_id", "P1", 129, 1)
 
     # 控制窗帘
     result = await client.open_cover_async("hub_id", "device_id", device_data)
@@ -296,8 +312,7 @@ class LifeSmartClientBase(ABC):
     # ==========================================================================
     #
     # 以下方法构成了客户端的公共 API，为上层代码提供稳定、统一的接口。
-    # 这些方法采用门面模式 (Facade Pattern)，将复杂的底层实现隐藏在
-    # 简洁的公共接口之后。
+    # 这些方法通过稳定的公共入口委托给具体客户端实现，保持上层调用简洁。
     # ==========================================================================
 
     async def async_get_all_devices(self, timeout=HTTP_TIMEOUT) -> list[dict[str, Any]]:
@@ -305,8 +320,7 @@ class LifeSmartClientBase(ABC):
         获取所有设备信息的公共接口 - 设备发现的统一入口
 
         这是整个系统中设备发现功能的核心入口点，为上层平台代码提供统一的
-        设备信息获取接口。该方法采用门面模式 (Facade Pattern)，隐藏了底层
-        通信协议的复杂性。
+        设备信息获取接口。该方法通过统一的抽象入口调用具体客户端实现。
 
         🔍 功能说明 (Functionality)
         -------------------------------------------------------------------
@@ -457,8 +471,9 @@ class LifeSmartClientBase(ABC):
             - 命令参数的有效性由设备固件决定，无效参数可能被忽略
 
         Note:
-            此方法是所有设备控制操作的基础，上层的便捷方法（如 turn_on_light_switch_async）
-            最终都会调用此方法。具体的通信实现由子类的 _async_send_single_command 方法完成。
+            此方法是所有单 IO 设备控制操作的基础；平台实体在解析 Gen2
+            command metadata 后最终调用此方法。具体的通信实现由子类的
+            _async_send_single_command 方法完成。
         """
         return await self._async_send_single_command(agt, me, idx, command_type, val)
 
@@ -972,243 +987,6 @@ class LifeSmartClientBase(ABC):
     # ==========================================================================
 
     # --------------------------------------------------------------------------
-    # 通用开关/灯光控制 (Generic Switch/Light Control)
-    # --------------------------------------------------------------------------
-    #
-    # 以下方法实现了最基础的开关和灯光控制功能。这些操作适用于大多数
-    # LifeSmart 设备，包括智能开关、智能灯具、智能插座等。
-    # --------------------------------------------------------------------------
-
-    async def turn_on_light_switch_async(self, idx: str, agt: str, me: str) -> int:
-        """
-        开启灯光或开关设备 - 通用开启操作的标准实现
-
-        这是最常用的设备控制方法之一，实现了对各类开关设备的统一开启操作。
-        该方法抽象了不同设备类型的差异，提供一致的控制接口。
-
-        🔧 操作原理 (Operation Principle)
-        -------------------------------------------------------------------
-        - 向指定设备的指定IO口发送 CMD_TYPE_ON 命令
-        - 命令值设为 1，表示"开启"状态
-        - 适用于所有支持二进制开关状态的设备
-
-        🎯 适用设备类型 (Compatible Device Types)
-        -------------------------------------------------------------------
-        - 智能开关 (Smart Switches)
-        - 智能灯具 (Smart Lights)
-        - 智能插座 (Smart Plugs)
-        - 智能继电器 (Smart Relays)
-        - 其他具有开关功能的设备
-
-        📍 IO口约定 (IO Port Conventions)
-        -------------------------------------------------------------------
-        不同设备类型的常用IO口:
-        - P1: 主开关口，大多数设备的默认控制端口
-        - P2: 副开关口，用于多路开关设备
-        - P3-P8: 扩展开关口，用于多路扩展设备
-
-        Args:
-            idx (str): IO口标识符。指定要控制的设备端口。
-                      常用值: "P1" (主开关), "P2" (副开关), "P3"-"P8" (扩展)
-
-            agt (str): 智慧中心ID。设备所属的智慧中心唯一标识。
-                      格式通常为8位数字字符串，如 "12345678"
-
-            me (str): 设备ID。要控制的设备唯一标识符。
-                     格式通常为8位数字字符串，如 "87654321"
-
-        Returns:
-            int: 操作状态码
-                - 0: 开启成功，设备已切换到开启状态
-                - 负值: 操作失败，具体错误码请参考 _async_send_single_command
-
-        Example:
-            >>> # 开启客厅主灯的主开关
-            >>> result = await client.turn_on_light_switch_async(
-            ...     idx="P1",
-            ...     agt="12345678",
-            ...     me="87654321"
-            ... )
-            >>> if result == 0:
-            ...     print("灯光已成功开启")
-            ... else:
-            ...     print(f"开启失败，错误码: {result}")
-
-        Performance:
-            - 典型响应时间: 50-500ms
-            - 支持高并发调用
-            - 建议避免频繁开关（< 1秒间隔）
-
-        Note:
-            某些智能灯具在开启后可能需要短暂时间来初始化，
-            建议在连续操作之间留出适当的时间间隔。
-        """
-        return await self._async_send_single_command(agt, me, idx, CMD_TYPE_ON, 1)
-
-    async def turn_off_light_switch_async(self, idx: str, agt: str, me: str) -> int:
-        """
-        关闭灯光或开关设备 - 通用关闭操作的标准实现
-
-        与 turn_on_light_switch_async 相对应，实现设备的关闭操作。
-        该方法确保设备安全、彻底地切换到关闭状态。
-
-        🔧 操作原理 (Operation Principle)
-        -------------------------------------------------------------------
-        - 向指定设备的指定IO口发送 CMD_TYPE_OFF 命令
-        - 命令值设为 0，表示"关闭"状态
-        - 对于可调光设备，通常会同时关闭所有输出
-
-        💡 智能节能特性 (Smart Energy Saving)
-        -------------------------------------------------------------------
-        关闭操作不仅停止设备的主要功能，还通常会：
-        - 断开主电路，减少待机功耗
-        - 停止状态指示灯（如适用）
-        - 进入低功耗待机模式
-        - 保存当前设置以备下次开启时恢复
-
-        🎯 适用场景 (Use Cases)
-        -------------------------------------------------------------------
-        - 夜间关灯节能
-        - 离家前关闭所有电器
-        - 安全关闭防止过载
-        - 定时控制场景
-        - 场景切换时的状态重置
-
-        Args:
-            idx (str): IO口标识符。与开启操作保持一致，
-                      通常使用相同的端口进行开关控制。
-
-            agt (str): 智慧中心ID。必须与设备注册时的中心ID一致。
-
-            me (str): 设备ID。确保指向正确的目标设备。
-
-        Returns:
-            int: 操作状态码
-                - 0: 关闭成功，设备已切换到关闭状态
-                - 负值: 操作失败，设备可能仍处于开启状态
-
-        Example:
-            >>> # 关闭卧室台灯
-            >>> result = await client.turn_off_light_switch_async(
-            ...     idx="P1",
-            ...     agt="12345678",
-            ...     me="87654321"
-            ... )
-            >>> if result == 0:
-            ...     print("设备已安全关闭")
-
-        Safety Notes:
-            - 某些设备（如电机）关闭时可能有短暂的惯性运行
-            - 关闭操作通常比开启操作更快完成
-            - 频繁开关可能影响设备寿命，建议合理使用
-        """
-        return await self._async_send_single_command(agt, me, idx, CMD_TYPE_OFF, 0)
-
-    async def press_switch_async(
-        self, idx: str, agt: str, me: str, duration_ms: int
-    ) -> int:
-        """
-        执行点动操作 - 模拟物理按钮的按下和释放
-
-        点动操作是一种特殊的控制模式，模拟传统物理按钮的行为：按下触发，
-        保持指定时间后自动释放。这种操作模式在某些特定场景下非常有用。
-
-        🎯 点动操作的特点 (Momentary Operation Characteristics)
-        -------------------------------------------------------------------
-        - **短暂激活**: 设备被激活指定时间后自动恢复初始状态
-        - **自动复位**: 无需手动发送关闭命令
-        - **精确时控**: 支持毫秒级的时间控制精度
-        - **防误操作**: 避免因忘记关闭而导致的持续运行
-
-        🔧 典型应用场景 (Typical Use Cases)
-        -------------------------------------------------------------------
-
-        **门禁控制**:
-        - 电子门锁的临时开启
-        - 电动门的点动控制
-        - 门禁系统的通行授权
-
-        **照明控制**:
-        - 楼道灯的定时照明
-        - 感应灯的手动触发
-        - 应急照明的测试
-
-        **机械控制**:
-        - 电动窗帘的微调
-        - 车库门的点动开启
-        - 工业设备的点动操作
-
-        **安全控制**:
-        - 报警器的测试
-        - 安防设备的手动触发
-        - 紧急设备的激活
-
-        ⚙️ 时间计算机制 (Time Calculation Mechanism)
-        -------------------------------------------------------------------
-        duration_ms 参数会被转换为 LifeSmart 协议的时间单位：
-        - 输入: 毫秒 (milliseconds)
-        - 转换: 除以100后取整 (val = max(1, round(duration_ms / 100)))
-        - 协议单位: 100毫秒为一个时间单位
-        - 最小值: 1个时间单位 (100毫秒)
-
-        示例转换:
-        - 50ms → 1单位 (实际100ms)
-        - 150ms → 2单位 (实际200ms)
-        - 500ms → 5单位 (实际500ms)
-        - 2000ms → 20单位 (实际2000ms)
-
-        Args:
-            idx (str): IO口标识符。指定执行点动操作的设备端口。
-                      点动操作通常使用设备的主控制端口。
-
-            agt (str): 智慧中心ID。必须是设备所属的有效中心ID。
-
-            me (str): 设备ID。目标设备的唯一标识符。
-
-            duration_ms (int): 点动持续时间（毫秒）。
-                              有效范围: 50-25500 (0.05秒-25.5秒)
-                              推荐范围: 100-5000 (0.1秒-5秒)
-
-        Returns:
-            int: 操作状态码
-                - 0: 点动操作启动成功，设备将自动在指定时间后复位
-                - 负值: 操作失败，设备状态未改变
-
-        Example:
-            >>> # 门锁点动开启3秒
-            >>> result = await client.press_switch_async(
-            ...     idx="P1",
-            ...     agt="12345678",
-            ...     me="87654321",
-            ...     duration_ms=3000
-            ... )
-            >>> if result == 0:
-            ...     print("门锁将在3秒后自动重新锁定")
-
-            >>> # 楼道灯点动开启30秒
-            >>> await client.press_switch_async(
-            ...     idx="P1", agt="hub001", me="light001", duration_ms=30000
-            ... )
-
-        Performance Considerations:
-            - 点动操作的响应时间通常比普通开关更快
-            - 设备会在内部维护定时器，不占用网络资源
-            - 多个点动操作可以并发执行，互不干扰
-
-        Safety Notes:
-            - 确保 duration_ms 设置合理，避免过长或过短
-            - 某些设备可能对点动时间有硬件限制
-            - 在点动期间，设备可能不响应其他控制命令
-            - 紧急情况下，可以通过发送关闭命令提前终止点动
-
-        Warning:
-            点动操作启动后无法中途修改时间，如需提前结束，
-            应发送相应的停止或关闭命令。
-        """
-        val = max(1, round(duration_ms / 100))
-        return await self._async_send_single_command(agt, me, idx, CMD_TYPE_PRESS, val)
-
-    # --------------------------------------------------------------------------
     # 窗帘/覆盖物控制 (Cover/Curtain Control)
     # --------------------------------------------------------------------------
     #
@@ -1338,9 +1116,7 @@ class LifeSmartClientBase(ABC):
 
         device_type = get_device_effective_type(device)
 
-        # Phase 2: 使用DeviceResolver统一接口 - 简化设备映射获取
-        from .resolver import get_device_resolver
-
+        # 通过 DeviceResolver 统一接口读取设备映射。
         resolver = get_device_resolver()
         platform_config = resolver.get_platform_config(device, "cover")
 
@@ -1348,7 +1124,7 @@ class LifeSmartClientBase(ABC):
             _LOGGER.warning("设备不支持cover平台: %s", device)
             return -1
 
-        cover_config = platform_config.ios
+        cover_config = platform_config
 
         # 查找合适的IO口进行操作
         for io_port, io_config in cover_config.items():
@@ -1359,8 +1135,8 @@ class LifeSmartClientBase(ABC):
                     agt,
                     me,
                     io_port,
-                    _resolve_command_type(open_cmd.get("type", CMD_TYPE_SET_VAL)),
-                    open_cmd.get("val", 100),
+                    _resolve_command_type(open_cmd.get("type")),
+                    _require_command_value(open_cmd, "open", io_port),
                 )
 
         _LOGGER.warning("设备类型 %s 的 'open_cover' 操作未被支持。", device_type)
@@ -1390,8 +1166,8 @@ class LifeSmartClientBase(ABC):
                     agt,
                     me,
                     io_port,
-                    _resolve_command_type(close_cmd.get("type", CMD_TYPE_SET_VAL)),
-                    close_cmd.get("val", 0),
+                    _resolve_command_type(close_cmd.get("type")),
+                    _require_command_value(close_cmd, "close", io_port),
                 )
 
         _LOGGER.warning("设备类型 %s 的 'close_cover' 操作未被支持。", device_type)
@@ -1421,8 +1197,8 @@ class LifeSmartClientBase(ABC):
                     agt,
                     me,
                     io_port,
-                    _resolve_command_type(stop_cmd.get("type", CMD_TYPE_SET_CONFIG)),
-                    stop_cmd.get("val", CMD_TYPE_OFF),
+                    _resolve_command_type(stop_cmd.get("type")),
+                    _require_command_value(stop_cmd, "stop", io_port),
                 )
 
         _LOGGER.warning("设备类型 %s 的 'stop_cover' 操作未被支持。", device_type)
@@ -1454,7 +1230,7 @@ class LifeSmartClientBase(ABC):
                     agt,
                     me,
                     io_port,
-                    _resolve_command_type(set_pos_cmd.get("type", CMD_TYPE_SET_VAL)),
+                    _resolve_command_type(set_pos_cmd.get("type")),
                     position,
                 )
 
@@ -1540,7 +1316,7 @@ class LifeSmartClientBase(ABC):
         1. 检测到 HVACMode.OFF
         2. 查找设备的 off 命令配置
         3. 发送关闭命令到相应IO口
-        4. 如无特定配置，默认向 P1 口发送 CMD_TYPE_OFF
+        4. 缺少特定 Gen2 command metadata 时返回不支持，不生成隐式 P1/off 命令
 
         **其他模式处理**:
         1. 首先开启设备（如果需要）
@@ -1603,10 +1379,10 @@ class LifeSmartClientBase(ABC):
             - 某些设备在模式切换时会短暂停止工作
             - 频繁的模式切换可能影响设备寿命
 
-        Compatibility:
+        Device support:
             - 支持所有符合LifeSmart协议的温控设备
             - 自动适配不同厂商的模式代码差异
-            - 向后兼容旧版本的设备固件
+            - 支持已明确建模的设备固件能力
 
         Warning:
             某些模式切换可能会重置其他参数（如目标温度、风扇速度），
@@ -1632,8 +1408,8 @@ class LifeSmartClientBase(ABC):
                         agt,
                         me,
                         io_port,
-                        _resolve_command_type(off_cmd.get("type", CMD_TYPE_OFF)),
-                        off_cmd.get("val", 0),
+                        _resolve_command_type(off_cmd.get("type")),
+                        _require_command_value(off_cmd, "off", io_port),
                     )
             raise HomeAssistantError(
                 f"Device type {device_type} has no Gen2 off command"
@@ -1648,8 +1424,8 @@ class LifeSmartClientBase(ABC):
                     agt,
                     me,
                     io_port,
-                    _resolve_command_type(on_cmd.get("type", CMD_TYPE_ON)),
-                    on_cmd.get("val", 1),
+                    _resolve_command_type(on_cmd.get("type")),
+                    _require_command_value(on_cmd, "on", io_port),
                 )
                 break
         else:
@@ -1671,20 +1447,29 @@ class LifeSmartClientBase(ABC):
                 if "hvac_modes" in mode_cmd:
                     # 使用设备特定的HVAC模式映射
                     hvac_modes_mapping = mode_cmd["hvac_modes"]
-                    mode_val = hvac_modes_mapping.get(hvac_mode)
+                    mode_val = hvac_modes_mapping.get(
+                        _ha_mode_key(hvac_mode), hvac_modes_mapping.get(hvac_mode)
+                    )
 
                 # 如果没有设备特定映射，从设备类型推断使用相应的全局映射
                 if mode_val is None:
                     # 根据设备类型选择合适的HVAC映射
                     if device_type == "SL_CP_AIR":
-                        mode_val = REVERSE_LIFESMART_CP_AIR_HVAC_MODE_MAP.get(
-                            hvac_mode
+                        mode_val = _reverse_hvac_lookup(
+                            REVERSE_LIFESMART_CP_AIR_HVAC_MODE_MAP,
+                            hvac_mode,
                         )
                     elif device_type.startswith(("V_AIR_P", "SL_TR_ACIPM")):
-                        mode_val = REVERSE_F_HVAC_MODE_MAP.get(hvac_mode)
+                        mode_val = _reverse_hvac_lookup(
+                            REVERSE_F_HVAC_MODE_MAP,
+                            hvac_mode,
+                        )
                     else:
                         # 默认使用扩展HVAC映射
-                        mode_val = REVERSE_LIFESMART_HVAC_MODE_MAP.get(hvac_mode)
+                        mode_val = _reverse_hvac_lookup(
+                            REVERSE_LIFESMART_HVAC_MODE_MAP,
+                            hvac_mode,
+                        )
 
                 if mode_val is None:
                     raise HomeAssistantError(
@@ -1696,7 +1481,7 @@ class LifeSmartClientBase(ABC):
                     agt,
                     me,
                     io_port,
-                    _resolve_command_type(mode_cmd.get("type", CMD_TYPE_SET_CONFIG)),
+                    _resolve_command_type(mode_cmd.get("type")),
                     mode_val,
                 )
 
@@ -1774,7 +1559,7 @@ class LifeSmartClientBase(ABC):
                     agt,
                     me,
                     io_port,
-                    _resolve_command_type(temp_cmd.get("type", CMD_TYPE_SET_VAL)),
+                    _resolve_command_type(temp_cmd.get("type")),
                     temp_val,
                 )
 
@@ -1846,7 +1631,7 @@ class LifeSmartClientBase(ABC):
 
             commands = _typed_io_commands(io_config)
 
-            # 优先使用commands配置，回退到set_config
+            # Prefer explicit fan-speed commands, then use set_config commands.
             if "set_fan_speed" in commands:
                 fan_cmd = commands["set_fan_speed"]
                 # 从 fan_modes 中获取值
@@ -1860,7 +1645,7 @@ class LifeSmartClientBase(ABC):
                     unsupported_fan_mode = True
                     continue
             elif "set_config" in commands:
-                # 如果没有set_fan_speed，回退到set_config
+                # 未定义 fan_speed 命令时使用 set_config 命令。
                 fan_cmd = commands["set_config"]
                 # 从映射配置中获取风扇模式的值
                 fan_mappings = fan_cmd.get("fan_modes", {})
@@ -1879,7 +1664,7 @@ class LifeSmartClientBase(ABC):
                 agt,
                 me,
                 io_port,
-                _resolve_command_type(fan_cmd.get("type", CMD_TYPE_SET_CONFIG)),
+                _resolve_command_type(fan_cmd.get("type")),
                 fan_val,
             )
 

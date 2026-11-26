@@ -16,9 +16,7 @@ import re
 from homeassistant.const import Platform
 
 # 导入第三方设备和版本设备支持
-from .config.mapping import (
-    is_versioned_device,
-)
+from .config.third_party_mapping import is_versioned_device
 from .const import (
     DEVICE_FULLCLS_KEY,
     DEVICE_TYPE_KEY,

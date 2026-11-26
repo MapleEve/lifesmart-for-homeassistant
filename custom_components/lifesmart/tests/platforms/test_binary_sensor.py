@@ -19,8 +19,15 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from custom_components.lifesmart.core.const import *
-from custom_components.lifesmart.core.error_handling import DeviceMappingNotFoundError
+from custom_components.lifesmart.core.const import (
+    DEVICE_DATA_KEY,
+    DEVICE_ID_KEY,
+    DEVICE_TYPE_KEY,
+    DOMAIN,
+    HUB_ID_KEY,
+    LIFESMART_SIGNAL_UPDATE_ENTITY,
+    MANUFACTURER,
+)
 from custom_components.lifesmart.core.helpers import generate_unique_id
 from ..utils.typed_factories import create_gen2_devices
 from ..utils.helpers import (
@@ -58,9 +65,7 @@ def mock_binary_sensor_devices_only():
 
 def generate_binary_sensor_test_cases():
     """从工厂数据动态生成二进制传感器测试参数"""
-    devices = create_gen2_devices(
-        ["SL_SC_G", "SL_SC_MHW", "SL_SC_WA", "SL_LK_LS"]
-    )
+    devices = create_gen2_devices(["SL_SC_G", "SL_SC_MHW", "SL_SC_WA", "SL_LK_LS"])
     test_cases = []
 
     # 预定义每种设备类型和子键对应的设备类型和期望状态
@@ -471,7 +476,9 @@ class TestDeviceClassification:
         """测试水浸传感器的特殊属性。"""
         # 使用工厂函数获取测试设备
         mock_lifesmart_devices = create_gen2_devices(["SL_SC_WA"])
-        device = find_test_device(mock_lifesmart_devices, "SL_SC_WA")  # SL_SC_WA水浸传感器
+        device = find_test_device(
+            mock_lifesmart_devices, "SL_SC_WA"
+        )  # SL_SC_WA水浸传感器
         entity_registry = er.async_get(hass)
         unique_id = generate_unique_id(
             device[DEVICE_TYPE_KEY], device[HUB_ID_KEY], device[DEVICE_ID_KEY], "WA"
@@ -576,13 +583,12 @@ class TestStateParsingLogic:
 
 
 class TestButtonEventHandling:
-    """Active strict assertions for devices migrated from binary_sensor to button."""
+    """Active strict assertions for devices migrated from binary_sensor to event."""
 
     @pytest.mark.parametrize("devtype", ["SL_SC_BB", "SL_P_B"])
     def test_button_devices_are_not_binary_sensor_platforms(self, devtype: str):
-        """SL_SC_BB/SL_P_B must resolve to button only, with no binary fallback."""
+        """SL_SC_BB/SL_P_B must resolve to event only, with no binary/button fallback."""
         from custom_components.lifesmart.core.platform.platform_detection import (
-            get_button_subdevices,
             get_device_platform_mapping,
         )
 
@@ -590,11 +596,15 @@ class TestButtonEventHandling:
         device = find_test_device(devices, devtype)
         platforms = get_device_platform_mapping(device)
 
-        assert "button" in platforms, f"{devtype} should expose button platform"
-        assert platforms["button"] == get_button_subdevices(device)
-        assert "binary_sensor" not in platforms, (
-            f"{devtype} button IOs must not be exposed as binary_sensor entities"
-        )
+        assert platforms.get("event") == [
+            "B"
+        ], f"{devtype} should expose event platform"
+        assert (
+            "button" not in platforms
+        ), f"{devtype} event IOs must not be exposed as button entities"
+        assert (
+            "binary_sensor" not in platforms
+        ), f"{devtype} button IOs must not be exposed as binary_sensor entities"
 
     @pytest.mark.parametrize("devtype", ["SL_SC_BB", "SL_P_B"])
     def test_button_unique_ids_have_no_binary_registry_entry(
@@ -604,15 +614,11 @@ class TestButtonEventHandling:
         devtype: str,
     ):
         """Binary-sensor-only setup must not register button-device unique IDs."""
-        from custom_components.lifesmart.core.platform.platform_detection import (
-            get_button_subdevices,
-        )
-
         devices = create_gen2_devices([devtype])
         device = find_test_device(devices, devtype)
         entity_registry = er.async_get(hass)
 
-        for sub_key in get_button_subdevices(device):
+        for sub_key in ["B"]:
             unique_id = generate_unique_id(
                 device[DEVICE_TYPE_KEY],
                 device[HUB_ID_KEY],
@@ -785,9 +791,7 @@ class TestSpecialDeviceTypes:
         setup_integration_binary_sensor_only: ConfigEntry,
     ):
         """测试不同类型的门窗感应器。"""
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_SC_G", "SL_SC_MHW", "SL_SC_WA", "SL_LK_LS"]
-        )
+        create_gen2_devices(["SL_SC_G", "SL_SC_MHW", "SL_SC_WA", "SL_LK_LS"])
         # 测试震动感应器 (假设我们有 SL_SC_BG 设备)
         # 这里需要根据实际的测试设备数据进行调整
         pass
@@ -823,9 +827,11 @@ class TestSpecialDeviceTypes:
         }
 
         # Strict Gen2 no longer falls back to default logic for unknown device types.
-        from homeassistant.exceptions import HomeAssistantError
+        from custom_components.lifesmart.core.error_handling import (
+            DeviceMappingNotFoundError,
+        )
 
-        with pytest.raises(HomeAssistantError, match="Unknown device type"):
+        with pytest.raises(DeviceMappingNotFoundError, match="没有找到映射配置"):
             LifeSmartBinarySensor(
                 raw_device=unknown_device,
                 client=MagicMock(),
@@ -929,6 +935,6 @@ class TestEdgeCasesAndExceptions:
         expected_object_id = f"{device['name'].lower().replace(' ', '_')}_g"
         assert sensor._attr_object_id == expected_object_id, "对象ID应该正确生成"
 
-        # 测试实体名称
-        expected_name = f"{device['name']} G"
+        # 测试实体名称：当前 Gen2 映射未声明 friendly_name 时不使用 sub_key.upper 兜底
+        expected_name = device["name"]
         assert sensor._attr_name == expected_name, "实体名称应该正确生成"

@@ -566,7 +566,7 @@ GEN2_DEVICE_FACTORIES = {
         {"RGBW": {"type": CMD_TYPE_ON, "val": 0x00FF0080}, "DYN": {"type": CMD_TYPE_OFF, "val": 0}},
     ),
     "SL_SC_RGB": create_mock_device_single_io_rgb_light,
-    "SL_SPOT_RGB": create_mock_device_spot_rgb_light,
+    "SL_SPOT": create_mock_device_spot_rgb_light,
     "OD_WE_QUAN": lambda: _device(
         "quantum_light",
         "OD_WE_QUAN",
@@ -664,6 +664,11 @@ GEN2_DEVICE_FACTORIES = {
     ),
 }
 
+# Explicit factory aliases. Alias keys must be real DEVICE_SPECS_DATA keys and
+# must point to factories that return the real target devtype. Keep empty unless
+# a documented production alias exists; do not use this to hide fixture drift.
+GEN2_FACTORY_ALIASES: Dict[str, str] = {}
+
 
 def create_gen2_devices(gen2_keys: List[str]) -> List[Dict[str, Any]]:
     """Create direct Gen2/current device dicts for explicit test devtype keys."""
@@ -688,8 +693,13 @@ def _with_distinct_identity(device: Dict[str, Any], ordinal: int) -> Dict[str, A
     them as duplicate entities during focused platform tests.
     """
     distinct = deepcopy(device)
-    base_me = distinct.get("me", distinct.get("devtype", "device"))
-    base_name = distinct.get("name", distinct.get("devtype", "Device"))
+    if "me" not in distinct or "name" not in distinct:
+        raise KeyError(
+            "_with_distinct_identity 需要完整 fixture 的 me/name 字段；"
+            "不能默认从 devtype/device 派生身份以掩盖残缺 fixture。"
+        )
+    base_me = distinct["me"]
+    base_name = distinct["name"]
     distinct["me"] = f"{base_me}_{ordinal}"
     distinct["name"] = f"{base_name} {ordinal}"
     return distinct
@@ -736,7 +746,7 @@ def create_rgbw_light_devices() -> List[Dict[str, Any]]:
 
 
 def create_quantum_light_devices() -> List[Dict[str, Any]]:
-    return [create_rgbw_light()]
+    return [GEN2_DEVICE_FACTORIES["OD_WE_QUAN"]()]
 
 
 def create_environment_sensor_devices() -> List[Dict[str, Any]]:
@@ -744,11 +754,36 @@ def create_environment_sensor_devices() -> List[Dict[str, Any]]:
 
 
 def create_gas_sensor_devices() -> List[Dict[str, Any]]:
-    return [create_environment_sensor()]
+    return [
+        _device(
+            "gas_sensor",
+            "SL_SC_CP",
+            "Gas Sensor",
+            {
+                "P1": {"v": 100, "val": 100},
+                "P2": {"val": 100},
+                "P3": {"type": CMD_TYPE_OFF, "val": 0},
+            },
+        )
+    ]
 
 
 def create_specialized_sensor_devices() -> List[Dict[str, Any]]:
-    return [create_environment_sensor()]
+    return [
+        _device(
+            "co2_tvoc_sensor",
+            "SL_SC_CQ",
+            "CO2 TVOC Sensor",
+            {
+                "P1": {"v": 23.5, "val": 235},
+                "P2": {"v": 65.2, "val": 652},
+                "P3": {"v": 800, "val": 800},
+                "P4": {"v": 0.3, "val": 3},
+                "P5": {"v": 85, "val": 85},
+                "P6": {"v": 5, "val": 5},
+            },
+        )
+    ]
 
 
 def create_air_purifier_devices() -> List[Dict[str, Any]]:

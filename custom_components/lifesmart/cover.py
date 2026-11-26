@@ -92,10 +92,11 @@
 • 场景模式扩展: 集成新的自动化场景和联动逻辑
 
 作者: @MapleEve | 维护团队: LifeSmart HACS 开发组
-协议: MIT License | 版本要求: Python 3.11+ | HA 2023.6.0+
+协议: MIT License | 版本要求: Python 3.13+ | HA 2026.2+
 """
 
 import logging
+from abc import ABC, abstractmethod
 from typing import Any
 
 from homeassistant.components.cover import (
@@ -138,16 +139,16 @@ def _get_enhanced_io_config(device: dict, sub_key: str) -> dict | None:
     """
     使用映射引擎获取cover IO口的配置信息。
 
-    **ENHANCED FOR GENERATION 2**: 现在支持读取cover_features特性配置
+    当前实现支持读取 Gen2 cover_features 特性配置。
 
     Args:
         device: 设备字典
         sub_key: IO口键名
 
     Returns:
-        IO口的配置信息字典，包含Generation 2特性配置，如果不存在则返回None
+        IO口的配置信息字典，包含 Gen2 特性配置；不存在时返回 None
     """
-    # Phase 2: 使用DeviceResolver统一接口
+    # 通过 DeviceResolver 统一接口读取 cover 平台配置。
     from .core.resolver import get_device_resolver
 
     resolver = get_device_resolver()
@@ -157,36 +158,34 @@ def _get_enhanced_io_config(device: dict, sub_key: str) -> dict | None:
         return None
 
     # 检查IO配置是否存在
-    io_config = platform_config.ios.get(sub_key)
-    if not io_config or not io_config.description:
+    io_config = platform_config.get(sub_key)
+    if not isinstance(io_config, dict) or not io_config.get("description"):
         return None
 
     # 构建增强配置字典，包含基础IO配置
     enhanced_config = {
-        "description": io_config.description,
-        "data_type": getattr(io_config, "data_type", None),
-        "rw": getattr(io_config, "rw", None),
-        "device_class": getattr(io_config, "device_class", None),
-        "conversion": getattr(io_config, "conversion", None),
+        "description": io_config.get("description"),
+        "data_type": io_config.get("data_type"),
+        "rw": io_config.get("rw"),
+        "device_class": io_config.get("device_class"),
+        "conversion": io_config.get("conversion"),
+        "processor_type": io_config.get("processor_type"),
     }
 
-    # **GENERATION 2 ENHANCEMENT**: 读取并添加cover_features配置
-    result = resolver.resolve_device_config(device)
-    device_config = result.device_config if result and result.success else None
-    if device_config and device_config.source_mapping:
-        raw_mapping = device_config.source_mapping
-        generation = raw_mapping.get("_generation")
+    # 读取并添加 Gen2 cover_features 配置。
+    try:
+        from .core.data.processors.feature_extraction import get_generation2_features
 
-        # 如果是Generation 2设备，添加cover_features
-        if generation == 2:
-            cover_features = raw_mapping.get("cover_features", {})
-            if cover_features:
-                enhanced_config["cover_features"] = cover_features
-                _LOGGER.debug(
-                    "Added Generation 2 cover_features for device %s: %s",
-                    device.get("me", "unknown"),
-                    cover_features,
-                )
+        cover_features = get_generation2_features(device, "cover")
+        enhanced_config["cover_features"] = cover_features
+        _LOGGER.debug(
+            "Added Generation 2 cover_features for device %s: %s",
+            device.get("me", "unknown"),
+            cover_features,
+        )
+    except Exception:
+        # Gen2 缺失 cover_features 时静默跳过；后续实体构造阶段会明确报错。
+        pass
 
     return enhanced_config
 
@@ -323,7 +322,7 @@ async def async_setup_entry(
     async_add_entities(covers)
 
 
-class LifeSmartBaseCover(LifeSmartEntity, CoverEntity):
+class LifeSmartBaseCover(LifeSmartEntity, CoverEntity, ABC):
     """
     🏠 LifeSmart 覆盖物设备的通用基类
 
@@ -420,7 +419,7 @@ class LifeSmartBaseCover(LifeSmartEntity, CoverEntity):
         self._sub_key = sub_device_key
 
         # --- 实体命名逻辑 ---
-        base_name = self._name
+        base_name = self._device_name
         # 尝试从IO口数据中获取更具体的名称
         sub_name_from_data = safe_get(
             raw_device, DEVICE_DATA_KEY, self._sub_key, DEVICE_NAME_KEY
@@ -434,7 +433,7 @@ class LifeSmartBaseCover(LifeSmartEntity, CoverEntity):
         self._attr_name = f"{base_name} {suffix}"
 
         # --- 实体ID生成逻辑 ---
-        device_name_slug = self._name.lower().replace(" ", "_")
+        device_name_slug = self._device_name.lower().replace(" ", "_")
         sub_key_slug = self._sub_key.lower()
         self._attr_object_id = f"{device_name_slug}_{sub_key_slug}"
 
@@ -446,9 +445,15 @@ class LifeSmartBaseCover(LifeSmartEntity, CoverEntity):
         self._initialize_state()
 
     @callback
+    @abstractmethod
     def _initialize_state(self) -> None:
-        """初始化状态的抽象方法，由子类实现。"""
-        raise NotImplementedError
+        """
+        初始化状态的抽象方法，由子类实现。
+
+        Template Method — LifeSmartPositionalCover 和
+        LifeSmartNonPositionalCover 各自提供基于 Gen2 cover_features 的实现。
+        基类不可直接实例化。
+        """
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -572,14 +577,14 @@ class LifeSmartPositionalCover(LifeSmartBaseCover):
         """初始化定位覆盖物。"""
         super().__init__(raw_device, client, entry_id, sub_device_key)
 
-        # **GENERATION 2 ENHANCEMENT**: 使用cover_features配置支持的特性
+        # 使用 Gen2 cover_features 配置支持的特性。
         self._configure_features()
         self._attr_device_class = self._determine_device_class()
 
     def _configure_features(self) -> None:
         """
         根据cover_features配置支持的特性。
-        Generation 2设备必须提供动态特性配置。
+        Gen2 设备必须提供动态特性配置。
         """
         # 获取增强IO配置，可能包含cover_features
         io_config = _get_enhanced_io_config(self._raw_device, self._sub_key)
@@ -590,7 +595,7 @@ class LifeSmartPositionalCover(LifeSmartBaseCover):
                 f"Missing Gen2 cover_features for positional cover {self.devtype}"
             )
 
-        # Generation 2: 基于cover_features动态配置
+        # 基于 Gen2 cover_features 动态配置。
         features = CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
 
         if "stop" in cover_features.get("control_mapping", {}):
@@ -617,7 +622,7 @@ class LifeSmartPositionalCover(LifeSmartBaseCover):
 
     @callback
     def _determine_device_class(self) -> CoverDeviceClass:
-        """从DEVICE_MAPPING获取设备类别。"""
+        """从 Gen2 设备规格获取设备类别。"""
         io_config = _get_enhanced_io_config(self._raw_device, self._sub_key)
         if io_config:
             # 检查是否为车库门类型
@@ -632,7 +637,7 @@ class LifeSmartPositionalCover(LifeSmartBaseCover):
     def _initialize_state(self) -> None:
         """
         使用新的业务逻辑处理器解析设备状态。
-        **ENHANCED FOR GENERATION 2**: 现在支持使用cover_features配置。
+        当前实现支持使用 Gen2 cover_features 配置。
         """
         self._attr_current_cover_position = None
         self._attr_is_opening = False
@@ -650,19 +655,16 @@ class LifeSmartPositionalCover(LifeSmartBaseCover):
         if not io_config:
             return
 
-        # Gen2 cover position IO encodes direction in the high bit and physical
-        # position in the low 7 bits. Some strict specs still mark this as
-        # direct_value because commands are direct, so select the cover_position
-        # runtime processor from the cover data_type as well as explicit conversion.
+        # Gen2 窗帘位置 IO 使用高位表示方向、低 7 位表示物理位置。部分严格
+        # 规格仍因命令直写而标记为 direct_value，因此这里同时依据 cover
+        # data_type 和显式 conversion 选择 cover_position 运行时处理器。
         conversion = io_config.get("conversion")
         data_type = io_config.get("data_type")
         if conversion == "cover_position" or data_type in {
             "position_status",
             "position_control",
         }:
-            # 构建处理器配置
-            processor_config = {"processor_type": "cover_position"}
-            processed_value = process_io_value(processor_config, status_data)
+            processed_value = process_io_value(io_config, status_data)
 
             if processed_value and isinstance(processed_value, dict):
                 self._attr_current_cover_position = processed_value.get("position")
@@ -733,7 +735,7 @@ class LifeSmartNonPositionalCover(LifeSmartBaseCover):
 
         super().__init__(raw_device, client, entry_id, sub_device_key)
 
-        # **GENERATION 2 ENHANCEMENT**: 使用cover_features配置特性
+        # 使用 Gen2 cover_features 配置支持的特性。
         self._configure_features()
         self._attr_device_class = self._determine_device_class_non_positional()
 
@@ -751,7 +753,7 @@ class LifeSmartNonPositionalCover(LifeSmartBaseCover):
                 f"Missing Gen2 cover_features for non-positional cover {self.devtype}"
             )
 
-        # Generation 2: 基于cover_features动态配置
+        # 基于 Gen2 cover_features 动态配置。
         features = CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
 
         control_mapping = cover_features.get("control_mapping", {})
@@ -785,7 +787,7 @@ class LifeSmartNonPositionalCover(LifeSmartBaseCover):
     def _initialize_state(self) -> None:
         """
         使用新的业务逻辑处理器解析设备状态。
-        **ENHANCED FOR GENERATION 2**: 现在支持使用cover_features配置。
+        当前实现支持使用 Gen2 cover_features 配置。
         """
         self._attr_current_cover_position = None
         self._attr_is_opening = False
@@ -803,7 +805,7 @@ class LifeSmartNonPositionalCover(LifeSmartBaseCover):
         if not data:
             return
 
-        # **GENERATION 2 ENHANCEMENT**: 使用cover_features中的control_mapping
+        # 使用 Gen2 cover_features 中的 control_mapping。
         io_config_cover_features = (
             io_config.get("cover_features", {}) if io_config else {}
         )

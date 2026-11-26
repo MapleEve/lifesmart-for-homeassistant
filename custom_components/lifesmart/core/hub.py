@@ -108,7 +108,6 @@ from homeassistant.helpers.event import async_track_time_interval
 
 from .client import LifeSmartTCPClient, LifeSmartOpenAPIClient
 from .client_base import LifeSmartClientBase
-from .compatibility import get_ws_timeout
 from .concurrency_manager import ConcurrencyManager
 from .const import (
     CONF_AI_INCLUDE_AGTS,
@@ -217,12 +216,6 @@ class LifeSmartHub:
 
         # 初始化并发控制管理器
         self._concurrency_manager = ConcurrencyManager()
-
-        # 保持向后兼容的锁引用（已弃用，将在未来版本中移除）
-        self._token_refresh_lock = self._concurrency_manager._token_refresh_lock
-        self._device_update_semaphore = (
-            self._concurrency_manager._device_update_semaphore
-        )
 
     async def async_setup(self) -> bool:
         """异步设置 Hub，包括客户端创建、设备获取和后台任务启动。
@@ -930,7 +923,7 @@ class LifeSmartStateManager:
                 self.ws_url,
                 heartbeat=heartbeat_interval,
                 compress=15,
-                timeout=get_ws_timeout(timeout_config["receive"]),
+                receive_timeout=timeout_config["receive"],
             )
         except aiohttp.ClientConnectorCertificateError as e:
             _LOGGER.error("证书验证失败，请检查服务器区域设置: %s", e)

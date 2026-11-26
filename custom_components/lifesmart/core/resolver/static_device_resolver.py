@@ -10,7 +10,7 @@
 """
 
 import logging
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Dict, Any, Optional, List
 from dataclasses import dataclass
 from enum import Enum
 
@@ -34,6 +34,15 @@ class DeviceConfig:
     platforms: Dict[str, Any]
     features: Dict[str, Any]
     device_mode: Optional[str] = None
+    source_mapping: Optional[Dict[str, Any]] = None
+    category: Optional[str] = None
+    manufacturer: Optional[str] = None
+    model: Optional[str] = None
+
+    def __post_init__(self):
+        self.category = self.category or self.features.get("category")
+        self.manufacturer = self.manufacturer or self.features.get("manufacturer")
+        self.model = self.model or self.features.get("model")
 
     def get_platform_config(self, platform_type: str) -> Optional[Dict[str, Any]]:
         """获取特定平台配置"""
@@ -60,6 +69,20 @@ class ResolutionResult:
     def __post_init__(self):
         if self.warnings is None:
             self.warnings = []
+
+    @property
+    def success(self) -> bool:
+        """返回严格原生解析是否产出了设备配置。"""
+        return self.status in {
+            ResolutionStatus.SUCCESS,
+            ResolutionStatus.WARNING,
+        }
+
+    @property
+    def source_mapping(self) -> Optional[Dict[str, Any]]:
+        if self.device_config is None:
+            return None
+        return self.device_config.source_mapping
 
     @classmethod
     def success_result(cls, device_config: DeviceConfig, warnings: List[str] = None):
@@ -100,12 +123,6 @@ class StaticDeviceResolver:
             static_configs: 由StaticConfigPreprocessor生成的静态配置
         """
         self.configs = dict(static_configs)
-        for alias, target in {
-            "SL_P_V1": "SL_P",
-            "SL_SC_BG_V1": "SL_SC_BG",
-        }.items():
-            if alias not in self.configs and target in self.configs:
-                self.configs[alias] = self.configs[target]
         self._stats = {
             "total_requests": 0,
             "successful_resolutions": 0,
@@ -161,6 +178,7 @@ class StaticDeviceResolver:
                 name=config.get("name", device_type),
                 platforms=config.get("platforms", {}),
                 features=features,
+                source_mapping=config,
             )
         )
 
@@ -195,6 +213,7 @@ class StaticDeviceResolver:
                     platforms=mode_config.get("platforms", {}),
                     features=features,
                     device_mode=matched_mode,
+                    source_mapping=config,
                 )
             )
 
@@ -205,7 +224,7 @@ class StaticDeviceResolver:
     def _resolve_versioned_device_static(
         self, config: Dict[str, Any], device: Dict[str, Any], device_type: str
     ) -> ResolutionResult:
-        """Resolve versioned devices only from explicit version evidence."""
+        """只根据显式版本证据解析多版本设备。"""
         version_configs = config.get("_version_configs", {})
         if not version_configs:
             return ResolutionResult.error_result(
@@ -242,13 +261,14 @@ class StaticDeviceResolver:
                 platforms=selected_config.get("platforms", {}),
                 features=selected_features,
                 device_mode=str(selected_key).upper(),
+                source_mapping=config,
             )
         )
 
     def _extract_version_from_device(
         self, device: Dict[str, Any], device_type: str
     ) -> Optional[str]:
-        """Extract explicit Vn evidence from fullCls or version, case-insensitively."""
+        """从 fullCls 或 version 中提取显式 Vn 证据，忽略大小写。"""
         normalized_device_type = str(device_type).upper()
         full_cls = str(device.get("fullCls") or "").upper()
         if full_cls:
@@ -296,9 +316,9 @@ class StaticDeviceResolver:
         if not condition:
             return False
 
-        # New preprocessed expression descriptor, e.g.
-        # {"type":"expression", "field":"P5", "value":1} for P5&0xFF==1
-        # or {"values":[3,6]} for P5&0xFF in [3,6].
+        # 新预处理表达式描述，例如：
+        # {"type":"expression", "field":"P5", "value":1} 表示 P5&0xFF==1，
+        # {"values":[3,6]} 表示 P5&0xFF in [3,6]。
         if condition.get("type") == "expression" and condition.get("field"):
             field = condition.get("field")
             io_data = device_data.get(field, {})
@@ -366,6 +386,43 @@ class StaticDeviceResolver:
             results.append(result)
 
         return results
+
+    def get_platform_config(
+        self, device: Dict[str, Any], platform_type: str
+    ) -> Optional[Dict[str, Any]]:
+        """解析设备并返回原生 Gen2 平台映射。"""
+        result = self.resolve_device_config(device)
+        if result.status == ResolutionStatus.ERROR or result.device_config is None:
+            return None
+        platform_config = result.device_config.get_platform_config(platform_type)
+        return platform_config if isinstance(platform_config, dict) else None
+
+    def get_io_config(
+        self, device: Dict[str, Any], platform_type: str, io_key: str
+    ) -> Optional[Dict[str, Any]]:
+        """解析设备并返回原生 Gen2 IO 映射。"""
+        platform_config = self.get_platform_config(device, platform_type)
+        if not isinstance(platform_config, dict):
+            return None
+        io_config = platform_config.get(io_key)
+        return io_config if isinstance(io_config, dict) else None
+
+    def validate_device_support(
+        self, device: Dict[str, Any], platform_type: str
+    ) -> bool:
+        """返回严格原生配置是否包含请求的平台。"""
+        return bool(self.get_platform_config(device, platform_type))
+
+    def get_supported_platforms(self, device: Dict[str, Any]) -> List[str]:
+        """从原生 Gen2 解析结果中返回平台名称。"""
+        result = self.resolve_device_config(device)
+        if result.status == ResolutionStatus.ERROR or result.device_config is None:
+            return []
+        return [
+            platform
+            for platform, config in result.device_config.platforms.items()
+            if isinstance(config, dict) and config
+        ]
 
     def get_device_features(self, device_type: str) -> Optional[Dict[str, Any]]:
         """
@@ -484,60 +541,3 @@ class StaticDeviceResolver:
                 f"{dynamic_devices / total_devices:.1%}" if total_devices > 0 else "0%"
             ),
         }
-
-
-class DeviceConfigFacade:
-    """设备配置门面 - 简化对外接口"""
-
-    def __init__(self, resolver: StaticDeviceResolver):
-        self.resolver = resolver
-
-    def get_platforms_for_device(self, device: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        获取设备的平台配置
-
-        Args:
-            device: 设备数据
-
-        Returns:
-            平台配置字典
-        """
-        result = self.resolver.resolve_device_config(device)
-        if result.status == ResolutionStatus.SUCCESS:
-            return result.device_config.platforms
-        return {}
-
-    def is_device_supported(self, device_type: str) -> bool:
-        """
-        检查设备是否被支持
-
-        Args:
-            device_type: 设备类型
-
-        Returns:
-            是否支持
-        """
-        return device_type in self.resolver.configs
-
-    def get_device_capabilities(self, device_type: str) -> List[str]:
-        """
-        获取设备能力列表
-
-        Args:
-            device_type: 设备类型
-
-        Returns:
-            能力列表
-        """
-        features = self.resolver.get_device_features(device_type)
-        if not features:
-            return []
-
-        capabilities = []
-        for feature, value in features.items():
-            if isinstance(value, bool) and value:
-                capabilities.append(feature)
-            elif isinstance(value, str) and value:
-                capabilities.append(f"{feature}: {value}")
-
-        return capabilities

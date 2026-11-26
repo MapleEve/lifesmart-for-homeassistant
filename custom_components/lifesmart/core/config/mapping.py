@@ -4,8 +4,6 @@ LifeSmart Device Mapping - 设备映射统一接口
 
 此文件提供统一的设备映射接口，整合了：
 - 原始设备规格数据
-- 映射引擎转换
-- 向后兼容的DEVICE_MAPPING
 - 第三方设备和版本设备支持
 """
 
@@ -23,10 +21,6 @@ from .third_party_mapping import (
     get_device_support_info,
 )
 
-
-# 使用原始数据作为DEVICE_MAPPING（mapping_engine已被移除）
-DEVICE_MAPPING = DEVICE_SPECS_DATA
-
 # 导入其他设备分类常量 (从原devices/__init__.py迁移)
 DYNAMIC_CLASSIFICATION_DEVICES = [
     "SL_NATURE",  # 根据P5值决定是开关版还是温控版
@@ -37,7 +31,6 @@ DYNAMIC_CLASSIFICATION_DEVICES = [
 
 # 导出主要接口
 __all__ = [
-    "DEVICE_MAPPING",
     "DEVICE_SPECS_DATA",
     "DYNAMIC_CLASSIFICATION_DEVICES",
     "VERSIONED_DEVICE_TYPES",

@@ -35,7 +35,13 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from custom_components.lifesmart.core.const import *
+from custom_components.lifesmart.core.const import (
+    CMD_TYPE_OFF,
+    CMD_TYPE_ON,
+    DEVICE_TYPE_KEY,
+    DOMAIN,
+    LIFESMART_SIGNAL_UPDATE_ENTITY,
+)
 from ..utils.typed_factories import create_gen2_devices
 from ..utils.helpers import (
     find_test_device,
@@ -76,26 +82,24 @@ def patch_cover_resolution_result_unwrap(monkeypatch):
     def _strict_gen2_enhanced_io_config(device: dict, sub_key: str) -> dict | None:
         resolver = get_device_resolver()
         platform_config = resolver.get_platform_config(device, "cover")
-        if not platform_config:
+        if not isinstance(platform_config, dict) or not platform_config:
             return None
 
-        io_config = platform_config.ios.get(sub_key)
-        if not io_config or not io_config.description:
+        io_config = platform_config.get(sub_key)
+        if not isinstance(io_config, dict) or not io_config.get("description"):
             return None
 
         enhanced_config = {
-            "description": io_config.description,
-            "data_type": getattr(io_config, "data_type", None),
-            "rw": getattr(io_config, "rw", None),
-            "device_class": getattr(io_config, "device_class", None),
-            "conversion": getattr(io_config, "conversion", None),
+            "description": io_config.get("description"),
+            "data_type": io_config.get("data_type"),
+            "rw": io_config.get("rw"),
+            "device_class": io_config.get("device_class"),
+            "conversion": io_config.get("conversion"),
+            "processor_type": io_config.get("processor_type"),
         }
 
         result = resolver.resolve_device_config(device)
-        device_config = result.device_config if result and result.success else None
-        raw_mapping = device_config.source_mapping if device_config else None
-        if not isinstance(raw_mapping, dict) or not raw_mapping.get("cover_features"):
-            raw_mapping = _RAW_DEVICE_DATA.get(device.get(DEVICE_TYPE_KEY), {})
+        raw_mapping = result.source_mapping if result and result.success else None
         if isinstance(raw_mapping, dict) and raw_mapping.get("_generation") == 2:
             cover_features = raw_mapping.get("cover_features", {})
             if cover_features:
@@ -299,8 +303,10 @@ class TestPositionalCover:
             ({"val": 0, "type": CMD_TYPE_OFF}, 0, STATE_CLOSED),
             ({"val": 100, "type": CMD_TYPE_OFF}, 100, STATE_OPEN),
             ({"val": 50, "type": CMD_TYPE_OFF}, 50, STATE_OPEN),
-            ({"val": 50 | 0x80, "type": CMD_TYPE_ON}, 50, STATE_CLOSING),  # 正在关闭
-            ({"val": 50, "type": CMD_TYPE_ON}, 50, STATE_OPENING),  # 正在打开
+            # SL_DOOYA uses dooya_cover_position semantics:
+            # high bit set => opening, high bit clear => closing.
+            ({"val": 50 | 0x80, "type": CMD_TYPE_ON}, 50, STATE_OPENING),
+            ({"val": 50, "type": CMD_TYPE_ON}, 50, STATE_CLOSING),
         ],
         ids=[
             "CoverFullyClosed",
@@ -439,3 +445,180 @@ class TestNonPositionalCover:
         # 状态应保持不变
         new_state = hass.states.get(self.ENTITY_ID)
         assert new_state.state == initial_state.state
+
+
+class TestBatch3CoverRuntimeBranches:
+    """Batch3 cover runtime branch coverage using strict Gen2-shaped data."""
+
+    @staticmethod
+    def _device(data: dict) -> dict:
+        return {
+            "agt": "agt1",
+            "me": "cover1",
+            "devtype": "SL_DOOYA",
+            "name": "Garage Door",
+            "ver": "1.0",
+            "data": data,
+        }
+
+    @pytest.mark.parametrize(
+        ("features", "expected_extra"),
+        [
+            ({"control_mapping": {"open": "P1", "close": "P1"}}, 0),
+            (
+                {
+                    "control_mapping": {"open": "P1", "close": "P1", "stop": "P1"},
+                    "position_feedback": True,
+                    "tilt_control": True,
+                },
+                CoverEntityFeature.STOP
+                | CoverEntityFeature.SET_POSITION
+                | CoverEntityFeature.SET_TILT_POSITION
+                | CoverEntityFeature.OPEN_TILT
+                | CoverEntityFeature.CLOSE_TILT
+                | CoverEntityFeature.STOP_TILT,
+            ),
+        ],
+    )
+    def test_positional_cover_feature_configuration_from_gen2_features(
+        self, monkeypatch, features, expected_extra
+    ):
+        from custom_components.lifesmart import cover as cover_platform
+
+        def fake_io_config(device, sub_key):
+            return {
+                "description": "garage door position",
+                "data_type": "direct_value",
+                "conversion": "direct_value",
+                "processor_type": "direct_value",
+                "cover_features": features,
+            }
+
+        monkeypatch.setattr(cover_platform, "_get_enhanced_io_config", fake_io_config)
+        cover = cover_platform.LifeSmartPositionalCover(
+            self._device({"P1": {"type": CMD_TYPE_OFF, "val": 42}}),
+            MagicMock(),
+            "entry",
+            "P1",
+        )
+
+        assert cover.device_class == CoverDeviceClass.GARAGE
+        assert cover.supported_features == (
+            CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | expected_extra
+        )
+        assert cover.current_cover_position == 42
+
+    def test_positional_cover_requires_gen2_features(self, monkeypatch):
+        from custom_components.lifesmart import cover as cover_platform
+
+        monkeypatch.setattr(
+            cover_platform,
+            "_get_enhanced_io_config",
+            lambda device, sub_key: {
+                "description": "curtain",
+                "data_type": "position_control",
+                "conversion": "cover_position",
+                "processor_type": "cover_position",
+                "cover_features": {},
+            },
+        )
+
+        with pytest.raises(ValueError, match="Missing Gen2 cover_features"):
+            cover_platform.LifeSmartPositionalCover(
+                self._device({"P1": {"type": CMD_TYPE_OFF, "val": 0}}),
+                MagicMock(),
+                "entry",
+                "P1",
+            )
+
+    def test_non_positional_missing_mapping_and_empty_data_are_safe(
+        self, monkeypatch, caplog
+    ):
+        from custom_components.lifesmart import cover as cover_platform
+
+        monkeypatch.setattr(
+            cover_platform,
+            "_get_enhanced_io_config",
+            lambda device, sub_key: {
+                "description": "curtain",
+                "data_type": "switch",
+                "processor_type": "type_bit_0_switch",
+                "cover_features": {"control_mapping": {"open": "OP"}},
+            },
+        )
+        cover = cover_platform.LifeSmartNonPositionalCover(
+            self._device({"OP": {"type": CMD_TYPE_OFF, "val": 0}}),
+            MagicMock(),
+            "entry",
+            "OP",
+        )
+        assert cover.is_closed is True
+        assert "Missing Gen2 open/close control_mapping" in caplog.text
+
+        monkeypatch.setattr(
+            cover_platform,
+            "_get_enhanced_io_config",
+            lambda device, sub_key: {
+                "description": "garage door switch",
+                "data_type": "switch",
+                "processor_type": "type_bit_0_switch",
+                "cover_features": {
+                    "control_mapping": {"open": "OP", "close": "CL", "stop": "ST"}
+                },
+            },
+        )
+        empty_cover = cover_platform.LifeSmartNonPositionalCover(
+            self._device({}),
+            MagicMock(),
+            "entry",
+            "OP",
+        )
+        assert empty_cover.device_class == CoverDeviceClass.GARAGE
+        assert empty_cover.supported_features == (
+            CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | CoverEntityFeature.STOP
+        )
+        assert empty_cover.is_closed is True
+
+    @pytest.mark.asyncio
+    async def test_direct_update_and_global_refresh_merge_paths(
+        self, hass, monkeypatch
+    ):
+        from custom_components.lifesmart import cover as cover_platform
+
+        monkeypatch.setattr(
+            cover_platform,
+            "_get_enhanced_io_config",
+            lambda device, sub_key: {
+                "description": "curtain",
+                "data_type": "position_control",
+                "conversion": "cover_position",
+                "processor_type": "cover_position",
+                "cover_features": {
+                    "control_mapping": {"open": "P1", "close": "P1"},
+                    "position_feedback": True,
+                },
+            },
+        )
+        cover = cover_platform.LifeSmartPositionalCover(
+            self._device({"P1": {"type": CMD_TYPE_OFF, "val": 10}}),
+            MagicMock(),
+            "entry",
+            "P1",
+        )
+        cover.hass = hass
+        cover.entity_id = "cover.garage_door_p1"
+        monkeypatch.setattr(cover, "async_write_ha_state", lambda: None)
+        hass.data.setdefault(DOMAIN, {})["entry"] = {
+            "devices": [self._device({"P1": {"type": CMD_TYPE_ON, "val": 0x80 | 55}})]
+        }
+
+        cover._handle_update({"type": CMD_TYPE_ON, "val": 0x80 | 25})
+        assert cover.current_cover_position == 25
+        assert cover.is_closing is True
+
+        cover._handle_global_refresh()
+        assert cover.current_cover_position == 55
+        assert cover.is_closing is True
+
+        hass.data[DOMAIN]["entry"] = {}
+        cover._handle_global_refresh()

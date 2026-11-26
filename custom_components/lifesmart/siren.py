@@ -42,10 +42,10 @@ from .core.const import (
     # 警报平台相关
     SIREN_DURATION,
     SIREN_VOLUME_LEVELS,
-    # 命令常量
-    CMD_TYPE_ON,
-    CMD_TYPE_OFF,
-    CMD_TYPE_SET_VAL,
+)
+from .core.command_dispatch import (
+    async_send_io_command,
+    async_send_io_command_with_value,
 )
 from .core.entity import LifeSmartEntity
 from .core.helpers import generate_unique_id
@@ -154,7 +154,7 @@ class LifeSmartSiren(LifeSmartEntity, SirenEntity):
         """
         生成用户友好的警报器名称。
         """
-        base_name = self._name
+        base_name = self._device_name
         # 如果子设备有自己的名字，则使用它
         sub_name = self._sub_data.get(DEVICE_NAME_KEY)
         if sub_name and sub_name != self._sub_key:
@@ -209,22 +209,23 @@ class LifeSmartSiren(LifeSmartEntity, SirenEntity):
 
             # 首先设置音量（如果指定）
             if volume_level != self._attr_volume_level:
-                await self._client.async_send_command(
-                    self.agt,
-                    self.me,
+                await async_send_io_command_with_value(
+                    self._client,
+                    self._raw_device,
+                    "siren",
                     self._sub_key,
-                    CMD_TYPE_SET_VAL,
+                    "set_value",
                     volume_level,
                 )
                 self._attr_volume_level = volume_level
 
             # 开启警报
-            await self._client.async_send_command(
-                self.agt,
-                self.me,
+            await async_send_io_command(
+                self._client,
+                self._raw_device,
+                "siren",
                 self._sub_key,
-                CMD_TYPE_ON,
-                1,
+                "on",
             )
 
             self._attr_is_on = True
@@ -233,7 +234,7 @@ class LifeSmartSiren(LifeSmartEntity, SirenEntity):
             _LOGGER.debug(
                 "Turned on siren %s on device %s with volume %s for %s seconds",
                 self._sub_key,
-                self._name,
+                self._device_name,
                 volume_level,
                 duration,
             )
@@ -246,21 +247,22 @@ class LifeSmartSiren(LifeSmartEntity, SirenEntity):
             _LOGGER.error(
                 "Failed to turn on siren %s on device %s: %s",
                 self._sub_key,
-                self._name,
+                self._device_name,
                 err,
             )
+            raise
 
     async def async_turn_off(self, **kwargs) -> None:
         """
         关闭警报器。
         """
         try:
-            await self._client.async_send_command(
-                self.agt,
-                self.me,
+            await async_send_io_command(
+                self._client,
+                self._raw_device,
+                "siren",
                 self._sub_key,
-                CMD_TYPE_OFF,
-                0,
+                "off",
             )
             self._attr_is_on = False
             self.async_write_ha_state()
@@ -268,16 +270,17 @@ class LifeSmartSiren(LifeSmartEntity, SirenEntity):
             _LOGGER.debug(
                 "Turned off siren %s on device %s",
                 self._sub_key,
-                self._name,
+                self._device_name,
             )
 
         except Exception as err:
             _LOGGER.error(
                 "Failed to turn off siren %s on device %s: %s",
                 self._sub_key,
-                self._name,
+                self._device_name,
                 err,
             )
+            raise
 
     async def async_set_volume_level(self, volume_level: int) -> None:
         """
@@ -287,11 +290,12 @@ class LifeSmartSiren(LifeSmartEntity, SirenEntity):
             # 确保音量在有效范围内
             volume_level = max(1, min(len(SIREN_VOLUME_LEVELS), volume_level))
 
-            await self._client.async_send_command(
-                self.agt,
-                self.me,
+            await async_send_io_command_with_value(
+                self._client,
+                self._raw_device,
+                "siren",
                 self._sub_key,
-                CMD_TYPE_SET_VAL,
+                "set_value",
                 volume_level,
             )
 
@@ -302,16 +306,17 @@ class LifeSmartSiren(LifeSmartEntity, SirenEntity):
                 "Set volume level to %s for siren %s on device %s",
                 volume_level,
                 self._sub_key,
-                self._name,
+                self._device_name,
             )
 
         except Exception as err:
             _LOGGER.error(
                 "Failed to set volume level for siren %s on device %s: %s",
                 self._sub_key,
-                self._name,
+                self._device_name,
                 err,
             )
+            raise
 
     async def _auto_turn_off(self, duration: int) -> None:
         """

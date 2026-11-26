@@ -478,15 +478,15 @@ class TestSensorEntity:
             "data": {"T": {"val": 25}},
             "stat": 1,
         }
-        with pytest.raises(HomeAssistantError, match="Unknown device type"):
+        with pytest.raises(HomeAssistantError, match="No sensor configuration found"):
             LifeSmartSensor(device, MagicMock(), "entry-id", "T", {"val": 25})
 
 
 def test_ieee754_float_processor_decodes_raw_val_not_human_v():
-    io_config = {"conversion": "ieee754_float"}
-    assert process_io_data(
-        io_config, {"v": 9999, "val": 1069547520}
-    ) == pytest.approx(1.5)
+    io_config = {"processor_type": "ieee754_float"}
+    assert process_io_data(io_config, {"v": 9999, "val": 1069547520}) == pytest.approx(
+        1.5
+    )
     assert process_io_data(
         io_config, {"v": 1200.0, "val": 1150681088}
     ) == pytest.approx(
@@ -496,7 +496,7 @@ def test_ieee754_float_processor_decodes_raw_val_not_human_v():
 
 
 def test_co2_scaled_processor_uses_final_v_and_scales_raw_val_fallback():
-    io_config = {"conversion": "co2_scaled"}
+    io_config = {"processor_type": "co2_scaled"}
     assert process_io_data(io_config, {"v": 800, "val": 800}) == 800
     assert process_io_data(io_config, {"val": 80}) == 800
     assert process_io_data(io_config, {"val": 5}) == 500

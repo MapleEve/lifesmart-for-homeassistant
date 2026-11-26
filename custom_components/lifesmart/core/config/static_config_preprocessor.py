@@ -12,8 +12,7 @@
 """
 
 import logging
-from typing import Dict, Any, List, Optional, Set
-import re
+from typing import Dict, Any, Optional
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -222,8 +221,8 @@ class StaticConfigPreprocessor:
         # 从mode_config中提取原始条件
         original_condition = mode_config.get("condition")
         if original_condition:
-            # TODO: 这里可以添加更复杂的表达式解析
-            # 目前使用预定义映射
+            # NOTE(低优先级): 可添加复杂表达式解析器（AND/OR/bitmasks）。
+            # 当前预定义映射已覆盖所有已知 Gen2 mode 条件，暂不需要。
             pass
 
         return static_conditions.get(mode_name, {})

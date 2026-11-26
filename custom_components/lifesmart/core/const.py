@@ -8,7 +8,7 @@
 维护本文件的准确性和清晰性对整个集成的稳定性和可扩展性至关重要。
 
 🏗️ 架构重构说明:
-本文件已从原始const.py重构，移除所有辅助函数和DEVICE_MAPPING，
+本文件已从原始const.py重构，移除所有辅助函数和旧设备映射常量，
 遵循单一职责原则，仅定义纯常量。符合万人协作级别的代码规范。
 
 📁 功能模块迁移路径:
@@ -25,12 +25,6 @@
 from homeassistant.const import (
     Platform,
 )
-
-from .compatibility import get_platform_constants
-
-_platform_constants = get_platform_constants()
-_EVENT_PLATFORM = _platform_constants.get("EVENT")
-_VALVE_PLATFORM = _platform_constants.get("VALVE")
 
 # ================= 重要技术说明 (Critical Technical Documentation) =================
 
@@ -69,12 +63,10 @@ _VALVE_PLATFORM = _platform_constants.get("VALVE")
    - 动态平台检测通过 core/platform/platform_detection.py 实现
    - 每个平台的实体创建都有独立的逻辑和验证
 
-5. [版本兼容性] - 跨版本支持策略
-   本集成支持HA版本：2022.10.0 到最新版本
-   - 兼容性处理统一在 core/compatibility.py 中
-   - 已移除过时的兼容代码，基于最小支持版本优化
-   - 平台常量统一通过 get_platform_constants() 获取
-   - 每个版本的差异都有详细记录和处理方案
+5. [运行时边界] - 当前 Gen2 原生生产路径
+   - 生产代码直接使用 Home Assistant 原生 API 和 Gen2 静态配置
+   - 不通过 compatibility facade、downward-compat helper 或 fallback 适配旧路径
+   - 平台集合直接由 Home Assistant Platform 枚举声明
 
 💡 开发者注意事项：
 - 所有设备信息必须以官方文档为准，不得猜测
@@ -271,9 +263,8 @@ BINARY_SENSOR_BUTTON_RESET_DELAY = 0.5  # 二进制传感器按钮重置延迟(�
 CONCURRENCY_QUEUE_TIMEOUT = 0.1  # 并发管理队列超时(秒)
 
 # ================= Home Assistant 平台支持 (HA Platform Support) =================
-# Home Assistant 支持的平台列表
-# Build supported platforms dynamically based on HA version
-_BASE_PLATFORMS = {
+# Home Assistant 支持的平台列表；设备平台判定仍由 Gen2 mapping 驱动。
+SUPPORTED_PLATFORMS: set[Platform] = {
     Platform.SWITCH,
     Platform.BINARY_SENSOR,
     Platform.SENSOR,
@@ -289,15 +280,9 @@ _BASE_PLATFORMS = {
     Platform.AIR_QUALITY,  # 新增: 空气质量平台
     Platform.SIREN,  # 新增: 警报平台
     Platform.SCENE,  # 新增: 场景平台
+    Platform.EVENT,  # 新增: 事件平台
+    Platform.VALVE,  # 新增: 阀门平台
 }
-
-SUPPORTED_PLATFORMS = _BASE_PLATFORMS.copy()
-
-if _EVENT_PLATFORM is not None:
-    SUPPORTED_PLATFORMS.add(_EVENT_PLATFORM)  # 新增: 事件平台 (仅限新版本HA)
-
-if _VALVE_PLATFORM is not None:
-    SUPPORTED_PLATFORMS.add(_VALVE_PLATFORM)  # 新增: 阀门平台 (仅限支持的HA版本)
 
 # ================= 新增平台相关常量 (New Platform Constants) =================
 
@@ -372,7 +357,7 @@ VALVE_STATE_CLOSED = 0
 # - 映射引擎转换: core/config/mapping_engine.py (自动生成HA格式)
 # - 设备数据处理: core/data/processors/ (数据处理和验证)
 #
-# 版本兼容性处理已统一移至core/compatibility.py，基于最低支持版本2022.10.0优化。
+# 生产路径使用 Home Assistant 原生 API 和 Gen2 静态配置，不保留兼容 facade。
 # 不再在const.py中硬编码设备类型集合，所有设备类型信息应从官方文档获取。
 #
 # 门锁解锁方式映射

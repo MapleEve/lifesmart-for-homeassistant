@@ -3,12 +3,9 @@
 # 本地CI兼容性测试脚本
 # 模拟GitHub Actions环境，测试不同HA版本组合
 #
-# 特别修复: macOS ARM64 Python 3.11 lru-dict编译问题
-# 使用双fork解决方案：
-# - Fork 1: pytest-homeassistant-custom-component (修复setup.py和版本兼容性)
-# - Fork 2: Home Assistant 2023.6.0 (移除lru-dict依赖冲突)
-# 解决方案详情: https://github.com/MapleEve/pytest-homeassistant-custom-component-fixed/tree/macos-fix-branch
-#              https://github.com/MapleEve/homeassistant-lru-dict-macos-fix/tree/macos-fix-branch
+# 测试矩阵（与 .github/workflows/test.yml 一致）：
+# - HA 2026.2.3  + Python 3.13：pytest-homeassistant-custom-component==0.13.316
+# - HA latest    + Python 3.14：pytest-homeassistant-custom-component（不锁版本，以安装时最新为准）
 
 set -e
 
@@ -295,11 +292,9 @@ source "$SCRIPT_DIR/version_mapping.sh"
 # 测试配置 - 与GitHub Actions完全一致
 # 使用更兼容的方式声明关联数组
 declare -A test_matrix
-# Supported CI matrix per project policy (HA 2023.6.0+ only).
-test_matrix["2023.6.0"]="3.11"
-test_matrix["2024.2.0"]="3.12"
-test_matrix["2024.12.0"]="3.13"
-test_matrix["latest"]="3.13"
+# Supported CI matrix per project policy (HA 2026.2.0+ only).
+test_matrix["2026.2.3"]="3.13"
+test_matrix["latest"]="3.14"
 
 LOG_DIR="$SCRIPT_DIR/test_logs"
 
@@ -318,17 +313,15 @@ usage() {
   echo "  -i, --interactive       强制交互式选择"
   echo ""
   echo "环境名称:"
-  echo "  ci-test-ha2023.6.0-py3.11"
-  echo "  ci-test-ha2024.2.0-py3.12"
-  echo "  ci-test-ha2024.12.0-py3.13"
-  echo "  ci-test-ha-latest-py3.13"
+  echo "  ci-test-ha2026.2.3-py3.13"
+  echo "  ci-test-ha-latest-py3.14"
   echo ""
   echo "示例:"
   echo "  $0                                   # 交互式选择"
   echo "  $0 --all                             # 运行全部环境"
-  echo "  $0 --env ci-test-ha2023.6.0-py3.11  # 运行指定环境"
+  echo "  $0 --env ci-test-ha2026.2.3-py3.13  # 运行指定环境"
   echo "  $0 --current                         # 当前环境测试"
-  echo "  echo '5' | $0                        # 通过管道输入选择全部环境"
+  echo "  echo '3' | $0                        # 通过管道输入选择全部环境"
 }
 
 # 解析命令行参数
@@ -380,7 +373,7 @@ detect_current_env() {
 is_valid_ci_env() {
   local env_name=$1
   case "$env_name" in
-  "ci-test-ha2023.6.0-py3.11" | "ci-test-ha2024.2.0-py3.12" | "ci-test-ha2024.12.0-py3.13" | "ci-test-ha-latest-py3.13")
+  "ci-test-ha2026.2.3-py3.13" | "ci-test-ha-latest-py3.14")
     return 0
     ;;
   *)
@@ -393,17 +386,11 @@ is_valid_ci_env() {
 get_versions_from_env() {
   local env_name=$1
   case "$env_name" in
-  "ci-test-ha2023.6.0-py3.11")
-    echo "2023.6.0 3.11"
+  "ci-test-ha2026.2.3-py3.13")
+    echo "2026.2.3 3.13"
     ;;
-  "ci-test-ha2024.2.0-py3.12")
-    echo "2024.2.0 3.12"
-    ;;
-  "ci-test-ha2024.12.0-py3.13")
-    echo "2024.12.0 3.13"
-    ;;
-  "ci-test-ha-latest-py3.13")
-    echo "latest 3.13"
+  "ci-test-ha-latest-py3.14")
+    echo "latest 3.14"
     ;;
   *)
     echo "unknown unknown"
@@ -414,28 +401,20 @@ get_versions_from_env() {
 # 函数：交互式环境选择
 interactive_env_selection() {
   echo -e "${YELLOW}请选择要测试的CI环境:${NC}" >&2
-  echo "1) ci-test-ha2023.6.0-py3.11  (HA 2023.6.0 + Python 3.11)" >&2
-  echo "2) ci-test-ha2024.2.0-py3.12  (HA 2024.2.0 + Python 3.12)" >&2
-  echo "3) ci-test-ha2024.12.0-py3.13 (HA 2024.12.0 + Python 3.13)" >&2
-  echo "4) ci-test-ha-latest-py3.13   (HA latest + Python 3.13)" >&2
-  echo "5) 全部环境测试 (完整CI矩阵)" >&2
+  echo "1) ci-test-ha2026.2.3-py3.13 (HA 2026.2.3 + Python 3.13)" >&2
+  echo "2) ci-test-ha-latest-py3.14  (HA latest + Python 3.14)" >&2
+  echo "3) 全部环境测试 (完整CI矩阵)" >&2
   echo "" >&2
-  read -p "请输入选择 (1-5): " choice
+  read -p "请输入选择 (1-3): " choice
 
   case $choice in
   1)
-    echo "ci-test-ha2023.6.0-py3.11"
+    echo "ci-test-ha2026.2.3-py3.13"
     ;;
   2)
-    echo "ci-test-ha2024.2.0-py3.12"
+    echo "ci-test-ha-latest-py3.14"
     ;;
   3)
-    echo "ci-test-ha2024.12.0-py3.13"
-    ;;
-  4)
-    echo "ci-test-ha-latest-py3.13"
-    ;;
-  5)
     echo "all"
     ;;
   *)
@@ -475,10 +454,8 @@ elif [ -n "$SPECIFIC_ENV" ]; then
   else
     echo -e "${RED}错误: 无效的环境名称: $SPECIFIC_ENV${NC}"
     echo -e "${YELLOW}有效的环境名称:${NC}"
-    echo "  ci-test-ha2023.6.0-py3.11"
-    echo "  ci-test-ha2024.2.0-py3.12"
-    echo "  ci-test-ha2024.12.0-py3.13"
-    echo "  ci-test-ha-latest-py3.13"
+    echo "  ci-test-ha2026.2.3-py3.13"
+    echo "  ci-test-ha-latest-py3.14"
     exit 1
   fi
 elif [ "$USE_CURRENT" = true ]; then
@@ -548,22 +525,14 @@ else
       read -r choice
       case $choice in
       1)
-        selected_env="ci-test-ha2023.6.0-py3.11"
+        selected_env="ci-test-ha2026.2.3-py3.13"
         single_env_mode=true
         ;;
       2)
-        selected_env="ci-test-ha2024.2.0-py3.12"
+        selected_env="ci-test-ha-latest-py3.14"
         single_env_mode=true
         ;;
       3)
-        selected_env="ci-test-ha2024.12.0-py3.13"
-        single_env_mode=true
-        ;;
-      4)
-        selected_env="ci-test-ha-latest-py3.13"
-        single_env_mode=true
-        ;;
-      5)
         single_env_mode=false
         ;;
       *)
@@ -627,17 +596,11 @@ get_conda_env() {
   local py_version=$2
 
   case "${ha_version}_${py_version}" in
-  "2023.6.0_3.11")
-    echo "ci-test-ha2023.6.0-py3.11"
+  "2026.2.3_3.13")
+    echo "ci-test-ha2026.2.3-py3.13"
     ;;
-  "2024.2.0_3.12")
-    echo "ci-test-ha2024.2.0-py3.12"
-    ;;
-  "2024.12.0_3.13")
-    echo "ci-test-ha2024.12.0-py3.13"
-    ;;
-  "latest_3.13")
-    echo "ci-test-ha-latest-py3.13"
+  "latest_3.14")
+    echo "ci-test-ha-latest-py3.14"
     ;;
   *)
     echo ""
@@ -669,28 +632,8 @@ python -m pip install --upgrade pip -q &&
 echo 'Installing fresh dependencies...' &&
 "
 
-  if [[ "$ha_version" == "2023.6.0" ]]; then
-    install_cmd_common+="
-if [ \"\$(python -c 'import sys; print(f\"{sys.version_info.major}.{sys.version_info.minor}\")')\" = \"3.11\" ]; then
-  if [[ \"\$OSTYPE\" == \"darwin\"* ]]; then
-    # macOS Python 3.11: 使用双fork解决方案修复lru-dict编译问题
-    echo 'Using dual-fork solution for macOS ARM64 lru-dict compatibility...'
-    echo 'Step 1: Installing lru-dict==1.3.0 (compatible version)...'
-    pip install -q lru-dict==1.3.0 &&
-    echo 'Step 2: Installing forked HA 2023.6.0 (lru-dict dependencies removed)...'
-    timeout 600 pip install git+https://github.com/MapleEve/homeassistant-lru-dict-macos-fix.git@macos-fix-branch &&
-    echo 'Step 3: Installing forked pytest plugin (compatible with our HA fork)...'
-    timeout 600 pip install git+https://github.com/MapleEve/pytest-homeassistant-custom-component-fixed.git@macos-fix-branch
-  else
-    pip install --force-reinstall -q 'pytest-homeassistant-custom-component==0.13.36'
-  fi
-else
-  pip install --force-reinstall -q 'pytest-homeassistant-custom-component==0.13.36'
-fi &&"
-  elif [[ "$ha_version" == "2024.2.0" ]]; then
-    install_cmd_common+="pip install --force-reinstall -q 'pytest-homeassistant-custom-component==0.13.99' &&"
-  elif [[ "$ha_version" == "2024.12.0" ]]; then
-    install_cmd_common+="pip install --force-reinstall -q 'pytest-homeassistant-custom-component==0.13.190' &&"
+  if [[ "$ha_version" == "2026.2.3" ]]; then
+    install_cmd_common+="pip install --force-reinstall -q 'pytest-homeassistant-custom-component==0.13.316' &&"
   elif [[ "$ha_version" == "latest" ]]; then
     install_cmd_common+="pip install --force-reinstall -q 'pytest-homeassistant-custom-component' &&"
   else

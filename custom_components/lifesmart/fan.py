@@ -29,7 +29,6 @@ from homeassistant.components.fan import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -51,12 +50,8 @@ from .core.const import (
     # 风扇平台相关
     FAN_SPEED_LEVELS,
     FAN_PRESET_MODES,
-    # 命令常量
-    CMD_TYPE_ON,
-    CMD_TYPE_OFF,
-    CMD_TYPE_SET_VAL,
-    CMD_TYPE_SET_CONFIG,
 )
+from .core.command_dispatch import async_send_io_command_with_value
 from .core.data.processors import process_io_data
 from .core.entity import LifeSmartEntity
 from .core.error_handling import (
@@ -81,7 +76,7 @@ def _get_enhanced_io_config(device: dict, sub_key: str) -> dict | None:
     Returns:
         IO口的配置信息字典，如果不存在则返回None
     """
-    # Phase 2: 使用DeviceResolver统一接口 - 简化8行为3行
+    # 通过 DeviceResolver 统一接口读取 Gen2 风扇平台配置。
     from .core.resolver import get_device_resolver
 
     resolver = get_device_resolver()
@@ -91,13 +86,13 @@ def _get_enhanced_io_config(device: dict, sub_key: str) -> dict | None:
         return None
 
     # 检查IO配置是否存在
-    io_config = platform_config.ios.get(sub_key)
-    if io_config and io_config.description:
+    io_config = platform_config.get(sub_key)
+    if isinstance(io_config, dict) and io_config.get("description"):
         return {
-            "description": io_config.description,
-            "data_type": io_config.data_type,
-            "rw": io_config.rw,
-            "device_class": getattr(io_config, "device_class", None),
+            "description": io_config.get("description"),
+            "data_type": io_config.get("data_type"),
+            "rw": io_config.get("rw"),
+            "device_class": io_config.get("device_class"),
         }
 
     return None
@@ -197,11 +192,14 @@ class LifeSmartFan(LifeSmartEntity, FanEntity):
             sub_device_key,
         )
 
-        # 从配置获取支持的功能
-        self._attr_supported_features = FanEntityFeature.SET_SPEED
+        # 从配置获取支持的功能。缺少 IO 配置说明实体不是经严格 setup 创建，
+        # 需要保持不可用，并且不能声明可写风扇能力。
+        io_config = _get_enhanced_io_config(raw_device, sub_device_key)
+        self._attr_supported_features = (
+            FanEntityFeature.SET_SPEED if io_config else FanEntityFeature(0)
+        )
 
         # 获取IO配置以确定支持的功能
-        io_config = _get_enhanced_io_config(raw_device, sub_device_key)
         if io_config:
             if io_config.get("supports_preset_modes", False):
                 self._attr_supported_features |= FanEntityFeature.PRESET_MODE
@@ -228,7 +226,7 @@ class LifeSmartFan(LifeSmartEntity, FanEntity):
         """
         生成用户友好的风扇名称。
         """
-        base_name = self._name
+        base_name = self._device_name
         # 如果子设备有自己的名字，则使用它
         sub_name = self._sub_data.get(DEVICE_NAME_KEY)
         if sub_name and sub_name != self._sub_key:
@@ -251,7 +249,9 @@ class LifeSmartFan(LifeSmartEntity, FanEntity):
                 # 更新速度百分比
                 if "speed_level" in processed_data:
                     speed_level = processed_data["speed_level"]
-                    if speed_level in FAN_SPEED_LEVELS:
+                    if not self._attr_is_on:
+                        self._attr_percentage = 0
+                    elif speed_level in FAN_SPEED_LEVELS:
                         self._attr_percentage = ordered_list_item_to_percentage(
                             FAN_SPEED_LEVELS, speed_level
                         )
@@ -273,10 +273,12 @@ class LifeSmartFan(LifeSmartEntity, FanEntity):
                 self._attr_is_on = bool(processed_data)
                 self._attr_percentage = 50 if self._attr_is_on else 0
         else:
-            # 降级处理：直接解析type字段
-            fan_type = self._sub_data.get("type", 0)
-            self._attr_is_on = bool(fan_type & 1)
-            self._attr_percentage = 50 if self._attr_is_on else 0
+            # 严格 Gen2 边界：风扇实体必须有原生 fan IO 配置。
+            # 不从原始 ``type`` 位推断能力，否则会为没有文档化 fan 平台块的
+            # 设备错误声明可写风扇能力。
+            self._attr_available = False
+            self._attr_is_on = False
+            self._attr_percentage = 0
 
         # 默认值设置
         if not hasattr(self, "_attr_preset_mode"):
@@ -308,16 +310,17 @@ class LifeSmartFan(LifeSmartEntity, FanEntity):
             else:
                 # 默认开启到中等速度
                 await self._send_fan_command(
-                    CMD_TYPE_ON, FAN_SPEED_LEVELS[len(FAN_SPEED_LEVELS) // 2]
+                    "on", FAN_SPEED_LEVELS[len(FAN_SPEED_LEVELS) // 2]
                 )
 
         except Exception as err:
             _LOGGER.error(
                 "Failed to turn on fan %s on device %s: %s",
                 self._sub_key,
-                self._name,
+                self._device_name,
                 err,
             )
+            raise
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """
@@ -327,14 +330,15 @@ class LifeSmartFan(LifeSmartEntity, FanEntity):
             **kwargs: 其他参数
         """
         try:
-            await self._send_fan_command(CMD_TYPE_OFF, 0)
+            await self._send_fan_command("off", 0)
         except Exception as err:
             _LOGGER.error(
                 "Failed to turn off fan %s on device %s: %s",
                 self._sub_key,
-                self._name,
+                self._device_name,
                 err,
             )
+            raise
 
     async def async_set_percentage(self, percentage: int) -> None:
         """
@@ -350,15 +354,16 @@ class LifeSmartFan(LifeSmartEntity, FanEntity):
         try:
             # 将百分比转换为速度级别
             speed_level = percentage_to_ordered_list_item(FAN_SPEED_LEVELS, percentage)
-            await self._send_fan_command(CMD_TYPE_SET_VAL, speed_level)
+            await self._send_fan_command("set_value", speed_level)
 
         except Exception as err:
             _LOGGER.error(
                 "Failed to set fan speed %s on device %s: %s",
                 self._sub_key,
-                self._name,
+                self._device_name,
                 err,
             )
+            raise
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """
@@ -379,15 +384,16 @@ class LifeSmartFan(LifeSmartEntity, FanEntity):
                 "natural": 103,
             }
             value = preset_values.get(preset_mode, 101)
-            await self._send_fan_command(CMD_TYPE_SET_CONFIG, value)
+            await self._send_fan_command("set_config", value)
 
         except Exception as err:
             _LOGGER.error(
                 "Failed to set fan preset mode %s on device %s: %s",
                 self._sub_key,
-                self._name,
+                self._device_name,
                 err,
             )
+            raise
 
     async def async_oscillate(self, oscillating: bool) -> None:
         """
@@ -401,15 +407,16 @@ class LifeSmartFan(LifeSmartEntity, FanEntity):
 
         try:
             value = 1 if oscillating else 0
-            await self._send_fan_command(CMD_TYPE_SET_CONFIG, value)
+            await self._send_fan_command("set_config", value)
 
         except Exception as err:
             _LOGGER.error(
                 "Failed to set fan oscillation %s on device %s: %s",
                 self._sub_key,
-                self._name,
+                self._device_name,
                 err,
             )
+            raise
 
     async def async_set_direction(self, direction: str) -> None:
         """
@@ -424,29 +431,31 @@ class LifeSmartFan(LifeSmartEntity, FanEntity):
         try:
             direction_values = {"forward": 0, "reverse": 1}
             value = direction_values.get(direction, 0)
-            await self._send_fan_command(CMD_TYPE_SET_CONFIG, value)
+            await self._send_fan_command("set_config", value)
 
         except Exception as err:
             _LOGGER.error(
                 "Failed to set fan direction %s on device %s: %s",
                 self._sub_key,
-                self._name,
+                self._device_name,
                 err,
             )
+            raise
 
-    async def _send_fan_command(self, cmd_type: int, value: Any) -> None:
+    async def _send_fan_command(self, command_name: str, value: Any) -> None:
         """
         向风扇发送控制命令。
 
         Args:
-            cmd_type: 命令类型
+            command_name: Gen2 IO commands 元数据中的命令名
             value: 命令数值
         """
-        await self._client.async_send_single_command(
-            self.agt,
-            self.me,
+        await async_send_io_command_with_value(
+            self._client,
+            self._raw_device,
+            "fan",
             self._sub_key,
-            cmd_type,
+            command_name,
             value,
         )
 

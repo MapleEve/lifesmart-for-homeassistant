@@ -16,7 +16,6 @@ from homeassistant.components.climate import HVACMode
 from custom_components.lifesmart.core.client_base import LifeSmartClientBase
 from custom_components.lifesmart.core.const import (
     CMD_TYPE_ON,
-    CMD_TYPE_OFF,
     CMD_TYPE_SET_VAL,
     CMD_TYPE_SET_CONFIG,
 )
@@ -263,40 +262,11 @@ class TestLifeSmartClientBase:
             245,
         )
 
-    @pytest.mark.asyncio
-    async def test_current_light_commands(self, mock_client):
-        """测试当前灯光控制命令调用Gen2单命令接口。"""
-        mock_client._send_single_command.return_value = 0
-
-        # 测试开灯命令
-        result = await mock_client.turn_on_light_switch_async(
-            CLIENT_BASE_TEST_VALUES["command_io_l1"],
-            CLIENT_BASE_TEST_VALUES["command_agt_1"],
-            CLIENT_BASE_TEST_VALUES["command_device_1"],
-        )
-        assert result == 0
-        mock_client._send_single_command.assert_called_with(
-            CLIENT_BASE_TEST_VALUES["command_agt_1"],
-            CLIENT_BASE_TEST_VALUES["command_device_1"],
-            CLIENT_BASE_TEST_VALUES["command_io_l1"],
-            CMD_TYPE_ON,
-            1,
-        )
-
-        # 测试关灯命令
-        result = await mock_client.turn_off_light_switch_async(
-            CLIENT_BASE_TEST_VALUES["command_io_l1"],
-            CLIENT_BASE_TEST_VALUES["command_agt_1"],
-            CLIENT_BASE_TEST_VALUES["command_device_1"],
-        )
-        assert result == 0
-        mock_client._send_single_command.assert_called_with(
-            CLIENT_BASE_TEST_VALUES["command_agt_1"],
-            CLIENT_BASE_TEST_VALUES["command_device_1"],
-            CLIENT_BASE_TEST_VALUES["command_io_l1"],
-            CMD_TYPE_OFF,
-            0,
-        )
+    def test_current_light_commands(self, mock_client):
+        """灯光/开关/Button Gen2 写路径不再由 client_base generic helper 承载。"""
+        assert not hasattr(mock_client, "turn_on_light_switch_async")
+        assert not hasattr(mock_client, "turn_off_light_switch_async")
+        assert not hasattr(mock_client, "press_switch_async")
 
     @pytest.mark.asyncio
     async def test_current_gen2_cover_commands(self, mock_client):
@@ -364,3 +334,91 @@ class TestLifeSmartClientBase:
             CMD_TYPE_SET_VAL,
             75,
         )
+
+    @pytest.mark.parametrize(
+        "method_name,command_name",
+        [
+            ("open_cover_async", "open"),
+            ("close_cover_async", "close"),
+            ("stop_cover_async", "stop"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_cover_commands_fail_when_metadata_val_missing(
+        self, mock_client, method_name, command_name
+    ):
+        """Cover command paths must not synthesize 100/0 when Gen2 val is absent."""
+        device = next(
+            dev
+            for dev in create_gen2_devices(["SL_DOOYA"])
+            if dev.get("devtype") == "SL_DOOYA"
+        )
+
+        class _Resolver:
+            def get_platform_config(self, _device, _platform):
+                return {
+                    "P2": {
+                        "commands": {
+                            command_name: {"type": CMD_TYPE_SET_VAL},
+                        }
+                    }
+                }
+
+        with patch(
+            "custom_components.lifesmart.core.client_base.get_device_resolver",
+            return_value=_Resolver(),
+        ):
+            with pytest.raises(ValueError, match="missing required val"):
+                await getattr(mock_client, method_name)(
+                    CLIENT_BASE_TEST_VALUES["command_agt_1"],
+                    CLIENT_BASE_TEST_VALUES["command_device_1"],
+                    device,
+                )
+
+        mock_client._send_single_command.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "hvac_mode,commands",
+        [
+            (HVACMode.OFF, {"off": {"type": CMD_TYPE_SET_CONFIG}}),
+            (
+                HVACMode.COOL,
+                {
+                    "on": {"type": CMD_TYPE_ON},
+                    "set_mode": {
+                        "type": CMD_TYPE_SET_CONFIG,
+                        "hvac_modes": {"cool": 0},
+                    },
+                },
+            ),
+        ],
+        ids=["off-missing-val", "on-missing-val"],
+    )
+    @pytest.mark.asyncio
+    async def test_climate_power_commands_fail_when_metadata_val_missing(
+        self, mock_client, hvac_mode, commands
+    ):
+        """Climate on/off command paths must not synthesize 0/1 command values."""
+        device = next(
+            dev
+            for dev in create_gen2_devices(["SL_CP_AIR"])
+            if dev.get("devtype") == "SL_CP_AIR"
+        )
+
+        class _Resolver:
+            def get_platform_config(self, _device, _platform):
+                return {"P1": {"commands": commands}}
+
+        with patch(
+            "custom_components.lifesmart.core.client_base.get_device_resolver",
+            return_value=_Resolver(),
+        ):
+            with pytest.raises(ValueError, match="missing required val"):
+                await mock_client.async_set_climate_hvac_mode(
+                    CLIENT_BASE_TEST_VALUES["command_agt_1"],
+                    CLIENT_BASE_TEST_VALUES["command_device_1"],
+                    device,
+                    hvac_mode,
+                )
+
+        mock_client._send_single_command.assert_not_called()

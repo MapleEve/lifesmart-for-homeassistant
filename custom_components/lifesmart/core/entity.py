@@ -5,14 +5,12 @@
 由 @MapleEve 创建，作为集成架构重构的一部分。
 """
 
-import asyncio
+import inspect
 import logging
-from typing import Any, Dict
+from typing import Any
 
 from homeassistant.exceptions import PlatformNotReady, HomeAssistantError
 from homeassistant.helpers.entity import Entity, DeviceInfo
-from homeassistant.helpers.event import async_track_time_interval
-from homeassistant.util.dt import utcnow
 
 from .client_base import LifeSmartClientBase
 from .const import (
@@ -22,8 +20,8 @@ from .const import (
     HUB_ID_KEY,
     DEVICE_VERSION_KEY,
     DOMAIN,
-    MANUFACTURER,
 )
+from .resolver import get_device_resolver
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -78,17 +76,6 @@ class LifeSmartEntity(Entity):
         self._cleanup_tasks = []  # 存储需要清理的异步任务
         self._registered_listeners = []  # 存储注册的监听器
         self._cleanup_callbacks = []  # 存储自定义清理回调
-
-    @property
-    def _name(self) -> str:
-        """返回设备名称（向后兼容性）。
-
-        为了与现有平台实体代码兼容，提供 _name 属性。
-
-        Returns:
-            设备显示名称
-        """
-        return self._device_name
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -341,7 +328,7 @@ class LifeSmartEntity(Entity):
             for callback in self._cleanup_callbacks:
                 try:
                     if callable(callback):
-                        if asyncio.iscoroutinefunction(callback):
+                        if inspect.iscoroutinefunction(callback):
                             await callback()
                         else:
                             callback()
@@ -354,7 +341,7 @@ class LifeSmartEntity(Entity):
         # 4. 释放客户端资源（如果需要）
         try:
             if hasattr(self._client, "cleanup") and callable(self._client.cleanup):
-                if asyncio.iscoroutinefunction(self._client.cleanup):
+                if inspect.iscoroutinefunction(self._client.cleanup):
                     await self._client.cleanup()
                 else:
                     self._client.cleanup()
@@ -383,44 +370,26 @@ class LifeSmartEntity(Entity):
     @property
     def device_info(self) -> DeviceInfo:
         """Return Home Assistant device info from explicit Gen2 resolver data only."""
-        try:
-            from .resolver import get_device_resolver
+        resolver = get_device_resolver()
+        result = resolver.resolve_device_config(self._raw_device)
+        if not result or not result.success or not result.device_config:
+            error_message = result.error_message if result else "unknown error"
+            raise HomeAssistantError(
+                f"Device {self._me} failed strict Gen2 resolution for device_info: "
+                f"{error_message}"
+            )
 
-            resolver = get_device_resolver()
-            result = resolver.resolve_device_config(self._raw_device)
-            if result.success and result.device_config:
-                device_config = result.device_config
-                if device_config.manufacturer and device_config.model:
-                    return DeviceInfo(
-                        identifiers={(DOMAIN, self._agt, self._me)},
-                        name=self._device_name,
-                        manufacturer=device_config.manufacturer,
-                        model=device_config.model,
-                        sw_version=self._raw_device.get(DEVICE_VERSION_KEY, "unknown"),
-                        via_device=(DOMAIN, self._agt),
-                    )
-                _LOGGER.error(
-                    "Device %s resolved as Gen2 but missing manufacturer/model",
-                    self._me,
-                )
-            else:
-                _LOGGER.error(
-                    "Device %s failed strict Gen2 resolution for device_info: %s",
-                    self._me,
-                    result.error_message if result else "unknown error",
-                )
-        except ImportError:
-            _LOGGER.exception("Gen2 resolver not available for device_info")
-        except Exception as err:
-            _LOGGER.exception(
-                "Failed strict Gen2 device_info resolution for %s: %s",
-                self._me,
-                err,
+        device_config = result.device_config
+        if not device_config.manufacturer or not device_config.model:
+            raise HomeAssistantError(
+                f"Device {self._me} resolved as Gen2 but missing " "manufacturer/model"
             )
 
         return DeviceInfo(
             identifiers={(DOMAIN, self._agt, self._me)},
             name=self._device_name,
+            manufacturer=device_config.manufacturer,
+            model=device_config.model,
             sw_version=self._raw_device.get(DEVICE_VERSION_KEY, "unknown"),
             via_device=(DOMAIN, self._agt),
         )

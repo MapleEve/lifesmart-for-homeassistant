@@ -1,5 +1,5 @@
 """
-LifeSmart 设备规格纯数据层 - (125 个设备)
+LifeSmart 设备规格纯数据层 - (126 个设备)
 由 @MapleEve 初始创建和维护
 
 此文件包含所有设备的规格数据，已转换为纯Python数据结构。
@@ -11,28 +11,22 @@ LifeSmart 设备规格纯数据层 - (125 个设备)
 
 from typing import Dict, Any
 
-from homeassistant.components.climate import (
-    FAN_AUTO,
-    FAN_HIGH,
-    FAN_LOW,
-    FAN_MEDIUM,
-    HVACMode,
-)
-
-from ..const import (
-    CMD_TYPE_ON,
-    CMD_TYPE_OFF,
-    CMD_TYPE_PRESS,
-    CMD_TYPE_SET_VAL,
-    CMD_TYPE_SET_TEMP_DECIMAL,
-    CMD_TYPE_SET_CONFIG,
-    CMD_TYPE_SET_INDICATOR_BRIGHTNESS,
-    CMD_TYPE_SET_RAW_OFF,
-    CMD_TYPE_SET_RAW_ON,
-)
+# LifeSmart command type values are duplicated here intentionally so this
+# lowest-level device data module can be imported without Home Assistant or the
+# HA-facing core.const module. Keep these numeric values aligned with
+# custom_components.lifesmart.core.const.
+CMD_TYPE_ON = 0x81
+CMD_TYPE_OFF = 0x80
+CMD_TYPE_PRESS = 0x89
+CMD_TYPE_SET_VAL = 0xCF
+CMD_TYPE_SET_TEMP_DECIMAL = 0x88
+CMD_TYPE_SET_CONFIG = 0xCE
+CMD_TYPE_SET_INDICATOR_BRIGHTNESS = 0xDF
+CMD_TYPE_SET_RAW_OFF = 0xFE
+CMD_TYPE_SET_RAW_ON = 0xFF
 
 # 总设备数量
-TOTAL_DEVICES = 125
+TOTAL_DEVICES = 126
 
 # ================= 设备映射按官方文档顺序排列 =================
 # (Device Mapping in Official Documentation Order)
@@ -55,6 +49,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -83,6 +78,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -111,6 +107,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -139,6 +136,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -167,6 +165,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -195,6 +194,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -224,6 +224,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -243,6 +244,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "energy",
                         "conversion": "ieee754_float",
+                                      "processor_type": "ieee754_float",
                         "device_class": "energy",
                         "unit_of_measurement": "kWh",
                         "state_class": "total_increasing",
@@ -251,6 +253,7 @@ _RAW_DEVICE_DATA = {
                         "description": "power",
                         "data_type": "power",
                         "conversion": "ieee754_float",
+                                      "processor_type": "ieee754_float",
                         "device_class": "power",
                         "unit_of_measurement": "W",
                         "state_class": "measurement",
@@ -263,6 +266,7 @@ _RAW_DEVICE_DATA = {
                         "description": "power_threshold",
                         "data_type": "power",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "device_class": "power",
                         "unit_of_measurement": "W",
                         "min": 0,
@@ -301,6 +305,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -320,6 +325,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "energy",
                         "conversion": "ieee754_float",
+                                      "processor_type": "ieee754_float",
                         "device_class": "energy",
                         "unit_of_measurement": "kWh",
                         "state_class": "total_increasing",
@@ -328,6 +334,7 @@ _RAW_DEVICE_DATA = {
                         "description": "power",
                         "data_type": "power",
                         "conversion": "ieee754_float",
+                                      "processor_type": "ieee754_float",
                         "device_class": "power",
                         "unit_of_measurement": "W",
                         "state_class": "measurement",
@@ -340,6 +347,7 @@ _RAW_DEVICE_DATA = {
                         "description": "power_threshold",
                         "data_type": "power_threshold",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "enable": {
                                 "type": CMD_TYPE_ON,
@@ -374,6 +382,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -393,6 +402,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "energy",
                         "conversion": "ieee754_float",
+                                      "processor_type": "ieee754_float",
                         "device_class": "energy",
                         "unit_of_measurement": "kWh",
                         "state_class": "total_increasing",
@@ -401,6 +411,7 @@ _RAW_DEVICE_DATA = {
                         "description": "power",
                         "data_type": "power",
                         "conversion": "ieee754_float",
+                                      "processor_type": "ieee754_float",
                         "device_class": "power",
                         "unit_of_measurement": "W",
                         "state_class": "measurement",
@@ -413,6 +424,7 @@ _RAW_DEVICE_DATA = {
                         "description": "power_threshold",
                         "data_type": "power_threshold",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "enable": {
                                 "type": CMD_TYPE_ON,
@@ -449,6 +461,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -468,6 +481,12 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_off",
                         "data_type": "generic",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": False,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
                         "range": [0, 1023],
                         "commands": {
                             "on": {
@@ -490,6 +509,12 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_on",
                         "data_type": "generic",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": False,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
                         "range": [0, 1023],
                         "commands": {
                             "on": {
@@ -525,6 +550,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -540,6 +566,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_2",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -559,6 +586,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -580,6 +614,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -601,6 +642,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -622,6 +670,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -656,6 +711,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -671,6 +727,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_2",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -686,6 +743,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_3",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -705,6 +763,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -726,6 +791,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -747,6 +819,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_3_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -768,6 +847,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -789,6 +875,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -810,6 +903,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_3_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -845,6 +945,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -860,6 +961,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_2",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -875,6 +977,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_3",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -894,6 +997,12 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_off",
                         "data_type": "generic",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": False,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
                         "range": [0, 1023],
                         "commands": {
                             "on": {
@@ -916,6 +1025,12 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_on",
                         "data_type": "generic",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": False,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
                         "range": [0, 1023],
                         "commands": {
                             "on": {
@@ -951,6 +1066,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -966,6 +1082,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_2",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -981,6 +1098,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_3",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1000,6 +1118,12 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_off",
                         "data_type": "generic",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": False,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
                         "range": [0, 1023],
                         "commands": {
                             "on": {
@@ -1022,6 +1146,12 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_on",
                         "data_type": "generic",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": False,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
                         "range": [0, 1023],
                         "commands": {
                             "on": {
@@ -1057,6 +1187,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1072,6 +1203,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_2",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1087,6 +1219,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_3",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1106,6 +1239,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1127,6 +1267,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1148,6 +1295,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_3_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1169,6 +1323,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1190,6 +1351,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1211,6 +1379,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_3_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1245,6 +1420,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1260,6 +1436,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_2",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1275,6 +1452,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_3",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1294,6 +1472,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1315,6 +1500,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1336,6 +1528,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_3_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1357,6 +1556,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1378,6 +1584,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1399,6 +1612,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_3_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1433,6 +1653,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1448,6 +1669,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_2",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1463,6 +1685,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_3",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1482,6 +1705,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1503,6 +1733,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1524,6 +1761,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_3_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1545,6 +1789,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1566,6 +1817,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1587,6 +1845,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_3_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1621,6 +1886,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1636,6 +1902,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_2",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1655,6 +1922,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1676,6 +1950,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1697,6 +1978,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1718,6 +2006,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1752,6 +2047,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1767,6 +2063,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_2",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1786,6 +2083,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1807,6 +2111,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1828,6 +2139,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1849,6 +2167,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1883,6 +2208,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1898,6 +2224,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_2",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1917,6 +2244,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1938,6 +2272,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1959,6 +2300,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -1980,6 +2328,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2014,6 +2369,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2029,6 +2385,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_2",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2048,6 +2405,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2069,6 +2433,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2090,6 +2461,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2111,6 +2489,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2145,6 +2530,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2164,6 +2550,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2185,6 +2578,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2219,6 +2619,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2238,6 +2639,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2259,6 +2667,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2293,6 +2708,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2312,6 +2728,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2333,6 +2756,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2367,6 +2797,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2386,6 +2817,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2407,6 +2845,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2441,6 +2886,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2460,6 +2906,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2481,6 +2934,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2516,6 +2976,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2535,6 +2996,7 @@ _RAW_DEVICE_DATA = {
                         "description": "battery",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -2556,6 +3018,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2571,6 +3034,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2590,6 +3054,7 @@ _RAW_DEVICE_DATA = {
                         "description": "battery",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -2611,6 +3076,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2626,6 +3092,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2641,6 +3108,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2660,6 +3128,7 @@ _RAW_DEVICE_DATA = {
                         "description": "battery",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -2681,6 +3150,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2700,6 +3170,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -2721,6 +3192,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2736,6 +3208,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_2",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2755,6 +3228,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -2776,6 +3250,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2791,6 +3266,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_2",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2806,6 +3282,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_3",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2825,6 +3302,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -2847,6 +3325,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2875,6 +3354,12 @@ _RAW_DEVICE_DATA = {
                         "description": "dimmable_light",
                         "data_type": "generic",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
+                        "has_brightness": True,
+                        "has_color": False,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2909,6 +3394,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2917,6 +3403,10 @@ _RAW_DEVICE_DATA = {
                             "off": {
                                 "type": CMD_TYPE_OFF,
                                 "val": 0,
+                            },
+                            "press": {
+                                "type": CMD_TYPE_PRESS,
+                                "val": 2,
                             },
                         },
                     },
@@ -2924,6 +3414,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2932,6 +3423,10 @@ _RAW_DEVICE_DATA = {
                             "off": {
                                 "type": CMD_TYPE_OFF,
                                 "val": 0,
+                            },
+                            "press": {
+                                "type": CMD_TYPE_PRESS,
+                                "val": 2,
                             },
                         },
                     },
@@ -2939,6 +3434,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2947,6 +3443,10 @@ _RAW_DEVICE_DATA = {
                             "off": {
                                 "type": CMD_TYPE_OFF,
                                 "val": 0,
+                            },
+                            "press": {
+                                "type": CMD_TYPE_PRESS,
+                                "val": 2,
                             },
                         },
                     },
@@ -2954,6 +3454,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2962,6 +3463,10 @@ _RAW_DEVICE_DATA = {
                             "off": {
                                 "type": CMD_TYPE_OFF,
                                 "val": 0,
+                            },
+                            "press": {
+                                "type": CMD_TYPE_PRESS,
+                                "val": 2,
                             },
                         },
                     },
@@ -2969,6 +3474,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2977,6 +3483,10 @@ _RAW_DEVICE_DATA = {
                             "off": {
                                 "type": CMD_TYPE_OFF,
                                 "val": 0,
+                            },
+                            "press": {
+                                "type": CMD_TYPE_PRESS,
+                                "val": 2,
                             },
                         },
                     },
@@ -2984,6 +3494,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -2992,6 +3503,10 @@ _RAW_DEVICE_DATA = {
                             "off": {
                                 "type": CMD_TYPE_OFF,
                                 "val": 0,
+                            },
+                            "press": {
+                                "type": CMD_TYPE_PRESS,
+                                "val": 2,
                             },
                         },
                     },
@@ -2999,6 +3514,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3007,6 +3523,10 @@ _RAW_DEVICE_DATA = {
                             "off": {
                                 "type": CMD_TYPE_OFF,
                                 "val": 0,
+                            },
+                            "press": {
+                                "type": CMD_TYPE_PRESS,
+                                "val": 2,
                             },
                         },
                     },
@@ -3014,6 +3534,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3022,6 +3543,10 @@ _RAW_DEVICE_DATA = {
                             "off": {
                                 "type": CMD_TYPE_OFF,
                                 "val": 0,
+                            },
+                            "press": {
+                                "type": CMD_TYPE_PRESS,
+                                "val": 2,
                             },
                         },
                     },
@@ -3029,6 +3554,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3037,6 +3563,10 @@ _RAW_DEVICE_DATA = {
                             "off": {
                                 "type": CMD_TYPE_OFF,
                                 "val": 0,
+                            },
+                            "press": {
+                                "type": CMD_TYPE_PRESS,
+                                "val": 2,
                             },
                         },
                     },
@@ -3047,81 +3577,99 @@ _RAW_DEVICE_DATA = {
                     "P1": {
                         "description": "button_press",
                         "data_type": "button",
+                        "processor_type": "direct_value",
                         "commands": {
                             "press": {
                                 "type": CMD_TYPE_PRESS,
+                                "val": 2,
                             },
                         },
                     },
                     "P2": {
                         "description": "button_press",
                         "data_type": "button",
+                        "processor_type": "direct_value",
                         "commands": {
                             "press": {
                                 "type": CMD_TYPE_PRESS,
+                                "val": 2,
                             },
                         },
                     },
                     "P3": {
                         "description": "button_press",
                         "data_type": "button",
+                        "processor_type": "direct_value",
                         "commands": {
                             "press": {
                                 "type": CMD_TYPE_PRESS,
+                                "val": 2,
                             },
                         },
                     },
                     "P4": {
                         "description": "button_press",
                         "data_type": "button",
+                        "processor_type": "direct_value",
                         "commands": {
                             "press": {
                                 "type": CMD_TYPE_PRESS,
+                                "val": 2,
                             },
                         },
                     },
                     "P5": {
                         "description": "button_press",
                         "data_type": "button",
+                        "processor_type": "direct_value",
                         "commands": {
                             "press": {
                                 "type": CMD_TYPE_PRESS,
+                                "val": 2,
                             },
                         },
                     },
                     "P6": {
                         "description": "button_press",
                         "data_type": "button",
+                        "processor_type": "direct_value",
                         "commands": {
                             "press": {
                                 "type": CMD_TYPE_PRESS,
+                                "val": 2,
                             },
                         },
                     },
                     "P7": {
                         "description": "button_press",
                         "data_type": "button",
+                        "processor_type": "direct_value",
                         "commands": {
                             "press": {
                                 "type": CMD_TYPE_PRESS,
+                                "val": 2,
                             },
                         },
                     },
                     "P8": {
                         "description": "button_press",
                         "data_type": "button",
+                        "processor_type": "direct_value",
                         "commands": {
                             "press": {
                                 "type": CMD_TYPE_PRESS,
+                                "val": 2,
                             },
                         },
                     },
                     "P9": {
                         "description": "button_press",
                         "data_type": "button",
+                        "processor_type": "direct_value",
                         "commands": {
                             "press": {
                                 "type": CMD_TYPE_PRESS,
+                                "val": 2,
                             },
                         },
                     },
@@ -3143,6 +3691,7 @@ _RAW_DEVICE_DATA = {
                         "description": "temperature",
                         "data_type": "temperature",
                         "conversion": "val_div_10",
+                                      "processor_type": "val_div_10",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -3151,6 +3700,7 @@ _RAW_DEVICE_DATA = {
                         "description": "humidity",
                         "data_type": "humidity",
                         "conversion": "val_div_10",
+                                      "processor_type": "val_div_10",
                         "device_class": "humidity",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -3159,6 +3709,7 @@ _RAW_DEVICE_DATA = {
                         "description": "co2_concentration",
                         "data_type": "co2_concentration",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "carbon_dioxide",
                         "unit_of_measurement": "ppm",
                         "state_class": "measurement",
@@ -3167,6 +3718,7 @@ _RAW_DEVICE_DATA = {
                         "description": "tvoc_concentration",
                         "data_type": "tvoc_concentration",
                         "conversion": "val_div_1000",
+                                      "processor_type": "val_div_1000",
                         "device_class": "volatile_organic_compounds",
                         "unit_of_measurement": "mg/m³",
                         "state_class": "measurement",
@@ -3175,6 +3727,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -3191,13 +3744,16 @@ _RAW_DEVICE_DATA = {
         "model": "SL_SC_BB",
         "_generation": 2,
         "platforms": {
-            "button": {
+            "event": {
                 "io_configs": {
                     "B": {
-                        "description": "button",
+                        "description": "button_event",
                         "data_type": "button_state",
                         "conversion": "direct_value",
-                        "device_class": "identify",
+                                      "processor_type": "direct_value",
+                        "device_class": "button",
+                        "event_types": ["button_press"],
+                        "event_value_map": {1: "button_press"},
                     },
                 },
             },
@@ -3207,6 +3763,7 @@ _RAW_DEVICE_DATA = {
                         "description": "battery",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -3222,13 +3779,16 @@ _RAW_DEVICE_DATA = {
         "model": "SL_P_B",
         "_generation": 2,
         "platforms": {
-            "button": {
+            "event": {
                 "io_configs": {
                     "B": {
-                        "description": "button",
+                        "description": "button_event",
                         "data_type": "button_state",
                         "conversion": "direct_value",
-                        "device_class": "identify",
+                                      "processor_type": "direct_value",
+                        "device_class": "button",
+                        "event_types": ["button_press"],
+                        "event_value_map": {1: "button_press"},
                     },
                 },
             },
@@ -3238,6 +3798,7 @@ _RAW_DEVICE_DATA = {
                         "description": "battery",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -3267,6 +3828,12 @@ _RAW_DEVICE_DATA = {
                                 "description": "switch",
                                 "data_type": "generic",
                                 "conversion": "direct_value",
+                                "processor_type": "direct_value",
+                                "has_brightness": True,
+                                "has_color": False,
+                                "has_color_temp": False,
+                                "switch_processor": "type_bit_0_switch",
+                                "brightness_processor": "direct_value",
                                 "range": [0, 255],
                                 "commands": {
                                     "on": {
@@ -3369,6 +3936,12 @@ _RAW_DEVICE_DATA = {
                                 "description": "switch",
                                 "data_type": "generic",
                                 "conversion": "direct_value",
+                                "processor_type": "direct_value",
+                                "has_brightness": True,
+                                "has_color": False,
+                                "has_color_temp": False,
+                                "switch_processor": "type_bit_0_switch",
+                                "brightness_processor": "direct_value",
                                 "range": [0, 255],
                                 "commands": {
                                     "on": {
@@ -3437,6 +4010,12 @@ _RAW_DEVICE_DATA = {
                                 "description": "brightness",
                                 "data_type": "dimmer_light",
                                 "conversion": "direct_value",
+                                "processor_type": "direct_value",
+                                "has_brightness": True,
+                                "has_color": False,
+                                "has_color_temp": False,
+                                "switch_processor": "type_bit_0_switch",
+                                "brightness_processor": "direct_value",
                                 "range": [0, 255],
                                 "commands": {
                                     "on": {
@@ -3456,6 +4035,12 @@ _RAW_DEVICE_DATA = {
                                 "description": "color_temp",
                                 "data_type": "color_temperature",
                                 "conversion": "direct_value",
+                                "processor_type": "direct_value",
+                                "has_brightness": False,
+                                "has_color": False,
+                                "has_color_temp": True,
+                                "switch_processor": "type_bit_0_switch",
+                                "color_temp_processor": "direct_value",
                                 "range": [0, 255],
                                 "commands": {
                                     "set_color_temp": {
@@ -3479,6 +4064,12 @@ _RAW_DEVICE_DATA = {
                                 "description": "brightness",
                                 "data_type": "dimmer_light",
                                 "conversion": "direct_value",
+                                "processor_type": "direct_value",
+                                "has_brightness": True,
+                                "has_color": False,
+                                "has_color_temp": False,
+                                "switch_processor": "type_bit_0_switch",
+                                "brightness_processor": "direct_value",
                                 "range": [0, 255],
                                 "commands": {
                                     "on": {
@@ -3498,6 +4089,12 @@ _RAW_DEVICE_DATA = {
                                 "description": "color_temp",
                                 "data_type": "color_temperature",
                                 "conversion": "direct_value",
+                                "processor_type": "direct_value",
+                                "has_brightness": False,
+                                "has_color": False,
+                                "has_color_temp": True,
+                                "switch_processor": "type_bit_0_switch",
+                                "color_temp_processor": "direct_value",
                                 "range": [0, 255],
                                 "commands": {
                                     "set_color_temp": {
@@ -3525,6 +4122,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3553,6 +4151,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3568,6 +4167,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3596,6 +4196,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3611,6 +4212,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3626,6 +4228,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3649,13 +4252,24 @@ _RAW_DEVICE_DATA = {
         "model": "SL_SC_BB_V2",
         "_generation": 2,
         "platforms": {
-            "button": {
+            "event": {
                 "io_configs": {
                     "P1": {
-                        "description": "button",
+                        "description": "button_event",
                         "data_type": "generic_value",
                         "conversion": "direct_value",
-                        "device_class": "identify",
+                                      "processor_type": "direct_value",
+                        "device_class": "button",
+                        "event_types": [
+                            "button_press",
+                            "button_double_press",
+                            "button_long_press",
+                        ],
+                        "event_value_map": {
+                            1: "button_press",
+                            2: "button_double_press",
+                            255: "button_long_press",
+                        },
                     },
                 },
             },
@@ -3665,6 +4279,7 @@ _RAW_DEVICE_DATA = {
                         "description": "battery",
                         "data_type": "battery_level",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -3687,6 +4302,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3706,6 +4322,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3727,6 +4350,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3761,6 +4391,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3776,6 +4407,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_2",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3795,6 +4427,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3816,6 +4455,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3837,6 +4483,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3858,6 +4511,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3892,6 +4552,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3907,6 +4568,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_2",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3922,6 +4584,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_3",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3941,6 +4604,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3962,6 +4632,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -3983,6 +4660,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_3_off",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4004,6 +4688,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_1_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4025,6 +4716,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_2_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4046,6 +4744,13 @@ _RAW_DEVICE_DATA = {
                         "description": "indicator_brightness_3_on",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4081,6 +4786,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4109,6 +4815,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4124,6 +4831,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_2",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4152,6 +4860,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4167,6 +4876,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_2",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4182,6 +4892,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_3",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4211,6 +4922,12 @@ _RAW_DEVICE_DATA = {
                         "description": "brightness",
                         "data_type": "generic",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": False,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4229,6 +4946,12 @@ _RAW_DEVICE_DATA = {
                         "description": "color_temp",
                         "data_type": "generic",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": False,
+                        "has_color": False,
+                        "has_color_temp": True,
+                        "switch_processor": "type_bit_0_switch",
+                        "temp_processor": "direct_value",
                         "commands": {
                             "set_color_temp": {
                                 "type": CMD_TYPE_SET_VAL,
@@ -4253,6 +4976,7 @@ _RAW_DEVICE_DATA = {
                         "description": "scene_switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4268,6 +4992,7 @@ _RAW_DEVICE_DATA = {
                         "description": "scene_switch_2",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4283,6 +5008,7 @@ _RAW_DEVICE_DATA = {
                         "description": "scene_switch_3",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4298,6 +5024,7 @@ _RAW_DEVICE_DATA = {
                         "description": "scene_switch_4",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4313,6 +5040,7 @@ _RAW_DEVICE_DATA = {
                         "description": "scene_switch_5",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4328,6 +5056,7 @@ _RAW_DEVICE_DATA = {
                         "description": "scene_switch_6",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4347,6 +5076,7 @@ _RAW_DEVICE_DATA = {
                         "description": "controller_config",
                         "data_type": "generic_value",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "set_value": {
                                 "type": CMD_TYPE_SET_RAW_ON,
@@ -4378,6 +5108,7 @@ _RAW_DEVICE_DATA = {
                         "description": "open_curtain",
                         "data_type": "cover_control",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "open": {
                                 "type": CMD_TYPE_ON,
@@ -4389,6 +5120,7 @@ _RAW_DEVICE_DATA = {
                         "description": "close_curtain",
                         "data_type": "cover_control",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "close": {
                                 "type": CMD_TYPE_ON,
@@ -4400,6 +5132,7 @@ _RAW_DEVICE_DATA = {
                         "description": "stop",
                         "data_type": "cover_control",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "stop": {
                                 "type": CMD_TYPE_ON,
@@ -4415,6 +5148,12 @@ _RAW_DEVICE_DATA = {
                         "description": "turn_off_indicator_brightness",
                         "data_type": "generic",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": False,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
                         "range": [0, 1023],
                         "commands": {
                             "on": {
@@ -4437,6 +5176,12 @@ _RAW_DEVICE_DATA = {
                         "description": "turn_on_indicator_brightness",
                         "data_type": "generic",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": False,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
                         "range": [0, 1023],
                         "commands": {
                             "on": {
@@ -4519,6 +5264,7 @@ _RAW_DEVICE_DATA = {
                         "description": "open_curtain",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4530,6 +5276,7 @@ _RAW_DEVICE_DATA = {
                         "description": "stop",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "stop": {
                                 "type": CMD_TYPE_ON,
@@ -4541,6 +5288,7 @@ _RAW_DEVICE_DATA = {
                         "description": "close_curtain",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "close": {
                                 "type": CMD_TYPE_ON,
@@ -4556,6 +5304,13 @@ _RAW_DEVICE_DATA = {
                         "description": "open_panel_indicator_color",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4577,6 +5332,13 @@ _RAW_DEVICE_DATA = {
                         "description": "stop_indicator_color",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4598,6 +5360,13 @@ _RAW_DEVICE_DATA = {
                         "description": "close_panel_indicator_color",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -4639,6 +5408,7 @@ _RAW_DEVICE_DATA = {
                         "description": "open_curtain",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "open": {
                                 "type": CMD_TYPE_ON,
@@ -4650,6 +5420,7 @@ _RAW_DEVICE_DATA = {
                         "description": "stop",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "stop": {
                                 "type": CMD_TYPE_ON,
@@ -4661,6 +5432,7 @@ _RAW_DEVICE_DATA = {
                         "description": "close_curtain",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "close": {
                                 "type": CMD_TYPE_ON,
@@ -4689,11 +5461,13 @@ _RAW_DEVICE_DATA = {
                         "description": "curtain_status",
                         "data_type": "position_status",
                         "conversion": "direct_value",
+                        "processor_type": "dooya_cover_position",
                     },
                     "P2": {
                         "description": "position_control",
                         "data_type": "position_control",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "open": {
                                 "type": CMD_TYPE_SET_VAL,
@@ -4743,6 +5517,7 @@ _RAW_DEVICE_DATA = {
                         "description": "open_curtain",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "open": {
                                 "type": CMD_TYPE_ON,
@@ -4754,6 +5529,7 @@ _RAW_DEVICE_DATA = {
                         "description": "close_curtain",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "close": {
                                 "type": CMD_TYPE_ON,
@@ -4765,6 +5541,7 @@ _RAW_DEVICE_DATA = {
                         "description": "stop",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "stop": {
                                 "type": CMD_TYPE_ON,
@@ -4780,6 +5557,7 @@ _RAW_DEVICE_DATA = {
                         "description": "electric",
                         "data_type": "voltage",
                         "conversion": "friendly_val",
+                                      "processor_type": "friendly_value",
                         "device_class": "voltage",
                         "state_class": "measurement",
                     },
@@ -4802,6 +5580,13 @@ _RAW_DEVICE_DATA = {
                         "description": "rgbw",
                         "data_type": "dual_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {"type": CMD_TYPE_ON, "val": 1},
                             "off": {"type": CMD_TYPE_OFF, "val": 0},
@@ -4813,6 +5598,11 @@ _RAW_DEVICE_DATA = {
                         "description": "dynamic_effect",
                         "data_type": "dynamic_effect",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": False,
+                        "has_color": False,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
                         "commands": {
                             "on": {"type": CMD_TYPE_ON, "val": 1},
                             "set_effect_on": {"type": CMD_TYPE_SET_RAW_ON},
@@ -4837,6 +5627,13 @@ _RAW_DEVICE_DATA = {
                         "description": "rgbw",
                         "data_type": "dual_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {"type": CMD_TYPE_ON, "val": 1},
                             "off": {"type": CMD_TYPE_OFF, "val": 0},
@@ -4848,6 +5645,11 @@ _RAW_DEVICE_DATA = {
                         "description": "dynamic_effect",
                         "data_type": "dynamic_effect",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": False,
+                        "has_color": False,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
                         "commands": {
                             "on": {"type": CMD_TYPE_ON, "val": 1},
                             "set_effect_on": {"type": CMD_TYPE_SET_RAW_ON},
@@ -4872,6 +5674,12 @@ _RAW_DEVICE_DATA = {
                         "description": "rgb",
                         "data_type": "spot_rgb_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": False,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {"type": CMD_TYPE_ON, "val": 1},
                             "off": {"type": CMD_TYPE_OFF, "val": 0},
@@ -4896,6 +5704,11 @@ _RAW_DEVICE_DATA = {
                         "description": "power_state",
                         "data_type": "generic",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": False,
+                        "has_color": False,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
                         "range": [0, 100],
                         "commands": {
                             "on": {"type": CMD_TYPE_ON, "val": 1},
@@ -4907,6 +5720,11 @@ _RAW_DEVICE_DATA = {
                         "description": "quantum_scene",
                         "data_type": "quantum_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": False,
+                        "has_color": False,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
                         "commands": {
                             "set_scene": {"type": CMD_TYPE_SET_RAW_ON},
                         },
@@ -4928,6 +5746,12 @@ _RAW_DEVICE_DATA = {
                         "description": "brightness",
                         "data_type": "brightness_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": False,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
                         "range": [0, 255],
                         "commands": {
                             "on": {"type": CMD_TYPE_ON, "val": 1},
@@ -4955,6 +5779,7 @@ _RAW_DEVICE_DATA = {
                         "description": "illuminance",
                         "data_type": "illuminance",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "device_class": "illuminance",
                         "unit_of_measurement": "lx",
                         "state_class": "measurement",
@@ -4976,6 +5801,13 @@ _RAW_DEVICE_DATA = {
                         "description": "rgbw",
                         "data_type": "single_io_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "set_color_on": {"type": CMD_TYPE_SET_RAW_ON},
                             "set_color_off": {"type": CMD_TYPE_SET_RAW_OFF},
@@ -4989,6 +5821,7 @@ _RAW_DEVICE_DATA = {
                         "description": "illuminance",
                         "data_type": "illuminance",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "device_class": "illuminance",
                         "unit_of_measurement": "lx",
                         "state_class": "measurement",
@@ -4997,6 +5830,7 @@ _RAW_DEVICE_DATA = {
                         "description": "battery",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -5009,6 +5843,7 @@ _RAW_DEVICE_DATA = {
                         "description": "charging_status",
                         "data_type": "charging_status",
                         "conversion": "direct_value",
+                        "processor_type": "direct_value",
                     },
                 },
             },
@@ -5027,6 +5862,12 @@ _RAW_DEVICE_DATA = {
                         "description": "rgbw",
                         "data_type": "spot_rgbw_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": False,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {"type": CMD_TYPE_ON, "val": 1},
                             "off": {"type": CMD_TYPE_OFF, "val": 0},
@@ -5038,6 +5879,11 @@ _RAW_DEVICE_DATA = {
                         "description": "dynamic_effect",
                         "data_type": "dynamic_effect",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": False,
+                        "has_color": False,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
                         "commands": {
                             "on": {"type": CMD_TYPE_ON, "val": 1},
                             "set_effect_on": {"type": CMD_TYPE_SET_RAW_ON},
@@ -5062,6 +5908,12 @@ _RAW_DEVICE_DATA = {
                         "description": "rgb",
                         "data_type": "spot_rgb_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": False,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {"type": CMD_TYPE_ON, "val": 1},
                             "off": {"type": CMD_TYPE_OFF, "val": 0},
@@ -5086,6 +5938,12 @@ _RAW_DEVICE_DATA = {
                         "description": "rgb",
                         "data_type": "spot_rgb_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": False,
+                        "has_color": True,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "color_processor": "rgbw_color",
                         "commands": {
                             "on": {"type": CMD_TYPE_ON, "val": 1},
                             "off": {"type": CMD_TYPE_OFF, "val": 0},
@@ -5110,6 +5968,12 @@ _RAW_DEVICE_DATA = {
                         "description": "brightness",
                         "data_type": "dimmer_light",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": True,
+                        "has_color": False,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
+                        "brightness_processor": "direct_value",
                         "range": [0, 255],
                         "commands": {
                             "on": {"type": CMD_TYPE_ON, "val": 1},
@@ -5121,6 +5985,12 @@ _RAW_DEVICE_DATA = {
                         "description": "color_temp",
                         "data_type": "color_temperature",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
+                        "has_brightness": False,
+                        "has_color": False,
+                        "has_color_temp": True,
+                        "switch_processor": "type_bit_0_switch",
+                        "temp_processor": "direct_value",
                         "range": [0, 255],
                         "commands": {
                             "set_color_temp": {"type": CMD_TYPE_SET_VAL},
@@ -5134,6 +6004,7 @@ _RAW_DEVICE_DATA = {
                         "description": "nightlight_brightness",
                         "data_type": "generic",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "min_value": 0,
                         "max_value": 255,
                         "step": 1,
@@ -5195,6 +6066,7 @@ _RAW_DEVICE_DATA = {
                         "rw": "R",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -5246,6 +6118,7 @@ _RAW_DEVICE_DATA = {
                         "rw": "R",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -5289,6 +6162,7 @@ _RAW_DEVICE_DATA = {
                         "rw": "R",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -5324,6 +6198,7 @@ _RAW_DEVICE_DATA = {
                         "rw": "R",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -5359,6 +6234,7 @@ _RAW_DEVICE_DATA = {
                         "rw": "R",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -5394,6 +6270,7 @@ _RAW_DEVICE_DATA = {
                         "rw": "R",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -5403,6 +6280,7 @@ _RAW_DEVICE_DATA = {
                         "rw": "R",
                         "data_type": "voltage",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "device_class": "voltage",
                         "unit_of_measurement": "V",
                         "state_class": "measurement",
@@ -5438,6 +6316,7 @@ _RAW_DEVICE_DATA = {
                         "rw": "R",
                         "data_type": "illuminance",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "illuminance",
                         "unit_of_measurement": "lx",
                         "state_class": "measurement",
@@ -5447,6 +6326,7 @@ _RAW_DEVICE_DATA = {
                         "rw": "R",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -5470,6 +6350,7 @@ _RAW_DEVICE_DATA = {
                         "rw": "R",
                         "data_type": "temperature",
                         "conversion": "val_div_10",
+                                      "processor_type": "val_div_10",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -5479,6 +6360,7 @@ _RAW_DEVICE_DATA = {
                         "rw": "R",
                         "data_type": "humidity",
                         "conversion": "val_div_10",
+                                      "processor_type": "val_div_10",
                         "device_class": "humidity",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -5488,6 +6370,7 @@ _RAW_DEVICE_DATA = {
                         "rw": "R",
                         "data_type": "illuminance",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "illuminance",
                         "unit_of_measurement": "lx",
                         "state_class": "measurement",
@@ -5497,6 +6380,7 @@ _RAW_DEVICE_DATA = {
                         "rw": "R",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -5518,6 +6402,7 @@ _RAW_DEVICE_DATA = {
                         "description": "temperature",
                         "data_type": "temperature",
                         "conversion": "val_div_10",
+                                      "processor_type": "val_div_10",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -5526,6 +6411,7 @@ _RAW_DEVICE_DATA = {
                         "description": "humidity",
                         "data_type": "humidity",
                         "conversion": "val_div_10",
+                                      "processor_type": "val_div_10",
                         "device_class": "humidity",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -5534,6 +6420,7 @@ _RAW_DEVICE_DATA = {
                         "description": "illuminance",
                         "data_type": "illuminance",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "illuminance",
                         "unit_of_measurement": "lx",
                         "state_class": "measurement",
@@ -5542,6 +6429,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -5564,6 +6452,8 @@ _RAW_DEVICE_DATA = {
                         "data_type": "binary_sensor",
                         "conversion": "val_greater_than_zero",
                         "processor_type": "water_leak_sensor",
+                        "attribute_generator": "raw_value_attributes",
+                        "attribute_config": {"raw_fields": ["val"]},
                         "device_class": "moisture",
                     },
                 },
@@ -5574,6 +6464,7 @@ _RAW_DEVICE_DATA = {
                         "description": "electric",
                         "data_type": "generic_value",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "unit_of_measurement": "µS/cm",
                         "state_class": "measurement",
                     },
@@ -5581,6 +6472,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -5602,6 +6494,7 @@ _RAW_DEVICE_DATA = {
                         "description": "formaldehyde_concentration",
                         "data_type": "formaldehyde_concentration",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "volatile_organic_compounds",
                         "unit_of_measurement": "µg/m³",
                         "state_class": "measurement",
@@ -5614,6 +6507,7 @@ _RAW_DEVICE_DATA = {
                         "description": "formaldehyde_threshold",
                         "data_type": "generic_value",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "min_value": 80,
                         "max_value": 5000,
                         "step": 1,
@@ -5662,6 +6556,7 @@ _RAW_DEVICE_DATA = {
                         "description": "gas_concentration",
                         "data_type": "generic_value",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "state_class": "measurement",
                     },
                 },
@@ -5672,6 +6567,7 @@ _RAW_DEVICE_DATA = {
                         "description": "gas_threshold",
                         "data_type": "generic_value",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "min_value": 90,
                         "max_value": 150,
                         "step": 1,
@@ -5719,6 +6615,7 @@ _RAW_DEVICE_DATA = {
                         "description": "temperature",
                         "data_type": "temperature",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -5727,6 +6624,7 @@ _RAW_DEVICE_DATA = {
                         "description": "humidity",
                         "data_type": "humidity",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "humidity",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -5735,6 +6633,7 @@ _RAW_DEVICE_DATA = {
                         "description": "co2_concentration",
                         "data_type": "co2_concentration",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "carbon_dioxide",
                         "unit_of_measurement": "ppm",
                         "state_class": "measurement",
@@ -5743,6 +6642,7 @@ _RAW_DEVICE_DATA = {
                         "description": "tvoc_concentration",
                         "data_type": "tvoc_concentration",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "volatile_organic_compounds",
                         "unit_of_measurement": "mg/m³",
                         "state_class": "measurement",
@@ -5751,6 +6651,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -5759,6 +6660,7 @@ _RAW_DEVICE_DATA = {
                         "description": "usb_voltage",
                         "data_type": "voltage",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "device_class": "voltage",
                         "unit_of_measurement": "V",
                         "state_class": "measurement",
@@ -5780,6 +6682,7 @@ _RAW_DEVICE_DATA = {
                         "description": "average_power",
                         "data_type": "power",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "device_class": "power",
                         "unit_of_measurement": "W",
                         "state_class": "measurement",
@@ -5812,6 +6715,7 @@ _RAW_DEVICE_DATA = {
                         "description": "voltage",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -5833,6 +6737,7 @@ _RAW_DEVICE_DATA = {
                         "description": "temperature",
                         "data_type": "temperature",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -5841,6 +6746,7 @@ _RAW_DEVICE_DATA = {
                         "description": "humidity",
                         "data_type": "humidity",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "humidity",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -5849,6 +6755,7 @@ _RAW_DEVICE_DATA = {
                         "description": "co2_concentration",
                         "data_type": "co2_concentration",
                         "conversion": "co2_scaled",
+                                      "processor_type": "co2_scaled",
                         "device_class": "carbon_dioxide",
                         "unit_of_measurement": "ppm",
                         "state_class": "measurement",
@@ -5857,6 +6764,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -5865,6 +6773,7 @@ _RAW_DEVICE_DATA = {
                         "description": "usb_voltage",
                         "data_type": "voltage",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "device_class": "voltage",
                         "unit_of_measurement": "V",
                         "state_class": "measurement",
@@ -5897,6 +6806,7 @@ _RAW_DEVICE_DATA = {
                         "description": "motion_parameter_config",
                         "data_type": "config_bitmask",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "min_value": 0,
                         "max_value": 67108863,
                         "step": 1,
@@ -5949,6 +6859,7 @@ _RAW_DEVICE_DATA = {
                         "description": "temperature",
                         "data_type": "temperature",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -5957,6 +6868,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -6063,18 +6975,19 @@ _RAW_DEVICE_DATA = {
                     },
                 },
             },
-            "switch": {
+            "siren": {
                 "io_configs": {
                     "P1": {
                         "description": "alarm_setting",
                         "data_type": "alarm_playback",
                         "conversion": "type_bit_0",
                         "processor_type": "type_bit_0_switch",
+                        "rw": "RW",
                         "commands": {
                             "on": {"type": CMD_TYPE_ON, "val": 1},
                             "off": {"type": CMD_TYPE_OFF, "val": 0},
-                            "set_config_on": {"type": CMD_TYPE_SET_RAW_ON},
-                            "set_config_off": {"type": CMD_TYPE_SET_RAW_OFF},
+                            "set_value": {"type": CMD_TYPE_SET_RAW_ON},
+                            "set_value_off": {"type": CMD_TYPE_SET_RAW_OFF},
                         },
                     },
                 },
@@ -6436,6 +7349,7 @@ _RAW_DEVICE_DATA = {
                         "description": "door_lock_status",
                         "data_type": "door_lock",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "device_class": "lock",
                     },
                 },
@@ -6446,6 +7360,9 @@ _RAW_DEVICE_DATA = {
                         "description": "status",
                         "data_type": "alarm_status",
                         "conversion": "val_greater_than_zero",
+                        "processor_type": "security_alarm",
+                        "attribute_generator": "raw_value_attributes",
+                        "attribute_config": {"raw_fields": ["val"]},
                         "device_class": "problem",
                     },
                 },
@@ -6456,6 +7373,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -6464,21 +7382,25 @@ _RAW_DEVICE_DATA = {
                         "description": "alarm",
                         "data_type": "alarm_status",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTLO": {
                         "description": "real_time_unlock",
                         "data_type": "lock_event",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "HISLK": {
                         "description": "last_unlock_info",
                         "data_type": "recent_unlock",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTOP": {
                         "description": "operation_record",
                         "data_type": "operation_record",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                 },
             },
@@ -6635,6 +7557,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -6643,21 +7566,25 @@ _RAW_DEVICE_DATA = {
                         "description": "alarm",
                         "data_type": "alarm_status",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTLO": {
                         "description": "real_time_unlock",
                         "data_type": "lock_event",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "HISLK": {
                         "description": "last_unlock_info",
                         "data_type": "recent_unlock",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTOP": {
                         "description": "operation_record",
                         "data_type": "operation_record",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                 },
             },
@@ -6814,6 +7741,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -6822,21 +7750,25 @@ _RAW_DEVICE_DATA = {
                         "description": "alarm",
                         "data_type": "alarm_status",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTLO": {
                         "description": "real_time_unlock",
                         "data_type": "lock_event",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "HISLK": {
                         "description": "last_unlock_info",
                         "data_type": "recent_unlock",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTOP": {
                         "description": "operation_record",
                         "data_type": "operation_record",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                 },
             },
@@ -6993,6 +7925,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -7001,21 +7934,25 @@ _RAW_DEVICE_DATA = {
                         "description": "alarm",
                         "data_type": "alarm_status",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTLO": {
                         "description": "real_time_unlock",
                         "data_type": "lock_event",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "HISLK": {
                         "description": "last_unlock_info",
                         "data_type": "recent_unlock",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTOP": {
                         "description": "operation_record",
                         "data_type": "operation_record",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                 },
             },
@@ -7172,6 +8109,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -7180,21 +8118,25 @@ _RAW_DEVICE_DATA = {
                         "description": "alarm",
                         "data_type": "alarm_status",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTLO": {
                         "description": "real_time_unlock",
                         "data_type": "lock_event",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "HISLK": {
                         "description": "last_unlock_info",
                         "data_type": "recent_unlock",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTOP": {
                         "description": "operation_record",
                         "data_type": "operation_record",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                 },
             },
@@ -7351,6 +8293,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -7359,21 +8302,25 @@ _RAW_DEVICE_DATA = {
                         "description": "alarm",
                         "data_type": "alarm_status",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTLO": {
                         "description": "real_time_unlock",
                         "data_type": "lock_event",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "HISLK": {
                         "description": "last_unlock_info",
                         "data_type": "recent_unlock",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTOP": {
                         "description": "operation_record",
                         "data_type": "operation_record",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                 },
             },
@@ -7530,6 +8477,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -7538,21 +8486,25 @@ _RAW_DEVICE_DATA = {
                         "description": "alarm",
                         "data_type": "alarm_status",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTLO": {
                         "description": "real_time_unlock",
                         "data_type": "lock_event",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "HISLK": {
                         "description": "last_unlock_info",
                         "data_type": "recent_unlock",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTOP": {
                         "description": "operation_record",
                         "data_type": "operation_record",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                 },
             },
@@ -7709,6 +8661,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -7717,21 +8670,25 @@ _RAW_DEVICE_DATA = {
                         "description": "alarm",
                         "data_type": "alarm_status",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTLO": {
                         "description": "real_time_unlock",
                         "data_type": "lock_event",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "HISLK": {
                         "description": "last_unlock_info",
                         "data_type": "recent_unlock",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTOP": {
                         "description": "operation_record",
                         "data_type": "operation_record",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                 },
             },
@@ -7889,6 +8846,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -7897,21 +8855,25 @@ _RAW_DEVICE_DATA = {
                         "description": "alarm",
                         "data_type": "alarm_status",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTLO": {
                         "description": "real_time_unlock",
                         "data_type": "lock_event",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "HISLK": {
                         "description": "last_unlock_info",
                         "data_type": "recent_unlock",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTBEL": {
                         "description": "evtbel",
                         "data_type": "doorbell_message",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                 },
             },
@@ -8068,6 +9030,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -8076,21 +9039,25 @@ _RAW_DEVICE_DATA = {
                         "description": "alarm",
                         "data_type": "alarm_status",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTLO": {
                         "description": "real_time_unlock",
                         "data_type": "lock_event",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "HISLK": {
                         "description": "last_unlock_info",
                         "data_type": "recent_unlock",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTBEL": {
                         "description": "evtbel",
                         "data_type": "doorbell_message",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                 },
             },
@@ -8112,6 +9079,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -8127,6 +9095,7 @@ _RAW_DEVICE_DATA = {
                         "description": "mode",
                         "data_type": "hvac_mode",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "set_mode": {
                                 "type": CMD_TYPE_SET_CONFIG,
@@ -8137,6 +9106,7 @@ _RAW_DEVICE_DATA = {
                         "description": "fan_speed",
                         "data_type": "fan_speed",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "set_fan_speed": {
                                 "type": CMD_TYPE_SET_CONFIG,
@@ -8148,6 +9118,7 @@ _RAW_DEVICE_DATA = {
                         "description": "target_temperature",
                         "data_type": "temperature",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "commands": {
@@ -8160,6 +9131,7 @@ _RAW_DEVICE_DATA = {
                         "description": "temperature",
                         "data_type": "temperature",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -8193,8 +9165,8 @@ _RAW_DEVICE_DATA = {
             },
             "power_control": {
                 "io_field": "O",
-                "on_command": {"type": CMD_TYPE_ON},
-                "off_command": {"type": CMD_TYPE_OFF},
+                "on_command": {"type": CMD_TYPE_ON, "val": 1},
+                "off_command": {"type": CMD_TYPE_OFF, "val": 0},
             },
             "capabilities": [
                 "heating",
@@ -8230,17 +9202,24 @@ _RAW_DEVICE_DATA = {
         "manufacturer": "lifesmart",
         "model": "SL_TR_ACIPM",
         "_generation": 2,
-        "climate_features": {
+        "climate_config": {
+            "template": "fan_hvac",
             "hvac_modes": {
-                1: "auto",  # 自动模式
-                2: "fan_only",  # 仅送风模式
-                3: "cool",  # 制冷模式
-                4: "heat",  # 制热模式
+                "io_field": "P1",
+                "modes": {
+                    1: "auto",  # 自动模式
+                    2: "fan_only",  # 仅送风模式
+                    3: "cool",  # 制冷模式
+                    4: "heat",  # 制热模式
+                },
             },
-            "fan_speeds": {
-                1: "low",  # 低速档
-                2: "medium",  # 中速档
-                3: "high",  # 高速档
+            "fan_modes": {
+                "io_field": "P2",
+                "modes": {
+                    1: "low",  # 低速档
+                    2: "medium",  # 中速档
+                    3: "high",  # 高速档
+                },
             },
         },
         "platforms": {
@@ -8250,6 +9229,7 @@ _RAW_DEVICE_DATA = {
                         "description": "sl_tr_acipm",
                         "data_type": "hvac_mode",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -8268,6 +9248,7 @@ _RAW_DEVICE_DATA = {
                         "description": "fan_speed",
                         "data_type": "fan_speed",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "set_config": {
                                 "type": CMD_TYPE_SET_CONFIG,
@@ -8283,6 +9264,7 @@ _RAW_DEVICE_DATA = {
                         "description": "set_VOC",
                         "data_type": "voc_concentration",
                         "conversion": "val_div_10",
+                                      "processor_type": "val_div_10",
                         "device_class": "volatile_organic_compounds",
                         "unit_of_measurement": "ppm",
                         "commands": {
@@ -8299,6 +9281,7 @@ _RAW_DEVICE_DATA = {
                         "description": "VOC",
                         "data_type": "voc_concentration",
                         "conversion": "val_div_10",
+                                      "processor_type": "val_div_10",
                         "device_class": "volatile_organic_compounds",
                         "unit_of_measurement": "ppm",
                         "state_class": "measurement",
@@ -8307,6 +9290,7 @@ _RAW_DEVICE_DATA = {
                         "description": "PM2.5",
                         "data_type": "pm25",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "pm25",
                         "unit_of_measurement": "μg/m³",
                         "state_class": "measurement",
@@ -8315,6 +9299,7 @@ _RAW_DEVICE_DATA = {
                         "description": "temperature",
                         "data_type": "temperature",
                         "conversion": "val_div_10",
+                                      "processor_type": "val_div_10",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -8330,13 +9315,21 @@ _RAW_DEVICE_DATA = {
         "manufacturer": "lifesmart",
         "model": "SL_CP_DN",
         "_generation": 2,
-        "climate_features": {
+        "climate_config": {
+            "template": "floor_heating",
             "hvac_modes": {
-                1: "heat",
+                "io_field": "P1",
+                "modes": {
+                    1: "heat",
+                    2: "auto",
+                },
             },
-            "temperature_range": {
-                "min": 5,
-                "max": 40,
+            "temperature": {
+                "target_io": "P3",
+                "current_io": "P4",
+                "range": [5, 40],
+                "precision": 0.1,
+                "conversion": {"source": "val_div_10"},
             },
         },
         "platforms": {
@@ -8346,6 +9339,7 @@ _RAW_DEVICE_DATA = {
                         "description": "sl_cp_dn",
                         "data_type": "hvac_mode",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -8364,6 +9358,7 @@ _RAW_DEVICE_DATA = {
                         "description": "target_temperature",
                         "data_type": "temperature",
                         "conversion": "val_div_10",
+                                      "processor_type": "val_div_10",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "commands": {
@@ -8380,6 +9375,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "device_class": "opening",
                     },
                 }
@@ -8390,6 +9386,7 @@ _RAW_DEVICE_DATA = {
                         "description": "temperature",
                         "data_type": "temperature",
                         "conversion": "val_div_10",
+                                      "processor_type": "val_div_10",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -8398,6 +9395,7 @@ _RAW_DEVICE_DATA = {
                         "description": "temperature",
                         "data_type": "temperature",
                         "conversion": "val_div_10",
+                                      "processor_type": "val_div_10",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -8412,17 +9410,32 @@ _RAW_DEVICE_DATA = {
         "manufacturer": "lifesmart",
         "model": "SL_CP_AIR",
         "_generation": 2,
-        "climate_features": {
+        "climate_config": {
+            "template": "fan_coil",
             "hvac_modes": {
-                0: "cool",  # 制冷模式
-                1: "heat",  # 制热模式
-                2: "fan_only",  # 仅送风模式
+                "io_field": "P1",
+                "modes": {
+                    0: "cool",  # 制冷模式
+                    1: "heat",  # 制热模式
+                    2: "fan_only",  # 仅送风模式
+                    3: "auto",  # 自动模式
+                },
             },
-            "fan_speeds": {
-                0: "auto",  # 自动风速
-                1: "low",  # 低速档
-                2: "medium",  # 中速档
-                3: "high",  # 高速档
+            "fan_modes": {
+                "io_field": "P1",
+                "modes": {
+                    0: "auto",  # 自动风速
+                    1: "low",  # 低速档
+                    2: "medium",  # 中速档
+                    3: "high",  # 高速档
+                },
+            },
+            "temperature": {
+                "target_io": "P4",
+                "current_io": "P5",
+                "range": [10, 35],
+                "precision": 0.1,
+                "conversion": {"source": "val_div_10"},
             },
         },
         "platforms": {
@@ -8432,6 +9445,7 @@ _RAW_DEVICE_DATA = {
                         "description": "sl_cp_air",
                         "data_type": "hvac_mode",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -8450,6 +9464,7 @@ _RAW_DEVICE_DATA = {
                         "description": "target_temperature",
                         "data_type": "temperature",
                         "conversion": "val_div_10",
+                                      "processor_type": "val_div_10",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "commands": {
@@ -8466,6 +9481,7 @@ _RAW_DEVICE_DATA = {
                         "description": "valve",
                         "data_type": "valve_status",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "device_class": "opening",
                     },
                 }
@@ -8476,11 +9492,13 @@ _RAW_DEVICE_DATA = {
                         "description": "fan_speed",
                         "data_type": "fan_speed",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "P5": {
                         "description": "temperature",
                         "data_type": "temperature",
                         "conversion": "val_div_10",
+                                      "processor_type": "val_div_10",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -8503,6 +9521,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -8518,6 +9537,7 @@ _RAW_DEVICE_DATA = {
                         "description": "mode",
                         "data_type": "hvac_mode",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "set_config": {
                                 "type": CMD_TYPE_SET_CONFIG,
@@ -8528,6 +9548,7 @@ _RAW_DEVICE_DATA = {
                         "description": "target_temperature",
                         "data_type": "temperature",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "commands": {
@@ -8540,6 +9561,7 @@ _RAW_DEVICE_DATA = {
                         "description": "fan_speed",
                         "data_type": "fan_speed",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "set_fan_speed": {
                                 "type": CMD_TYPE_SET_CONFIG,
@@ -8554,6 +9576,7 @@ _RAW_DEVICE_DATA = {
                         "description": "temperature",
                         "data_type": "temperature",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -8576,6 +9599,7 @@ _RAW_DEVICE_DATA = {
                         "description": "turn_on_switch",
                         "data_type": "hvac_mode",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -8594,6 +9618,7 @@ _RAW_DEVICE_DATA = {
                         "description": "target_temperature",
                         "data_type": "temperature",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "commands": {
@@ -8610,6 +9635,7 @@ _RAW_DEVICE_DATA = {
                         "description": "temperature",
                         "data_type": "temperature",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -8618,11 +9644,13 @@ _RAW_DEVICE_DATA = {
                         "description": "alarm",
                         "data_type": "alarm_status",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "P6": {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -8635,6 +9663,7 @@ _RAW_DEVICE_DATA = {
                         "description": "status",
                         "data_type": "alarm_status",
                         "conversion": "direct_value",
+                        "processor_type": "direct_value",
                         "device_class": "problem",
                     },
                 }
@@ -8655,6 +9684,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -8670,6 +9700,7 @@ _RAW_DEVICE_DATA = {
                         "description": "mode",
                         "data_type": "config_bitmask",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "set_config": {
                                 "type": CMD_TYPE_SET_CONFIG,
@@ -8680,6 +9711,7 @@ _RAW_DEVICE_DATA = {
                         "description": "target_temperature",
                         "data_type": "temperature",
                         "conversion": "val_div_10",
+                                      "processor_type": "val_div_10",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "commands": {
@@ -8696,6 +9728,7 @@ _RAW_DEVICE_DATA = {
                         "description": "valve",
                         "data_type": "valve_status",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "device_class": "opening",
                     },
                 }
@@ -8706,6 +9739,7 @@ _RAW_DEVICE_DATA = {
                         "description": "temperature",
                         "data_type": "temperature",
                         "conversion": "val_div_10",
+                                      "processor_type": "val_div_10",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -8714,6 +9748,7 @@ _RAW_DEVICE_DATA = {
                         "description": "temperature",
                         "data_type": "temperature",
                         "conversion": "val_div_10",
+                                      "processor_type": "val_div_10",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -8745,18 +9780,21 @@ _RAW_DEVICE_DATA = {
                             "description": "status",
                             "data_type": "status_input",
                             "conversion": "type_bit_0",
+                            "processor_type": "type_bit_0_switch",
                             "device_class": "moving",
                         },
                         "P6": {
                             "description": "status",
                             "data_type": "status_input",
                             "conversion": "type_bit_0",
+                            "processor_type": "type_bit_0_switch",
                             "device_class": "moving",
                         },
                         "P7": {
                             "description": "status",
                             "data_type": "status_input",
                             "conversion": "type_bit_0",
+                            "processor_type": "type_bit_0_switch",
                             "device_class": "moving",
                         },
                     },
@@ -8858,6 +9896,7 @@ _RAW_DEVICE_DATA = {
                         "description": "open_curtain",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "open": {
                                 "type": CMD_TYPE_ON,
@@ -8869,6 +9908,7 @@ _RAW_DEVICE_DATA = {
                         "description": "close_curtain",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "close": {
                                 "type": CMD_TYPE_ON,
@@ -8880,6 +9920,7 @@ _RAW_DEVICE_DATA = {
                         "description": "curtain",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "stop": {
                                 "type": CMD_TYPE_ON,
@@ -8895,6 +9936,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -8910,6 +9952,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -8925,6 +9968,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -8944,18 +9988,21 @@ _RAW_DEVICE_DATA = {
                         "description": "status",
                         "data_type": "status_input",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "device_class": "moving",
                     },
                     "P6": {
                         "description": "status",
                         "data_type": "status_input",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "device_class": "moving",
                     },
                     "P7": {
                         "description": "status",
                         "data_type": "status_input",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "device_class": "moving",
                     },
                 }
@@ -8966,6 +10013,7 @@ _RAW_DEVICE_DATA = {
                         "description": "control",
                         "data_type": "control_config",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "set_config": {
                                 "type": CMD_TYPE_SET_CONFIG,
@@ -8998,18 +10046,21 @@ _RAW_DEVICE_DATA = {
                             "description": "status",
                             "data_type": "status_input",
                             "conversion": "type_bit_0",
+                            "processor_type": "type_bit_0_switch",
                             "device_class": "moving",
                         },
                         "P6": {
                             "description": "status",
                             "data_type": "status_input",
                             "conversion": "type_bit_0",
+                            "processor_type": "type_bit_0_switch",
                             "device_class": "moving",
                         },
                         "P7": {
                             "description": "status",
                             "data_type": "status_input",
                             "conversion": "type_bit_0",
+                            "processor_type": "type_bit_0_switch",
                             "device_class": "moving",
                         },
                     },
@@ -9111,6 +10162,7 @@ _RAW_DEVICE_DATA = {
                         "description": "curtain",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "open": {
                                 "type": CMD_TYPE_ON,
@@ -9122,6 +10174,7 @@ _RAW_DEVICE_DATA = {
                         "description": "curtain",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "close": {
                                 "type": CMD_TYPE_ON,
@@ -9133,6 +10186,7 @@ _RAW_DEVICE_DATA = {
                         "description": "curtain",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "stop": {
                                 "type": CMD_TYPE_ON,
@@ -9148,6 +10202,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -9163,6 +10218,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -9178,6 +10234,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -9193,6 +10250,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -9208,6 +10266,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -9223,6 +10282,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -9242,18 +10302,21 @@ _RAW_DEVICE_DATA = {
                         "description": "status",
                         "data_type": "status_input",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "device_class": "moving",
                     },
                     "P6": {
                         "description": "status",
                         "data_type": "status_input",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "device_class": "moving",
                     },
                     "P7": {
                         "description": "status",
                         "data_type": "status_input",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "device_class": "moving",
                     },
                 }
@@ -9264,6 +10327,7 @@ _RAW_DEVICE_DATA = {
                         "description": "control",
                         "data_type": "control_config",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "set_config": {
                                 "type": CMD_TYPE_SET_CONFIG,
@@ -9289,6 +10353,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "energy_consumption",
                         "conversion": "ieee754_or_friendly",
+                                      "processor_type": "ieee754_or_friendly",
                         "unit_of_measurement": "kWh",
                         "device_class": "energy",
                         "state_class": "total_increasing",
@@ -9297,6 +10362,7 @@ _RAW_DEVICE_DATA = {
                         "description": "power",
                         "data_type": "power",
                         "conversion": "ieee754_or_friendly",
+                                      "processor_type": "ieee754_or_friendly",
                         "unit_of_measurement": "W",
                         "device_class": "power",
                         "state_class": "measurement",
@@ -9319,6 +10385,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -9327,16 +10394,19 @@ _RAW_DEVICE_DATA = {
                         "description": "alarm",
                         "data_type": "alarm_status",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "EVTLO": {
                         "description": "real_time_unlock",
                         "data_type": "lock_event",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "HISLK": {
                         "description": "last_unlock_info",
                         "data_type": "recent_unlock",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                 }
             },
@@ -9356,6 +10426,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_1",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -9371,6 +10442,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_2",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -9386,6 +10458,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch_3",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -9415,6 +10488,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -9444,6 +10518,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -9459,6 +10534,7 @@ _RAW_DEVICE_DATA = {
                         "description": "mode",
                         "data_type": "hvac_mode",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "set_mode": {
                                 "type": CMD_TYPE_SET_CONFIG,
@@ -9469,6 +10545,7 @@ _RAW_DEVICE_DATA = {
                         "description": "fan_speed",
                         "data_type": "fan_speed",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "set_fan_speed": {
                                 "type": CMD_TYPE_SET_CONFIG,
@@ -9484,6 +10561,7 @@ _RAW_DEVICE_DATA = {
                         "description": "target_temperature",
                         "data_type": "temperature",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "commands": {
@@ -9496,6 +10574,7 @@ _RAW_DEVICE_DATA = {
                         "description": "temperature",
                         "data_type": "temperature",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -9518,6 +10597,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -9533,6 +10613,7 @@ _RAW_DEVICE_DATA = {
                         "description": "mode",
                         "data_type": "hvac_mode",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "set_mode": {
                                 "type": CMD_TYPE_SET_CONFIG,
@@ -9543,6 +10624,7 @@ _RAW_DEVICE_DATA = {
                         "description": "fan_speed",
                         "data_type": "fan_speed",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "set_fan_speed": {
                                 "type": CMD_TYPE_SET_CONFIG,
@@ -9558,6 +10640,7 @@ _RAW_DEVICE_DATA = {
                         "description": "target_temperature",
                         "data_type": "temperature",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "commands": {
@@ -9570,6 +10653,7 @@ _RAW_DEVICE_DATA = {
                         "description": "temperature",
                         "data_type": "temperature",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -9592,6 +10676,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -9607,6 +10692,7 @@ _RAW_DEVICE_DATA = {
                         "description": "mode",
                         "data_type": "mode_config",
                         "conversion": "direct_value",
+                        "processor_type": "direct_value",
                         "commands": {
                             "set_mode": {
                                 "type": CMD_TYPE_SET_VAL,
@@ -9621,16 +10707,19 @@ _RAW_DEVICE_DATA = {
                         "description": "fan_speed",
                         "data_type": "fan_speed",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "F2": {
                         "description": "fan_speed",
                         "data_type": "fan_speed",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "T": {
                         "description": "ambient_temperature",
                         "data_type": "temperature",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -9653,6 +10742,7 @@ _RAW_DEVICE_DATA = {
                         "description": "v_ind_s",
                         "data_type": "generic_value",
                         "conversion": "ieee754_or_friendly",
+                                      "processor_type": "ieee754_or_friendly",
                     },
                 }
             },
@@ -9673,6 +10763,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -9688,6 +10779,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -9707,11 +10799,13 @@ _RAW_DEVICE_DATA = {
                         "description": "v_ind_s",
                         "data_type": "generic_value",
                         "conversion": "ieee754_or_friendly",
+                                      "processor_type": "ieee754_or_friendly",
                     },
                     "EE": {
                         "description": "energy",
                         "data_type": "energy_consumption",
                         "conversion": "ieee754_or_friendly",
+                                      "processor_type": "ieee754_or_friendly",
                         "unit_of_measurement": "kWh",
                         "device_class": "energy",
                         "state_class": "total_increasing",
@@ -9720,6 +10814,7 @@ _RAW_DEVICE_DATA = {
                         "description": "electric",
                         "data_type": "energy_consumption",
                         "conversion": "ieee754_or_friendly",
+                                      "processor_type": "ieee754_or_friendly",
                         "unit_of_measurement": "kWh",
                         "device_class": "energy",
                         "state_class": "total_increasing",
@@ -9728,6 +10823,7 @@ _RAW_DEVICE_DATA = {
                         "description": "power",
                         "data_type": "power",
                         "conversion": "ieee754_or_friendly",
+                                      "processor_type": "ieee754_or_friendly",
                         "unit_of_measurement": "W",
                         "device_class": "power",
                         "state_class": "measurement",
@@ -9736,6 +10832,7 @@ _RAW_DEVICE_DATA = {
                         "description": "power_factor",
                         "data_type": "power_factor",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "device_class": "power_factor",
                         "state_class": "measurement",
                     },
@@ -9743,6 +10840,7 @@ _RAW_DEVICE_DATA = {
                         "description": "power",
                         "data_type": "power_factor",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "device_class": "power_factor",
                         "state_class": "measurement",
                     },
@@ -9750,6 +10848,7 @@ _RAW_DEVICE_DATA = {
                         "description": "electric",
                         "data_type": "frequency",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "unit_of_measurement": "Hz",
                         "device_class": "frequency",
                         "state_class": "measurement",
@@ -9758,6 +10857,7 @@ _RAW_DEVICE_DATA = {
                         "description": "electric",
                         "data_type": "frequency",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "unit_of_measurement": "Hz",
                         "device_class": "frequency",
                         "state_class": "measurement",
@@ -9766,6 +10866,7 @@ _RAW_DEVICE_DATA = {
                         "description": "current",
                         "data_type": "current",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "unit_of_measurement": "A",
                         "device_class": "current",
                         "state_class": "measurement",
@@ -9774,6 +10875,7 @@ _RAW_DEVICE_DATA = {
                         "description": "electric",
                         "data_type": "current",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "unit_of_measurement": "A",
                         "device_class": "current",
                         "state_class": "measurement",
@@ -9782,6 +10884,7 @@ _RAW_DEVICE_DATA = {
                         "description": "voltage",
                         "data_type": "voltage",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "unit_of_measurement": "V",
                         "device_class": "voltage",
                         "state_class": "measurement",
@@ -9790,6 +10893,7 @@ _RAW_DEVICE_DATA = {
                         "description": "electric",
                         "data_type": "voltage",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "unit_of_measurement": "V",
                         "device_class": "voltage",
                         "state_class": "measurement",
@@ -9798,6 +10902,7 @@ _RAW_DEVICE_DATA = {
                         "description": "temperature",
                         "data_type": "temperature",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "unit_of_measurement": "°C",
                         "device_class": "temperature",
                         "state_class": "measurement",
@@ -9806,6 +10911,7 @@ _RAW_DEVICE_DATA = {
                         "description": "humidity",
                         "data_type": "humidity",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "unit_of_measurement": "%",
                         "device_class": "humidity",
                         "state_class": "measurement",
@@ -9814,6 +10920,7 @@ _RAW_DEVICE_DATA = {
                         "description": "PM2.5",
                         "data_type": "pm25",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "unit_of_measurement": "µg/m³",
                         "device_class": "pm25",
                         "state_class": "measurement",
@@ -9822,6 +10929,7 @@ _RAW_DEVICE_DATA = {
                         "description": "PM10",
                         "data_type": "pm10",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "unit_of_measurement": "µg/m³",
                         "device_class": "pm10",
                         "state_class": "measurement",
@@ -9830,6 +10938,7 @@ _RAW_DEVICE_DATA = {
                         "description": "coppm",
                         "data_type": "co_concentration",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "unit_of_measurement": "ppm",
                         "device_class": "carbon_monoxide",
                         "state_class": "measurement",
@@ -9838,6 +10947,7 @@ _RAW_DEVICE_DATA = {
                         "description": "coppm",
                         "data_type": "co2_concentration",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "unit_of_measurement": "ppm",
                         "device_class": "carbon_dioxide",
                         "state_class": "measurement",
@@ -9846,6 +10956,7 @@ _RAW_DEVICE_DATA = {
                         "description": "coppm",
                         "data_type": "formaldehyde_concentration",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "unit_of_measurement": "ppm",
                         "device_class": "volatile_organic_compounds",
                         "state_class": "measurement",
@@ -9854,6 +10965,7 @@ _RAW_DEVICE_DATA = {
                         "description": "coppm",
                         "data_type": "oxygen_concentration",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "unit_of_measurement": "vol%",
                         "state_class": "measurement",
                     },
@@ -9861,6 +10973,7 @@ _RAW_DEVICE_DATA = {
                         "description": "coppm",
                         "data_type": "ammonia_concentration",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "unit_of_measurement": "ppm",
                         "state_class": "measurement",
                     },
@@ -9868,6 +10981,7 @@ _RAW_DEVICE_DATA = {
                         "description": "coppm",
                         "data_type": "h2s_concentration",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "unit_of_measurement": "ppm",
                         "state_class": "measurement",
                     },
@@ -9875,6 +10989,7 @@ _RAW_DEVICE_DATA = {
                         "description": "TVOC",
                         "data_type": "tvoc_concentration",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "unit_of_measurement": "mg/m³",
                         "device_class": "volatile_organic_compounds",
                         "state_class": "measurement",
@@ -9883,6 +10998,7 @@ _RAW_DEVICE_DATA = {
                         "description": "co2ppm",
                         "data_type": "noise_level",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "unit_of_measurement": "dB",
                         "device_class": "sound_pressure",
                         "state_class": "measurement",
@@ -9891,6 +11007,7 @@ _RAW_DEVICE_DATA = {
                         "description": "ch20ppm",
                         "data_type": "smoke_concentration",
                         "conversion": "friendly_value",
+                                      "processor_type": "friendly_value",
                         "unit_of_measurement": "ppm",
                         "state_class": "measurement",
                     },
@@ -9915,6 +11032,11 @@ _RAW_DEVICE_DATA = {
                         "description": "control",
                         "data_type": "infrared_light",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
+                        "has_brightness": False,
+                        "has_color": False,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -9934,6 +11056,7 @@ _RAW_DEVICE_DATA = {
                         "description": "motion",
                         "data_type": "motion_status",
                         "conversion": "direct_value",
+                        "processor_type": "direct_value",
                         "device_class": "motion",
                     },
                 }
@@ -9944,6 +11067,7 @@ _RAW_DEVICE_DATA = {
                         "description": "illuminance",
                         "data_type": "illuminance",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "illuminance",
                         "unit_of_measurement": "lx",
                         "state_class": "measurement",
@@ -9952,6 +11076,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -9974,12 +11099,14 @@ _RAW_DEVICE_DATA = {
                         "description": "button",
                         "data_type": "keypad_status",
                         "conversion": "direct_value",
+                        "processor_type": "direct_value",
                         "device_class": "moving",
                     },
                     "TR": {
                         "description": "tamper",
                         "data_type": "tamper_status",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "device_class": "tamper",
                     },
                 }
@@ -9990,6 +11117,7 @@ _RAW_DEVICE_DATA = {
                         "description": "temperature",
                         "data_type": "temperature",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -9998,6 +11126,7 @@ _RAW_DEVICE_DATA = {
                         "description": "energy",
                         "data_type": "battery",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -10084,6 +11213,11 @@ _RAW_DEVICE_DATA = {
                         "description": "control",
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
+                                      "processor_type": "type_bit_0_switch",
+                        "has_brightness": False,
+                        "has_color": False,
+                        "has_color_temp": False,
+                        "switch_processor": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -10103,11 +11237,13 @@ _RAW_DEVICE_DATA = {
                         "description": "status",
                         "data_type": "garage_door_status",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                     "P3": {
                         "description": "control",
                         "data_type": "garage_door_control",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "open": {
                                 "type": CMD_TYPE_SET_VAL,
@@ -10146,6 +11282,7 @@ _RAW_DEVICE_DATA = {
                         "description": "control",
                         "data_type": "alarm_playback",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -10167,6 +11304,7 @@ _RAW_DEVICE_DATA = {
                         "description": "control",
                         "data_type": "volume_control",
                         "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
                         "commands": {
                             "unmute": {
                                 "type": CMD_TYPE_ON,
@@ -10195,22 +11333,32 @@ _RAW_DEVICE_DATA = {
         "manufacturer": "lifesmart",
         "model": "SL_NATURE",
         "_generation": 2,
-        "climate_features": {
+        "climate_config": {
+            "template": "nature_panel",
             "hvac_modes": {
-                0: "auto",
-                3: "cool",
-                4: "heat",
-                5: "fan_only",
+                "io_field": "P7",
+                "modes": {
+                    0: "auto",
+                    3: "cool",
+                    4: "heat",
+                    5: "fan_only",
+                },
             },
-            "fan_speeds": {
-                15: "low",
-                45: "medium",
-                75: "high",
-                101: "auto",
+            "fan_modes": {
+                "io_field": "P10",
+                "modes": {
+                    15: "low",
+                    45: "medium",
+                    75: "high",
+                    101: "auto",
+                },
             },
-            "temperature_range": {
-                "min": 5,
-                "max": 35,
+            "temperature": {
+                "target_io": "P8",
+                "current_io": "P4",
+                "range": [5, 35],
+                "precision": 0.1,
+                "conversion": {"source": "val_div_10"},
             },
         },
         "platforms": {},
@@ -10398,6 +11546,7 @@ _RAW_DEVICE_DATA = {
                         "description": "switch",
                         "data_type": "binary_switch",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "on": {
                                 "type": "CMD_TYPE_ON",
@@ -10413,6 +11562,7 @@ _RAW_DEVICE_DATA = {
                         "description": "mode",
                         "data_type": "hvac_mode",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "set_config": {
                                 "type": "CMD_TYPE_SET_VAL",
@@ -10423,6 +11573,7 @@ _RAW_DEVICE_DATA = {
                         "description": "target_temperature",
                         "data_type": "temperature",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "unit_of_measurement": "°C",
                         "commands": {
                             "set_temperature": {
@@ -10434,6 +11585,7 @@ _RAW_DEVICE_DATA = {
                         "description": "target_fan_speed",
                         "data_type": "fan_speed",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                         "commands": {
                             "set_config": {
                                 "type": "CMD_TYPE_SET_CONFIG",
@@ -10454,6 +11606,7 @@ _RAW_DEVICE_DATA = {
                         "description": "temperature",
                         "data_type": "temperature",
                         "conversion": "v_field",
+                                      "processor_type": "direct_value",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                     },
@@ -10461,6 +11614,7 @@ _RAW_DEVICE_DATA = {
                         "description": "fan_speed",
                         "data_type": "fan_speed",
                         "conversion": "direct_value",
+                                      "processor_type": "direct_value",
                     },
                 }
             },
@@ -10470,12 +11624,14 @@ _RAW_DEVICE_DATA = {
                         "description": "valve",
                         "data_type": "valve_status",
                         "conversion": "direct_value",
+                        "processor_type": "direct_value",
                         "device_class": "opening",
                     },
                     "P3": {
                         "description": "valve",
                         "data_type": "valve_status",
                         "conversion": "direct_value",
+                        "processor_type": "direct_value",
                         "device_class": "opening",
                     },
                 }
@@ -10735,20 +11891,11 @@ _RAW_DEVICE_DATA = {
 }
 
 
-# 导出设备数据供外部使用
-def get_device_data(device_id: str) -> Dict[str, Any]:
-    """获取指定设备的数据"""
-    return _RAW_DEVICE_DATA.get(device_id, {})
-
-
-def get_all_device_ids() -> list:
-    """获取所有设备ID列表"""
-    return list(_RAW_DEVICE_DATA.keys())
-
-
 # ================= 测试设备配置 =================
-# 仅用于测试环境的虚拟设备配置
-_RAW_DEVICE_DATA["VIRTUAL_TEST"] = {
+# 仅用于测试环境的虚拟设备配置。生产导出的 DEVICE_SPECS_DATA 不包含该条目；
+# 测试如需显式访问虚拟/原始数据，应使用 VIRTUAL_TEST_DEVICE_SPEC、
+# TEST_DEVICE_SPECS_DATA 或 _RAW_DEVICE_DATA。
+VIRTUAL_TEST_DEVICE_SPEC: Dict[str, Any] = {
     "name": "虚拟测试设备",
     "sensor": {
         "TEST": {
@@ -10759,19 +11906,55 @@ _RAW_DEVICE_DATA["VIRTUAL_TEST"] = {
         },
     },
 }
+_RAW_DEVICE_DATA["VIRTUAL_TEST"] = VIRTUAL_TEST_DEVICE_SPEC
+
+
+def _is_strict_production_device_id(device_id: str) -> bool:
+    """生产 strict corpus：大写设备键，排除显式测试/示例项。"""
+    return device_id.isupper() and device_id != "VIRTUAL_TEST"
+
+
+# 导出设备数据和配置供生产外部使用：仅 strict production corpus。
+DEVICE_SPECS_DATA: Dict[str, Dict[str, Any]] = {
+    device_id: spec
+    for device_id, spec in _RAW_DEVICE_DATA.items()
+    if _is_strict_production_device_id(device_id)
+}
+
+# 测试显式原始/虚拟数据入口；不得用于生产面导出。
+TEST_DEVICE_SPECS_DATA = _RAW_DEVICE_DATA
+
+
+def get_device_data(device_id: str) -> Dict[str, Any]:
+    """获取生产设备的数据；不返回 VIRTUAL_TEST 或 lowercase 示例项。"""
+    return DEVICE_SPECS_DATA.get(device_id, {})
+
+
+def get_all_device_ids() -> list:
+    """获取所有生产设备ID列表。"""
+    return list(DEVICE_SPECS_DATA.keys())
+
+
+def get_raw_device_data(device_id: str) -> Dict[str, Any]:
+    """测试/审计专用：获取原始设备数据（包含 VIRTUAL_TEST 和 lowercase 示例项）。"""
+    return _RAW_DEVICE_DATA.get(device_id, {})
+
+
+def get_all_raw_device_ids() -> list:
+    """测试/审计专用：获取全部原始设备ID列表。"""
+    return list(_RAW_DEVICE_DATA.keys())
 
 
 def get_device_count() -> int:
-    """获取设备总数"""
-    return len(_RAW_DEVICE_DATA)
+    """获取生产 strict 设备总数（大写设备键，排除测试/示例项）。"""
+    return len(DEVICE_SPECS_DATA)
 
 
-# [GEN2 CONFIG NOTE]
-# Device-centric Generation 2 specs carry their own platform command mappings.
-# The constants below are retained only as explicit shared mapping tables for
-# tests and focused helpers that still need direct keyed access.
+# [GEN2 配置说明]
+# 面向设备的 Gen2 规格自带平台命令映射。
+# 以下常量仅保留为显式共享映射表，供仍需按键直接访问的测试和聚焦 helper 使用。
 #
-# Explicit non-position cover command table:
+# 显式非定位窗帘命令表：
 # - NON_POSITIONAL_COVER_CONFIG → declared cover command ports
 #   (SL_SW_WIN, SL_P_V2, SL_CN_IF, SL_CN_FE, SL_P, SL_JEMA)
 # - HVAC mode mappings → 2 climate devices (SL_TR_ACIPM, SL_CP_AIR)
@@ -10779,61 +11962,61 @@ def get_device_count() -> int:
 # - Bitmask configurations → 10 lock devices (all ALM and EVTLO configs)
 
 LIFESMART_F_HVAC_MODE_MAP = {
-    1: HVACMode.AUTO,
-    2: HVACMode.FAN_ONLY,
-    3: HVACMode.COOL,
-    4: HVACMode.HEAT,
+    1: "auto",
+    2: "fan_only",
+    3: "cool",
+    4: "heat",
 }
 REVERSE_F_HVAC_MODE_MAP = {v: k for k, v in LIFESMART_F_HVAC_MODE_MAP.items()}
 
 LIFESMART_HVAC_MODE_MAP = {
-    1: HVACMode.AUTO,
-    2: HVACMode.FAN_ONLY,
-    3: HVACMode.COOL,
-    4: HVACMode.HEAT,
-    5: HVACMode.DRY,
-    7: HVACMode.HEAT,
-    8: HVACMode.HEAT_COOL,
+    1: "auto",
+    2: "fan_only",
+    3: "cool",
+    4: "heat",
+    5: "dry",
+    7: "heat",
+    8: "heat_cool",
 }
 REVERSE_LIFESMART_HVAC_MODE_MAP = {
-    HVACMode.AUTO: 1,
-    HVACMode.FAN_ONLY: 2,
-    HVACMode.COOL: 3,
-    HVACMode.HEAT: 4,
-    HVACMode.DRY: 5,
-    HVACMode.HEAT_COOL: 8,
+    "auto": 1,
+    "fan_only": 2,
+    "cool": 3,
+    "heat": 4,
+    "dry": 5,
+    "heat_cool": 8,
 }
 
 LIFESMART_CP_AIR_HVAC_MODE_MAP = {
-    0: HVACMode.COOL,
-    1: HVACMode.HEAT,
-    2: HVACMode.FAN_ONLY,
+    0: "cool",
+    1: "heat",
+    2: "fan_only",
 }
 REVERSE_LIFESMART_CP_AIR_HVAC_MODE_MAP = {
     v: k for k, v in LIFESMART_CP_AIR_HVAC_MODE_MAP.items()
 }
 
 LIFESMART_ACIPM_FAN_MAP = {
-    FAN_LOW: 1,
-    FAN_MEDIUM: 2,
-    FAN_HIGH: 3,
+    "low": 1,
+    "medium": 2,
+    "high": 3,
 }
 
 LIFESMART_CP_AIR_FAN_MAP = {
-    FAN_AUTO: 0,
-    FAN_LOW: 1,
-    FAN_MEDIUM: 2,
-    FAN_HIGH: 3,
+    "auto": 0,
+    "low": 1,
+    "medium": 2,
+    "high": 3,
 }
 REVERSE_LIFESMART_CP_AIR_FAN_MAP = {
     v: k for k, v in LIFESMART_CP_AIR_FAN_MAP.items()
 }
 
 LIFESMART_TF_FAN_MAP = {
-    FAN_AUTO: 101,
-    FAN_LOW: 15,
-    FAN_MEDIUM: 45,
-    FAN_HIGH: 75,
+    "auto": 101,
+    "low": 15,
+    "medium": 45,
+    "high": 75,
 }
 
 NON_POSITIONAL_COVER_CONFIG = {
@@ -10846,4 +12029,5 @@ NON_POSITIONAL_COVER_CONFIG = {
 }
 
 # 导出设备数据和配置供外部使用
-DEVICE_SPECS_DATA = _RAW_DEVICE_DATA
+# DEVICE_SPECS_DATA is intentionally production-facing only; VIRTUAL_TEST remains
+# available via TEST_DEVICE_SPECS_DATA / VIRTUAL_TEST_DEVICE_SPEC / _RAW_DEVICE_DATA.

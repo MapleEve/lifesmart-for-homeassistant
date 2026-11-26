@@ -24,10 +24,13 @@ LifeSmart Camera 平台支持模块
 - 优雅的异常处理和日志记录
 """
 
+import asyncio
 import logging
 from typing import Any
 
-from homeassistant.components.camera import Camera
+import aiohttp
+
+from homeassistant.components.camera import Camera, SUPPORT_STREAM
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -140,7 +143,7 @@ class LifeSmartCamera(Camera):
         self._devtype = device.get(DEVICE_TYPE_KEY, "")
         self._me = device.get(DEVICE_ID_KEY, "")
         self._agt = device.get(HUB_ID_KEY, "")
-        self._name = device.get(DEVICE_NAME_KEY, "Camera")
+        self._device_name = device.get(DEVICE_NAME_KEY, "Camera")
 
         # 生成唯一ID
         self._unique_id = generate_unique_id(
@@ -150,14 +153,49 @@ class LifeSmartCamera(Camera):
             self._sub_key,
         )
 
+        # 提取摄像头流地址（通过 Gen2 IO 配置解析）
+        self._stream_source = self._resolve_stream_source()
+
         # 状态缓存
         self._attr_available = True
 
         _LOGGER.debug(
-            "Initialized camera %s for device %s",
+            "Initialized camera %s for device %s (stream=%s)",
             self._unique_id,
             self._me,
+            "yes" if self._stream_source else "no",
         )
+
+    def _resolve_stream_source(self) -> str | None:
+        """通过 Gen2 resolver 解析摄像头流地址。
+
+        读取 device_specs 中 camera 平台的 stream IO 配置 (conversion=camera_url)，
+        从设备实时数据中提取流 URL。
+        """
+        try:
+            from .core.resolver import get_device_resolver
+
+            resolver = get_device_resolver()
+            io_config = resolver.get_io_config(self._device, "camera", "stream")
+            if (
+                not isinstance(io_config, dict)
+                or io_config.get("conversion") != "camera_url"
+            ):
+                return None
+
+            device_data = self._device.get(DEVICE_DATA_KEY, {})
+            stream_data = device_data.get("stream", {})
+            if isinstance(stream_data, dict):
+                url = stream_data.get("v") or stream_data.get("url")
+                if isinstance(url, str) and url.startswith("http"):
+                    return url
+        except Exception as exc:
+            _LOGGER.debug(
+                "Failed to resolve camera stream source for %s: %s",
+                self._unique_id,
+                exc,
+            )
+        return None
 
     @property
     def unique_id(self) -> str:
@@ -168,15 +206,15 @@ class LifeSmartCamera(Camera):
     def name(self) -> str:
         """返回实体的名称。"""
         if self._sub_key and len(get_camera_subdevices(self._device)) > 1:
-            return f"{self._name} {self._sub_key}"
-        return self._name
+            return f"{self._device_name} {self._sub_key}"
+        return self._device_name
 
     @property
     def device_info(self) -> dict[str, Any]:
         """返回设备信息。"""
         return {
             "identifiers": {(DOMAIN, self._me)},
-            "name": self._name,
+            "name": self._device_name,
             "model": self._devtype,
             "manufacturer": "LifeSmart",
             "via_device": (DOMAIN, self._agt),
@@ -204,9 +242,11 @@ class LifeSmartCamera(Camera):
         device_data = self._device.get(DEVICE_DATA_KEY, {})
         m_data = device_data.get("M")
 
-        if m_data and isinstance(m_data, dict):
+        if isinstance(m_data, dict):
+            if "val" not in m_data:
+                return None
             # val=1表示检测到移动
-            return m_data.get("val", 0) == 1
+            return m_data["val"] == 1
 
         return None
 
@@ -238,24 +278,55 @@ class LifeSmartCamera(Camera):
 
         return attrs if attrs else None
 
+    @property
+    def supported_features(self) -> int:
+        """返回摄像头支持的特性标志。"""
+        return SUPPORT_STREAM if self._stream_source else 0
+
+    @property
+    def stream_source(self) -> str | None:
+        """返回摄像头视频流 URL（如果可用）。"""
+        return self._stream_source
+
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """
         获取摄像头快照图像。
 
-        注意：此方法需要根据LifeSmart API实现具体的图像获取逻辑。
-        目前返回None，表示不支持快照功能。
+        通过 Gen2 IO 配置中的 camera_url 数据提取摄像头流地址，
+        然后通过 HTTP GET 获取单帧图像。
 
         Args:
-            width: 请求的图像宽度
-            height: 请求的图像高度
+            width: 请求的图像宽度（LifeSmart 摄像头当前忽略此参数）
+            height: 请求的图像高度（LifeSmart 摄像头当前忽略此参数）
 
         Returns:
-            图像的字节数据或None
+            图像的字节数据，或 None（无流地址或获取失败时）
         """
-        # TODO: 根据LifeSmart API实现图像获取
-        _LOGGER.debug("Camera snapshot requested for %s", self._unique_id)
+        stream_url = self._stream_source
+        if not stream_url:
+            _LOGGER.debug("No stream source available for camera %s", self._unique_id)
+            return None
+
+        try:
+            timeout = aiohttp.ClientTimeout(total=10)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(stream_url) as response:
+                    if response.status == 200:
+                        return await response.read()
+                    _LOGGER.warning(
+                        "Camera %s snapshot returned HTTP %s",
+                        self._unique_id,
+                        response.status,
+                    )
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            _LOGGER.error(
+                "Failed to fetch camera snapshot for %s: %s",
+                self._unique_id,
+                exc,
+            )
+
         return None
 
     async def async_update(self) -> None:

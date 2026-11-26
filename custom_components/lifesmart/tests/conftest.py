@@ -69,23 +69,12 @@ def prevent_socket_access():
 @pytest.fixture(autouse=True)
 def expected_lingering_timers() -> bool:
     """
-    为旧版本HA提供兼容性：允许定时器残留以避免兼容性问题。
+    严格执行测试清理检查。
 
-    这是因为旧版本HA (如2024.2.0及以下) 没有提供get_scheduled_timer_handles函数，
-    而pytest-homeassistant-custom-component插件的verify_cleanup directly访问loop._scheduled，
-    这可能在某些情况下导致测试性能问题。
-
-    通过返回True，我们允许定时器残留，让插件的verify_cleanup只是警告而不是失败。
+    no-degrade 测试语义下，lingering timer 检查始终严格执行；
+    出现残留定时器时应暴露真实清理问题，而不是静默允许残留。
     """
-    try:
-        # 检查是否有新版本的定时器处理函数
-        from homeassistant.util.async_ import get_scheduled_timer_handles
-
-        # 新版本HA有官方支持，可以进行严格检查
-        return False
-    except ImportError:
-        # 旧版本HA没有官方支持，允许定时器残留以避免兼容性问题
-        return True
+    return False
 
 
 # --- 统一的模拟配置 ---
@@ -117,7 +106,7 @@ def mock_light_devices_only():
             "SL_LI_WW",
             "SL_CT_RGBW",
             "SL_SC_RGB",
-            "SL_SPOT_RGB",
+            "SL_SPOT",
             "MSL_IRCTL",
             "OD_WE_QUAN",
             "SL_LI_GD1",
@@ -140,9 +129,7 @@ def mock_sensor_devices_only():
     """
     from .utils.typed_factories import create_gen2_devices
 
-    return create_gen2_devices(
-        ["SL_SC_THL", "SL_SC_THL", "SL_SC_THL"]
-    )
+    return create_gen2_devices(["SL_SC_THL", "SL_SC_THL", "SL_SC_THL"])
 
 
 @pytest.fixture
@@ -237,9 +224,7 @@ def mock_client_class(mock_sensor_devices_only):
             "expiredtime": 9999999999,
         }
 
-        # 为所有设备控制方法预设一个异步 mock，以捕获调用
-        instance.turn_on_light_switch_async = AsyncMock(return_value=0)
-        instance.turn_off_light_switch_async = AsyncMock(return_value=0)
+        # 为底层 Gen2-native 控制方法预设异步 mock，以捕获调用
         instance.set_single_ep_async = AsyncMock(return_value=0)
         instance.set_multi_eps_async = AsyncMock(return_value=0)
         instance.open_cover_async = AsyncMock(return_value=0)
@@ -985,7 +970,7 @@ def _show_banner_once():
         from .pytest_maple_banner import pytest_sessionstart as banner_sessionstart
 
         banner_sessionstart(None)
-    except Exception as e:
+    except Exception:
         # 如果banner导入失败，使用简单的版本显示
         try:
             import homeassistant.const as ha_const
@@ -1004,14 +989,6 @@ def pytest_sessionstart(session):
     _show_banner_once()
 
 
-# Alternative hook registration for older pytest-homeassistant-custom-component versions
-def pytest_configure(config):
-    """Alternative hook that might work better with older versions"""
-    # This hook is called after command line options have been parsed
-    # and all plugins and initial conftest files been loaded
-    _show_banner_once()
-
-
 # Phase 2: DeviceResolver 核心测试支持
 @pytest.fixture(autouse=True)
 def reset_global_singletons():
@@ -1023,19 +1000,11 @@ def reset_global_singletons():
     """
     yield  # 运行测试
 
-    # 在测试结束后执行清理
+    # 在测试结束后执行清理。Gen2 production exposes only the package static resolver.
     try:
-        from custom_components.lifesmart.core.resolver import device_resolver
+        import custom_components.lifesmart.core.resolver as resolver_module
 
-        device_resolver._global_resolver = None
-    except ImportError:
-        # 如果模块还未导入，跳过清理
-        pass
-
-    try:
-        from custom_components.lifesmart.core.strategies import strategy_factory
-
-        strategy_factory._global_factory = None
+        resolver_module._global_device_resolver = None
     except ImportError:
         # 如果模块还未导入，跳过清理
         pass

@@ -7,7 +7,7 @@ maintaining complete backward compatibility with RUN_THIS_TOOL.py. It implements
 the composition root pattern with dependency injection.
 
 Key Features:
-- Modern Python 3.11+ patterns and type safety
+- Modern Python 3.13+ patterns and type safety
 - Composition root pattern replacing "God Class" anti-patterns
 - Complete dependency injection with enhanced components
 - Dual-entry strategy: RUN_THIS_TOOL.py (legacy) + main.py (modern)

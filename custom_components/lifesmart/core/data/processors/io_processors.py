@@ -47,16 +47,32 @@ class AttributeGenerator(ABC):
 
 
 class DefaultAttributeGenerator(AttributeGenerator):
-    """默认属性生成器 - 返回原始数据"""
+    """显式空属性生成器 - 不暴露原始设备数据。"""
 
     def generate_attributes(
         self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
     ) -> dict[str, Any]:
-        """生成默认属性"""
-        return dict(raw_data)
+        """生成空属性。"""
+        return {}
 
     def get_generator_type(self) -> str:
         return "default"
+
+
+class RawValueAttributeGenerator(AttributeGenerator):
+    """原始字段属性生成器 - 仅按 Gen2 IO 配置显式保留底层字段。"""
+
+    def generate_attributes(
+        self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
+    ) -> dict[str, Any]:
+        """生成配置声明的原始字段属性。"""
+        attr_config = io_config.get("attribute_config", {})
+        raw_fields = attr_config.get("raw_fields", [])
+
+        return {field: raw_data[field] for field in raw_fields if field in raw_data}
+
+    def get_generator_type(self) -> str:
+        return "raw_value_attributes"
 
 
 class DoorLockAttributeGenerator(AttributeGenerator):
@@ -66,7 +82,7 @@ class DoorLockAttributeGenerator(AttributeGenerator):
         self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
     ) -> dict[str, Any]:
         """生成门锁事件属性"""
-        val = raw_data.get("val", 0)
+        val = raw_data.get("val")
 
         # 从配置获取属性字段映射
         attr_config = io_config.get("attribute_config", {})
@@ -74,8 +90,14 @@ class DoorLockAttributeGenerator(AttributeGenerator):
         return {
             attr_config.get(
                 "unlocking_method_field", "unlocking_method"
-            ): UNLOCK_METHOD.get(val >> 12, "Unknown"),
-            attr_config.get("unlocking_user_field", "unlocking_user"): val & 0xFFF,
+            ): (
+                UNLOCK_METHOD.get(val >> 12, "Unknown")
+                if val is not None
+                else "Unknown"
+            ),
+            attr_config.get("unlocking_user_field", "unlocking_user"): (
+                val & 0xFFF if val is not None else None
+            ),
             attr_config.get("device_type_field", "device_type"): io_config.get(
                 "device_type", "unknown"
             ),
@@ -102,7 +124,7 @@ class DoorLockAlarmAttributeGenerator(AttributeGenerator):
         self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
     ) -> dict[str, Any]:
         """生成门锁报警属性"""
-        val = raw_data.get("val", 0)
+        val = raw_data.get("val")
         attr_config = io_config.get("attribute_config", {})
 
         return {attr_config.get("alarm_type_field", "alarm_type"): val}
@@ -118,12 +140,14 @@ class WaterSensorAttributeGenerator(AttributeGenerator):
         self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
     ) -> dict[str, Any]:
         """生成水浸传感器属性"""
-        val = raw_data.get("val", 0)
+        val = raw_data.get("val")
         attr_config = io_config.get("attribute_config", {})
 
         return {
             attr_config.get("conductivity_level_field", "conductivity_level"): val,
-            attr_config.get("water_detected_field", "water_detected"): val != 0,
+            attr_config.get("water_detected_field", "water_detected"): (
+                val != 0 if val is not None else None
+            ),
         }
 
     def get_generator_type(self) -> str:
@@ -137,7 +161,7 @@ class BitmaskAlarmAttributeGenerator(AttributeGenerator):
         self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
     ) -> dict[str, Any]:
         """生成位运算告警属性"""
-        val = raw_data.get("val", 0)
+        val = raw_data.get("val")
         attr_config = io_config.get("attribute_config", {})
 
         # 可配置的位字段映射
@@ -155,7 +179,7 @@ class BitmaskAlarmAttributeGenerator(AttributeGenerator):
 
         attributes = {}
         for attr_name, bit_mask in bit_mapping.items():
-            attributes[attr_name] = bool(val & bit_mask)
+            attributes[attr_name] = bool(val & bit_mask) if val is not None else None
 
         return attributes
 
@@ -177,6 +201,7 @@ class AttributeGeneratorRegistry:
         """预注册所有属性生成器"""
         generators = [
             DefaultAttributeGenerator(),
+            RawValueAttributeGenerator(),
             DoorLockAttributeGenerator(),
             DoorLockAlarmAttributeGenerator(),
             WaterSensorAttributeGenerator(),
@@ -231,14 +256,16 @@ def process_io_attributes(
     Returns:
         生成的属性字典
     """
-    # 操作1: 获取属性生成器类型
-    generator_type = io_config.get("attribute_generator", "default")
+    # 操作1: 获取属性生成器类型。未配置时没有属性可生成，直接返回空属性；
+    # 已配置但未注册的生成器必须暴露为配置错误，不能静默改用默认生成器。
+    generator_type = io_config.get("attribute_generator")
+    if not generator_type:
+        return {}
 
     # 操作2: O(1)获取属性生成器
     generator = _attribute_registry.get_generator(generator_type)
     if not generator:
-        _LOGGER.warning(f"Unknown attribute generator: {generator_type}, using default")
-        generator = _attribute_registry.get_generator("default")
+        raise RuntimeError(f"Unknown attribute generator: {generator_type}")
 
     # 操作3: 生成属性
     try:
@@ -247,8 +274,37 @@ def process_io_attributes(
         return attributes
 
     except Exception as e:
-        _LOGGER.error(f"Error in O(1) attribute generator {generator_type}: {e}")
-        return dict(raw_data)
+        _LOGGER.error(
+            "Error in O(1) attribute generator %s: %s",
+            generator_type,
+            e,
+            exc_info=True,
+        )
+        raise
+
+
+def _require_light_config_field(io_config: dict[str, Any], field: str) -> Any:
+    """Return a required light-state config field or fail as config error."""
+    if field not in io_config:
+        raise RuntimeError(f"Missing light state processor config field: {field}")
+    return io_config[field]
+
+
+def _require_light_processor(
+    io_config: dict[str, Any], field: str, fallback_field: str | None = None
+) -> str:
+    """Return a required light-state processor name or fail as config error."""
+    processor = io_config.get(field)
+    if processor:
+        return processor
+
+    if fallback_field:
+        fallback_processor = io_config.get(fallback_field)
+        if fallback_processor:
+            return fallback_processor
+
+    expected = f"{field} or {fallback_field}" if fallback_field else field
+    raise RuntimeError(f"Missing light state processor config field: {expected}")
 
 
 def process_light_state(
@@ -264,10 +320,15 @@ def process_light_state(
     Returns:
         包含灯光所有状态信息的字典
     """
-    # 开关状态处理
+    has_brightness = _require_light_config_field(io_config, "has_brightness")
+    has_color = _require_light_config_field(io_config, "has_color")
+    has_color_temp = _require_light_config_field(io_config, "has_color_temp")
+
+    # 开关状态处理。switch_processor 必须显式配置，不再合成
+    # type_bit_0_switch 默认值，也不从 processor_type 隐式复用。
     switch_config = io_config.copy()
-    switch_config["processor_type"] = io_config.get(
-        "switch_processor", "type_bit_0_switch"
+    switch_config["processor_type"] = _require_light_processor(
+        io_config, "switch_processor"
     )
     is_on = process_io_data(switch_config, raw_data)
 
@@ -281,18 +342,20 @@ def process_light_state(
     }
 
     # 亮度处理 - 配置驱动
-    if io_config.get("has_brightness", True):
+    if has_brightness:
         brightness_config = io_config.copy()
-        brightness_config["processor_type"] = io_config.get(
-            "brightness_processor", "direct_value"
+        brightness_config["processor_type"] = _require_light_processor(
+            io_config, "brightness_processor"
         )
         brightness = process_io_data(brightness_config, raw_data)
         result["brightness"] = brightness if is_on else 0
 
     # 颜色处理 - 配置驱动
-    if io_config.get("has_color", False):
+    if has_color:
         color_config = io_config.copy()
-        color_config["processor_type"] = io_config.get("color_processor", "rgbw_color")
+        color_config["processor_type"] = _require_light_processor(
+            io_config, "color_processor"
+        )
         color_result = process_io_data(color_config, raw_data)
 
         if isinstance(color_result, dict):
@@ -302,9 +365,11 @@ def process_light_state(
                 result["effect"] = io_config.get("dynamic_effect_name", "dynamic")
 
     # 色温处理 - 配置驱动
-    if io_config.get("has_color_temp", False):
+    if has_color_temp:
         temp_config = io_config.copy()
-        temp_config["processor_type"] = io_config.get("temp_processor", "direct_value")
+        temp_config["processor_type"] = _require_light_processor(
+            io_config, "temp_processor"
+        )
         result["color_temp"] = process_io_data(temp_config, raw_data)
 
     return result
@@ -315,93 +380,6 @@ def get_friendly_value(io_config: dict[str, Any], raw_data: dict[str, Any]) -> A
     O(1)获取友好值统一接口 - 与process_io_value等效
     """
     return process_io_value(io_config, raw_data)
-
-
-def classify_device_mode(
-    device_config: dict[str, Any], device_data: dict[str, Any]
-) -> str:
-    """
-    O(1)设备模式分类接口 - 配置驱动实现
-
-    Args:
-        device_config: 设备配置，包含分类规则
-        device_data: 设备数据
-
-    Returns:
-        设备模式字符串
-    """
-    if not device_config.get("dynamic", False):
-        return "static"
-
-    # 配置驱动的分类逻辑
-    classification_config = device_config.get("classification", {})
-    classification_type = classification_config.get("type", "unknown")
-
-    if classification_type == "conditional":
-        return _classify_conditional_device(classification_config, device_data)
-    elif classification_type == "bitwise":
-        return _classify_bitwise_device(classification_config, device_data)
-
-    return "unknown"
-
-
-def _classify_conditional_device(
-    config: dict[str, Any], device_data: dict[str, Any]
-) -> str:
-    """条件分类设备 - 配置驱动"""
-    condition_field = config.get("condition_field")
-    conditions = config.get("conditions", {})
-
-    if not condition_field or condition_field not in device_data:
-        return "unknown"
-
-    field_data = device_data[condition_field]
-    val = field_data.get("val", 0)
-
-    # 遍历条件配置
-    for mode, condition_config in conditions.items():
-        condition_type = condition_config.get("type")
-        condition_value = condition_config.get("value")
-
-        if condition_type == "equal" and val == condition_value:
-            return mode
-        elif (
-            condition_type == "in_range"
-            and isinstance(condition_value, list)
-            and val in condition_value
-        ):
-            return mode
-        elif (
-            condition_type == "bitwise_and"
-            and (val & condition_value) == condition_value
-        ):
-            return mode
-
-    return config.get("default_mode", "unknown")
-
-
-def _classify_bitwise_device(
-    config: dict[str, Any], device_data: dict[str, Any]
-) -> str:
-    """位操作分类设备 - 配置驱动"""
-    source_field = config.get("source_field")
-    bit_patterns = config.get("bit_patterns", {})
-
-    if not source_field or source_field not in device_data:
-        return "unknown"
-
-    field_data = device_data[source_field]
-    bit_value = field_data.get("val", 0)
-
-    # 遍历位模式
-    for mode, pattern_config in bit_patterns.items():
-        bit_mask = pattern_config.get("mask", 0)
-        expected_value = pattern_config.get("value", 0)
-
-        if (bit_value & bit_mask) == expected_value:
-            return mode
-
-    return config.get("default_mode", "unknown")
 
 
 class EnhancedIOProcessor:
@@ -442,7 +420,6 @@ __all__ = [
     "process_io_attributes",
     "process_light_state",
     "get_friendly_value",
-    "classify_device_mode",
     # 增强处理器类
     "EnhancedIOProcessor",
     "enhanced_io_processor",

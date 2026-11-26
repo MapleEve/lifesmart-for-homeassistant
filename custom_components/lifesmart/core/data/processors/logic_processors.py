@@ -24,6 +24,16 @@ from ..conversion import convert_ieee754_float, get_io_friendly_val
 _LOGGER = logging.getLogger(__name__)
 
 
+def _coerce_optional_int(raw_value: Any) -> int | None:
+    """Convert a present raw IO value to int without fabricating missing/invalid 0."""
+    if raw_value is None:
+        return None
+    try:
+        return int(raw_value)
+    except (TypeError, ValueError):
+        return None
+
+
 class DirectProcessor(ABC):
     """直接处理器基类 - 零字符串匹配架构"""
 
@@ -55,9 +65,16 @@ class TypeBit0Processor(DirectProcessor):
 class RGBWProcessor(DirectProcessor):
     """RGBW颜色处理器 - O(1)实现"""
 
-    def process_value(self, raw_value: Any, type_value: int = 0) -> dict[str, Any]:
+    def process_value(
+        self, raw_value: Any, type_value: int = 0
+    ) -> dict[str, Any] | None:
         """解析RGBW位值"""
-        val = int(raw_value) if raw_value else 0
+        if raw_value is None:
+            return None
+        try:
+            val = int(raw_value)
+        except (TypeError, ValueError):
+            return None
         return {
             "blue": val & 0xFF,  # bit0-7
             "green": (val >> 8) & 0xFF,  # bit8-15
@@ -91,10 +108,15 @@ class HVACModeProcessor(DirectProcessor):
         8: "heat_cool",
     }
 
-    def process_value(self, raw_value: Any, type_value: int = 0) -> str:
+    def process_value(self, raw_value: Any, type_value: int = 0) -> str | None:
         """解析HVAC模式值"""
-        val = int(raw_value) if raw_value else 1
-        return self._MODE_MAPPING.get(val, "auto")
+        if raw_value is None:
+            return None
+        try:
+            val = int(raw_value)
+        except (TypeError, ValueError):
+            return None
+        return self._MODE_MAPPING.get(val, "unknown")
 
     def get_processor_type(self) -> str:
         return "hvac_mode"
@@ -103,18 +125,27 @@ class HVACModeProcessor(DirectProcessor):
 class TemperatureProcessor(DirectProcessor):
     """温度值处理器 - O(1)实现"""
 
-    def process_value(self, raw_value: Any, type_value: int = 0) -> float:
+    def process_value(self, raw_value: Any, type_value: int = 0) -> float | None:
         """处理温度值 - 支持结构化和直接值"""
         if raw_value is None:
-            return 0.0
+            return None
 
         # 处理结构化温度数据
         if isinstance(raw_value, dict):
-            temp_raw = raw_value.get("v", raw_value.get("val", 0))
+            temp_raw = (
+                raw_value.get("v")
+                if raw_value.get("v") is not None
+                else raw_value.get("val")
+            )
         else:
             temp_raw = raw_value
 
-        temp_raw = int(temp_raw) if temp_raw else 0
+        if temp_raw is None:
+            return None
+        try:
+            temp_raw = int(temp_raw)
+        except (TypeError, ValueError):
+            return None
         return float(temp_raw) / 10.0  # 默认除以10处理
 
     def get_processor_type(self) -> str:
@@ -130,7 +161,7 @@ class DirectValueProcessor(DirectProcessor):
             return (
                 raw_value.get("v")
                 if raw_value.get("v") is not None
-                else raw_value.get("val", 0)
+                else raw_value.get("val")
             )
         return raw_value
 
@@ -141,17 +172,113 @@ class DirectValueProcessor(DirectProcessor):
 class IEEE754FloatProcessor(DirectProcessor):
     """IEEE754浮点数处理器 - O(1)实现"""
 
-    def process_value(self, raw_value: Any, type_value: int = 0) -> float:
+    def process_value(self, raw_value: Any, type_value: int = 0) -> float | None:
         """处理IEEE754浮点数转换"""
         try:
             if isinstance(raw_value, dict):
                 raw_value = raw_value.get("val")
             return struct.unpack("!f", struct.pack("!i", int(raw_value)))[0]
         except (TypeError, ValueError, struct.error):
-            return 0.0
+            return None
 
     def get_processor_type(self) -> str:
         return "ieee754_float"
+
+
+class ValDiv10Processor(DirectProcessor):
+    """Raw ``val`` divided by 10 processor."""
+
+    def process_value(self, raw_value: Any, type_value: int = 0) -> float | None:
+        try:
+            return float(raw_value) / 10.0 if raw_value is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    def get_processor_type(self) -> str:
+        return "val_div_10"
+
+
+class ValDiv1000Processor(DirectProcessor):
+    """Raw ``val`` divided by 1000 processor."""
+
+    def process_value(self, raw_value: Any, type_value: int = 0) -> float | None:
+        try:
+            return float(raw_value) / 1000.0 if raw_value is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    def get_processor_type(self) -> str:
+        return "val_div_1000"
+
+
+class FriendlyValueProcessor(DirectProcessor):
+    """LifeSmart friendly IO value processor with ``v``/``val`` fallback."""
+
+    use_raw_data = True
+
+    def process_value(self, raw_value: Any, type_value: int = 0) -> Any:
+        if not isinstance(raw_value, dict):
+            return None
+        raw_type = raw_value.get("type")
+        raw_val = raw_value.get("val")
+        try:
+            if raw_type is not None and raw_val is not None:
+                friendly_value = get_io_friendly_val(int(raw_type), int(raw_val))
+                if friendly_value is not None:
+                    return friendly_value
+        except (TypeError, ValueError):
+            return None
+        return raw_value.get("v") if raw_value.get("v") is not None else raw_val
+
+    def get_processor_type(self) -> str:
+        return "friendly_value"
+
+
+class IEEE754OrFriendlyProcessor(DirectProcessor):
+    """Decode IEEE754 raw ``val`` when present, otherwise use friendly ``v``."""
+
+    use_raw_data = True
+
+    def process_value(self, raw_value: Any, type_value: int = 0) -> float | None:
+        if not isinstance(raw_value, dict):
+            return None
+        raw_val = raw_value.get("val")
+        if raw_val is not None:
+            try:
+                return convert_ieee754_float(int(raw_val))
+            except (TypeError, ValueError, struct.error):
+                return None
+        friendly_value = raw_value.get("v")
+        try:
+            return float(friendly_value) if friendly_value is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    def get_processor_type(self) -> str:
+        return "ieee754_or_friendly"
+
+
+class CO2ScaledProcessor(DirectProcessor):
+    """CO2 processor using final ``v`` first and scaled raw ``val`` fallback."""
+
+    use_raw_data = True
+
+    def process_value(self, raw_value: Any, type_value: int = 0) -> float | None:
+        if not isinstance(raw_value, dict):
+            return None
+        if raw_value.get("v") is not None:
+            try:
+                return float(raw_value.get("v"))
+            except (TypeError, ValueError):
+                return None
+        try:
+            value = float(raw_value.get("val"))
+        except (TypeError, ValueError):
+            return None
+        return value * 100 if value < 10 else value * 10
+
+    def get_processor_type(self) -> str:
+        return "co2_scaled"
 
 
 # ================= 专用业务逻辑处理器 =================
@@ -160,9 +287,11 @@ class IEEE754FloatProcessor(DirectProcessor):
 class LockEventProcessor(DirectProcessor):
     """门锁事件处理器 - O(1)实现"""
 
-    def process_value(self, raw_value: Any, type_value: int = 0) -> bool:
+    def process_value(self, raw_value: Any, type_value: int = 0) -> bool | None:
         """处理门锁事件逻辑"""
-        val = int(raw_value) if raw_value else 0
+        val = _coerce_optional_int(raw_value)
+        if val is None:
+            return None
         unlock_user = val & 0xFFF
         return (
             val != 0 and type_value & 0x01 == 1 and unlock_user != 0 and val >> 12 != 15
@@ -179,7 +308,7 @@ class EVTLOProcessor(DirectProcessor):
     适合家用规模的简化实现，无需过度优化。
     """
 
-    def process_value(self, raw_value: Any, type_value: int = 0) -> dict:
+    def process_value(self, raw_value: Any, type_value: int = 0) -> dict | None:
         """处理EVTLO锁设备数据
 
         Args:
@@ -189,7 +318,9 @@ class EVTLOProcessor(DirectProcessor):
         Returns:
             包含解析后锁设备信息的字典
         """
-        val = int(raw_value) if raw_value else 0
+        val = _coerce_optional_int(raw_value)
+        if val is None:
+            return None
 
         if val == 0:
             return {
@@ -240,9 +371,11 @@ class EVTLOProcessor(DirectProcessor):
 class DoorWindowSensorProcessor(DirectProcessor):
     """门窗感应器处理器 - O(1)实现"""
 
-    def process_value(self, raw_value: Any, type_value: int = 0) -> bool:
+    def process_value(self, raw_value: Any, type_value: int = 0) -> bool | None:
         """处理门窗感应器逻辑"""
-        val = int(raw_value) if raw_value else 0
+        val = _coerce_optional_int(raw_value)
+        if val is None:
+            return None
         return val == 0  # 门窗传感器的G口逻辑
 
     def get_processor_type(self) -> str:
@@ -252,9 +385,11 @@ class DoorWindowSensorProcessor(DirectProcessor):
 class MotionSensorProcessor(DirectProcessor):
     """动态感应器处理器 - O(1)实现"""
 
-    def process_value(self, raw_value: Any, type_value: int = 0) -> bool:
+    def process_value(self, raw_value: Any, type_value: int = 0) -> bool | None:
         """处理动态感应器逻辑"""
-        val = int(raw_value) if raw_value else 0
+        val = _coerce_optional_int(raw_value)
+        if val is None:
+            return None
         return val != 0
 
     def get_processor_type(self) -> str:
@@ -264,9 +399,11 @@ class MotionSensorProcessor(DirectProcessor):
 class SecurityAlarmProcessor(DirectProcessor):
     """安防报警处理器 - O(1)实现"""
 
-    def process_value(self, raw_value: Any, type_value: int = 0) -> bool:
+    def process_value(self, raw_value: Any, type_value: int = 0) -> bool | None:
         """处理安防报警逻辑"""
-        val = int(raw_value) if raw_value else 0
+        val = _coerce_optional_int(raw_value)
+        if val is None:
+            return None
         return val > 0
 
     def get_processor_type(self) -> str:
@@ -276,9 +413,11 @@ class SecurityAlarmProcessor(DirectProcessor):
 class WaterLeakSensorProcessor(DirectProcessor):
     """水浸传感器处理器 - O(1)实现"""
 
-    def process_value(self, raw_value: Any, type_value: int = 0) -> bool:
+    def process_value(self, raw_value: Any, type_value: int = 0) -> bool | None:
         """处理水浸传感器逻辑"""
-        val = int(raw_value) if raw_value else 0
+        val = _coerce_optional_int(raw_value)
+        if val is None:
+            return None
         return val != 0
 
     def get_processor_type(self) -> str:
@@ -288,9 +427,13 @@ class WaterLeakSensorProcessor(DirectProcessor):
 class BitmaskAlarmProcessor(DirectProcessor):
     """位运算告警处理器 - O(1)实现"""
 
-    def process_value(self, raw_value: Any, type_value: int = 0) -> dict[str, bool]:
+    def process_value(
+        self, raw_value: Any, type_value: int = 0
+    ) -> dict[str, bool] | None:
         """处理位运算告警"""
-        val = int(raw_value) if raw_value else 0
+        val = _coerce_optional_int(raw_value)
+        if val is None:
+            return None
         return {
             "high_temp_protection": bool(val & 0b1),
             "low_temp_protection": bool(val & 0b10),
@@ -308,9 +451,13 @@ class BitmaskAlarmProcessor(DirectProcessor):
 class BitmaskConfigProcessor(DirectProcessor):
     """位掩码配置处理器 - O(1)实现"""
 
-    def process_value(self, raw_value: Any, type_value: int = 0) -> dict[str, Any]:
+    def process_value(
+        self, raw_value: Any, type_value: int = 0
+    ) -> dict[str, Any] | None:
         """解析位掩码配置"""
-        val = int(raw_value) if raw_value else 0
+        val = _coerce_optional_int(raw_value)
+        if val is None:
+            return None
         config = {}
 
         # 解析每4位对应一个按键的配置（P1-P6）
@@ -337,9 +484,13 @@ class BitmaskConfigProcessor(DirectProcessor):
 class CoverPositionProcessor(DirectProcessor):
     """窗帘位置处理器 - O(1)实现"""
 
-    def process_value(self, raw_value: Any, type_value: int = 0) -> dict[str, Any]:
+    def process_value(
+        self, raw_value: Any, type_value: int = 0
+    ) -> dict[str, Any] | None:
         """处理窗帘位置和移动状态"""
-        val = int(raw_value) if raw_value else 0
+        val = _coerce_optional_int(raw_value)
+        if val is None:
+            return None
 
         # 解析val值的位信息
         position = val & 0x7F  # 低7位为位置（0-100）
@@ -357,12 +508,39 @@ class CoverPositionProcessor(DirectProcessor):
         return "cover_position"
 
 
+class DooyaCoverPositionProcessor(DirectProcessor):
+    """DOOYA窗帘位置处理器 - 官方规格中高位1表示开启方向。"""
+
+    def process_value(
+        self, raw_value: Any, type_value: int = 0
+    ) -> dict[str, Any] | None:
+        """处理SL_DOOYA窗帘位置和移动状态。"""
+        val = _coerce_optional_int(raw_value)
+        if val is None:
+            return None
+        position = val & 0x7F
+        is_opening_direction = bool(val & 0x80)
+        is_moving = bool(type_value & 1)
+
+        return {
+            "position": position,
+            "is_moving": is_moving,
+            "is_opening": is_moving and is_opening_direction,
+            "is_closing": is_moving and not is_opening_direction,
+        }
+
+    def get_processor_type(self) -> str:
+        return "dooya_cover_position"
+
+
 class CoverDirectionProcessor(DirectProcessor):
     """窗帘方向处理器 - O(1)实现"""
 
-    def process_value(self, raw_value: Any, type_value: int = 0) -> bool:
+    def process_value(self, raw_value: Any, type_value: int = 0) -> bool | None:
         """处理窗帘移动方向"""
-        val = int(raw_value) if raw_value else 0
+        val = _coerce_optional_int(raw_value)
+        if val is None:
+            return None
         # val的最高位表示方向：0=开启方向，1=关闭方向
         return (val & 0x80) == 0
 
@@ -390,6 +568,11 @@ class ProcessorRegistry:
             TemperatureProcessor(),
             DirectValueProcessor(),
             IEEE754FloatProcessor(),
+            ValDiv10Processor(),
+            ValDiv1000Processor(),
+            FriendlyValueProcessor(),
+            IEEE754OrFriendlyProcessor(),
+            CO2ScaledProcessor(),
             # 专用业务逻辑处理器
             LockEventProcessor(),
             EVTLOProcessor(),  # 新增EVTLO处理器
@@ -401,6 +584,7 @@ class ProcessorRegistry:
             BitmaskConfigProcessor(),
             # 窗帘/覆盖物处理器
             CoverPositionProcessor(),
+            DooyaCoverPositionProcessor(),
             CoverDirectionProcessor(),
         ]
 
@@ -446,89 +630,34 @@ def process_io_data(io_config: dict[str, Any], raw_data: dict[str, Any]) -> Any:
         _LOGGER.warning("Received None raw_data in process_io_data")
         return None
 
-    conversion = io_config.get("conversion")
-    if conversion == "v_field":
-        return (
-            raw_data.get("v") if raw_data.get("v") is not None else raw_data.get("val")
-        )
-    if conversion == "val_div_10":
-        raw_value = raw_data.get("val")
-        try:
-            return float(raw_value) / 10.0 if raw_value is not None else None
-        except (TypeError, ValueError):
-            return None
-    if conversion == "val_div_1000":
-        raw_value = raw_data.get("val")
-        try:
-            return float(raw_value) / 1000.0 if raw_value is not None else None
-        except (TypeError, ValueError):
-            return None
-    if conversion in {"friendly_value", "friendly_val"}:
-        raw_type = raw_data.get("type")
-        raw_value = raw_data.get("val")
-        try:
-            if raw_type is not None and raw_value is not None:
-                friendly_value = get_io_friendly_val(int(raw_type), int(raw_value))
-                if friendly_value is not None:
-                    return friendly_value
-        except (TypeError, ValueError):
-            return None
-        return (
-            raw_data.get("v") if raw_data.get("v") is not None else raw_data.get("val")
-        )
-    if conversion == "ieee754_float":
-        # IEEE754 entries are raw LifeSmart IO values. The documented decoder
-        # contract (conversion.convert_ieee754_float) consumes the integer
-        # encoded in ``val``; a human-friendly ``v`` may be present in snapshots
-        # but must not be re-decoded as an IEEE payload.
-        raw_value = raw_data.get("val")
-        try:
-            return (
-                convert_ieee754_float(int(raw_value))
-                if raw_value is not None
-                else None
-            )
-        except (TypeError, ValueError, struct.error):
-            return None
-    if conversion == "co2_scaled":
-        # Gen2 snapshots commonly include ``v`` as the final user-facing ppm.
-        # Scale only the raw ``val`` fallback used by devices that omit ``v``.
-        if raw_data.get("v") is not None:
-            try:
-                return float(raw_data.get("v"))
-            except (TypeError, ValueError):
-                return None
-        raw_value = raw_data.get("val")
-        try:
-            value = float(raw_value)
-        except (TypeError, ValueError):
-            return None
-        return value * 100 if value < 10 else value * 10
-
     # 操作1: 获取处理器类型
     processor_type = io_config.get("processor_type")
     if not processor_type:
-        # 降级到直接值处理
-        return raw_data.get("val")
+        raise RuntimeError("Missing processor_type in process_io_data config")
 
     # 操作2: O(1)获取处理器
     processor = _processor_registry.get_processor(processor_type)
     if not processor:
-        _LOGGER.warning(f"Unknown processor type: {processor_type}")
-        return raw_data.get("val")
+        raise RuntimeError(
+            f"Unknown processor type in process_io_data: {processor_type}"
+        )
 
     # 操作3&4: 获取数据并处理
     try:
-        raw_value = raw_data.get("val")
+        raw_value = (
+            raw_data
+            if getattr(processor, "use_raw_data", False)
+            else raw_data.get("val")
+        )
         type_value = raw_data.get("type", 0)
         result = processor.process_value(raw_value, type_value)
 
         _LOGGER.debug(f"O(1) processed with {processor_type}: {raw_value} -> {result}")
         return result
 
-    except Exception as e:
-        _LOGGER.error(f"Error in O(1) processor {processor_type}: {e}")
-        return raw_data.get("val")
+    except Exception as err:
+        _LOGGER.exception("Error in O(1) processor %s", processor_type)
+        raise RuntimeError(f"Error in O(1) processor {processor_type}") from err
 
 
 def get_processor_registry() -> ProcessorRegistry:

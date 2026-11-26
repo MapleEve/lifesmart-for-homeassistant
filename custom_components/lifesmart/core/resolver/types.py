@@ -1,7 +1,7 @@
 """
-DeviceResolver类型定义 - Phase 2核心数据结构
+DeviceResolver 类型定义 - Gen2 核心数据结构
 
-这是Phase 2 DeviceResolver Interface Design的类型系统，提供：
+这是 DeviceResolver 类型系统，提供：
 - 强类型替代泛型dict操作
 - IDE友好的代码提示和类型检查
 - 统一的数据结构标准
@@ -38,6 +38,8 @@ class IOConfig:
 
     # 基础信息
     description: str
+    io_id: Optional[str] = None
+    rw: Optional[str] = None
     data_type: Optional[str] = None
     cmd_type: Optional[str] = None
     idx: Optional[int] = None
@@ -58,6 +60,15 @@ class IOConfig:
     value_template: Optional[str] = None
     state_mapping: Optional[Dict[str, Any]] = None
     commands: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+
+    # 底层规格元数据（由 device_specs.py 保留给平台按需消费）
+    min: Optional[Any] = None
+    max: Optional[Any] = None
+    min_value: Optional[Any] = None
+    max_value: Optional[Any] = None
+    step: Optional[Any] = None
+    range: Optional[Any] = None
+    mode: Optional[Any] = None
 
     # 验证状态
     validation_status: ValidationStatus = ValidationStatus.VALID
@@ -197,7 +208,7 @@ class ResolutionResult:
 
     @property
     def source_mapping(self) -> Optional[Dict[str, Any]]:
-        """Return the resolved Gen2 source mapping from the typed device config."""
+        """从类型化设备配置返回已解析的 Gen2 source_mapping。"""
         if self.device_config is None:
             return None
         return self.device_config.source_mapping

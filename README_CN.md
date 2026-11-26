@@ -27,13 +27,11 @@ Assistant。支持云端与本地两种模式，自动发现设备，并通过 H
 - **高级服务功能**：红外遥控（包括空调）、场景触发、开关点动
 - **多区域支持**：中国、北美、欧洲、日本、亚太、全球自动
 - **双语界面**：中英文 UI 支持
-- **强力测试**：704+ 全面测试确保可靠性
-- **版本兼容**：Home Assistant 2023.6.3+ 自动兼容层
+- **强力测试**：两个测试环境均为 1003 项通过 / 1 项跳过，确保可靠性
+- **版本要求**：Home Assistant 2026.2.0+ / Python 3.13+
 
 ### 近期重大改进 (2025年8月)
 
-- **🔧 兼容性层**：新增 Home Assistant 2023.6.3 到 2025.1.4+ 版本的全面兼容支持
-- **🧪 增强测试**：全面重写兼容性测试，包含14个专用测试用例
 - **🏗️ 代码架构**：重大重构 -
   统一客户端接口，分离本地/OAPI客户端 ([#66](https://github.com/MapleEve/lifesmart-HACS-for-hass/pull/66))
 - **🐛 Bug修复**：修复 OAPI 场景激活和删除功能 ([#73](https://github.com/MapleEve/lifesmart-HACS-for-hass/pull/73))
@@ -146,35 +144,28 @@ SPOT 超级碗：MSL_IRCTL、OD_WE_IRCTL、SL_SPOT、SL_P_IR、SL_P_IR_V2
 
 ### Home Assistant 版本支持
 
-本集成已在多个 Home Assistant 版本中使用conda环境进行全面测试：
+最低支持版本：Home Assistant 2026.2.0、Python 3.13。本集成使用 conda 环境在以下 Home Assistant 版本上测试：
 
-| 环境       | Python  | Home Assistant | pytest | pytest-ha-custom | aiohttp | 测试状态               |
-|----------|---------|----------------|--------|------------------|---------|--------------------|
-| **环境1**  | 3.11.13 | **2023.6.0**   | 7.3.1  | 0.13.36          | 3.8.4   | ✅ **704/704 测试通过** |
-| **环境2**  | 3.12.11 | **2024.2.0**   | 7.4.4  | 0.13.99          | 3.9.3   | ✅ **704/704 测试通过** |
-| **环境3**  | 3.13.5  | **2024.12.0**  | 8.3.3  | 0.13.190         | 3.11.9  | ✅ **704/704 测试通过** |
-| **当前环境** | 3.13.5  | **2025.8.0b1** | 8.4.1  | 0.13.266         | 3.12.15 | ✅ **704/704 测试通过** |
+| 环境                             | Python  | Home Assistant          | pytest | pytest-ha-custom        | aiohttp | 测试状态            |
+|--------------------------------|---------|-------------------------|--------|-------------------------|---------|-----------------|
+| **ci-test-ha2026.2.3-py3.13**  | 3.13.18 | **2026.2.3**            | 9.0.0  | 0.13.316                | 3.13.3  | 1003 通过，1 跳过 |
+| **ci-test-ha-latest-py3.14**   | 3.14.10 | **latest** (2026.10.4)  | 9.0.3  | 不锁版本 (0.13.375)       | 3.14.5  | 1003 通过，1 跳过 |
+
+latest 线不锁定 `pytest-homeassistant-custom-component` 版本，以安装时的最新版本为准。表中 latest 线的版本是本次门禁（2026-11-26）实测，之后重新安装时会不同。
 
 ### 测试基础设施
 
-- **Conda环境**: 为每个HA版本预配置的conda环境
+- **Conda环境**: 为 HA 2026.2.3（Python 3.13）和 HA latest（Python 3.14）预配置的conda环境
 - **自动化测试**: 本地CI脚本 (`.testing/test_ci_locally.sh`) 提供交互式界面
-- **全面覆盖**: 704+ 单元测试，包含14个专用兼容性测试
-- **CI/CD流水线**: 跨多个Python和Home Assistant版本的自动化测试
-
-### 兼容性特性
-
-- **自动版本检测**：无缝适配不同的 Home Assistant 和 aiohttp 版本
-- **WebSocket 超时处理**：同时支持旧版本 float 超时和现代 ClientWSTimeout 对象
-- **气候实体功能**：为 TURN_ON/TURN_OFF 属性提供向后兼容性
-- **服务调用兼容**：处理新旧版本 Home Assistant 服务调用构造函数
+- **全面覆盖**: 每个环境 1003 项测试通过 / 1 项跳过
+- **CI/CD流水线**: 在 HA 2026.2.3（Python 3.13）和 HA latest（Python 3.14）上的自动化测试
 
 ### 代码质量标准
 
 - **Black 代码格式化**：一致的代码风格，行长度88字符
 - **Flake8 代码检查**：全面的代码质量检查
-- **全面测试**：667+ 单元测试，包含14个专用兼容性测试
-- **CI/CD 流水线**：跨多个 Python 和 Home Assistant 版本的自动化测试
+- **全面测试**：每个环境 1003 项测试通过 / 1 项跳过
+- **CI/CD 流水线**：在 HA 2026.2.3（Python 3.13）和 HA latest（Python 3.14）上的自动化测试
 
 ---
 
@@ -189,15 +180,19 @@ cd lifesmart-HACS-for-hass
 
 # 设置conda测试环境（推荐）
 # 首先安装conda/anaconda，然后创建测试环境：
-conda create -n ci-test-ha2023.6.0-py3.11 python=3.11
-conda create -n ci-test-ha2024.2.0-py3.12 python=3.12
-conda create -n ci-test-ha2024.12.0-py3.13 python=3.13
-conda create -n ci-test-ha-latest-py3.13 python=3.13
+conda create -n ci-test-ha2026.2.3-py3.13 python=3.13
+conda create -n ci-test-ha-latest-py3.14 python=3.14
 
-# 为每个环境安装依赖（以HA 2023.6.0为例）：
-conda activate ci-test-ha2023.6.0-py3.11
-pip install "pytest>=7.2.1,<8.0.0" "pytest-homeassistant-custom-component==0.13.36"
-pip install pytest-asyncio pytest-cov flake8 black
+# 为 HA 2026.2.3 安装依赖
+# （pytest、pytest-asyncio、pytest-cov 由 pytest-homeassistant-custom-component 管理）：
+conda activate ci-test-ha2026.2.3-py3.13
+pip install "pytest-homeassistant-custom-component==0.13.316"
+pip install flake8 black
+
+# 为 HA latest 安装依赖（不锁版本，以安装时最新为准）：
+conda activate ci-test-ha-latest-py3.14
+pip install pytest-homeassistant-custom-component
+pip install flake8 black
 ```
 
 ### 测试
@@ -209,14 +204,12 @@ pip install pytest-asyncio pytest-cov flake8 black
 ./.testing/test_ci_locally.sh
 
 # 可用选项：
-# 1) ci-test-ha2023.6.0-py3.11  (HA 2023.6.0 + Python 3.11)
-# 2) ci-test-ha2024.2.0-py3.12  (HA 2024.2.0 + Python 3.12)  
-# 3) ci-test-ha2024.12.0-py3.13 (HA 2024.12.0 + Python 3.13)
-# 4) ci-test-ha-latest-py3.13   (HA latest + Python 3.13)
-# 5) 完整CI矩阵测试（所有环境）
+# 1) ci-test-ha2026.2.3-py3.13 (HA 2026.2.3 + Python 3.13)
+# 2) ci-test-ha-latest-py3.14   (HA latest + Python 3.14)
+# 3) 完整CI矩阵测试（所有环境）
 
 # 在指定环境运行测试
-conda activate ci-test-ha2023.6.0-py3.11
+conda activate ci-test-ha2026.2.3-py3.13
 ./.testing/test_ci_locally.sh --current
 
 # 运行所有环境测试

@@ -80,10 +80,11 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]):
             data[CONF_LIFESMART_USERTOKEN] = login_response.get(
                 "usertoken", data.get(CONF_LIFESMART_USERTOKEN, "")
             )
-            data[CONF_REGION] = login_response.get(
-                "rgn", login_response.get("region", data.get(CONF_REGION, "cn2"))
-            )
-            # Also update userid in case API returns normalized userid
+            if "rgn" not in login_response:
+                _LOGGER.error("Login response missing required rgn field.")
+                raise LifeSmartAuthError("invalid_response")
+            data[CONF_REGION] = login_response["rgn"]
+            # 同步 API 返回的规范化 userid。
             if "userid" in login_response:
                 data[CONF_LIFESMART_USERID] = login_response.get(
                     "userid", data.get(CONF_LIFESMART_USERID, "")
@@ -154,13 +155,13 @@ async def validate_local_input(
 
 @config_entries.HANDLERS.register(DOMAIN)
 class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
-    """Handles the LifeSmart configuration flow."""
+    """处理 LifeSmart 配置流程。"""
 
     VERSION = 1
     _reauth_entry: config_entries.ConfigEntry | None = None
 
     def __init__(self) -> None:
-        """Initialize the config flow."""
+        """初始化配置流程状态。"""
         super().__init__()
         # 使用新的状态管理器替代简单的config_data字典
         self._state = ConfigFlowStateManager.create_state()
@@ -193,7 +194,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Handle the initial step."""
+        """处理配置流程的入口步骤。"""
         if user_input is not None:
             if user_input[CONF_TYPE] == config_entries.CONN_CLASS_LOCAL_PUSH:
                 return await self.async_step_local()
@@ -220,7 +221,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_local(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Handle the local connection setup."""
+        """处理本地连接配置。"""
         errors = {}
         if user_input is not None:
             try:
@@ -257,7 +258,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_cloud(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Handle cloud setup: Step 1 - Basic info and auth method."""
+        """处理云端配置第一步：基础信息和认证方式。"""
         try:
             # 使用状态管理器的统一状态管理
             base_config = self._reauth_entry.data.copy() if self._reauth_entry else {}
@@ -325,7 +326,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_cloud_token(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Handle cloud setup: Step 2 - Enter User Token."""
+        """处理云端配置第二步：输入用户 Token。"""
         errors = {}
         if user_input is not None:
             # 使用状态管理器更新配置
@@ -372,7 +373,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_cloud_password(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Handle cloud setup: Step 2 - Enter User Password."""
+        """处理云端配置第二步：输入用户密码。"""
         errors = {}
         if user_input is not None:
             # 使用状态管理器更新配置
@@ -412,7 +413,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> FlowResult:
-        """Handle re-authentication."""
+        """处理重新认证流程。"""
         # 检查上下文中是否有 entry_id
         entry_id = self.context.get("entry_id")
         if not entry_id:
@@ -439,37 +440,38 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     def async_get_options_flow(
         config_entry: config_entries.ConfigEntry,
     ) -> config_entries.OptionsFlow:
-        """Get the options flow for this handler."""
-        return LifeSmartOptionsFlowHandler(config_entry)
+        """返回当前配置条目的选项流程处理器。"""
+        return LifeSmartOptionsFlowHandler()
 
 
 class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
-    """Handles the LifeSmart options flow."""
+    """处理 LifeSmart 选项流程。"""
 
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        """Initialize options flow."""
+    def __init__(self) -> None:
+        """初始化选项流程状态。"""
         super().__init__()
 
-        # 基于最低支持版本2022.10.0，config_entry属性已存在
-        # 直接保存配置条目引用
-        self._config_entry_ref = config_entry
-        self.options_data = dict(config_entry.options)
+        # config_entry 由 HA 在流程绑定后按 self.handler 提供，
+        # 选项副本在首次访问 options_data 时再从 config_entry 复制。
+        self._options_data: dict[str, Any] | None = None
         self.temp_data = {}
+
+    @property
+    def options_data(self) -> dict[str, Any]:
+        """返回本次选项流程使用的选项副本（首次访问时从配置条目复制）。"""
+        if self._options_data is None:
+            self._options_data = dict(self.config_entry.options)
+        return self._options_data
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Manage the option menu."""
+        """展示并处理选项菜单。"""
         # 根据连接类型决定显示的菜单选项
         menu_options = ["main_params"]
 
         # 只有云端模式才显示认证参数选项和遥控器配置
-        # 使用保存的引用以避免在新版本HA中的访问限制
-        try:
-            config_data = self.config_entry.data
-        except (AttributeError, ValueError):
-            # 如果无法访问config_entry，使用保存的引用
-            config_data = self._config_entry_ref.data
+        config_data = self.config_entry.data
 
         if config_data.get(CONF_TYPE) == config_entries.CONN_CLASS_CLOUD_PUSH:
             menu_options.append("auth_params")
@@ -483,7 +485,7 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_main_params(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Handle general settings."""
+        """处理通用设置。"""
         if user_input is not None:
             self.options_data.update(user_input)
             return self.async_create_entry(title="", data=self.options_data)
@@ -513,14 +515,9 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_auth_params(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Handle authentication settings update (Step 1)."""
+        """处理认证设置更新第一步。"""
         # 检查是否为本地TCP模式，如果是则不应该显示认证参数选项
-        # 使用保存的引用以避免在新版本HA中的访问限制
-        try:
-            config_data = self.config_entry.data
-        except (AttributeError, ValueError):
-            # 如果无法访问config_entry，使用保存的引用
-            config_data = self._config_entry_ref.data
+        config_data = self.config_entry.data
 
         if config_data.get(CONF_TYPE) == config_entries.CONN_CLASS_LOCAL_PUSH:
             return self.async_abort(reason="local_no_auth_params")
@@ -552,20 +549,14 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_auth_token(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Handle auth update: Step 2 - Enter User Token."""
+        """处理认证更新第二步：输入用户 Token。"""
         errors = {}
         if user_input is not None:
             self.temp_data.update(user_input)
             try:
                 await validate_input(self.hass, self.temp_data)
-                # 使用保存的引用以避免在新版本HA中的访问限制
-                try:
-                    config_entry = self.config_entry
-                except (AttributeError, ValueError):
-                    config_entry = self._config_entry_ref
-
                 self.hass.config_entries.async_update_entry(
-                    config_entry, data=self.temp_data
+                    self.config_entry, data=self.temp_data
                 )
                 return self.async_create_entry(title="", data={})
             except ConfigEntryAuthFailed as e:
@@ -582,20 +573,14 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_auth_password(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Handle auth update: Step 2 - Enter User Password."""
+        """处理认证更新第二步：输入用户密码。"""
         errors = {}
         if user_input is not None:
             self.temp_data.update(user_input)
             try:
                 await validate_input(self.hass, self.temp_data)
-                # 使用保存的引用以避免在新版本HA中的访问限制
-                try:
-                    config_entry = self.config_entry
-                except (AttributeError, ValueError):
-                    config_entry = self._config_entry_ref
-
                 self.hass.config_entries.async_update_entry(
-                    config_entry, data=self.temp_data
+                    self.config_entry, data=self.temp_data
                 )
                 return self.async_create_entry(title="", data={})
             except ConfigEntryAuthFailed as e:
@@ -628,7 +613,9 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
             data_schema=vol.Schema(
                 {
                     vol.Required("remote_name"): str,
-                    vol.Required("hub_id"): str,  # TODO: 后续可改为设备选择器
+                    vol.Required(
+                        "hub_id"
+                    ): str,  # NOTE(低优先级): 后续可改为设备选择器下拉框，需 HA selector API 支持
                     vol.Required("device_id"): str,  # SPOT设备的me ID
                 }
             ),
@@ -646,7 +633,7 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
 
         try:
             # 获取云端客户端实例
-            config_data = self._config_entry_ref.data
+            config_data = self.config_entry.data
             client = LifeSmartOpenAPIClient(
                 self.hass,
                 config_data.get(CONF_REGION),
@@ -701,7 +688,7 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
             return await self.async_step_select_model()
 
         try:
-            config_data = self._config_entry_ref.data
+            config_data = self.config_entry.data
             client = LifeSmartOpenAPIClient(
                 self.hass,
                 config_data.get(CONF_REGION),
@@ -760,7 +747,7 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
             return self.async_create_entry(title="", data=self.options_data)
 
         try:
-            config_data = self._config_entry_ref.data
+            config_data = self.config_entry.data
             client = LifeSmartOpenAPIClient(
                 self.hass,
                 config_data.get(CONF_REGION),

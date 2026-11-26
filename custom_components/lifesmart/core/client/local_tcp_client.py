@@ -1,6 +1,6 @@
 """LifeSmart 本地 TCP 客户端实现。由 @MapleEve 初始创建和维护
 
-此模块包含 LifeSmartLocalTCPClient 类，负责通过 TCP Socket 与 LifeSmart 中枢
+此模块包含 LifeSmartTCPClient 类，负责通过 TCP Socket 与 LifeSmart 中枢
 进行通信。它使用 protocol.py 中的工具来构建和解析数据包，并实现了与云端客户端
 对齐的异步控制接口。
 """
@@ -268,9 +268,6 @@ class LifeSmartTCPClient(LifeSmartClientBase):
                                             continue
                                         parts = schg_key.split("/")
 
-                                        # 6段路径: agt/me/ep/devid/m/idx
-                                        # 5段路径 (兼容旧格式): agt/ep/devid/m/idx
-
                                         dev_id, sub_key = None, None
 
                                         if (
@@ -280,12 +277,6 @@ class LifeSmartTCPClient(LifeSmartClientBase):
                                             and parts[4] == "m"
                                         ):
                                             dev_id, sub_key = parts[3], parts[5]
-                                        elif (
-                                            len(parts) == 5
-                                            and parts[1] == "ep"
-                                            and parts[3] == "m"
-                                        ):
-                                            dev_id, sub_key = parts[2], parts[4]
 
                                         if (
                                             dev_id
@@ -575,9 +566,9 @@ class LifeSmartTCPClient(LifeSmartClientBase):
     # ====================================================================
     # 设备直接控制的辅助方法
     #
-    # 以下所有高层设备控制方法 (`turn_on_light_switch_async`, `open_cover_async`,
-    # `async_set_climate_hvac_mode` 等) 现已移至 `client_base.py` 中，
-    # 并由该类继承。
+    # 高层 cover/climate 等设备控制方法现已移至 `client_base.py` 中，
+    # 并由该类继承；light/switch/button 写路径由各平台通过 Gen2
+    # command metadata 派发。
     # ====================================================================
 
     async def change_icon_async(self, devid: str, icon: str) -> int:
@@ -624,9 +615,3 @@ class LifeSmartTCPClient(LifeSmartClientBase):
         """为设备添加一个定时器。"""
         pkt = self._factory.build_add_timer_packet(devid, croninfo, key)
         return await self._send_packet(pkt)
-
-    # 为测试兼容性添加的别名方法
-    async def start_tcp_listener(self) -> None:
-        """启动TCP监听器 - 兼容性别名。"""
-        # 这个方法在 async_connect 中被调用，这里作为兼容性别名
-        pass

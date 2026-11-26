@@ -2,7 +2,7 @@
 Core Type Definitions for Mapping Tool Architecture
 
 This module defines the foundational data types used throughout the
-port-service-cache architecture. All type definitions follow Python 3.11+
+port-service-cache architecture. All type definitions follow Python 3.13+
 modern typing standards and patterns established in the project.
 
 Author: Architecture Designer Agent

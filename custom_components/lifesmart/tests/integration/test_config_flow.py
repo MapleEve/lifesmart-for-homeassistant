@@ -32,6 +32,7 @@ from homeassistant.exceptions import (
 )
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.lifesmart.config_flow import validate_input
 from custom_components.lifesmart.core.const import (
     CONF_AI_INCLUDE_AGTS,
     CONF_AI_INCLUDE_ITEMS,
@@ -526,23 +527,18 @@ class TestReauthFlow:
 
     @pytest.mark.asyncio
     async def test_reauth_missing_entry_id(self, hass: HomeAssistant):
-        """测试缺少 entry_id 时的跨版本处理。"""
-        try:
-            result = await hass.config_entries.flow.async_init(
+        """测试缺少 entry_id 时 HA 拒绝启动 reauth 流程。"""
+        # HA flow manager 在进入 integration flow 之前就拒绝无 entry_id 的 reauth，
+        # 所以这里断言的是 HA 抛出的 HomeAssistantError。
+        with pytest.raises(
+            HomeAssistantError,
+            match="Cannot initialize a reauth flow without a link to the config entry",
+        ):
+            await hass.config_entries.flow.async_init(
                 DOMAIN,
                 context={"source": config_entries.SOURCE_REAUTH},
                 data={},
             )
-        except HomeAssistantError as err:
-            assert (
-                "Cannot initialize a reauth flow without a link to the config entry"
-                in str(err)
-            )
-        else:
-            assert result["type"] == FlowResultType.ABORT, "应该中止流程"
-            assert (
-                result["reason"] == "reauth_entry_not_found"
-            ), "原因应该是找不到条目"
 
     @pytest.mark.asyncio
     async def test_reauth_invalid_entry_id(self, hass: HomeAssistant):
@@ -784,6 +780,37 @@ class TestOptionsFlow:
 
         assert result["type"] == FlowResultType.MENU, "应该显示菜单"
         assert result["menu_options"] == ["main_params"], "本地模式只应该显示主要参数"
+
+    @pytest.mark.asyncio
+    async def test_options_flow_uses_current_config_entry_contract(
+        self, hass: HomeAssistant
+    ):
+        """选项流程通过 HA OptionsFlow.config_entry 合同（hass + handler）取得配置条目。"""
+        from custom_components.lifesmart.config_flow import LifeSmartOptionsFlowHandler
+
+        mock_entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={
+                **MOCK_CLOUD_CREDENTIALS,
+                CONF_LIFESMART_AUTH_METHOD: CONFIG_FLOW_TEST_VALUES[
+                    "token_auth_method"
+                ],
+                CONF_TYPE: config_entries.CONN_CLASS_CLOUD_PUSH,
+            },
+            options={},
+        )
+        mock_entry.add_to_hass(hass)
+        handler = LifeSmartOptionsFlowHandler()
+        handler.hass = hass
+        handler.handler = mock_entry.entry_id
+
+        init_result = await handler.async_step_init()
+        assert init_result["type"] == FlowResultType.MENU
+        assert "auth_params" in init_result["menu_options"]
+
+        auth_result = await handler.async_step_auth_params()
+        assert auth_result["type"] == FlowResultType.FORM
+        assert auth_result["step_id"] == "auth_params"
 
 
 # ==================== 边界条件测试 ====================
@@ -1077,7 +1104,7 @@ class TestConfigFlowErrorPaths:
         # 模拟登录成功并返回新的userid
         mock_login_response = {
             "usertoken": CONFIG_FLOW_TEST_VALUES["new_token"],
-            "region": "us",
+            "rgn": "us",
             "userid": CONFIG_FLOW_TEST_VALUES["normalized_user_id"],  # 规范化后的userid
         }
 
@@ -1121,7 +1148,7 @@ class TestConfigFlowErrorPaths:
     async def test_login_response_missing_usertoken(self, hass: HomeAssistant):
         """测试登录响应缺少usertoken的情况。"""
         # 模拟登录响应中没有usertoken
-        mock_login_response = {"region": "cn2"}  # 只有region，没有usertoken
+        mock_login_response = {"rgn": "cn2"}  # 只有rgn，没有usertoken
 
         with patch(
             "custom_components.lifesmart.config_flow.LifeSmartOpenAPIClient"
@@ -1158,6 +1185,37 @@ class TestConfigFlowErrorPaths:
                 == CONFIG_FLOW_TEST_VALUES["original_token"]
             )  # 保持原有token
             assert result["data"][CONF_REGION] == "cn2"  # 来自我们的mock
+
+    @pytest.mark.asyncio
+    async def test_login_response_missing_rgn_rejected(self, hass: HomeAssistant):
+        """登录响应必须包含rgn字段。"""
+        mock_login_response = {
+            "usertoken": CONFIG_FLOW_TEST_VALUES["new_token"],
+            "region": "cn2",
+        }
+
+        with patch(
+            "custom_components.lifesmart.config_flow.LifeSmartOpenAPIClient"
+        ) as mock_client_class:
+            mock_instance = mock_client_class.return_value
+            mock_instance.login_async = AsyncMock(return_value=mock_login_response)
+            mock_instance.async_get_all_devices = AsyncMock(
+                return_value=[{"id": CONFIG_FLOW_TEST_VALUES["test_device_id"]}]
+            )
+
+            from custom_components.lifesmart.config_flow import validate_input
+
+            test_data = {
+                CONF_LIFESMART_APPKEY: "test_key",
+                CONF_LIFESMART_APPTOKEN: CONFIG_FLOW_TEST_VALUES["test_token"],
+                CONF_LIFESMART_USERID: "test_user",
+                CONF_LIFESMART_USERPASSWORD: "test_password",
+                CONF_LIFESMART_AUTH_METHOD: "password",
+                CONF_REGION: "cn1",
+            }
+
+            with pytest.raises(ConfigEntryAuthFailed, match="invalid_response"):
+                await validate_input(hass, test_data)
 
     @pytest.mark.asyncio
     async def test_config_flow_reauth_trigger(self, hass: HomeAssistant):
@@ -1213,10 +1271,11 @@ class TestConfigFlowErrorPaths:
     @pytest.mark.asyncio
     async def test_local_connection_validation_error(self, hass: HomeAssistant):
         """测试本地连接验证错误。"""
-        # 模拟本地连接验证失败
+        # 模拟本地连接验证失败：在网络层让 TCP 连接被拒绝，
+        # validate_local_input 与 check_login 的真实逻辑照常运行，不打开真实 socket
         with patch(
-            "custom_components.lifesmart.config_flow.validate_input",
-            side_effect=Exception("本地连接失败"),
+            "asyncio.open_connection",
+            side_effect=ConnectionRefusedError("本地连接失败"),
         ):
             # 启动流程并选择本地连接
             result = await hass.config_entries.flow.async_init(
@@ -1286,7 +1345,3 @@ class TestConfigFlowErrorPaths:
             assert result["type"] in [FlowResultType.CREATE_ENTRY, FlowResultType.ABORT]
             if result["type"] == FlowResultType.ABORT:
                 assert result["reason"] == "already_configured"
-
-
-# 导入 validate_input 函数用于测试
-from custom_components.lifesmart.config_flow import validate_input

@@ -96,29 +96,32 @@ class LifeSmartRemoteEntity(RemoteEntity):
                 brand=self._brand,
                 idx=self._idx,
             )
-
-            # 根据设备类别解析可用按键
-            if self._category == "ac":
-                # 空调设备有特殊的功能结构
-                self._available_keys = self._parse_ac_features(features)
-            else:
-                # 普通设备的按键列表
-                self._available_keys = self._parse_normal_features(features)
-
-            _LOGGER.debug(
-                "遥控器 %s 获取到 %d 个可用按键: %s",
-                self._attr_name,
-                len(self._available_keys),
-                self._available_keys,
-            )
         except Exception as e:
             _LOGGER.warning(
                 "无法获取遥控器 %s 的按键列表: %s",
                 self._attr_name,
                 e,
             )
-            # 提供一些基本按键作为后备
-            self._available_keys = self._get_default_keys()
+            # 严格的 Gen2/红外边界：当红外码库或 features API 无法证明按键
+            # 存在时，不创建默认按键。用户仍可显式发送命令，但实体属性不能把
+            # 猜测按键广告成原生严格 IO 能力。
+            self._available_keys = []
+            return
+
+        # 根据设备类别解析可用按键；解析器异常必须暴露，不能伪装成无按键。
+        if self._category == "ac":
+            # 空调设备有特殊的功能结构
+            self._available_keys = self._parse_ac_features(features)
+        else:
+            # 普通设备的按键列表
+            self._available_keys = self._parse_normal_features(features)
+
+        _LOGGER.debug(
+            "遥控器 %s 获取到 %d 个可用按键: %s",
+            self._attr_name,
+            len(self._available_keys),
+            self._available_keys,
+        )
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -235,6 +238,7 @@ class LifeSmartRemoteEntity(RemoteEntity):
                 self._attr_name,
                 e,
             )
+            raise
 
     async def _send_ir_keys(self, commands: list[str]) -> None:
         """发送普通红外按键命令。"""
@@ -291,47 +295,38 @@ class LifeSmartRemoteEntity(RemoteEntity):
         根据API返回的数据结构解析空调遥控器支持的功能：
         - code_mode="full": 解析ability数组，获取详细功能信息
         - code_mode="keys": 直接使用keys列表
-        - 其他情况: 回退到默认功能列表
+        - 其他情况: 不声明可用按键
         """
-        try:
-            # 检查API数据格式
-            if not isinstance(features, dict):
-                _LOGGER.warning(
-                    "遥控器 %s 收到非字典格式的features数据: %s",
-                    self._attr_name,
-                    type(features),
-                )
-                return self._get_default_ac_keys()
-
-            code_mode = features.get("code_mode", "unknown")
-
-            if code_mode == "full":
-                # 解析完整模式的ability数组
-                return self._parse_full_mode_ac(features)
-            elif code_mode == "keys":
-                # 解析按键模式的keys数组
-                return self._parse_keys_mode_ac(features)
-            elif "keys" in features:
-                # 无code_mode但有keys字段，按普通设备处理
-                return self._parse_keys_mode_ac(features)
-            elif "ability" in features:
-                # 无code_mode但有ability字段，按完整模式处理
-                return self._parse_full_mode_ac(features)
-            else:
-                _LOGGER.debug(
-                    "遥控器 %s 收到未知格式的features，使用默认功能: %s",
-                    self._attr_name,
-                    features,
-                )
-                return self._get_default_ac_keys()
-
-        except Exception as e:
+        # 检查API数据格式
+        if not isinstance(features, dict):
             _LOGGER.warning(
-                "遥控器 %s 解析features时发生错误: %s，使用默认功能",
+                "遥控器 %s 收到非字典格式的features数据: %s",
                 self._attr_name,
-                e,
+                type(features),
             )
-            return self._get_default_ac_keys()
+            return []
+
+        code_mode = features.get("code_mode", "unknown")
+
+        if code_mode == "full":
+            # 解析完整模式的ability数组
+            return self._parse_full_mode_ac(features)
+        elif code_mode == "keys":
+            # 解析按键模式的keys数组
+            return self._parse_keys_mode_ac(features)
+        elif "keys" in features:
+            # 无code_mode但有keys字段，按普通设备处理
+            return self._parse_keys_mode_ac(features)
+        elif "ability" in features:
+            # 无code_mode但有ability字段，按完整模式处理
+            return self._parse_full_mode_ac(features)
+        else:
+            _LOGGER.debug(
+                "遥控器 %s 收到未知格式的features，不声明可用按键: %s",
+                self._attr_name,
+                features,
+            )
+            return []
 
     def _parse_full_mode_ac(self, features: dict[str, Any]) -> list[str]:
         """解析完整模式的空调功能 (code_mode="full")。
@@ -403,13 +398,13 @@ class LifeSmartRemoteEntity(RemoteEntity):
                 available_keys.append("swing")
                 self._ac_features["swing_modes"] = ability_values
 
-        # 如果没有解析到任何功能，返回默认功能
+        # 如果没有解析到任何功能，不声明可用按键。
         if not available_keys:
             _LOGGER.debug(
-                "遥控器 %s 未从完整模式中解析到功能，使用默认功能",
+                "遥控器 %s 未从完整模式中解析到功能，不声明可用按键",
                 self._attr_name,
             )
-            return self._get_default_ac_keys()
+            return []
 
         # 去重并排序
         return sorted(list(set(available_keys)))
@@ -427,7 +422,7 @@ class LifeSmartRemoteEntity(RemoteEntity):
                 self._attr_name,
                 type(keys),
             )
-            return self._get_default_ac_keys()
+            return []
 
         # 过滤并清理keys
         processed_keys = []
@@ -442,7 +437,7 @@ class LifeSmartRemoteEntity(RemoteEntity):
                 "遥控器 %s 的keys列表为空或无效",
                 self._attr_name,
             )
-            return self._get_default_ac_keys()
+            return []
 
         # 存储keys信息供状态属性使用
         if not hasattr(self, "_ac_features"):
@@ -459,18 +454,12 @@ class LifeSmartRemoteEntity(RemoteEntity):
         return processed_keys
 
     def _get_default_ac_keys(self) -> list[str]:
-        """获取默认的空调功能列表。
+        """不返回猜测的空调按键。
 
-        在API解析失败或数据不完整时作为回退方案。
+        SuperBowl/红外 API 可以返回品类/型号级按键元数据。严格 Gen2 实体属性
+        必须反映这些 API 证据，而不是通用空调假设，因此安全默认值为空列表。
         """
-        return [
-            "power",
-            "mode",
-            "temp_up",
-            "temp_down",
-            "wind",
-            "swing",
-        ]
+        return []
 
     def _parse_normal_features(self, features: dict[str, Any]) -> list[str]:
         """解析普通设备的功能特性。"""
@@ -489,21 +478,16 @@ class LifeSmartRemoteEntity(RemoteEntity):
             elif isinstance(keys, (int, float)):
                 # 单个数字转为字符串列表
                 return [str(keys)]
-            # 其他类型不处理，走默认
+            # 其他类型不处理，不声明可用按键。
 
-        # 如果无法解析，返回默认按键
+        # 如果无法解析，不声明可用按键。
         return self._get_default_keys()
 
     def _get_default_keys(self) -> list[str]:
-        """获取设备类别的默认按键列表。"""
-        default_keys = {
-            "tv": ["POWER", "VOL_UP", "VOL_DOWN", "CH_UP", "CH_DOWN", "MUTE"],
-            "ac": ["power", "mode", "temp_up", "temp_down", "wind", "swing"],
-            "stb": ["POWER", "CH_UP", "CH_DOWN", "MENU", "OK", "BACK"],
-            "dvd": ["POWER", "PLAY", "PAUSE", "STOP", "NEXT", "PREV"],
-            "box": ["POWER", "HOME", "BACK", "OK", "UP", "DOWN", "LEFT", "RIGHT"],
-            "fan": ["POWER", "SPEED", "TIMER", "SWING"],
-            "acl": ["POWER", "MODE", "SPEED", "TIMER"],
-        }
+        """不返回猜测的普通设备红外按键。
 
-        return default_keys.get(self._category, ["POWER"])
+        故意禁止通用默认按键，因为它们会在缺少 API/文档证据时被展示成
+        当前品牌/型号支持的红外按键。遥控器体验与严格 Gen2 设备 IO 支持
+        是不同边界，不能被当作 fan/valve/siren 等平台能力声明。
+        """
+        return []

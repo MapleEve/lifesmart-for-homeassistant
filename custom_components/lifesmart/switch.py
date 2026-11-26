@@ -22,7 +22,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .core.const import (
@@ -31,10 +30,10 @@ from .core.const import (
     DEVICE_ID_KEY,
     DEVICE_NAME_KEY,
     DEVICE_DATA_KEY,
-    DEVICE_VERSION_KEY,
     SUBDEVICE_INDEX_KEY,
     LIFESMART_SIGNAL_UPDATE_ENTITY,
 )
+from .core.command_dispatch import async_send_io_command
 from .core.entity import LifeSmartEntity
 from .core.error_handling import (
     handle_device_control,
@@ -190,7 +189,7 @@ class LifeSmartSwitch(LifeSmartEntity, SwitchEntity):
         - 否则使用 "基础名称 键名（大写）" 格式
         - 确保名称在UI中清晰易懂
         """
-        base_name = self._name
+        base_name = self._device_name
         sub_name = self._sub_data.get(DEVICE_NAME_KEY)
         if sub_name and sub_name != self._sub_key:
             return f"{base_name} {sub_name}"
@@ -199,18 +198,20 @@ class LifeSmartSwitch(LifeSmartEntity, SwitchEntity):
     @callback
     def _determine_device_class(self) -> SwitchDeviceClass:
         """使用映射引擎获取设备类别。"""
-        # Phase 2: 使用DeviceResolver统一接口
+        # 通过 DeviceResolver 统一接口读取平台配置。
         from .core.resolver import get_device_resolver
 
         resolver = get_device_resolver()
         io_config = resolver.get_io_config(self._raw_device, "switch", self._sub_key)
 
         # 从配置中获取设备类别
-        if io_config and io_config.device_class:
-            return io_config.device_class
+        if io_config and io_config.get("device_class"):
+            return io_config.get("device_class")
 
         result = resolver.resolve_device_config(self._raw_device)
-        device_config = result.device_config if result.success else None
+        device_config = (
+            result.device_config if result and result.device_config else None
+        )
         model = (device_config.model if device_config else self.devtype) or ""
         category = (device_config.category if device_config else None) or ""
         if category == "switch" and model.startswith("SL_OL"):
@@ -245,7 +246,7 @@ class LifeSmartSwitch(LifeSmartEntity, SwitchEntity):
         """
         from .core.data.processors.logic_processors import process_io_data
 
-        # Phase 2: 使用DeviceResolver统一接口 - 简化12行为3行
+        # 通过 DeviceResolver 统一接口读取开关平台配置。
         from .core.resolver import get_device_resolver
 
         resolver = get_device_resolver()
@@ -266,24 +267,17 @@ class LifeSmartSwitch(LifeSmartEntity, SwitchEntity):
                 f"in the mapping engine to ensure architectural consistency."
             )
 
-        # 使用映射配置的处理器；兼容仅提供conversion的Gen2开关配置
-        processor_type = io_config.processor_type
-        if not processor_type:
-            conversion = io_config.conversion
-            if conversion == "type_bit_0":
-                processor_type = "type_bit_0_switch"
-            elif conversion:
-                processor_type = conversion
-
+        # 使用映射配置的处理器
+        processor_type = io_config.get("processor_type")
         if not processor_type:
             raise HomeAssistantError(
-                f"Missing processor_type/conversion in switch configuration for device "
+                f"Missing processor_type in switch configuration for device "
                 f"{self._raw_device.get('me', 'unknown')} IO port {self._sub_key}"
             )
 
         processor_config = {
             "processor_type": processor_type,
-            "conversion": io_config.conversion,
+            "conversion": io_config.get("conversion"),
         }
         return process_io_data(processor_config, data)
 
@@ -359,7 +353,14 @@ class LifeSmartSwitch(LifeSmartEntity, SwitchEntity):
         - 设备离线恢复后的状态更新
         """
         devices = self.hass.data[DOMAIN][self._entry_id]["devices"]
-        current_device = next((d for d in devices if d[DEVICE_ID_KEY] == self.me), None)
+        current_device = next(
+            (
+                d
+                for d in devices
+                if d[HUB_ID_KEY] == self.agt and d[DEVICE_ID_KEY] == self.me
+            ),
+            None,
+        )
         if current_device:
             self._raw_device = current_device
             sub_data = current_device.get(DEVICE_DATA_KEY, {}).get(self._sub_key)
@@ -388,8 +389,12 @@ class LifeSmartSwitch(LifeSmartEntity, SwitchEntity):
         错误处理由装饰器统一管理，包括网络异常、
         设备离线等各种异常情况的处理和重试。
         """
-        result = await self._client.turn_on_light_switch_async(
-            self._sub_key, self.agt, self.me
+        result = await async_send_io_command(
+            self._client,
+            self._raw_device,
+            "switch",
+            self._sub_key,
+            "on",
         )
         if result == 0:
             self._attr_is_on = True
@@ -414,8 +419,12 @@ class LifeSmartSwitch(LifeSmartEntity, SwitchEntity):
         错误处理由装饰器统一管理，包括网络异常、
         设备离线等各种异常情况的处理和重试。
         """
-        result = await self._client.turn_off_light_switch_async(
-            self._sub_key, self.agt, self.me
+        result = await async_send_io_command(
+            self._client,
+            self._raw_device,
+            "switch",
+            self._sub_key,
+            "off",
         )
         if result == 0:
             self._attr_is_on = False

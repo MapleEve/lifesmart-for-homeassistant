@@ -14,7 +14,6 @@ LifeSmart 开关平台测试套件。
 """
 
 from unittest.mock import AsyncMock, MagicMock
-from typing import Optional
 
 import pytest
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchDeviceClass
@@ -24,26 +23,29 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.lifesmart.core.const import *
+from custom_components.lifesmart.core.const import (
+    CMD_TYPE_ON,
+    CONF_EXCLUDE_AGTS,
+    CONF_EXCLUDE_ITEMS,
+    DOMAIN,
+    LIFESMART_SIGNAL_UPDATE_ENTITY,
+)
 from custom_components.lifesmart.switch import async_setup_entry
 
-# Phase 3: DeviceResolver 现代化导入
-from custom_components.lifesmart.core.resolver.device_resolver import (
-    DeviceResolver,
+# Gen2-only static resolver imports
+from custom_components.lifesmart.core.resolver import (
     get_device_resolver,
     get_platform_config,
     validate_device_support,
 )
-from custom_components.lifesmart.core.resolver.types import DeviceData
+from custom_components.lifesmart.core.command_dispatch import get_io_command
 from ..utils.constants import (
     FRIENDLY_DEVICE_NAMES,
 )
 from ..utils.typed_factories import create_gen2_devices
 from ..utils.typed_factories import (
     create_traditional_switch_devices,
-    create_advanced_switch_devices,
     create_smart_plug_devices,
-    create_power_meter_plug_devices,
     create_nature_switch_panel,
 )
 from ..utils.helpers import (
@@ -54,6 +56,20 @@ from ..utils.helpers import (
     find_device_by_friendly_name,
     validate_device_data,
 )
+
+
+def _assert_last_switch_command_matches_metadata(
+    mock_client, device, sub_key, command_name
+):
+    """断言开关写入命令来自 Gen2 command metadata，而不是测试内硬编码协议值。"""
+    expected = get_io_command(device, "switch", sub_key, command_name)
+    mock_client.async_send_single_command.assert_called_with(
+        device["agt"],
+        device["me"],
+        expected.idx,
+        expected.command_type,
+        expected.val,
+    )
 
 
 # ==================== 开关平台设置测试类 ====================
@@ -79,8 +95,8 @@ class TestSwitchSetup:
         - 9个九路控制器 (sw_p9)
         总计19个开关实体。
         """
-        # Phase 3: 使用DeviceResolver现代化API验证设备支持
-        resolver = get_device_resolver()
+        # 使用 Gen2 static resolver 验证设备支持
+        get_device_resolver()
 
         # 使用与switch-only集成fixture相同的当前Gen2设备覆盖集合。
         devices_list = mock_switch_devices_only
@@ -89,7 +105,7 @@ class TestSwitchSetup:
         for device in devices_list:
             validate_device_data(device)
 
-        # Phase 3: 使用DeviceResolver验证设备switch平台支持
+        # 使用 Gen2 static resolver 验证设备switch平台支持
         switch_supported_devices = []
         for device in devices_list:
             if validate_device_support(device, "switch"):
@@ -148,8 +164,8 @@ class TestSwitchSetup:
             entry_id="exclusion_test_entry",
         )
 
-        # Phase 3: 使用DeviceResolver现代化API创建和验证设备
-        resolver = get_device_resolver()
+        # 使用 Gen2 static resolver 创建和验证设备
+        get_device_resolver()
 
         # 使用当前Gen2 switch覆盖集合，并验证排除逻辑。
         all_devices = create_gen2_devices(
@@ -206,11 +222,11 @@ class TestStandardSwitch:
         - 控制命令正确传递
         - 状态更新机制正常
         """
-        # Phase 3: 使用DeviceResolver现代化API查找和验证三路开关设备
-        resolver = get_device_resolver()
+        # 使用 Gen2 static resolver 查找和验证三路开关设备
+        get_device_resolver()
         devices = create_traditional_switch_devices()
 
-        # 使用DeviceResolver查找支持switch平台的SL_SW_IF3设备
+        # 使用 Gen2 static resolver 查找支持switch平台的SL_SW_IF3设备
         switch_device = None
         for device in devices:
             if device.get("devtype") == "SL_SW_IF3" and validate_device_support(
@@ -221,9 +237,9 @@ class TestStandardSwitch:
 
         assert switch_device is not None, "应该找到三路开关测试设备"
 
-        # Phase 3: 验证DeviceResolver可以解析设备配置
+        # 验证 Gen2 static resolver 可以解析设备配置
         platform_config = get_platform_config(switch_device, "switch")
-        assert platform_config is not None, "DeviceResolver应该能解析switch平台配置"
+        assert platform_config is not None, "Gen2 resolver 应该能解析switch平台配置"
 
         # 构建实体ID（基于设备实际数据）
         sub_name = switch_device["data"]["L1"].get("name", "L1")
@@ -251,9 +267,9 @@ class TestStandardSwitch:
             hass.states.get(entity_id).state == STATE_OFF
         ), "关闭服务调用后状态应为关闭"
 
-        # 验证客户端调用
-        mock_client.turn_off_light_switch_async.assert_called_with(
-            "L1", switch_device["agt"], switch_device["me"]
+        # 验证底层命令来自 Gen2 metadata dispatch（不恢复 legacy helper）
+        _assert_last_switch_command_matches_metadata(
+            mock_client, switch_device, "L1", "off"
         )
 
         # 测试状态更新
@@ -284,11 +300,11 @@ class TestSmartOutlet:
         - 设备类型为插座
         - 控制命令正确传递
         """
-        # Phase 3: 使用DeviceResolver现代化API查找和验证智能插座设备
-        resolver = get_device_resolver()
+        # 使用 Gen2 static resolver 查找和验证智能插座设备
+        get_device_resolver()
         devices = create_smart_plug_devices()
 
-        # 使用DeviceResolver查找支持switch平台的SL_OL设备
+        # 使用 Gen2 static resolver 查找支持switch平台的SL_OL设备
         outlet_device = None
         for device in devices:
             if device.get("devtype") == "SL_OL" and validate_device_support(
@@ -299,9 +315,9 @@ class TestSmartOutlet:
 
         assert outlet_device is not None, "应该找到智能插座测试设备"
 
-        # Phase 3: 验证DeviceResolver可以解析设备配置
+        # 验证 Gen2 static resolver 可以解析设备配置
         platform_config = get_platform_config(outlet_device, "switch")
-        assert platform_config is not None, "DeviceResolver应该能解析switch平台配置"
+        assert platform_config is not None, "Gen2 resolver 应该能解析switch平台配置"
 
         # 构建实体ID（基于设备实际数据）
         entity_id = f"switch.{outlet_device['name'].lower().replace(' ', '_')}_o"
@@ -322,9 +338,9 @@ class TestSmartOutlet:
             blocking=True,
         )
 
-        # 验证客户端调用
-        mock_client.turn_off_light_switch_async.assert_called_with(
-            "O", outlet_device["agt"], outlet_device["me"]
+        # 验证底层命令来自 Gen2 metadata dispatch（不恢复 legacy helper）
+        _assert_last_switch_command_matches_metadata(
+            mock_client, outlet_device, "O", "off"
         )
 
 
@@ -364,11 +380,11 @@ class TestGenericControllerAsSwitch:
         - P4通道初始状态为开启
         - 关闭服务调用正确传递参数
         """
-        # Phase 3: 使用DeviceResolver现代化API查找和验证通用控制器设备
-        resolver = get_device_resolver()
+        # 使用 Gen2 static resolver 查找和验证通用控制器设备
+        get_device_resolver()
         devices = create_gen2_devices(["SL_P"])
 
-        # 使用DeviceResolver查找支持switch平台的SL_P设备
+        # 使用 Gen2 static resolver 查找支持switch平台的SL_P设备
         controller_device = None
         for device in devices:
             if device.get("devtype") == "SL_P" and validate_device_support(
@@ -379,9 +395,9 @@ class TestGenericControllerAsSwitch:
 
         assert controller_device is not None, "应该找到通用控制器测试设备"
 
-        # Phase 3: 验证DeviceResolver可以解析设备配置
+        # 验证 Gen2 static resolver 可以解析设备配置
         platform_config = get_platform_config(controller_device, "switch")
-        assert platform_config is not None, "DeviceResolver应该能解析switch平台配置"
+        assert platform_config is not None, "Gen2 resolver 应该能解析switch平台配置"
 
         # 构建实体ID（基于设备实际数据）
         entity_id_suffix = sub_key.lower()
@@ -399,9 +415,9 @@ class TestGenericControllerAsSwitch:
             SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: entity_id}, blocking=True
         )
 
-        # 验证客户端调用
-        mock_client.turn_off_light_switch_async.assert_called_with(
-            sub_key, controller_device["agt"], controller_device["me"]
+        # 验证底层命令来自 Gen2 metadata dispatch（不恢复 legacy helper）
+        _assert_last_switch_command_matches_metadata(
+            mock_client, controller_device, sub_key, "off"
         )
 
 
@@ -437,11 +453,11 @@ class TestNineWayController:
         - P9通道初始状态为开启
         - 关闭服务调用正确传递到对应通道
         """
-        # Phase 3: 使用DeviceResolver现代化API查找和验证九路控制器设备
-        resolver = get_device_resolver()
+        # 使用 Gen2 static resolver 查找和验证九路控制器设备
+        get_device_resolver()
         devices = create_gen2_devices(["SL_P_SW"])
 
-        # 使用DeviceResolver查找支持switch平台的SL_P_SW设备
+        # 使用 Gen2 static resolver 查找支持switch平台的SL_P_SW设备
         controller_device = None
         for device in devices:
             if device.get("devtype") == "SL_P_SW" and validate_device_support(
@@ -452,9 +468,9 @@ class TestNineWayController:
 
         assert controller_device is not None, "应该找到九路控制器测试设备"
 
-        # Phase 3: 验证DeviceResolver可以解析设备配置
+        # 验证 Gen2 static resolver 可以解析设备配置
         platform_config = get_platform_config(controller_device, "switch")
-        assert platform_config is not None, "DeviceResolver应该能解析switch平台配置"
+        assert platform_config is not None, "Gen2 resolver 应该能解析switch平台配置"
 
         # 构建实体ID（基于设备实际数据）
         entity_id_suffix = sub_key.lower()
@@ -472,7 +488,7 @@ class TestNineWayController:
             SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: entity_id}, blocking=True
         )
 
-        # 验证客户端调用
-        mock_client.turn_off_light_switch_async.assert_called_with(
-            sub_key, controller_device["agt"], controller_device["me"]
+        # 验证底层命令来自 Gen2 metadata dispatch（不恢复 legacy helper）
+        _assert_last_switch_command_matches_metadata(
+            mock_client, controller_device, sub_key, "off"
         )

@@ -10,6 +10,7 @@
 """
 
 import asyncio
+import inspect
 import logging
 import time
 from collections import defaultdict
@@ -433,7 +434,7 @@ class ConcurrencyManager:
                 # 简单的速率限制 - 适合家用规模
                 await asyncio.sleep(0.01)  # 10ms基础延迟
 
-                if asyncio.iscoroutinefunction(operation):
+                if inspect.iscoroutinefunction(operation):
                     return await operation(*args, **kwargs)
                 else:
                     return operation(*args, **kwargs)

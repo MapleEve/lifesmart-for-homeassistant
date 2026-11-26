@@ -15,17 +15,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 测试四个关键版本：使用pytest插件实际支持的HA版本
-        homeassistant-version: [ "2023.6.0", "2024.2.0", "2024.12.0", "latest" ]
+        # 测试矩阵与 .testing/test_ci_locally.sh 一致：最低支持 HA 2026.2 + 最新版本
+        homeassistant-version: [ "2026.2.3", "latest" ]
         include:
-          - homeassistant-version: "2023.6.0"
-            python-version: "3.11"  # Python 3.11全面支持
-          - homeassistant-version: "2024.2.0"
-            python-version: "3.12"  # Python 3.12全面支持
-          - homeassistant-version: "2024.12.0"
-            python-version: "3.13"  # Python 3.13全面支持
+          - homeassistant-version: "2026.2.3"
+            python-version: "3.13"  # pytest插件 0.13.316 要求 Python>=3.13
           - homeassistant-version: "latest"
-            python-version: "3.13"  # 最新版本
+            python-version: "3.14"  # 最新版本（插件不锁版本，以安装时最新为准）
 
     steps:
       - name: Checkout the repository
@@ -42,16 +38,9 @@ jobs:
           
           # 根据HA版本安装兼容的pytest-homeassistant-custom-component版本
           # pytest-homeassistant-custom-component插件会自动安装pytest和HA
-          # 为Python 3.11应用PEP 517解决方案解决lru-dict编译问题
-          if [[ "${{ matrix.homeassistant-version }}" == "2023.6.0" ]]; then
-            # HA 2023.6.0 - 使用插件 0.13.36 (自动安装pytest和HA)  
-            pip install "pytest-homeassistant-custom-component==0.13.36"
-          elif [[ "${{ matrix.homeassistant-version }}" == "2024.2.0" ]]; then
-            # HA 2024.2.0 - 使用插件 0.13.99 (自动安装pytest和HA)
-            pip install "pytest-homeassistant-custom-component==0.13.99"
-          elif [[ "${{ matrix.homeassistant-version }}" == "2024.12.0" ]]; then
-            # HA 2024.12.0 - 使用插件 0.13.190 (自动安装pytest和HA)
-            pip install "pytest-homeassistant-custom-component==0.13.190"
+          if [[ "${{ matrix.homeassistant-version }}" == "2026.2.3" ]]; then
+            # HA 2026.2.3 - 使用插件 0.13.316 (自动安装pytest和HA)
+            pip install "pytest-homeassistant-custom-component==0.13.316"
           elif [[ "${{ matrix.homeassistant-version }}" == "latest" ]]; then
             # HA 最新 - 使用最新插件 (自动安装pytest和HA)
             pip install "pytest-homeassistant-custom-component"

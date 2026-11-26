@@ -13,12 +13,8 @@ from ..client_base import LifeSmartClientBase
 from .local_tcp_client import LifeSmartTCPClient
 from .openapi_client import LifeSmartOpenAPIClient
 
-# 为了兼容性，添加别名
-LifeSmartLocalTCPClient = LifeSmartTCPClient
-
 __all__ = [
     "LifeSmartClientBase",
     "LifeSmartOpenAPIClient",
     "LifeSmartTCPClient",
-    "LifeSmartLocalTCPClient",  # 兼容性别名
 ]

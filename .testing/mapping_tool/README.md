@@ -7,7 +7,7 @@
 - ✅ **从 1,594 行单体代码重构为现代化模块架构**
 - ✅ **完整版 NLP 和 AI 分析功能** (spaCy + transformers + jieba)
 - ✅ **端口-服务-缓存三层架构** 84 个接口契约
-- ✅ **Python 3.11+ 现代特性**：强类型、async/await、依赖注入
+- ✅ **Python 3.13+ 现代特性**：强类型、async/await、依赖注入
 - ✅ **100% 向后兼容**：保留旧版 `RUN_THIS_TOOL.py` 入口
 
 ## 🎯 概述
@@ -255,7 +255,7 @@ python3 RUN_THIS_TOOL.py
 
 ## 🔧 核心技术亮点
 
-### 1. 现代 Python 特性 (3.11+)
+### 1. 现代 Python 特性 (3.13+)
 
 - **强类型系统**: 完整的 `typing` 支持，包括 `Protocol`, `Generic`, `TypeAlias`
 - **异步编程**: 原生 `async/await` 支持，真正的非阻塞处理
