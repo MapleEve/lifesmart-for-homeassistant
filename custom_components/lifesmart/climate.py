@@ -71,32 +71,33 @@
 • 调试追踪: 使用模块级日志记录器 _LOGGER
 
 作者: @MapleEve | 维护团队: LifeSmart HACS 开发组
-协议: MIT License | 版本要求: Python 3.11+ | HA 2023.6.0+
+协议: MIT License | 版本要求: Python 3.13+ | HA 2026.2+
 """
 
 import logging
+from abc import ABC, abstractmethod
 from typing import Any
 
 from homeassistant.components.climate import (
     ClimateEntity,
+    ClimateEntityFeature,
     HVACMode,
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature, PRECISION_TENTHS
+from homeassistant.const import ATTR_TEMPERATURE, PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .core.compatibility import get_climate_entity_features
 from .core.config.device_specs import (
-    LIFESMART_CP_AIR_HVAC_MODE_MAP,
+    LIFESMART_CP_AIR_HVAC_MODE_MAP as RAW_LIFESMART_CP_AIR_HVAC_MODE_MAP,
     LIFESMART_CP_AIR_FAN_MAP,
     LIFESMART_ACIPM_FAN_MAP,
-    LIFESMART_F_HVAC_MODE_MAP,
+    LIFESMART_F_HVAC_MODE_MAP as RAW_LIFESMART_F_HVAC_MODE_MAP,
     LIFESMART_TF_FAN_MAP,
     REVERSE_LIFESMART_CP_AIR_FAN_MAP,
 )
@@ -126,11 +127,47 @@ from .core.platform.platform_detection import (
     safe_get,
 )
 
-# 获取兼容的气候实体功能常量
-ClimateEntityFeature = get_climate_entity_features()
-
 # 初始化模块级日志记录器
 _LOGGER = logging.getLogger(__name__)
+
+_HVAC_MODE_LOOKUP = {
+    "off": HVACMode.OFF,
+    "auto": HVACMode.AUTO,
+    "cool": HVACMode.COOL,
+    "heat": HVACMode.HEAT,
+    "dry": HVACMode.DRY,
+    "fan_only": HVACMode.FAN_ONLY,
+    "heat_cool": HVACMode.HEAT_COOL,
+}
+
+
+def _ha_hvac_mode(mode_name: str) -> HVACMode:
+    """Map pure device-spec HVAC mode strings to Home Assistant HVACMode."""
+    try:
+        return _HVAC_MODE_LOOKUP[mode_name]
+    except KeyError as exc:
+        raise ValueError(f"Unknown LifeSmart HVAC mode {mode_name!r}") from exc
+
+
+LIFESMART_F_HVAC_MODE_MAP = {
+    raw_value: _ha_hvac_mode(mode_name)
+    for raw_value, mode_name in RAW_LIFESMART_F_HVAC_MODE_MAP.items()
+}
+LIFESMART_CP_AIR_HVAC_MODE_MAP = {
+    raw_value: _ha_hvac_mode(mode_name)
+    for raw_value, mode_name in RAW_LIFESMART_CP_AIR_HVAC_MODE_MAP.items()
+}
+
+
+def _temperature_from_v_or_val_div_10(data: dict, io_key: str) -> float | None:
+    """Return temperature from native v or raw val/10 payload shape."""
+    if (value := safe_get(data, io_key, "v")) is not None:
+        return value
+    raw_value = safe_get(data, io_key, "val")
+    try:
+        return float(raw_value) / 10.0 if raw_value is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 async def async_setup_entry(
@@ -217,7 +254,7 @@ async def async_setup_entry(
     async_add_entities(climates)
 
 
-class LifeSmartBaseClimate(LifeSmartEntity, ClimateEntity):
+class LifeSmartBaseClimate(LifeSmartEntity, ClimateEntity, ABC):
     """
     🏠 LifeSmart 温控设备的通用基类
 
@@ -300,8 +337,8 @@ class LifeSmartBaseClimate(LifeSmartEntity, ClimateEntity):
         super().__init__(raw_device, client)
         self._entry_id = entry_id
 
-        self._attr_name = self._name
-        device_name_slug = self._name.lower().replace(" ", "_")
+        self._attr_name = self._device_name
+        device_name_slug = self._device_name.lower().replace(" ", "_")
         self._attr_object_id = device_name_slug
 
         self._attr_unique_id = generate_unique_id(self.devtype, self.agt, self.me, None)
@@ -400,16 +437,15 @@ class LifeSmartBaseClimate(LifeSmartEntity, ClimateEntity):
             _LOGGER.warning("在全局刷新期间未能找到设备 %s。", self._attr_unique_id)
 
     @callback
+    @abstractmethod
     def _update_state(self, data: dict) -> None:
         """
-
         根据设备数据解析并更新实体状态的抽象方法。
 
-        这个方法是状态更新的核心，但其具体实现被推迟到子类中，
-        因为不同类型的温控设备解析数据的方式完全不同。
-        这是一种模板方法设计模式。
+        Template Method — LifeSmartClimate 提供动态分派实现，
+        通过 _update_{devtype} 命名约定路由到具体设备的状态解析逻辑。
+        基类不可直接实例化。
         """
-        raise NotImplementedError
 
 
 class LifeSmartClimate(LifeSmartBaseClimate):
@@ -431,9 +467,8 @@ class LifeSmartClimate(LifeSmartBaseClimate):
     动态调用 → 解析设备状态 (温度、模式、风扇等)
 
     **方法命名约定**:
-    • `_init_{devtype}`: 设备特性初始化方法
     • `_update_{devtype}`: 设备状态更新方法
-    • `_init_default` / `_update_default`: 默认处理方法
+    • 未实现的设备状态更新方法会严格抛出错误，不进行默认处理
 
     🔌 支持设备矩阵详情:
 
@@ -527,110 +562,68 @@ class LifeSmartClimate(LifeSmartBaseClimate):
     @callback
     def _initialize_features(self) -> None:
         """
-        根据设备类型动态初始化支持的特性。
-        **ENHANCED FOR GENERATION 2**: 优先使用climate_features配置。
+        根据原生 Gen2 climate_config 初始化支持的特性。
 
-        使用 getattr 查找名为 `_init_{devtype}` 的方法。如果找不到，
-        则调用 `_init_default` 作为后备。这使得添加新设备类型变得容易，
-        只需增加一个新的 `_init_*` 方法即可。
+        当前 Gen2 规格数据的唯一原生温控能力字段是 source_mapping.climate_config；
+        缺少该字段时明确失败。
         """
-        # **GENERATION 2 ENHANCEMENT**: 尝试使用climate_features配置特性
-        if self._try_init_from_climate_features():
-            return
+        self._init_from_climate_config()
 
-        raise ValueError(f"Missing Gen2 climate configuration for {self.devtype}")
+    def _init_from_climate_config(self) -> None:
+        """使用唯一原生 Gen2 climate_config schema 初始化特性。"""
+        from .core.data.processors.feature_extraction import (
+            FeatureExtractionError,
+            get_generation2_features,
+        )
 
-    def _try_init_from_climate_features(self) -> bool:
-        """
-        尝试使用Generation 2的设备内配置初始化特性。
-        支持 climate_features 和 climate_config 两种配置格式。
+        try:
+            climate_config = get_generation2_features(self._raw_device, "climate")
+        except FeatureExtractionError as exc:
+            raise ValueError(
+                f"Missing Gen2 climate configuration for {self.devtype}"
+            ) from exc
 
-        Returns:
-            bool: 如果成功使用Generation 2配置则返回True，否则返回False
-        """
-        # 获取设备配置
-        from .core.resolver import get_device_resolver
+        hvac_config = climate_config.get("hvac_modes")
+        if not isinstance(hvac_config, dict) or not isinstance(
+            hvac_config.get("modes"), dict
+        ):
+            raise ValueError(
+                f"Invalid Gen2 climate_config.hvac_modes for {self.devtype}"
+            )
 
-        resolver = get_device_resolver()
-        device_config = resolver.resolve_device_config(self._raw_device)
-
-        if not device_config or not device_config.source_mapping:
-            return False
-
-        raw_mapping = device_config.source_mapping
-        generation = raw_mapping.get("_generation")
-
-        if generation != 2:
-            return False
-
-        # 支持多种Generation 2配置格式
-        climate_features = raw_mapping.get("climate_features", {})
-        climate_config = raw_mapping.get("climate_config", {})
-
-        if not climate_features and not climate_config:
-            return False
-
-        # 优先使用 climate_config，回退到 climate_features
-        config_source = climate_config if climate_config else climate_features
-
-        # 使用统一配置源配置HVAC模式
+        mode_lookup = {
+            "auto": HVACMode.AUTO,
+            "cool": HVACMode.COOL,
+            "heat": HVACMode.HEAT,
+            "dry": HVACMode.DRY,
+            "fan_only": HVACMode.FAN_ONLY,
+            "heat_cool": HVACMode.HEAT_COOL,
+        }
         hvac_modes = [HVACMode.OFF]  # 总是包含OFF模式
-
-        # 从配置源获取HVAC模式映射（支持多种格式）
-        hvac_mapping = {}
-        if "hvac_modes" in config_source:
-            hvac_config = config_source["hvac_modes"]
-            if isinstance(hvac_config, dict):
-                # climate_features格式：直接的模式映射
-                if all(isinstance(v, str) for v in hvac_config.values()):
-                    hvac_mapping = hvac_config
-                # climate_config格式：包含modes子键
-                elif "modes" in hvac_config:
-                    hvac_mapping = hvac_config["modes"]
-
-        for mode_val, mode_name in hvac_mapping.items():
-            if mode_name == "auto":
-                hvac_modes.append(HVACMode.AUTO)
-            elif mode_name == "cool":
-                hvac_modes.append(HVACMode.COOL)
-            elif mode_name == "heat":
-                hvac_modes.append(HVACMode.HEAT)
-            elif mode_name == "dry":
-                hvac_modes.append(HVACMode.DRY)
-            elif mode_name == "fan_only":
-                hvac_modes.append(HVACMode.FAN_ONLY)
-            elif mode_name == "heat_cool":
-                hvac_modes.append(HVACMode.HEAT_COOL)
+        for mode_name in hvac_config["modes"].values():
+            if mode_name not in mode_lookup:
+                raise ValueError(
+                    f"Invalid Gen2 climate HVAC mode {mode_name!r} for {self.devtype}"
+                )
+            hvac_mode = mode_lookup[mode_name]
+            if hvac_mode not in hvac_modes:
+                hvac_modes.append(hvac_mode)
 
         self._attr_hvac_modes = hvac_modes
 
-        # 配置支持的特性
-        features = (
-            get_climate_entity_features().TARGET_TEMPERATURE
-            | get_climate_entity_features().TURN_ON
-            | get_climate_entity_features().TURN_OFF
-        )
+        features = ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
 
-        # 检查风扇模式支持（支持多种格式）
-        fan_mapping = {}
-        if "fan_speeds" in config_source:
-            fan_mapping = config_source["fan_speeds"]
-        elif "fan_modes" in config_source:
-            fan_config = config_source["fan_modes"]
-            if isinstance(fan_config, dict):
-                # climate_config格式：包含modes子键
-                if "modes" in fan_config:
-                    fan_mapping = fan_config["modes"]
-                # climate_features格式：直接的模式映射
-                else:
-                    fan_mapping = fan_config
-
-        if fan_mapping:
-            features |= get_climate_entity_features().FAN_MODE
-
-            # 构建风扇模式列表
+        fan_config = climate_config.get("fan_modes")
+        if fan_config is not None:
+            if not isinstance(fan_config, dict) or not isinstance(
+                fan_config.get("modes"), dict
+            ):
+                raise ValueError(
+                    f"Invalid Gen2 climate_config.fan_modes for {self.devtype}"
+                )
+            features |= ClimateEntityFeature.FAN_MODE
             fan_modes = []
-            for speed_val, speed_name in fan_mapping.items():
+            for speed_name in fan_config["modes"].values():
                 if speed_name == "low":
                     fan_modes.append(FAN_LOW)
                 elif speed_name == "medium":
@@ -639,26 +632,30 @@ class LifeSmartClimate(LifeSmartBaseClimate):
                     fan_modes.append(FAN_HIGH)
                 elif speed_name == "auto":
                     fan_modes.append("auto")
+                else:
+                    raise ValueError(
+                        "Invalid Gen2 climate fan mode "
+                        f"{speed_name!r} for {self.devtype}"
+                    )
 
             self._attr_fan_modes = fan_modes
 
+        temp_config = climate_config.get("temperature")
+        if temp_config is not None:
+            if not isinstance(temp_config, dict):
+                raise ValueError(
+                    f"Invalid Gen2 climate_config.temperature for {self.devtype}"
+                )
+            temp_range = temp_config.get("range")
+            if not isinstance(temp_range, list) or len(temp_range) != 2:
+                raise ValueError(
+                    f"Invalid Gen2 climate_config.temperature.range for {self.devtype}"
+                )
+            features |= ClimateEntityFeature.TARGET_TEMPERATURE
+            self._attr_min_temp = temp_range[0]
+            self._attr_max_temp = temp_range[1]
+
         self._attr_supported_features = features
-
-        # 设置温度范围（支持多种格式）
-        temp_range = {}
-        if "temperature_range" in config_source:
-            temp_range = config_source["temperature_range"]
-        elif "temperature" in config_source and isinstance(
-            config_source["temperature"], dict
-        ):
-            temp_config = config_source["temperature"]
-            if "range" in temp_config:
-                temp_range_list = temp_config["range"]
-                if isinstance(temp_range_list, list) and len(temp_range_list) >= 2:
-                    temp_range = {"min": temp_range_list[0], "max": temp_range_list[1]}
-
-        self._attr_min_temp = temp_range.get("min", 5)
-        self._attr_max_temp = temp_range.get("max", 40)
 
         _LOGGER.debug(
             "Initialized Generation 2 climate features for %s: "
@@ -667,8 +664,6 @@ class LifeSmartClimate(LifeSmartBaseClimate):
             [mode.value for mode in hvac_modes],
             getattr(self, "_attr_fan_modes", []),
         )
-
-        return True
 
     @callback
     def _update_state(self, data: dict) -> None:
@@ -684,16 +679,7 @@ class LifeSmartClimate(LifeSmartBaseClimate):
         update_method(data)
 
     # --- 设备专属初始化方法 ---
-    # 每个 `_init_*` 方法负责定义一种设备所支持的模式、特性和温度范围。
-    def _init_default(self):
-        """默认温控器初始化 (例如，仅支持制热的地暖)。"""
-        self._attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT]
-        self._attr_supported_features = (
-            ClimateEntityFeature.TARGET_TEMPERATURE
-            | ClimateEntityFeature.TURN_ON
-            | ClimateEntityFeature.TURN_OFF
-        )
-
+    # 生产初始化只使用 Gen2 climate_config；未被生产分派调用。
     def _init_v_air_p(self):
         """初始化 V_AIR_P 空调面板。"""
         self._attr_supported_features = (
@@ -737,7 +723,9 @@ class LifeSmartClimate(LifeSmartBaseClimate):
         p6_cfg = safe_get(self._raw_device, DEVICE_DATA_KEY, "P6", "val", default=0)
         cfg_mode = (p6_cfg >> 6) & 0x7  # 这里保留位运算，因为这是配置解析而非状态处理
         modes_map = {
+            0: [HVACMode.FAN_ONLY],
             1: [HVACMode.FAN_ONLY, HVACMode.COOL, HVACMode.HEAT],
+            2: [HVACMode.HEAT],
             3: [HVACMode.FAN_ONLY, HVACMode.COOL, HVACMode.HEAT, HVACMode.HEAT_COOL],
             4: [HVACMode.AUTO, HVACMode.FAN_ONLY, HVACMode.COOL, HVACMode.HEAT],
             5: [HVACMode.FAN_ONLY, HVACMode.HEAT_COOL],
@@ -839,10 +827,6 @@ class LifeSmartClimate(LifeSmartBaseClimate):
 
     # --- 设备专属状态更新方法 ---
     # 每个 `_update_*` 方法负责从原始数据 `data` 中解析出实体的各个状态属性。
-    def _update_default(self, data: dict):
-        """默认的更新方法，当没有找到特定类型的更新方法时调用。"""
-        _LOGGER.warning("没有为 %s 类型设备指定的状态更新方法", self.devtype)
-
     def _update_v_air_p(self, data: dict):
         """更新 V_AIR_P 空调面板的状态 - 使用新的O(1)逻辑处理器。"""
         from .core.data.processors.logic_processors import process_io_data
@@ -937,11 +921,14 @@ class LifeSmartClimate(LifeSmartBaseClimate):
         else:
             self._attr_hvac_mode = HVACMode.OFF
 
-        if (temp := safe_get(data, "P4", "v")) is not None:
+        if (temp := _temperature_from_v_or_val_div_10(data, "P4")) is not None:
             self._attr_current_temperature = temp
-        if (target_temp := safe_get(data, "P8", "v")) is not None:
+        if (target_temp := _temperature_from_v_or_val_div_10(data, "P8")) is not None:
             self._attr_target_temperature = target_temp
-        if (fan_val := safe_get(data, "P10", "val", default=0)) is not None:
+        fan_val = safe_get(data, "P10", "val")
+        if fan_val is None:
+            fan_val = safe_get(data, "P9", "val")
+        if fan_val is not None:
             self._attr_fan_mode = get_tf_fan_mode(fan_val)
 
     def _update_sl_fcu(self, data: dict):

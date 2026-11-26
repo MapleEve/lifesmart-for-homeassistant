@@ -30,6 +30,15 @@ from ..exceptions import LifeSmartAPIError, LifeSmartAuthError
 
 _LOGGER = logging.getLogger(__name__)
 
+_IR_CATALOG_FIXED_IDENTITY = "10001"
+_IR_CATALOG_METHODS = {
+    "GetCategory",
+    "GetBrands",
+    "GetRemoteIdxs",
+    "GetCodes",
+    "GetACCodes",
+}
+
 
 class LifeSmartOpenAPIClient(LifeSmartClientBase):
     """一个用于高效、健壮地管理 LifeSmart API 调用的类。
@@ -89,6 +98,16 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         url = f"{self._get_api_url()}{api_path}.{method}"
         tick = int(time.time())
         params = params or {}
+        signature_userid = self._userid
+        signature_usertoken = self._usertoken or ""
+
+        if api_path == "/irapi" and method in _IR_CATALOG_METHODS:
+            # Official SuperBowl IR documentation states these catalogue/code
+            # lookup APIs do not operate on user state. Their signature must use
+            # fixed userid/usertoken="10001"; user-scoped APIs such as
+            # SendKeys/SendACKeys/SendCodes must keep the real user identity.
+            signature_userid = _IR_CATALOG_FIXED_IDENTITY
+            signature_usertoken = _IR_CATALOG_FIXED_IDENTITY
 
         sdata_parts = [f"method:{method}"]
 
@@ -100,8 +119,8 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         sdata_parts.extend(
             [
                 f"time:{tick}",
-                f"userid:{self._userid}",
-                f"usertoken:{self._usertoken or ''}",
+                f"userid:{signature_userid}",
+                f"usertoken:{signature_usertoken}",
                 f"appkey:{self._appkey}",
                 f"apptoken:{self._apptoken}",
             ]
@@ -118,7 +137,7 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
             "system": {
                 "ver": "1.0",
                 "lang": "en",
-                "userid": self._userid,
+                "userid": signature_userid,
                 "appkey": self._appkey,
                 "time": tick,
                 "sign": signature,
@@ -185,18 +204,23 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
             )
 
         # --- 步骤 2: /auth.do_auth ---
+        if "rgn" not in response1:
+            raise LifeSmartAuthError("登录响应缺少 rgn，无法执行区域绑定认证。")
+
         url_step2 = f"{self._get_api_url()}/auth.do_auth"
         body_step2 = {
             "userid": response1["userid"],
             "token": response1["token"],
             "appkey": self._appkey,
-            "rgn": self._region,
+            "rgn": response1["rgn"],
         }
         _LOGGER.debug("认证请求 (步骤2) -> %s", body_step2)
         response2 = await self._post_and_parse(url_step2, body_step2, header)
         _LOGGER.debug("认证响应 (步骤2) <- %s", response2)
 
         if response2.get("code") == "success" and "usertoken" in response2:
+            if "rgn" not in response2:
+                raise LifeSmartAuthError("认证响应缺少 rgn，无法确认区域绑定。")
             self._usertoken = response2["usertoken"]
             self._region = response2["rgn"]
             if self._userid != response2["userid"]:
@@ -538,33 +562,28 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         由于云端API需要场景ID而不是名字，这里会先获取场景列表，
         根据场景名字查找对应的ID，然后触发场景。
         """
-        try:
-            # 首先获取场景列表以找到对应的场景ID
-            scenes = await self._async_get_scene_list(agt)
+        # 首先获取场景列表以找到对应的场景ID
+        scenes = await self._async_get_scene_list(agt)
 
-            scene_id = next(
-                (
-                    scene.get("id")
-                    for scene in scenes
-                    if scene.get("name") == scene_name
-                ),
-                None,
-            )
-            if not scene_id:
-                _LOGGER.error("未找到名为 '%s' 的场景", scene_name)
-                return -1
-
-            _LOGGER.info("找到场景 '%s'，ID: %s，正在触发...", scene_name, scene_id)
-
-            # 使用场景ID触发场景
-            response = await self._async_call_api(
-                "SceneSet", {HUB_ID_KEY: agt, "id": scene_id}, api_path="/api"
-            )
-            return self._get_code_from_response(response, "SceneSet")
-
-        except Exception as e:
-            _LOGGER.error("云端场景触发失败: %s", e, exc_info=True)
+        scene_id = next(
+            (
+                scene.get("id")
+                for scene in scenes
+                if scene.get("name") == scene_name
+            ),
+            None,
+        )
+        if not scene_id:
+            _LOGGER.error("未找到名为 '%s' 的场景", scene_name)
             return -1
+
+        _LOGGER.info("找到场景 '%s'，ID: %s，正在触发...", scene_name, scene_id)
+
+        # 使用场景ID触发场景
+        response = await self._async_call_api(
+            "SceneSet", {HUB_ID_KEY: agt, "id": scene_id}, api_path="/api"
+        )
+        return self._get_code_from_response(response, "SceneSet")
 
     async def _async_send_ir_key(
         self,
@@ -655,9 +674,6 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
 
         except LifeSmartAPIError as e:
             _LOGGER.warning("场景删除可能不被支持: %s", e)
-            return -1
-        except Exception as e:
-            _LOGGER.error("云端场景删除失败: %s", e)
             return -1
 
     async def _async_get_scene_list(self, agt: str) -> list[dict[str, Any]]:
@@ -831,28 +847,59 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         )
         return self._get_code_from_response(response, "SendACKeys")
 
-    async def _async_send_ir_code(self, device_id: str, ir_data: list | bytes) -> int:
+    async def _async_send_ir_code(
+        self, device_id: str, ir_data: list | bytes | dict
+    ) -> int:
         """
         [云端实现] 使用SuperBowl SendCodes API发送原始红外码。
-        根据文档，此API用于发射获取到的红外码数据。
+        根据文档，此API用于发射获取到的红外码数据，且必须提供超级碗
+        agt 和 me。没有 agt 时不能构造合法请求。
         """
         try:
-            # 准备红外码数据格式
-            if isinstance(ir_data, bytes):
-                hex_data = ir_data.hex().upper()
-            elif isinstance(ir_data, list):
-                hex_data = "".join(f"{b:02X}" for b in ir_data)
-            else:
-                hex_data = str(ir_data)
+            agt = ""
+            me = device_id
+            raw_codes = ir_data
 
-            # 构建SendCodes格式的数据包
-            keys_data = json.dumps(
-                [{"param": {"data": hex_data, "type": IR_CODE_TYPE_STANDARD}}]
-            )
+            if isinstance(ir_data, dict):
+                agt = str(ir_data.get("agt") or "")
+                me = str(ir_data.get("me") or device_id)
+                raw_codes = ir_data.get(
+                    "codes", ir_data.get("data", ir_data.get("keys", b""))
+                )
+
+            if not agt:
+                _LOGGER.error(
+                    "SendCodes requires documented SuperBowl agt; refusing to send "
+                    "raw IR code for me=%s without agt",
+                    me,
+                )
+                return -1
+
+            # 准备红外码数据格式
+            if isinstance(raw_codes, str):
+                keys_data = raw_codes
+            elif isinstance(raw_codes, bytes):
+                hex_data = raw_codes.hex().upper()
+                keys_data = json.dumps(
+                    [{"param": {"data": hex_data, "type": IR_CODE_TYPE_STANDARD}}]
+                )
+            elif isinstance(raw_codes, list):
+                if raw_codes and all(isinstance(item, dict) for item in raw_codes):
+                    keys_data = json.dumps(raw_codes)
+                else:
+                    hex_data = "".join(f"{int(b):02X}" for b in raw_codes)
+                    keys_data = json.dumps(
+                        [{"param": {"data": hex_data, "type": IR_CODE_TYPE_STANDARD}}]
+                    )
+            else:
+                hex_data = str(raw_codes)
+                keys_data = json.dumps(
+                    [{"param": {"data": hex_data, "type": IR_CODE_TYPE_STANDARD}}]
+                )
 
             params = {
-                "agt": "unknown",  # 需要从设备信息中获取
-                "me": device_id,
+                "agt": agt,
+                "me": me,
                 "keys": keys_data,
             }
 
@@ -891,9 +938,9 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         return await self.get_ir_remote_list_async(agt)
 
     # ====================================================================
-    # 设备直接控制的辅助方法控制方法 (`turn_on_light_switch_async`, `open_cover_async`,
-    # `async_set_climate_hvac_mode` 等) 现已移至 `client_base.py` 中，
-    # 并由该类继承。
+    # 高层 cover/climate 等设备控制方法现已移至 `client_base.py` 中，
+    # 并由该类继承；light/switch/button 写路径由各平台通过 Gen2
+    # command metadata 派发。
     # ====================================================================
 
     # ====================================================================

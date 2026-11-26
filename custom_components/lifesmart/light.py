@@ -61,14 +61,15 @@ LifeSmart智能家居集成 - 灯光平台模块 (Light Platform)
 """
 
 import logging
+from abc import ABC, abstractmethod
 from typing import Any
 
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
+    ATTR_COLOR_TEMP_KELVIN,
     ATTR_EFFECT,
     ATTR_RGB_COLOR,
     ATTR_RGBW_COLOR,
-    ATTR_COLOR_TEMP_KELVIN,
     ColorMode,
     LightEntity,
     LightEntityFeature,
@@ -78,6 +79,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.exceptions import HomeAssistantError
 
 from .core.config.effect_mappings import (
     DYN_EFFECT_MAP,
@@ -86,21 +88,18 @@ from .core.config.effect_mappings import (
     ALL_EFFECT_MAP,
 )
 from .core.const import (
-    CMD_TYPE_ON,
-    CMD_TYPE_OFF,
-    CMD_TYPE_SET_RAW_OFF,
-    CMD_TYPE_SET_RAW_ON,
-    CMD_TYPE_SET_VAL,
     DATA_TYPE_BASE,
     DEVICE_DATA_KEY,
     DEVICE_ID_KEY,
     DEVICE_NAME_KEY,
+    DEVICE_TYPE_KEY,
     DEVICE_VERSION_KEY,
     DOMAIN,
     HUB_ID_KEY,
     LIFESMART_SIGNAL_UPDATE_ENTITY,
     MANUFACTURER,
 )
+from .core.command_dispatch import get_io_command, get_io_command_with_value
 from .core.data.processors.io_processors import process_io_value, process_light_state
 from .core.entity import LifeSmartEntity
 from .core.error_handling import (
@@ -116,6 +115,7 @@ from .core.platform.platform_detection import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+_METADATA_COMMAND_VALUE = object()
 
 # ===== 灯光设备常量定义 =====
 
@@ -127,7 +127,17 @@ DEFAULT_MIN_KELVIN = 2700  # 最暖色温 - 温暖的黄光
 DEFAULT_MAX_KELVIN = 6500  # 最冷色温 - 清冷的白光
 
 
-def _parse_color_value(value: int, has_white: bool) -> tuple:
+def _parse_byte_value(value: Any, description: str) -> int | None:
+    """解析 LifeSmart 0-255 字节值；失败返回 None，不回退成 0。"""
+    if type(value) is int and 0 <= value <= 255:
+        return value
+
+    # 亮度/色温等数值解析失败时保持未知，避免把异常误报为 0 亮度/最低色温。
+    _LOGGER.warning("Invalid LifeSmart %s byte value: %r", description, value)
+    return None
+
+
+def _parse_color_value(value: int, has_white: bool) -> tuple | None:
     """
     LifeSmart颜色值解析器 - 将32位整数转换为RGB/RGBW元组
 
@@ -139,7 +149,7 @@ def _parse_color_value(value: int, has_white: bool) -> tuple:
     ├── 位排列: [31-24]White [23-16]Red [15-8]Green [7-0]Blue
     ├── 取值范围: 每个通道 0-255
     ├── 特殊值处理: 0值表示通道关闭
-    └── 降级策略: 解析失败时返回安全的默认值
+    └── 失败策略: 解析失败时返回 None，不伪装成黑色
 
     Args:
         value (int): 32位整数颜色值
@@ -148,8 +158,8 @@ def _parse_color_value(value: int, has_white: bool) -> tuple:
             - False: 返回(R,G,B)三元组
 
     Returns:
-        tuple: RGB元组(R,G,B)或RGBW元组(R,G,B,W)
-               解析失败时返回全0值作为安全默认值
+        tuple | None: RGB元组(R,G,B)或RGBW元组(R,G,B,W)
+               解析失败时返回 None，让 HA 保持未知而不是误报黑色
 
     示例:
         >>> _parse_color_value(0xFF0000FF, True)   # 蓝色+白光
@@ -157,23 +167,42 @@ def _parse_color_value(value: int, has_white: bool) -> tuple:
         >>> _parse_color_value(0x00FF0000, False)  # 纯红色
         (255, 0, 0)
     """
+    if type(value) is not int:
+        _LOGGER.warning("Invalid LifeSmart raw color value: %r", value)
+        return None
+
     # 使用RGBW处理器
     processor_config = {"processor_type": "rgbw_color"}
     raw_data = {"val": value, "type": DATA_TYPE_BASE}
 
     color_data = process_io_value(processor_config, raw_data)
-    if color_data and isinstance(color_data, dict):
-        red = color_data.get("red", 0)
-        green = color_data.get("green", 0)
-        blue = color_data.get("blue", 0)
+    if not isinstance(color_data, dict):
+        _LOGGER.warning(
+            "Failed to parse LifeSmart color value %r: %r", value, color_data
+        )
+        return None
 
-        if has_white:
-            white = color_data.get("white", 0)
-            return (red, green, blue, white)
-        return (red, green, blue)
+    required_channels = (
+        ("red", "green", "blue", "white") if has_white else ("red", "green", "blue")
+    )
+    parsed_channels: list[int] = []
+    for channel in required_channels:
+        channel_value = _parse_byte_value(
+            color_data.get(channel), f"color channel {channel}"
+        )
+        if channel_value is None:
+            # 解析失败时不能使用 0 作为默认值，否则会把未知状态伪装成黑色。
+            _LOGGER.warning(
+                "Invalid LifeSmart color channel %s=%r for value %r: %r",
+                channel,
+                color_data.get(channel),
+                value,
+                color_data,
+            )
+            return None
+        parsed_channels.append(channel_value)
 
-    # 降级处理
-    return (0, 0, 0, 0) if has_white else (0, 0, 0)
+    return tuple(parsed_channels)
 
 
 def _get_enhanced_io_config(device: dict, sub_key: str) -> dict | None:
@@ -220,35 +249,54 @@ def _get_enhanced_io_config(device: dict, sub_key: str) -> dict | None:
         - light平台配置缺失: 返回None，该IO不创建灯光实体
         - 配置结构异常: 返回None，防止创建错误的实体
     """
-    # Phase 2: 使用DeviceResolver统一接口 - 简化8行代码为2行
+    io_config = _get_light_io_config(device, sub_key)
+    if isinstance(io_config, dict) and io_config.get("description"):
+        # 返回原生 Gen2 映射副本，保留 processor_type/switch_processor/
+        # brightness_processor/color_processor 等显式状态处理配置。
+        return io_config.copy()
+
+    return None
+
+
+def _get_light_io_configs(device: dict) -> dict[str, Any]:
+    """Return native Gen2 light io_configs without synthesizing defaults."""
     from .core.resolver import get_device_resolver
 
     resolver = get_device_resolver()
     platform_config = resolver.get_platform_config(device, "light")
+    if not isinstance(platform_config, dict):
+        return {}
 
-    if not platform_config:
+    io_configs = platform_config.get("io_configs", platform_config)
+    return io_configs if isinstance(io_configs, dict) else {}
+
+
+def _get_light_io_config(device: dict, io_key: str | None) -> dict[str, Any] | None:
+    """Return a mapping-provided light IO config, never a runtime fallback."""
+    if not io_key:
         return None
 
-    # 检查特定IO配置
-    if sub_key in platform_config.ios:
-        io_config = platform_config.ios[sub_key]
-        if io_config.is_valid():
-            # 转换为原格式
-            return {
-                "description": io_config.description,
-                "data_type": io_config.data_type,
-                "cmd_type": io_config.cmd_type,
-                "idx": io_config.idx,
-                "device_class": io_config.device_class,
-                "state_class": io_config.state_class,
-                "unit_of_measurement": io_config.unit_of_measurement,
-                "icon": io_config.icon,
-                "entity_category": io_config.entity_category,
-                "value_template": io_config.value_template,
-                "state_mapping": io_config.state_mapping,
-            }
+    from .core.resolver import get_device_resolver
 
-    return None
+    resolver = get_device_resolver()
+    io_config = resolver.get_io_config(device, "light", io_key)
+    if isinstance(io_config, dict):
+        return io_config.copy()
+
+    io_configs = _get_light_io_configs(device)
+    io_config = io_configs.get(io_key)
+    return io_config.copy() if isinstance(io_config, dict) else None
+
+
+def _require_light_io_config(device: dict, io_key: str | None) -> dict[str, Any]:
+    """Fail hard when light state processor config is not explicit in mapping."""
+    io_config = _get_light_io_config(device, io_key)
+    if not isinstance(io_config, dict):
+        raise HomeAssistantError(
+            "Missing explicit Gen2 light IO config for "
+            f"device {device.get(DEVICE_TYPE_KEY, 'unknown')} IO {io_key!r}"
+        )
+    return io_config
 
 
 async def async_setup_entry(
@@ -306,12 +354,10 @@ async def async_setup_entry(
     错误处理策略:
     - 设备配置错误: 跳过该设备，继续处理其他设备
     - IO配置缺失: 跳过该IO，继续处理同设备的其他IO
-    - 网络连接问题: 记录警告，实体仍会创建但显示不可用
+    - 子设备解析异常: 记录调试日志并跳过该设备
 
     性能考虑:
-    - 异步执行: 所有网络操作都是异步的，不阻塞HA启动
     - 批量创建: 收集所有实体后一次性注册，减少HA开销
-    - 懒加载: 实体配置在需要时才解析，提高启动速度
 
     Args:
         hass: Home Assistant核心对象，提供服务注册、数据存储等功能
@@ -322,7 +368,7 @@ async def async_setup_entry(
         None: 函数无返回值，通过async_add_entities注册实体
 
     Raises:
-        无直接异常抛出，所有异常都会被捕获并记录日志
+        设备/IO 解析异常会在本函数内记录并跳过；实体注册阶段异常仍按 HA 流程传播
     """
     hub = hass.data[DOMAIN][config_entry.entry_id]["hub"]
     exclude_devices, exclude_hubs = hub.get_exclude_config()
@@ -335,7 +381,6 @@ async def async_setup_entry(
         ):
             continue
 
-        # 使用工具函数获取设备的light子设备列表
         try:
             light_subdevices = get_light_subdevices(device)
         except Exception as err:
@@ -349,7 +394,6 @@ async def async_setup_entry(
 
         # 为每个light子设备创建实体
         for sub_key in light_subdevices:
-            # 使用工具函数获取IO配置
             try:
                 io_config = _get_enhanced_io_config(device, sub_key)
             except Exception as err:
@@ -364,7 +408,6 @@ async def async_setup_entry(
             if not io_config:
                 continue
 
-            # 根据IO配置创建相应的灯光实体
             light_entity = _create_light_entity_from_mapping(
                 device, hub.get_client(), config_entry.entry_id, sub_key, io_config
             )
@@ -402,7 +445,7 @@ def _create_light_entity_from_mapping(
     ├── 功能复杂度优先: 优先创建功能更丰富的实体类
     ├── 协议兼容性: 确保实体类支持设备的控制协议
     ├── 用户体验: 选择UI展示效果最佳的实体类型
-    └── 向后兼容: 未识别类型默认为基础实体，确保可用性
+    └── 未识别类型默认为基础实体，确保可用性
 
     特殊参数传递:
     ├── 双IO设备: 传递color_io和effect_io参数 (如"RGBW", "DYN")
@@ -431,7 +474,9 @@ def _create_light_entity_from_mapping(
         resolver = get_device_resolver()
         io_config = resolver.get_io_config(device, "light", sub_key)
         if io_config is None:
-            return LifeSmartLight(device, client, entry_id, sub_key)
+            raise HomeAssistantError(
+                f"Unknown device type: {device.get(DEVICE_TYPE_KEY, 'unknown')}"
+            )
 
     # 统一处理逻辑：从data_type映射到对应的灯光实体类
     data_type = getattr(io_config, "data_type", None)
@@ -460,7 +505,7 @@ def _create_light_entity_from_mapping(
         return LifeSmartLight(device, client, entry_id, sub_key)
 
 
-class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
+class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin, ABC):
     """
     LifeSmart灯光设备统一基类 - 多重继承的现代化实现
 
@@ -483,10 +528,10 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
     ├── 双通道更新: WebSocket实时推送 + API定期轮询
     ├── 防御性解析: 处理不完整或异常的设备数据
     ├── 状态一致性: 确保HA显示状态与设备真实状态同步
-    └── 优雅降级: 网络异常时的状态保护机制
+    └── 错误保护: 命令异常时回滚乐观状态并继续抛出错误
 
     ⚡ 乐观更新系统:
-    ├── 即时响应: 用户操作后UI立即更新，无等待延迟
+    ├── 即时响应: 用户操作后先更新UI；命令失败时回滚并向上抛错
     ├── 状态回滚: 命令执行失败时自动恢复到原始状态
     ├── 异常容错: 网络异常不影响UI交互体验
     └── 属性保护: 关键属性在更新过程中的临时保存
@@ -569,7 +614,7 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
         else:
             self._sub_data = device_data
 
-        base_name = self._name
+        base_name = self._device_name
         if self._sub_key:
             sub_name_from_data = safe_get(self._sub_data, DEVICE_NAME_KEY)
             suffix = (
@@ -624,63 +669,18 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
         return get_light_state_attributes()
 
     @callback
+    @abstractmethod
     def _initialize_state(self) -> None:
         """
         设备状态初始化抽象方法 - 每个设备类型的核心实现
 
-        这是基类定义的抽象方法，所有子类都必须实现此方法来解析设备特定的状态数据。
-        这个方法是设备状态管理的核心，负责将LifeSmart设备的原始数据转换为
-        Home Assistant可理解的标准化状态属性。
+        所有子类都必须实现此方法来解析设备特定的状态数据。
+        基类使用 @abstractmethod 确保 import 时即可检测缺失实现。
 
-        🔄 调用时机:
-        ├── 实体初始化时: 设置实体的初始状态
-        ├── WebSocket推送时: 响应设备状态实时变化
-        ├── API轮询时: 定期同步设备状态
-        └── 全局刷新时: 重新获取所有设备状态
-
-        📋 实现要求:
-        ├── 解析self._sub_data中的设备状态数据
-        ├── 设置对应的Home Assistant属性 (_attr_is_on等)
-        ├── 处理数据异常情况，提供安全的默认值
-        └── 使用process_light_state()等统一处理器
-
-        🎯 标准化属性映射:
-        ├── LifeSmart type字段 → _attr_is_on (开关状态)
-        ├── LifeSmart val字段 → _attr_brightness (亮度值)
-        ├── LifeSmart 颜色值 → _attr_rgb_color/_attr_rgbw_color
-        ├── LifeSmart 效果值 → _attr_effect
-        └── 设备能力 → _attr_supported_color_modes
-
-        💡 实现模式示例:
-
-        @callback
-        def _initialize_state(self):
-            # 1. 构建IO配置
-            io_config = {
-                "processor_type": "type_bit_0_switch",
-                "has_brightness": True,
-                # ... 其他配置
-            }
-
-            # 2. 使用统一处理器解析状态
-            light_state = process_light_state(io_config, self._sub_data)
-
-            # 3. 设置HA标准属性
-            self._attr_is_on = light_state.get("is_on", False)
-            self._attr_brightness = light_state.get("brightness")
-            self._attr_color_mode = ColorMode.BRIGHTNESS
-            self._attr_supported_color_modes = {ColorMode.BRIGHTNESS}
-
-        ⚠️ 注意事项:
-        ├── 必须是@callback装饰的同步方法
-        ├── 不能执行网络操作或其他异步操作
-        ├── 应处理所有可能的数据异常情况
-        └── 需要设置color_mode和supported_color_modes
-
-        Raises:
-            NotImplementedError: 基类方法，子类必须实现
+        Template Method — LifeSmartLight / LifeSmartBrightnessLight /
+        LifeSmartDimmerLight 等子类各自提供基于 Gen2 IO 配置的实现。
+        基类不可直接实例化。
         """
-        raise NotImplementedError
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -840,7 +840,7 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
 
         🛡️ 容错机制:
         ├── 数据完整性: 保持现有数据结构，只更新变化部分
-        ├── 异常隔离: 状态解析失败不影响其他功能
+        ├── 数据保护: 只合并本次推送的字段，避免覆盖其他 IO 状态
         ├── 默认值保护: 关键字段缺失时使用安全默认值
         └── 性能优化: 只在真正有变化时才触发UI更新
 
@@ -848,10 +848,10 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
             new_data (dict): 来自WebSocket的状态更新数据
                 格式示例:
                 # IO级更新
-                {"type": CMD_TYPE_ON, "val": 255, "v": 1}
+                {"type": 129, "val": 255, "v": 1}
                 # 设备级更新
                 {
-                    "P1": {"type": CMD_TYPE_ON, "val": 255},
+                    "P1": {"type": 129, "val": 255},
                     "P2": {"type": DATA_TYPE_STATE_ON, "val": 0},
                 }
 
@@ -965,7 +965,12 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
         try:
             devices = self.hass.data[DOMAIN][self._entry_id]["devices"]
             current_device = next(
-                (d for d in devices if d[DEVICE_ID_KEY] == self.me), None
+                (
+                    d
+                    for d in devices
+                    if d[HUB_ID_KEY] == self.agt and d[DEVICE_ID_KEY] == self.me
+                ),
+                None,
             )
             if current_device:
                 self._raw_device = current_device
@@ -1000,10 +1005,10 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
         }
 
         🔧 默认实现说明:
-        ├── 方法: turn_on_light_switch_async - 通用开关控制方法
-        ├── 参数: [sub_key, agt, me] - IO口标识、网关ID、设备ID
-        ├── 适用: 基础开关类型的灯光设备
-        └── 限制: 不支持亮度、颜色等高级功能
+        ├── 方法: _light_command_info - 解析 Gen2 commands metadata
+        ├── 参数: [io_key, command_name, value] - IO口、语义命令、默认值
+        ├── 适用: 声明了 light commands 的基础开关类型灯光设备
+        └── 限制: 缺失命令元数据时明确失败，不回退硬编码命令
 
         🎨 子类扩展示例:
 
@@ -1012,8 +1017,7 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
             if ATTR_BRIGHTNESS in kwargs:
                 return {
                     "method": "async_send_single_command",
-                    "args": [self.agt, self.me, self._sub_key,
-                            CMD_TYPE_SET_VAL, kwargs[ATTR_BRIGHTNESS]],
+                    "args": [self._sub_key, "set_brightness", kwargs[ATTR_BRIGHTNESS]],
                     "kwargs": {}
                 }
             return super()._prepare_turn_on_command(**kwargs)
@@ -1024,9 +1028,8 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
                 r, g, b = kwargs[ATTR_RGB_COLOR]
                 color_val = (r << 16) | (g << 8) | b
                 return {
-                    "method": "async_send_single_command",
-                    "args": [self.agt, self.me, self._sub_key,
-                            CMD_TYPE_SET_RAW_ON, color_val],
+                    "method": "_async_send_light_command",
+                    "args": [self._sub_key, "set_color_on", color_val],
                     "kwargs": {}
                 }
             return super()._prepare_turn_on_command(**kwargs)
@@ -1068,11 +1071,7 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
         ├── args和kwargs的参数必须与方法签名匹配
         └── 不应在此方法中执行实际的网络操作
         """
-        return {
-            "method": "turn_on_light_switch_async",
-            "args": [self._sub_key, self.agt, self.me],
-            "kwargs": {},
-        }
+        return self._light_command_info(self._sub_key, "on")
 
     def _prepare_turn_off_command(self, **kwargs: Any) -> dict:
         """
@@ -1085,13 +1084,13 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
         ├── 基类定义: 提供默认的通用关灯逻辑
         ├── 子类扩展: 各设备类型实现特定的命令准备逻辑
         ├── 状态保护: 支持保留颜色、效果等设置的关灯方式
-        └── 智能降级: 在不支持高级功能时回退到基础关灯
+        └── 元数据优先: 缺失命令元数据时失败，不使用硬编码回退
 
         🔧 默认实现说明:
-        ├── 方法: turn_off_light_switch_async - 通用开关控制方法
-        ├── 参数: [sub_key, agt, me] - IO口标识、网关ID、设备ID
-        ├── 行为: 简单的开关关闭，不保留任何设置
-        └── 适用: 基础开关类型的灯光设备
+        ├── 方法: _light_command_info - 解析 Gen2 commands metadata
+        ├── 参数: [io_key, command_name, value] - IO口、语义命令、默认值
+        ├── 行为: 发送 specs/resolver 声明的 off command
+        └── 适用: 声明了 light commands 的基础开关类型灯光设备
 
         🎨 高级关灯策略示例:
 
@@ -1101,9 +1100,8 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
                 r, g, b, w = self._attr_rgbw_color
                 color_val = (w << 24) | (r << 16) | (g << 8) | b
                 return {
-                    "method": "async_send_single_command",
-                    "args": [self.agt, self.me, self._sub_key,
-                            CMD_TYPE_SET_RAW_OFF, color_val],
+                    "method": "_async_send_light_command",
+                    "args": [self._sub_key, "set_color_off", color_val],
                     "kwargs": {}
                 }
             return super()._prepare_turn_off_command(**kwargs)
@@ -1113,21 +1111,21 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
             return {
                 "method": "async_send_multi_command",
                 "args": [self.agt, self.me, [
-                    {"idx": "RGBW", "type": CMD_TYPE_OFF, "val": 0},
-                    {"idx": "DYN", "type": CMD_TYPE_OFF, "val": 0}
+                    ("RGBW", "off", 0),
+                    ("DYN", "off", 0)
                 ]],
                 "kwargs": {}
             }
 
         🎨 关灯行为类型:
 
-        基础关灯 (CMD_TYPE_OFF):
+        基础关灯 (off command):
         ├── 行为: 直接关闭设备，清除所有状态
         ├── 优点: 简单可靠，兼容性好
         ├── 缺点: 丢失颜色、亮度等设置
         └── 适用: 基础开关、应急关闭
 
-        保持设置关灯 (CMD_TYPE_SET_RAW_OFF):
+        保持设置关灯 (set_color_off command):
         ├── 行为: 关闭设备但保留颜色、效果等设置
         ├── 优点: 下次开启时恢复之前的设置
         ├── 缺点: 需要设备固件支持
@@ -1140,10 +1138,10 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
         └── 适用: 高端调光设备
 
         💡 关灯命令类型选择策略:
-        ├── 有颜色状态: 优先使用CMD_TYPE_SET_RAW_OFF保留设置
+        ├── 有颜色状态: 优先使用 set_color_off 保留设置
         ├── 多通道设备: 可能需要关闭多个IO通道
-        ├── 基础设备: 使用CMD_TYPE_OFF简单关闭
-        └── 异常情况: 降级到最基础的关闭方式
+        ├── 基础设备: 使用 off command 简单关闭
+        └── 异常情况: 命令失败时抛出异常，不更新本地状态
 
         🔄 与开灯命令的协调:
         ├── 状态一致性: 关灯后的状态应该与开灯预期匹配
@@ -1164,11 +1162,137 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
         ├── 通常比开灯命令简单，因为关灯参数较少
         ├── 需要考虑设备的电源管理策略
         ├── 某些设备关灯可能需要特殊的延时或顺序
-        └── 应该处理关灯失败的降级策略
+        └── 关灯失败时应向 HA 调用方暴露错误，避免伪造成功状态
         """
+        return self._light_command_info(self._sub_key, "off")
+
+    async def _async_send_light_command(
+        self,
+        io_key: str,
+        command_names: str | tuple[str, ...] | list[str],
+        command_value: Any = _METADATA_COMMAND_VALUE,
+    ) -> int:
+        """发送一个由当前 Gen2 IO 命令元数据解析出的灯光命令。"""
+        if isinstance(command_names, str):
+            command_names = (command_names,)
+
+        last_error: Exception | None = None
+        for command_name in command_names:
+            try:
+                if command_value is _METADATA_COMMAND_VALUE:
+                    command = get_io_command(
+                        self._raw_device,
+                        "light",
+                        io_key,
+                        command_name,
+                    )
+                else:
+                    command = get_io_command_with_value(
+                        self._raw_device,
+                        "light",
+                        io_key,
+                        command_name,
+                        command_value,
+                    )
+            except HomeAssistantError as err:
+                last_error = err
+                continue
+
+            result = await self._client.async_send_single_command(
+                self.agt,
+                self.me,
+                command.idx,
+                command.command_type,
+                command.val,
+            )
+            if isinstance(result, int) and result != 0:
+                raise HomeAssistantError(
+                    f"LifeSmart light command failed for device {self.me} "
+                    f"io {io_key} command {command_name}: result={result!r}"
+                )
+            return result
+
+        if last_error is not None:
+            raise last_error
+        raise HomeAssistantError(
+            f"No light command metadata found for device {self.me} IO {io_key}"
+        )
+
+    async def _async_send_light_multi_commands(
+        self,
+        command_specs: list[
+            tuple[str, str | tuple[str, ...] | list[str]]
+            | tuple[str, str | tuple[str, ...] | list[str], Any]
+        ],
+    ) -> int:
+        """发送多个由当前 Gen2 IO 元数据解析出的灯光命令。"""
+        io_list = []
+        resolved_command_descriptions = []
+        for command_spec in command_specs:
+            io_key, command_names, *value_parts = command_spec
+            command_value = value_parts[0] if value_parts else _METADATA_COMMAND_VALUE
+            if isinstance(command_names, str):
+                command_names = (command_names,)
+
+            last_error: Exception | None = None
+            for command_name in command_names:
+                try:
+                    if command_value is _METADATA_COMMAND_VALUE:
+                        command = get_io_command(
+                            self._raw_device,
+                            "light",
+                            io_key,
+                            command_name,
+                        )
+                    else:
+                        command = get_io_command_with_value(
+                            self._raw_device,
+                            "light",
+                            io_key,
+                            command_name,
+                            command_value,
+                        )
+                    io_list.append(
+                        {
+                            "idx": command.idx,
+                            "type": command.command_type,
+                            "val": command.val,
+                        }
+                    )
+                    resolved_command_descriptions.append(
+                        f"io {io_key} command {command_name}"
+                    )
+                    break
+                except HomeAssistantError as err:
+                    last_error = err
+            else:
+                if last_error is not None:
+                    raise last_error
+                raise HomeAssistantError(
+                    f"No light command metadata found for device {self.me} IO {io_key}"
+                )
+
+        result = await self._client.async_send_multi_command(self.agt, self.me, io_list)
+        if isinstance(result, int) and result != 0:
+            raise HomeAssistantError(
+                f"LifeSmart light multi command failed for device {self.me} "
+                f"{'; '.join(resolved_command_descriptions)}: result={result!r}"
+            )
+        return result
+
+    def _light_command_info(
+        self,
+        io_key: str,
+        command_names: str | tuple[str, ...] | list[str],
+        command_value: Any = _METADATA_COMMAND_VALUE,
+    ) -> dict:
+        """构建由元数据支撑的灯光模板命令信息。"""
+        args = [io_key, command_names]
+        if command_value is not _METADATA_COMMAND_VALUE:
+            args.append(command_value)
         return {
-            "method": "turn_off_light_switch_async",
-            "args": [self._sub_key, self.agt, self.me],
+            "method": "_async_send_light_command",
+            "args": args,
             "kwargs": {},
         }
 
@@ -1285,8 +1409,8 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
         └── 资源优化: 避免不必要的属性保存和恢复
 
         🛡️ 容错机制:
-        ├── 网络异常: 自动重试或优雅降级
-        ├── 设备离线: 保持UI可用，显示离线状态
+        ├── 网络异常: 回滚乐观状态并将错误包装后抛给 HA
+        ├── 设备离线: 命令失败会恢复操作前状态并报告错误
         ├── 参数错误: 验证参数有效性，提供友好错误信息
         └── 并发冲突: 处理同时多个命令的情况
 
@@ -1308,7 +1432,7 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
             None: 方法无返回值，通过副作用更新实体状态
 
         Raises:
-            无直接异常抛出: 所有异常都会被捕获并转换为状态恢复
+            DeviceError: 命令执行失败时，乐观状态回滚后由统一模板包装并抛出
 
         用法示例:
         ```python
@@ -1328,25 +1452,23 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
         """
         from .core.error_handling import optimistic_command_template
 
-        # 准备命令函数
         async def execute_command():
             if turn_on:
                 command_info = self._prepare_turn_on_command(**kwargs)
             else:
                 command_info = self._prepare_turn_off_command(**kwargs)
 
-            # 获取client方法
             method_name = command_info["method"]
-            method = getattr(self._client, method_name)
+            if method_name.startswith("_async_send_light_"):
+                method = getattr(self, method_name)
+            else:
+                method = getattr(self._client, method_name)
 
-            # 调用方法
             await method(*command_info["args"], **command_info["kwargs"])
 
-        # 乐观更新函数
         def optimistic_update():
             self._apply_optimistic_update(turn_on, **kwargs)
 
-        # 使用统一的乐观更新模板
         await optimistic_command_template(self, execute_command, optimistic_update)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
@@ -1400,9 +1522,9 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
         └── 智能缓存: 避免重复的无效操作
 
         🛡️ 错误处理策略:
-        ├── 网络超时: 数秒后自动重试，失败后显示错误
-        ├── 设备离线: 保持UI状态，等待设备上线后重试
-        ├── 参数错误: 记录警告日志，使用默认参数重试
+        ├── 网络超时: 命令失败后回滚乐观状态并报告错误
+        ├── 设备离线: 不伪造成功状态，恢复操作前状态并抛出错误
+        ├── 参数错误: 命令准备或元数据解析失败时回滚并向上抛错
         └── 服务异常: 显示友好的错误信息，建议操作
 
         👥 用户交互场景:
@@ -1432,7 +1554,7 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
             None: 方法无返回值，通过副作用更新实体状态
 
         Raises:
-            无直接异常抛出: 所有异常都会被捕获并转换为状态恢复
+            DeviceError: 命令执行失败时，乐观状态回滚后由统一模板包装并抛出
 
         示例用法:
         ```python
@@ -1523,9 +1645,9 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
         └── 智能缓存: 避免重复的无效操作
 
         🛡️ 错误处理策略:
-        ├── 网络超时: 数秒后自动重试，失败后显示错误
-        ├── 设备离线: 保持UI状态，等待设备上线后重试
-        ├── 部分失败: 多通道设备部分关闭失败时的降级处理
+        ├── 网络超时: 命令失败后回滚乐观状态并报告错误
+        ├── 设备离线: 不伪造成功状态，恢复操作前状态并抛出错误
+        ├── 部分失败: 多通道命令返回失败时回滚状态并向上抛错
         └── 服务异常: 显示友好的错误信息，建议操作
 
         👥 用户交互场景:
@@ -1557,7 +1679,7 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin):
             None: 方法无返回值，通过副作用更新实体状态
 
         Raises:
-            无直接异常抛出: 所有异常都会被捕获并转换为状态恢复
+            DeviceError: 命令执行失败时，乐观状态回滚后由统一模板包装并抛出
 
         示例用法:
         ```python
@@ -1592,15 +1714,9 @@ class LifeSmartLight(LifeSmartBaseLight):
 
     @callback
     def _initialize_state(self) -> None:
-        """初始化通用灯状态 - 使用新的逻辑处理器系统。"""
+        """从当前 IO 数据解析通用灯状态。"""
 
-        # 构建IO配置用于process_light_state
-        io_config = {
-            "processor_type": "type_bit_0_switch",
-            "has_brightness": False,
-            "has_color": False,
-            "has_color_temp": False,
-        }
+        io_config = _require_light_io_config(self._raw_device, self._sub_key)
         light_state = process_light_state(io_config, self._sub_data)
         self._attr_is_on = light_state.get("is_on", False)
         self._attr_color_mode = ColorMode.ONOFF
@@ -1612,16 +1728,9 @@ class LifeSmartBrightnessLight(LifeSmartBaseLight):
 
     @callback
     def _initialize_state(self) -> None:
-        """初始化亮度灯状态 - 使用新的逻辑处理器系统。"""
+        """从当前 IO 数据解析亮度灯状态。"""
 
-        # 构建IO配置用于亮度灯处理
-        io_config = {
-            "processor_type": "type_bit_0_switch",
-            "has_brightness": True,
-            "has_color": False,
-            "has_color_temp": False,
-            "brightness_processor": "direct_value",
-        }
+        io_config = _require_light_io_config(self._raw_device, self._sub_key)
         light_state = process_light_state(io_config, self._sub_data)
         self._attr_is_on = light_state.get("is_on", False)
         self._attr_color_mode = ColorMode.BRIGHTNESS
@@ -1654,17 +1763,11 @@ class LifeSmartBrightnessLight(LifeSmartBaseLight):
     def _prepare_turn_on_command(self, **kwargs: Any) -> dict:
         """准备亮度灯开灯命令。"""
         if ATTR_BRIGHTNESS in kwargs:
-            return {
-                "method": "async_send_single_command",
-                "args": [
-                    self.agt,
-                    self.me,
-                    self._sub_key,
-                    CMD_TYPE_SET_VAL,
-                    self._attr_brightness,
-                ],
-                "kwargs": {},
-            }
+            return self._light_command_info(
+                self._sub_key,
+                ("set_brightness_on", "set_brightness", "set_value"),
+                self._attr_brightness,
+            )
         else:
             return super()._prepare_turn_on_command(**kwargs)
 
@@ -1680,28 +1783,28 @@ class LifeSmartDimmerLight(LifeSmartBaseLight):
 
     @callback
     def _initialize_state(self) -> None:
-        """初始化色温灯状态 - 使用新的逻辑处理器系统。"""
+        """从 P1/P2 数据解析亮度和色温状态。"""
 
         data = self._sub_data
         p1_data = safe_get(data, "P1", default={})
         p2_data = safe_get(data, "P2", default={})
 
-        # 使用新的逻辑处理器获取开关状态
-        p1_io_config = {
-            "processor_type": "type_bit_0_switch",
-            "has_brightness": True,
-            "has_color": False,
-            "has_color_temp": False,
-        }
+        p1_io_config = _require_light_io_config(self._raw_device, "P1")
         p1_light_state = process_light_state(p1_io_config, p1_data)
         self._attr_is_on = p1_light_state.get("is_on", False)
         self._attr_color_mode = ColorMode.COLOR_TEMP
         self._attr_supported_color_modes = {ColorMode.COLOR_TEMP}
 
-        if (val := safe_get(p1_data, "val")) is not None:
-            self._attr_brightness = val
-        if (val := safe_get(p2_data, "val")) is not None:
-            ratio = (255 - val) / 255.0
+        brightness_val = _parse_byte_value(
+            safe_get(p1_data, "val"), "dimmer brightness"
+        )
+        if brightness_val is not None:
+            self._attr_brightness = brightness_val
+        temp_raw = _parse_byte_value(
+            safe_get(p2_data, "val"), "dimmer color temperature"
+        )
+        if temp_raw is not None:
+            ratio = (255 - temp_raw) / 255.0
             self._attr_color_temp_kelvin = self._attr_min_color_temp_kelvin + ratio * (
                 self._attr_max_color_temp_kelvin - self._attr_min_color_temp_kelvin
             )
@@ -1749,30 +1852,35 @@ class LifeSmartDimmerLight(LifeSmartBaseLight):
             )
             temp_val = round(255 - (ratio * 255))
 
-            io_commands = [
-                {"idx": "P1", "type": CMD_TYPE_SET_VAL, "val": brightness},
-                {"idx": "P2", "type": CMD_TYPE_SET_VAL, "val": temp_val},
+            command_specs = [
+                (
+                    "P1",
+                    ("set_brightness_on", "set_brightness", "set_value"),
+                    brightness,
+                ),
+                (
+                    "P2",
+                    (
+                        "set_color_temp",
+                        "set_brightness_on",
+                        "set_brightness",
+                        "set_value",
+                    ),
+                    temp_val,
+                ),
             ]
 
             return {
-                "method": "async_send_multi_command",
-                "args": [self.agt, self.me, io_commands],
+                "method": "_async_send_light_multi_commands",
+                "args": [command_specs],
                 "kwargs": {},
             }
         else:
-            return {
-                "method": "turn_on_light_switch_async",
-                "args": ["P1", self.agt, self.me],
-                "kwargs": {},
-            }
+            return self._light_command_info("P1", "on")
 
     def _prepare_turn_off_command(self, **kwargs: Any) -> dict:
         """准备色温灯关灯命令。"""
-        return {
-            "method": "turn_off_light_switch_async",
-            "args": ["P1", self.agt, self.me],
-            "kwargs": {},
-        }
+        return self._light_command_info("P1", "off")
 
 
 class LifeSmartSPOTRGBLight(LifeSmartBaseLight):
@@ -1784,17 +1892,10 @@ class LifeSmartSPOTRGBLight(LifeSmartBaseLight):
 
     @callback
     def _initialize_state(self) -> None:
-        """初始化SPOT RGB灯状态 - 使用新的逻辑处理器系统。"""
+        """从 RGB IO 数据解析 SPOT RGB 状态。"""
 
         sub_data = self._sub_data
-        # 构建SPOT RGB灯的IO配置
-        io_config = {
-            "processor_type": "type_bit_0_switch",
-            "has_brightness": False,
-            "has_color": True,
-            "has_color_temp": False,
-            "color_processor": "rgbw_color",
-        }
+        io_config = _require_light_io_config(self._raw_device, self._sub_key)
         light_state = process_light_state(io_config, sub_data)
 
         self._attr_is_on = light_state.get("is_on", False)
@@ -1810,14 +1911,14 @@ class LifeSmartSPOTRGBLight(LifeSmartBaseLight):
             color_data = process_io_value(processor_config, raw_data)
 
             if color_data and isinstance(color_data, dict):
-                # SL_SC_RGB uses the 2.4.1 RGB protocol where White >= 128
-                # indicates dynamic mode. The SPOT RGB devices that share this
-                # entity class use the 2.5 protocol where White > 0 is dynamic.
-                white_byte = color_data.get("white", 0)
+                # SL_SC_RGB 使用 2.4.1 RGB 协议，White >= 128 表示动态模式。
+                # 共享此实体类的 SPOT RGB 设备使用 2.5 协议，White > 0 表示动态模式。
+                white_byte = color_data.get("white")
+                is_dynamic_flag = color_data.get("is_dynamic")
                 is_dynamic = (
-                    white_byte >= 128
+                    isinstance(white_byte, int) and white_byte >= 128
                     if self.devtype == "SL_SC_RGB"
-                    else color_data.get("is_dynamic", False)
+                    else bool(is_dynamic_flag)
                 )
                 if is_dynamic:
                     self._attr_effect = next(
@@ -1827,17 +1928,16 @@ class LifeSmartSPOTRGBLight(LifeSmartBaseLight):
                     self._attr_effect = None
             else:
                 self._attr_effect = None
+            # 颜色解析失败时保持未知，不能回退成 (0, 0, 0) 黑色。
             self._attr_rgb_color = _parse_color_value(val, has_white=False)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """开启SPOT RGB灯，支持颜色、亮度和效果，带乐观更新。"""
-        # 1. 保存原始状态
         original_is_on = self._attr_is_on
         original_brightness = self._attr_brightness
         original_rgb_color = self._attr_rgb_color
         original_effect = self._attr_effect
 
-        # 2. 执行乐观更新
         self._attr_is_on = True
         if ATTR_BRIGHTNESS in kwargs:
             self._attr_brightness = kwargs[ATTR_BRIGHTNESS]
@@ -1850,16 +1950,15 @@ class LifeSmartSPOTRGBLight(LifeSmartBaseLight):
             self._attr_brightness = 255  # 效果模式下，亮度设为全亮
         self.async_write_ha_state()
 
-        # 3. 发送命令并处理异常
         try:
-            cmd_type, cmd_val = CMD_TYPE_ON, 1
+            command_names: str | tuple[str, ...] | None = "on"
+            cmd_val = 1
 
             if ATTR_EFFECT in kwargs:
                 effect_val = DYN_EFFECT_MAP.get(self._attr_effect)
                 if effect_val is not None:
-                    cmd_type, cmd_val = CMD_TYPE_SET_RAW_ON, effect_val
+                    command_names, cmd_val = "set_color_on", effect_val
                 else:
-                    # 效果不存在时，重置cmd_val为None以调用父类方法
                     cmd_val = None
             elif ATTR_RGB_COLOR in kwargs or ATTR_BRIGHTNESS in kwargs:
                 # 使用乐观更新后的状态来计算最终颜色
@@ -1872,14 +1971,15 @@ class LifeSmartSPOTRGBLight(LifeSmartBaseLight):
                 final_rgb = tuple(round(c * ratio) for c in rgb)
 
                 r, g, b = final_rgb
-                cmd_type, cmd_val = CMD_TYPE_SET_RAW_ON, (r << 16) | (g << 8) | b
+                command_names, cmd_val = "set_color_on", (r << 16) | (g << 8) | b
 
-            if cmd_val is not None:
-                await self._client.async_send_single_command(
-                    self.agt, self.me, self._sub_key, cmd_type, cmd_val
+            if cmd_val is not None and command_names is not None:
+                await self._async_send_light_command(
+                    self._sub_key,
+                    command_names,
+                    cmd_val,
                 )
             else:
-                # 如果没有颜色或效果参数，则执行默认的开灯操作
                 await super().async_turn_on(**kwargs)
         except Exception as e:
             _LOGGER.error(
@@ -1887,15 +1987,15 @@ class LifeSmartSPOTRGBLight(LifeSmartBaseLight):
                 self.entity_id,
                 e,
             )
-            # 4. 失败则回滚状态
             self._attr_is_on = original_is_on
             self._attr_brightness = original_brightness
             self._attr_rgb_color = original_rgb_color
             self._attr_effect = original_effect
             self.async_write_ha_state()
+            raise
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Turn off the light and preserve color settings."""
+        """关闭灯光并保留颜色设置。"""
         original_is_on = self._attr_is_on
 
         self._attr_is_on = False
@@ -1906,13 +2006,16 @@ class LifeSmartSPOTRGBLight(LifeSmartBaseLight):
             if self._attr_rgb_color:
                 r, g, b = self._attr_rgb_color
                 color_val = (r << 16) | (g << 8) | b
-                await self._client.async_send_single_command(
-                    self.agt, self.me, self._sub_key, CMD_TYPE_SET_RAW_OFF, color_val
+                await self._async_send_light_command(
+                    self._sub_key,
+                    "set_color_off",
+                    color_val,
                 )
             else:
-                # 如果没有颜色值，使用标准关闭命令
-                await self._client.async_send_single_command(
-                    self.agt, self.me, self._sub_key, CMD_TYPE_OFF, 0
+                await self._async_send_light_command(
+                    self._sub_key,
+                    "off",
+                    0,
                 )
         except Exception as e:
             _LOGGER.error(
@@ -1922,6 +2025,7 @@ class LifeSmartSPOTRGBLight(LifeSmartBaseLight):
             )
             self._attr_is_on = original_is_on
             self.async_write_ha_state()
+            raise
 
 
 class LifeSmartQuantumLight(LifeSmartBaseLight):
@@ -1933,28 +2037,25 @@ class LifeSmartQuantumLight(LifeSmartBaseLight):
 
     @callback
     def _initialize_state(self) -> None:
-        """初始化量子灯状态 - 使用新的逻辑处理器系统。"""
+        """从 P1/P2 数据解析量子灯状态。"""
 
         data = self._sub_data
         p1_data = safe_get(data, "P1", default={})
         p2_data = safe_get(data, "P2", default={})
 
-        # 使用新的逻辑处理器获取P1开关状态
-        p1_io_config = {
-            "processor_type": "type_bit_0_switch",
-            "has_brightness": True,
-            "has_color": False,
-            "has_color_temp": False,
-        }
+        p1_io_config = _require_light_io_config(self._raw_device, "P1")
         p1_light_state = process_light_state(p1_io_config, p1_data)
         self._attr_is_on = p1_light_state.get("is_on", False)
 
-        # 处理亮度
         brightness = p1_light_state.get("brightness")
         if brightness is not None:
             self._attr_brightness = brightness
-        elif (val := safe_get(p1_data, "val")) is not None:
-            self._attr_brightness = val
+        else:
+            brightness_val = _parse_byte_value(
+                safe_get(p1_data, "val"), "quantum brightness"
+            )
+            if brightness_val is not None:
+                self._attr_brightness = brightness_val
 
         self._attr_color_mode = ColorMode.RGBW
         self._attr_supported_color_modes = {ColorMode.RGBW}
@@ -1967,8 +2068,8 @@ class LifeSmartQuantumLight(LifeSmartBaseLight):
             color_data = process_io_value(processor_config, raw_data)
 
             if color_data and isinstance(color_data, dict):
-                white_byte = color_data.get("white", 0)
-                if white_byte > 0:
+                white_byte = color_data.get("white")
+                if isinstance(white_byte, int) and white_byte > 0:
                     self._attr_effect = next(
                         (k for k, v in ALL_EFFECT_MAP.items() if v == color_val), None
                     )
@@ -1976,10 +2077,11 @@ class LifeSmartQuantumLight(LifeSmartBaseLight):
                     self._attr_effect = None
             else:
                 self._attr_effect = None
+            # 颜色解析失败时保持未知，不能回退成 (0, 0, 0, 0) 黑色。
             self._attr_rgbw_color = _parse_color_value(color_val, has_white=True)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        """Turn on the light with robust optimistic update."""
+        """开启量子灯；命令失败时回滚乐观状态并继续抛出异常。"""
         original_is_on = self._attr_is_on
         original_brightness = self._attr_brightness
         original_rgbw_color = self._attr_rgbw_color
@@ -1997,32 +2099,32 @@ class LifeSmartQuantumLight(LifeSmartBaseLight):
         self.async_write_ha_state()
 
         try:
-            params = []
+            command_specs = []
             if ATTR_BRIGHTNESS in kwargs:
-                params.append(
-                    {
-                        "idx": "P1",
-                        "type": CMD_TYPE_SET_VAL,
-                        "val": self._attr_brightness,
-                    }
+                command_specs.append(
+                    (
+                        "P1",
+                        ("set_brightness_on", "set_brightness", "set_value"),
+                        self._attr_brightness,
+                    )
                 )
             if ATTR_RGBW_COLOR in kwargs:
                 r, g, b, w = self._attr_rgbw_color
                 color_val = (w << 24) | (r << 16) | (g << 8) | b
-                params.append(
-                    {"idx": "P2", "type": CMD_TYPE_SET_RAW_ON, "val": color_val}
+                command_specs.append(
+                    ("P2", ("set_color_on", "set_scene", "set_effect_on"), color_val)
                 )
             if ATTR_EFFECT in kwargs:
-                params.append(
-                    {
-                        "idx": "P2",
-                        "type": CMD_TYPE_SET_RAW_ON,
-                        "val": ALL_EFFECT_MAP[self._attr_effect],
-                    }
+                command_specs.append(
+                    (
+                        "P2",
+                        ("set_color_on", "set_scene", "set_effect_on"),
+                        ALL_EFFECT_MAP[self._attr_effect],
+                    )
                 )
-            if params:
-                await self._client.async_send_multi_command(self.agt, self.me, params)
-            await self._client.turn_on_light_switch_async("P1", self.agt, self.me)
+            if command_specs:
+                await self._async_send_light_multi_commands(command_specs)
+            await self._async_send_light_command("P1", "on")
         except Exception as e:
             _LOGGER.error(
                 "Failed to turn on light %s. Reverting state. Error: %s",
@@ -2034,6 +2136,7 @@ class LifeSmartQuantumLight(LifeSmartBaseLight):
             self._attr_rgbw_color = original_rgbw_color
             self._attr_effect = original_effect
             self.async_write_ha_state()
+            raise
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """关闭量子灯。量子灯只需要关闭P1（亮度控制），P2（颜色控制）不需要关闭命令。"""
@@ -2044,7 +2147,7 @@ class LifeSmartQuantumLight(LifeSmartBaseLight):
 
         try:
             # 根据文档，量子灯只需要关闭P1，P2不需要关闭命令
-            await self._client.turn_off_light_switch_async("P1", self.agt, self.me)
+            await self._async_send_light_command("P1", "off")
         except Exception as e:
             _LOGGER.error(
                 "Failed to turn off light %s. Reverting state. Error: %s",
@@ -2053,6 +2156,7 @@ class LifeSmartQuantumLight(LifeSmartBaseLight):
             )
             self._attr_is_on = original_is_on
             self.async_write_ha_state()
+            raise
 
 
 class LifeSmartSingleIORGBWLight(LifeSmartBaseLight):
@@ -2063,36 +2167,29 @@ class LifeSmartSingleIORGBWLight(LifeSmartBaseLight):
         self._attr_supported_features = LightEntityFeature.EFFECT
 
     def _encode_rgbw_value(self, rgbw_color: tuple[int, int, int, int]) -> int:
-        """Encode HA RGBW color to the device RGBW integer value."""
+        """将 HA RGBW 颜色编码为设备协议使用的 RGBW 整数值。"""
         r, g, b, w = rgbw_color
-        # SL_LI_UG1 documents White/DYN byte 0-100 as white brightness and
-        # >=128 as dynamic mode. HA uses 0-255 for RGBW white intensity.
+        # SL_LI_UG1 文档定义 White/DYN 字节 0-100 为白光亮度，>=128 为动态模式。
+        # HA 的 RGBW 白光强度范围是 0-255。
         if self.devtype == "SL_LI_UG1":
             w = round(w / 255 * 100)
         return (w << 24) | (r << 16) | (g << 8) | b
 
     def _default_garden_light_value(self) -> int:
-        """Return a doc-valid SL_LI_UG1 color value for plain on/off commands."""
+        """返回符合文档的 SL_LI_UG1 普通开关颜色值。"""
         if self._attr_effect in DYN_EFFECT_MAP:
             return DYN_EFFECT_MAP[self._attr_effect]
         if self._attr_rgbw_color:
             return self._encode_rgbw_value(self._attr_rgbw_color)
-        # Official doc defines White 100 as the brightest white value.
+        # 官方文档定义 White=100 为最高白光亮度。
         return 100 << 24
 
     @callback
     def _initialize_state(self) -> None:
-        """初始化单IO RGBW灯状态 - 使用新的逻辑处理器系统。"""
+        """从单个 RGBW IO 数据解析颜色、亮度和效果状态。"""
 
         sub_data = self._sub_data
-        # 构建单IO RGBW灯的IO配置
-        io_config = {
-            "processor_type": "type_bit_0_switch",
-            "has_brightness": True,
-            "has_color": True,
-            "has_color_temp": False,
-            "color_processor": "rgbw_color",
-        }
+        io_config = _require_light_io_config(self._raw_device, self._sub_key)
         light_state = process_light_state(io_config, sub_data)
 
         self._attr_is_on = light_state.get("is_on", False)
@@ -2101,7 +2198,15 @@ class LifeSmartSingleIORGBWLight(LifeSmartBaseLight):
         self._attr_effect_list = DYN_EFFECT_LIST
 
         if (val := safe_get(sub_data, "val")) is not None:
-            r, g, b, w_flag = _parse_color_value(val, has_white=True)
+            parsed_color = _parse_color_value(val, has_white=True)
+            if parsed_color is None:
+                # 颜色解析失败时显式保持未知，避免把异常数据显示为黑色/0亮度。
+                self._attr_effect = None
+                self._attr_brightness = None
+                self._attr_rgbw_color = None
+                return
+
+            r, g, b, w_flag = parsed_color
             if w_flag >= 128:
                 self._attr_effect = next(
                     (k for k, v in DYN_EFFECT_MAP.items() if v == val), None
@@ -2118,15 +2223,14 @@ class LifeSmartSingleIORGBWLight(LifeSmartBaseLight):
         开启单IO RGBW灯，严格遵循设备协议。
         协议: type=0xff, val=颜色/动态值; 或 type=0x81, val=1
         """
-        # 保存原始状态，以备回滚
         original_is_on = self._attr_is_on
         original_brightness = self._attr_brightness
         original_rgbw_color = self._attr_rgbw_color
         original_effect = self._attr_effect
 
-        cmd_type, cmd_val = CMD_TYPE_ON, 1  # 默认为普通开灯
+        command_names: str | tuple[str, ...] = "on"
+        cmd_val = 1  # 默认为普通开灯
 
-        # 优先处理效果
         self._attr_is_on = True
         if ATTR_EFFECT in kwargs:
             self._attr_effect = kwargs[ATTR_EFFECT]
@@ -2135,9 +2239,8 @@ class LifeSmartSingleIORGBWLight(LifeSmartBaseLight):
 
             effect_val = DYN_EFFECT_MAP.get(self._attr_effect)
             if effect_val is not None:
-                cmd_type, cmd_val = CMD_TYPE_SET_RAW_ON, effect_val
+                command_names, cmd_val = "set_color_on", effect_val
 
-        # 其次处理颜色
         elif ATTR_RGBW_COLOR in kwargs:
             self._attr_effect = None
             self._attr_rgbw_color = kwargs[ATTR_RGBW_COLOR]
@@ -2147,7 +2250,7 @@ class LifeSmartSingleIORGBWLight(LifeSmartBaseLight):
             self._attr_brightness = 255
 
             color_val = self._encode_rgbw_value(self._attr_rgbw_color)
-            cmd_type, cmd_val = CMD_TYPE_SET_RAW_ON, color_val
+            command_names, cmd_val = "set_color_on", color_val
 
         # 如果只调节亮度，这通常意味着用户想要白光
         elif ATTR_BRIGHTNESS in kwargs:
@@ -2166,19 +2269,20 @@ class LifeSmartSingleIORGBWLight(LifeSmartBaseLight):
             self._attr_rgbw_color = (r, g, b, brightness)
 
             color_val = (w << 24) | (r << 16) | (g << 8) | b
-            cmd_type, cmd_val = CMD_TYPE_SET_RAW_ON, color_val
+            command_names, cmd_val = "set_color_on", color_val
 
         elif self.devtype == "SL_LI_UG1":
-            # Official SL_LI_UG1 P1 command table only defines setting color or
-            # dynamic value with type=0xff/0xfe; it does not define bare 0x81.
-            cmd_type, cmd_val = CMD_TYPE_SET_RAW_ON, self._default_garden_light_value()
+            # 官方 SL_LI_UG1 P1 命令表只定义了 type=0xff/0xfe 携带颜色或动态值，
+            # 没有定义裸 0x81 开灯命令。
+            command_names, cmd_val = "set_color_on", self._default_garden_light_value()
 
         self.async_write_ha_state()
 
-        # 3. 发送命令并处理异常
         try:
-            await self._client.async_send_single_command(
-                self.agt, self.me, self._sub_key, cmd_type, cmd_val
+            await self._async_send_light_command(
+                self._sub_key,
+                command_names,
+                cmd_val,
             )
         except Exception as e:
             _LOGGER.error(
@@ -2186,47 +2290,45 @@ class LifeSmartSingleIORGBWLight(LifeSmartBaseLight):
                 self.entity_id,
                 e,
             )
-            # 4. 失败则回滚状态
             self._attr_is_on = original_is_on
             self._attr_brightness = original_brightness
             self._attr_rgbw_color = original_rgbw_color
             self._attr_effect = original_effect
             self.async_write_ha_state()
+            raise
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """
         关闭单IO RGBW灯。
         协议: type=0xfe, val=当前颜色值 (保留颜色设置)
         """
-        # 1. 保存原始状态
         original_is_on = self._attr_is_on
 
-        # 2. 执行乐观更新
         self._attr_is_on = False
         self.async_write_ha_state()
 
-        # 3. 发送命令并处理异常
         try:
             # 使用当前的颜色值来关闭灯光，这样可以保留颜色设置
             if self._attr_rgbw_color:
                 color_val = self._encode_rgbw_value(self._attr_rgbw_color)
-                await self._client.async_send_single_command(
-                    self.agt, self.me, self._sub_key, CMD_TYPE_SET_RAW_OFF, color_val
+                await self._async_send_light_command(
+                    self._sub_key,
+                    "set_color_off",
+                    color_val,
                 )
             elif self.devtype == "SL_LI_UG1":
-                # Official SL_LI_UG1 P1 command table only defines off while
-                # setting color/dynamic value with type=0xfe; no bare 0x80.
-                await self._client.async_send_single_command(
-                    self.agt,
-                    self.me,
+                # 官方 SL_LI_UG1 P1 命令表只定义了 type=0xfe 携带颜色或动态值关灯，
+                # 没有定义裸 0x80 关灯命令。
+                await self._async_send_light_command(
                     self._sub_key,
-                    CMD_TYPE_SET_RAW_OFF,
+                    "set_color_off",
                     self._default_garden_light_value(),
                 )
             else:
-                # 如果没有颜色值，使用标准关闭命令
-                await self._client.async_send_single_command(
-                    self.agt, self.me, self._sub_key, CMD_TYPE_OFF, 0
+                await self._async_send_light_command(
+                    self._sub_key,
+                    "off",
+                    0,
                 )
         except Exception as e:
             _LOGGER.error(
@@ -2234,9 +2336,9 @@ class LifeSmartSingleIORGBWLight(LifeSmartBaseLight):
                 self.entity_id,
                 e,
             )
-            # 4. 失败则回滚状态
             self._attr_is_on = original_is_on
             self.async_write_ha_state()
+            raise
 
 
 class LifeSmartDualIORGBWLight(LifeSmartBaseLight):
@@ -2264,21 +2366,14 @@ class LifeSmartDualIORGBWLight(LifeSmartBaseLight):
 
     @callback
     def _initialize_state(self) -> None:
-        """初始化双IO RGBW灯状态 - 使用新的逻辑处理器系统。"""
+        """从颜色 IO 和效果 IO 数据解析双 IO RGBW 状态。"""
         from .core.data.processors.logic_processors import process_io_data
 
         data = self._sub_data
         color_data = safe_get(data, self._color_io, default={})
         dyn_data = safe_get(data, self._effect_io, default={})
 
-        # 使用新的逻辑处理器获取颜色IO开关状态
-        color_io_config = {
-            "processor_type": "type_bit_0_switch",
-            "has_brightness": True,
-            "has_color": True,
-            "has_color_temp": False,
-            "color_processor": "rgbw_color",
-        }
+        color_io_config = _require_light_io_config(self._raw_device, self._color_io)
         color_light_state = process_light_state(color_io_config, color_data)
         self._attr_is_on = color_light_state.get("is_on", False)
         self._attr_brightness = 255 if self._attr_is_on else 0
@@ -2286,9 +2381,8 @@ class LifeSmartDualIORGBWLight(LifeSmartBaseLight):
         self._attr_color_mode = ColorMode.RGBW
         self._attr_effect_list = DYN_EFFECT_LIST
 
-        # 检查动态效果 - 使用新的逻辑处理器
-        switch_config = {"processor_type": "type_bit_0_switch"}
-        dyn_is_on = process_io_data(switch_config, dyn_data)
+        dyn_io_config = _require_light_io_config(self._raw_device, self._effect_io)
+        dyn_is_on = process_io_data(dyn_io_config, dyn_data)
         if dyn_is_on:
             dyn_val = safe_get(dyn_data, "val")
             self._attr_effect = next(
@@ -2298,21 +2392,21 @@ class LifeSmartDualIORGBWLight(LifeSmartBaseLight):
         else:
             self._attr_effect = None
 
-        self._attr_rgbw_color = _parse_color_value(
-            safe_get(color_data, "val", default=0), has_white=True
-        )
+        if (color_val := safe_get(color_data, "val")) is not None:
+            # 颜色值缺失/解析失败时保持未知，不能用 default=0 伪装成黑色。
+            self._attr_rgbw_color = _parse_color_value(color_val, has_white=True)
+        else:
+            self._attr_rgbw_color = None
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """
         开启双IO RGBW灯，并根据参数设置颜色或效果。
         """
-        # 1. 保存原始状态，以备回滚
         original_is_on = self._attr_is_on
         original_brightness = self._attr_brightness
         original_rgbw_color = self._attr_rgbw_color
         original_effect = self._attr_effect
 
-        # 2. 执行乐观更新
         self._attr_is_on = True
         if ATTR_BRIGHTNESS in kwargs:
             self._attr_brightness = kwargs[ATTR_BRIGHTNESS]
@@ -2325,20 +2419,19 @@ class LifeSmartDualIORGBWLight(LifeSmartBaseLight):
             self._attr_brightness = 255  # 效果模式下，亮度视为全亮
         self.async_write_ha_state()
 
-        # 3. 发送命令并处理异常
         try:
-            io_list = []
+            command_specs = []
             # 场景1: 设置动态效果 (DYN 优先级最高)
             if ATTR_EFFECT in kwargs:
                 effect_val = DYN_EFFECT_MAP.get(self._attr_effect)
                 if effect_val is not None:
-                    io_list = [
-                        {"idx": self._color_io, "type": CMD_TYPE_ON, "val": 1},
-                        {
-                            "idx": self._effect_io,
-                            "type": CMD_TYPE_SET_RAW_ON,
-                            "val": effect_val,
-                        },
+                    command_specs = [
+                        (self._color_io, "on"),
+                        (
+                            self._effect_io,
+                            ("set_effect_on", "set_color_on"),
+                            effect_val,
+                        ),
                     ]
             # 场景2: 设置静态颜色 (或仅亮度)
             elif ATTR_RGBW_COLOR in kwargs or ATTR_BRIGHTNESS in kwargs:
@@ -2353,86 +2446,70 @@ class LifeSmartDualIORGBWLight(LifeSmartBaseLight):
                 r, g, b, w = final_rgbw
                 color_val = (w << 24) | (r << 16) | (g << 8) | b
 
-                io_list = [
-                    {
-                        "idx": self._color_io,
-                        "type": CMD_TYPE_SET_RAW_ON,
-                        "val": color_val,
-                    },
-                    {"idx": self._effect_io, "type": CMD_TYPE_OFF, "val": 0},
+                command_specs = [
+                    (self._color_io, "set_color_on", color_val),
+                    (self._effect_io, "off"),
                 ]
 
-            if io_list:
-                await self._client.async_send_multi_command(self.agt, self.me, io_list)
+            if command_specs:
+                await self._async_send_light_multi_commands(command_specs)
             else:
-                # 如果只调用 turn_on 而没有颜色/效果参数，则默认打开
-                await self._client.turn_on_light_switch_async(
-                    self._color_io, self.agt, self.me
-                )
+                await self._async_send_light_command(self._color_io, "on")
         except Exception as e:
             _LOGGER.error(
                 "Failed to turn on light %s. Reverting state. Error: %s",
                 self.entity_id,
                 e,
             )
-            # 4. 失败则回滚状态
             self._attr_is_on = original_is_on
             self._attr_brightness = original_brightness
             self._attr_rgbw_color = original_rgbw_color
             self._attr_effect = original_effect
             self.async_write_ha_state()
+            raise
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """关闭双IO RGBW灯，使用CMD_TYPE_SET_RAW_OFF保留颜色和效果设置。"""
-        # 1. 保存原始状态
+        """关闭双IO RGBW灯，使用 set_color_off 保留颜色和效果设置。"""
         original_is_on = self._attr_is_on
 
-        # 2. 执行乐观更新
         self._attr_is_on = False
         self.async_write_ha_state()
 
-        # 3. 发送命令并处理异常
         try:
-            io_list = []
+            command_specs = []
 
-            # 对颜色IO口使用CMD_TYPE_SET_RAW_OFF来保留颜色设置
+            # 对颜色IO口使用 set_color_off 来保留颜色设置
             if self._attr_rgbw_color:
                 r, g, b, w = self._attr_rgbw_color
                 color_val = (w << 24) | (r << 16) | (g << 8) | b
-                io_list.append(
-                    {
-                        "idx": self._color_io,
-                        "type": CMD_TYPE_SET_RAW_OFF,
-                        "val": color_val,
-                    }
-                )
+                command_specs.append((self._color_io, "set_color_off", color_val))
             else:
-                io_list.append({"idx": self._color_io, "type": CMD_TYPE_OFF, "val": 0})
+                command_specs.append((self._color_io, "off"))
 
-            # 对效果IO口使用CMD_TYPE_SET_RAW_OFF来保留动态效果设置
+            # 对效果IO口使用 set_color_off 来保留动态效果设置
             if self._attr_effect and (
                 effect_val := DYN_EFFECT_MAP.get(self._attr_effect)
             ):
-                io_list.append(
-                    {
-                        "idx": self._effect_io,
-                        "type": CMD_TYPE_SET_RAW_OFF,
-                        "val": effect_val,
-                    }
+                command_specs.append(
+                    (
+                        self._effect_io,
+                        ("set_effect_off", "set_color_off"),
+                        effect_val,
+                    )
                 )
             else:
-                io_list.append({"idx": self._effect_io, "type": CMD_TYPE_OFF, "val": 0})
+                command_specs.append((self._effect_io, "off"))
 
-            await self._client.async_send_multi_command(self.agt, self.me, io_list)
+            await self._async_send_light_multi_commands(command_specs)
         except Exception as e:
             _LOGGER.error(
                 "Failed to turn off light %s. Reverting state. Error: %s",
                 self.entity_id,
                 e,
             )
-            # 4. 失败则回滚状态
             self._attr_is_on = original_is_on
             self.async_write_ha_state()
+            raise
 
 
 class LifeSmartSPOTRGBWLight(LifeSmartDualIORGBWLight):
@@ -2452,15 +2529,9 @@ class LifeSmartCoverLight(LifeSmartBaseLight):
 
     @callback
     def _initialize_state(self) -> None:
-        """初始化车库门灯状态 - 使用新的逻辑处理器系统。"""
+        """从当前 IO 数据解析车库门附属灯状态。"""
 
-        # 构建车库门灯的IO配置
-        io_config = {
-            "processor_type": "type_bit_0_switch",
-            "has_brightness": False,
-            "has_color": False,
-            "has_color_temp": False,
-        }
+        io_config = _require_light_io_config(self._raw_device, self._sub_key)
         light_state = process_light_state(io_config, self._sub_data)
         self._attr_is_on = light_state.get("is_on", False)
         self._attr_color_mode = ColorMode.ONOFF

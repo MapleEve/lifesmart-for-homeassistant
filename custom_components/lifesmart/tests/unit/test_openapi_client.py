@@ -80,7 +80,8 @@ def client(hass, client_config):
 def mock_async_call_api():
     """Mock _async_call_api 方法，用于测试上层辅助函数。"""
     with patch(
-        "custom_components.lifesmart.core.client.openapi_client.LifeSmartOpenAPIClient._async_call_api",
+        "custom_components.lifesmart.core.client.openapi_client."
+        "LifeSmartOpenAPIClient._async_call_api",
         new_callable=AsyncMock,
     ) as mock_func:
         mock_func.return_value = {"code": 0, "message": "success"}  # 默认返回成功
@@ -189,7 +190,10 @@ class TestURLAndConfiguration:
 
     def test_signature_generation(self, client):
         """测试MD5签名生成功能。"""
-        test_data = "method:TestMethod,time:1234567890,userid:testuser,usertoken:testtoken,appkey:testkey,apptoken:testtoken"
+        test_data = (
+            "method:TestMethod,time:1234567890,userid:testuser,"
+            "usertoken:testtoken,appkey:testkey,apptoken:testtoken"
+        )
         signature = client._get_signature(test_data)
 
         assert isinstance(signature, str), "签名应该是字符串类型"
@@ -214,7 +218,8 @@ class TestCoreAPICall:
                 client, "_post_and_parse", return_value={"code": 0}
             ) as mock_post,
             patch(
-                "custom_components.lifesmart.core.client.openapi_client.LifeSmartOpenAPIClient._get_signature"
+                "custom_components.lifesmart.core.client.openapi_client."
+                "LifeSmartOpenAPIClient._get_signature"
             ) as mock_get_signature,
         ):
             mock_get_signature.return_value = "mocked_signature"
@@ -244,7 +249,8 @@ class TestCoreAPICall:
                 client, "_post_and_parse", return_value={"code": 0}
             ) as mock_post,
             patch(
-                "custom_components.lifesmart.core.client.openapi_client.LifeSmartOpenAPIClient._get_signature"
+                "custom_components.lifesmart.core.client.openapi_client."
+                "LifeSmartOpenAPIClient._get_signature"
             ) as mock_get_signature,
         ):
             mock_get_signature.return_value = "mocked_signature"
@@ -294,7 +300,8 @@ class TestCoreAPICall:
     async def test_post_and_parse_network_failure(self, client):
         """测试网络请求失败的处理。"""
         with patch(
-            "custom_components.lifesmart.core.client.openapi_client.LifeSmartOpenAPIClient._post_async",
+            "custom_components.lifesmart.core.client.openapi_client."
+            "LifeSmartOpenAPIClient._post_async",
             new_callable=AsyncMock,
         ) as mock_post:
             mock_post.side_effect = ClientError("Connection failed")
@@ -306,7 +313,8 @@ class TestCoreAPICall:
     async def test_post_and_parse_json_decode_failure(self, client):
         """测试JSON解析失败的处理。"""
         with patch(
-            "custom_components.lifesmart.core.client.openapi_client.LifeSmartOpenAPIClient._post_async",
+            "custom_components.lifesmart.core.client.openapi_client."
+            "LifeSmartOpenAPIClient._post_async",
             new_callable=AsyncMock,
         ) as mock_post:
             mock_post.return_value = "invalid json response"
@@ -353,6 +361,7 @@ class TestAuthenticationFlow:
             "code": "success",
             "token": "temp_token",
             "userid": "new_user_id",
+            "rgn": "cn1",
         }
         step2_response = {
             "code": "success",
@@ -696,35 +705,26 @@ class TestAPIWrapperMethods:
 
 
 class TestDeviceControlHelpers:
-    """测试设备控制的辅助方法功能。"""
+    """测试设备控制的底层 Gen2-native 分发功能。"""
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "helper_method, args, expected_idx, expected_cmd, expected_val",
+        "args, expected_set_args",
         [
-            ("turn_on_light_switch_async", ("idx", "agt", "me"), "idx", CMD_TYPE_ON, 1),
-            (
-                "turn_off_light_switch_async",
-                ("idx", "agt", "me"),
-                "idx",
-                CMD_TYPE_OFF,
-                0,
-            ),
-            ("press_switch_async", ("idx", "agt", "me", 550), "idx", CMD_TYPE_PRESS, 6),
-            ("press_switch_async", ("idx", "agt", "me", 50), "idx", CMD_TYPE_PRESS, 1),
+            (("agt", "me", "idx", CMD_TYPE_ON, 1), ("agt", "me", "idx", CMD_TYPE_ON, 1)),
+            (("agt", "me", "idx", CMD_TYPE_OFF, 0), ("agt", "me", "idx", CMD_TYPE_OFF, 0)),
+            (("agt", "me", "idx", CMD_TYPE_PRESS, 6), ("agt", "me", "idx", CMD_TYPE_PRESS, 6)),
+            (("agt", "me", "idx", CMD_TYPE_PRESS, 1), ("agt", "me", "idx", CMD_TYPE_PRESS, 1)),
         ],
-        ids=["TurnOnLight", "TurnOffLight", "LongPress", "ShortPress"],
+        ids=["TurnOnNative", "TurnOffNative", "LongPressNative", "ShortPressNative"],
     )
-    async def test_basic_switch_control_helpers(
-        self, client, helper_method, args, expected_idx, expected_cmd, expected_val
+    async def test_basic_single_command_dispatch(
+        self, client, args, expected_set_args
     ):
-        """测试基础开关控制辅助方法。"""
+        """测试基础单 IO 命令分发；不恢复 generic helper。"""
         with patch.object(client, "set_single_ep_async") as mock_set:
-            method = getattr(client, helper_method)
-            await method(*args)
-            mock_set.assert_called_with(
-                args[1], args[2], expected_idx, expected_cmd, expected_val
-            )
+            await client.async_send_single_command(*args)
+            mock_set.assert_called_with(*expected_set_args)
 
 
 class TestCoverControlHelpers:
@@ -855,15 +855,15 @@ class TestClimateControlHelpers:
         if device_type == "SL_CP_AIR":
             climate_devices = create_gen2_devices(["SL_CP_AIR"])
             test_device = find_test_device_by_type(climate_devices, "SL_CP_AIR")
-            assert test_device is not None, (
-                f"工厂函数中必须提供{device_type} Gen2气候设备"
-            )
+            assert (
+                test_device is not None
+            ), f"工厂函数中必须提供{device_type} Gen2气候设备"
         elif device_type == "V_AIR_P":
             climate_devices = create_gen2_devices(["V_AIR_P"])
             test_device = find_test_device_by_type(climate_devices, "V_AIR_P")
-            assert test_device is not None, (
-                f"工厂函数中必须提供{device_type} Gen2气候设备"
-            )
+            assert (
+                test_device is not None
+            ), f"工厂函数中必须提供{device_type} Gen2气候设备"
         else:
             # 对于any_type，创建基础设备对象
             test_device = {
@@ -1108,7 +1108,8 @@ class TestCompatibilityAndIntegration:
     async def test_home_assistant_session_integration(self, client):
         """测试与Home Assistant HTTP会话的集成。"""
         with patch(
-            "custom_components.lifesmart.core.client.openapi_client.async_get_clientsession"
+            "custom_components.lifesmart.core.client.openapi_client."
+            "async_get_clientsession"
         ) as mock_get_session:
             mock_session = AsyncMock()
             mock_get_session.return_value = mock_session
@@ -1232,7 +1233,7 @@ class TestSuperBowlAPIMethods:
             "message": [{"param": {"data": "AABBCC", "type": 1}}],
         }
 
-        result = await client.get_ir_ac_codes_async("ac", "daikin", "1")
+        await client.get_ir_ac_codes_async("ac", "daikin", "1")
 
         # 验证调用参数 - 应该使用默认值
         expected_params = {
@@ -1334,7 +1335,7 @@ class TestInfraredControlLogic:
             "brand": "mitsubishi",
         }
 
-        result = await client._send_ac_keys_api(options)
+        await client._send_ac_keys_api(options)
 
         # 验证所有参数都使用了默认值
         call_args = mock_async_call_api.call_args[0][1]
@@ -1351,31 +1352,300 @@ class TestRawInfraredCodeSending:
 
     @pytest.mark.asyncio
     async def test_async_send_ir_code_with_bytes(self, mock_async_call_api, client):
-        """测试使用字节数据发送原始红外码。"""
+        """测试裸字节红外码缺少 documented agt 时 fail-hard。"""
         ir_data = b"\xab\xcd\xef\x12"
 
         result = await client._async_send_ir_code("spot1", ir_data)
 
-        # 验证调用参数
-        call_args = mock_async_call_api.call_args[0][1]
-        keys_data = json.loads(call_args["keys"])
-
-        assert (
-            keys_data[0]["param"]["data"] == "ABCDEF12"
-        ), "字节数据应该被转换为大写十六进制"
-        assert keys_data[0]["param"]["type"] == 1, "类型应该设置为 1"
+        assert result == -1, "裸 bytes 无 agt 不能降级构造 SendCodes 请求"
+        mock_async_call_api.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_async_send_ir_code_with_list(self, mock_async_call_api, client):
-        """测试使用列表数据发送原始红外码。"""
+        """测试裸列表红外码缺少 documented agt 时 fail-hard。"""
         ir_data = [171, 205, 239, 18]  # 对应 0xAB, 0xCD, 0xEF, 0x12
 
         result = await client._async_send_ir_code("spot1", ir_data)
 
-        # 验证调用参数
-        call_args = mock_async_call_api.call_args[0][1]
-        keys_data = json.loads(call_args["keys"])
+        assert result == -1, "裸 list 无 agt 不能降级构造 SendCodes 请求"
+        mock_async_call_api.assert_not_called()
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("raw_codes", "message"),
+        [
+            (b"\xab\xcd\xef\x12", "字节数据应该被转换为大写十六进制"),
+            ([171, 205, 239, 18], "列表数据应该被转换为大写十六进制"),
+        ],
+    )
+    async def test_async_send_ir_code_with_agt_dict_binary_codes(
+        self, mock_async_call_api, client, raw_codes, message
+    ):
+        """测试带 documented agt 的 dict payload 可发送二进制红外码。"""
+        result = await client._async_send_ir_code(
+            "spot1", {"agt": "hub1", "codes": raw_codes}
+        )
+
+        assert result == 0
+        mock_async_call_api.assert_called_once()
+        call_args = mock_async_call_api.call_args
+        assert call_args.args[0] == "SendCodes"
+        assert call_args.kwargs == {"api_path": "/irapi"}
+        params = call_args.args[1]
+        assert params["agt"] == "hub1"
+        assert params["me"] == "spot1"
+        keys_data = json.loads(params["keys"])
+
+        assert keys_data[0]["param"]["data"] == "ABCDEF12", message
+        assert keys_data[0]["param"]["type"] == 1, "类型应该设置为 1"
+
+
+class TestBatch3OpenAPIHighYieldBranches:
+    """Batch3: real behavior branches that stay at the API boundary."""
+
+    @pytest.mark.asyncio
+    async def test_login_step1_and_step2_failure_paths(self, client):
+        """Login should surface both documented failure stages without network."""
+        with patch.object(
+            client,
+            "_post_and_parse",
+            return_value={"code": "failed", "message": "bad password"},
+        ):
+            with pytest.raises(LifeSmartAuthError, match="登录失败") as exc_info:
+                await client.login_async()
+            assert exc_info.value.code == "failed"
+
+        with patch.object(client, "_post_and_parse") as mock_post:
+            mock_post.side_effect = [
+                {"code": "success", "token": "tmp", "userid": "uid", "rgn": "cn3"},
+                {"code": "denied", "message": "auth denied"},
+            ]
+            with pytest.raises(LifeSmartAuthError, match="认证失败") as exc_info:
+                await client.login_async()
+            assert exc_info.value.code == "denied"
+            assert mock_post.call_args_list[1].args[1]["rgn"] == "cn3"
+
+    @pytest.mark.asyncio
+    async def test_refresh_token_failure_builds_flat_signed_payload(self, client):
+        """Refresh-token failure still uses the official flat signed body shape."""
+        with (
+            patch(
+                "custom_components.lifesmart.core.client.openapi_client.time.time",
+                return_value=123456,
+            ),
+            patch.object(client, "_get_signature", return_value="sig") as mock_sign,
+            patch.object(
+                client,
+                "_post_and_parse",
+                return_value={"code": 10005, "message": "bad sign"},
+            ) as mock_post,
+        ):
+            with pytest.raises(LifeSmartAuthError, match="刷新令牌失败") as exc_info:
+                await client.async_refresh_token()
+
+        assert exc_info.value.code == 10005
+        mock_sign.assert_called_once_with(
+            "appkey=test_appkey&time=123456&userid=test_userid"
+            "&apptoken=test_apptoken&usertoken=test_usertoken"
+        )
+        assert mock_post.call_args.args[1] == {
+            "id": 123456,
+            "appkey": "test_appkey",
+            "time": 123456,
+            "userid": "test_userid",
+            "sign": "sig",
+        }
+
+    @pytest.mark.asyncio
+    async def test_openapi_wrapper_and_optional_ir_branches(self, client):
+        """Exercise wrapper branches with real params and a mocked API edge."""
+        with patch.object(client, "_async_call_api") as mock_api:
+            mock_api.return_value = {"code": 0, "message": [{"me": "dev"}]}
+            assert await client.get_all_device_async() == [{"me": "dev"}]
+            assert await client._async_get_all_devices() == [{"me": "dev"}]
+
+            mock_api.return_value = {"code": 0, "message": "not-list"}
+            assert await client.get_all_device_async() == []
+            assert await client._async_get_all_devices() == []
+
+            mock_api.return_value = {
+                "code": 0,
+                "message": {"data": {"power": "PWR"}},
+            }
+            assert await client.get_ir_custom_keys_async(
+                "agt", "ai1", "tv", "brand"
+            ) == {"power": "PWR"}
+            mock_api.assert_called_with(
+                "GetCustomKeys",
+                {"agt": "agt", "ai": "ai1", "category": "tv", "brand": "brand"},
+                api_path="/irapi",
+            )
+
+            mock_api.return_value = {"code": 0, "message": "bad"}
+            assert (
+                await client.get_ir_custom_keys_async("agt", "ai1", "tv", "brand") == {}
+            )
+
+            mock_api.return_value = {"code": "0", "message": {"ok": True}}
+            assert await client.get_ir_remote_feature_async(
+                "tv", "brand", idx="idx1"
+            ) == {"ok": True}
+            mock_api.assert_called_with(
+                "GetRemoteFeature",
+                {"category": "tv", "brand": "brand", "idx": "idx1"},
+                api_path="/irapi",
+            )
+            assert await client.get_ir_remote_feature_async(
+                "tv", "brand", agt="agt", ai="ai1"
+            ) == {"ok": True}
+            mock_api.assert_called_with(
+                "GetRemoteFeature",
+                {"category": "tv", "brand": "brand", "agt": "agt", "ai": "ai1"},
+                api_path="/irapi",
+            )
+
+        with pytest.raises(ValueError, match=r"idx参数或agt\+ai"):
+            await client.get_ir_remote_feature_async("tv", "brand")
+
+    @pytest.mark.asyncio
+    async def test_scene_and_optional_mutation_error_branches(self, client):
+        """Scene/icon/eeprom/timer helpers return -1 for their API errors."""
+        with patch.object(client, "_async_call_api") as mock_api:
+            mock_api.side_effect = LifeSmartAPIError("not supported")
+            assert await client._async_add_scene("agt", "scene", "[]") == -1
+            assert await client._async_change_device_icon("me", "mdi:lamp") == -1
+            assert await client._async_set_device_eeprom("me", "k", "v") == -1
+            assert await client._async_add_device_timer("me", "* * * * *", "P1") == -1
+
+        with patch.object(
+            client, "_async_get_scene_list", side_effect=RuntimeError("boom")
+        ):
+            with pytest.raises(RuntimeError, match="boom"):
+                await client._async_set_scene("agt", "missing")
+            with pytest.raises(RuntimeError, match="boom"):
+                await client._async_delete_scene("agt", "missing")
+
+        with (
+            patch.object(
+                client,
+                "_async_get_scene_list",
+                return_value=[{"id": "s1", "name": "scene"}],
+            ),
+            patch.object(
+                client, "_async_call_api", side_effect=RuntimeError("delete boom")
+            ),
+        ):
+            with pytest.raises(RuntimeError, match="delete boom"):
+                await client._async_delete_scene("agt", "scene")
+
+        with (
+            patch.object(
+                client,
+                "_async_get_scene_list",
+                return_value=[{"id": "s1", "name": "scene"}],
+            ),
+            patch.object(
+                client, "_async_call_api", return_value={"code": "0"}
+            ) as mock_api,
+        ):
+            assert await client._async_delete_scene("agt", "scene") == 0
+            mock_api.assert_called_with(
+                "SceneDel", {"agt": "agt", "id": "s1"}, api_path="/api"
+            )
+
+    @pytest.mark.asyncio
+    async def test_ir_control_and_raw_error_edges(self, client):
+        """IR helpers validate params, optional ai/idx, keyDetail, and errors."""
         assert (
-            keys_data[0]["param"]["data"] == "ABCDEF12"
-        ), "列表数据应该被转换为大写十六进制"
+            await client._async_ir_control("spot1", {"agt": "agt", "category": "tv"})
+            == -1
+        )
+
+        with patch.object(
+            client, "_async_call_api", return_value={"code": "0"}
+        ) as mock_api:
+            assert (
+                await client._async_send_ir_key(
+                    "agt", "me", "tv", "brand", "POWER", ai="ai1"
+                )
+                == 0
+            )
+            mock_api.assert_called_with(
+                "SendKeys",
+                {
+                    "agt": "agt",
+                    "me": "me",
+                    "category": "tv",
+                    "brand": "brand",
+                    "keys": "POWER",
+                    "ai": "ai1",
+                },
+                api_path="/irapi",
+            )
+            assert (
+                await client._async_send_ir_key(
+                    "agt", "me", "tv", "brand", "POWER", idx="idx1"
+                )
+                == 0
+            )
+            mock_api.assert_called_with(
+                "SendKeys",
+                {
+                    "agt": "agt",
+                    "me": "me",
+                    "category": "tv",
+                    "brand": "brand",
+                    "keys": "POWER",
+                    "idx": "idx1",
+                },
+                api_path="/irapi",
+            )
+            await client._send_ir_keys_api(
+                {
+                    "agt": "agt",
+                    "me": "me",
+                    "category": "tv",
+                    "brand": "brand",
+                    "idx": "idx1",
+                }
+            )
+            mock_api.assert_called_with(
+                "SendKeys",
+                {
+                    "agt": "agt",
+                    "me": "me",
+                    "category": "tv",
+                    "brand": "brand",
+                    "keys": '["POWER"]',
+                    "idx": "idx1",
+                },
+                api_path="/irapi",
+            )
+            await client._send_ac_keys_api(
+                {
+                    "agt": "agt",
+                    "me": "me",
+                    "category": "ac",
+                    "brand": "brand",
+                    "idx": "idx1",
+                    "keyDetail": {"swing": "left"},
+                }
+            )
+            assert mock_api.call_args.args[1]["idx"] == "idx1"
+            assert mock_api.call_args.args[1]["keyDetail"] == {"swing": "left"}
+
+        with pytest.raises(ValueError, match="ai和idx"):
+            await client._async_send_ir_key("agt", "me", "tv", "brand", "POWER")
+
+        with patch.object(
+            client, "_async_call_api", side_effect=LifeSmartAPIError("api")
+        ):
+            assert (
+                await client._async_ir_control(
+                    "spot1",
+                    {"agt": "agt", "category": "tv", "brand": "brand", "idx": "idx1"},
+                )
+                == -1
+            )
+            assert await client._async_send_ir_code("spot1", "AABB") == -1
+            assert await client._async_ir_raw_control("spot1", "RAW") == -1

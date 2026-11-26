@@ -5,13 +5,13 @@ StaticConfigPreprocessor扩展 - Gen2-only DEVICE_CENTRIC_CONFIG预处理器
 - 仅接受显式 _generation=2 的DEVICE_CENTRIC_CONFIG设备规格
 - 拒绝LifeSmart旧格式/混合格式设备输入
 - 处理嵌入的climate_config/bitmask_config/cover_config/fan_config
-- 统一输出格式确保StaticDeviceResolver兼容性
+- 统一输出格式供StaticDeviceResolver直接解析
 """
 
 import ast
 import logging
 import re
-from typing import Dict, Any, List, Optional, Set
+from typing import Dict, Any
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -79,11 +79,15 @@ class DeviceCentricConfigProcessor:
             "platforms": self._process_platforms_from_new_format(raw_config),
         }
 
-        # Preserve current Gen2 embedded platform-level metadata for runtime
-        # entities that initialize from the resolved DeviceConfig.source_mapping.
-        # This is not a fallback path: only explicit fields from the Gen2 device
-        # spec are copied through the static resolver facade.
-        for metadata_key in ("_generation", "climate_features", "climate_config"):
+        # 保留当前 Gen2 嵌入式平台级元数据，供从解析后
+        # DeviceConfig.source_mapping 初始化的运行时实体使用。
+        # 仅复制 Gen2 设备规格中显式声明的字段到静态解析输出。
+        for metadata_key in (
+            "_generation",
+            "climate_config",
+            "cover_features",
+            "lock_features",
+        ):
             if metadata_key in raw_config:
                 static_config[metadata_key] = raw_config[metadata_key]
 
@@ -203,19 +207,28 @@ class DeviceCentricConfigProcessor:
 
         if "platforms" in raw_config:
             for platform_type, platform_config in raw_config["platforms"].items():
-                if "io_configs" in platform_config:
-                    # 新格式: 直接使用io_configs
-                    platforms[platform_type] = platform_config["io_configs"]
-                else:
-                    # 兼容格式: 直接使用platform_config
-                    platforms[platform_type] = platform_config
+                if not isinstance(platform_config, dict):
+                    raise ValueError(
+                        f"Gen2 platform config for {platform_type} must be a dict"
+                    )
+                if "io_configs" not in platform_config:
+                    raise ValueError(
+                        f"Gen2 platform config for {platform_type} requires io_configs"
+                    )
+                io_configs = platform_config["io_configs"]
+                if not isinstance(io_configs, dict):
+                    raise ValueError(
+                        f"Gen2 io_configs for {platform_type} must be a dict"
+                    )
+                platforms[platform_type] = io_configs
 
+        self._ensure_switch_processor_configs(platforms)
         return platforms
 
     def _process_version_modes_from_new_format(
         self, version_modes: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """Process DEVICE_CENTRIC version_modes without base/default fallback."""
+        """Process DEVICE_CENTRIC version_modes as strict static descriptors."""
         processed_versions = {}
         if not isinstance(version_modes, dict):
             return processed_versions
@@ -237,15 +250,19 @@ class DeviceCentricConfigProcessor:
         for mode_name in ["switch_mode", "climate_mode"]:
             if mode_name in raw_config:
                 mode_config = raw_config[mode_name]
+                platforms = self._process_mode_platforms(mode_config)
+                self._merge_root_dynamic_platform_ios(raw_config, platforms)
                 mode_configs[mode_name] = {
                     "condition": self._extract_static_condition(mode_config),
-                    "platforms": self._process_mode_platforms(mode_config),
+                    "platforms": platforms,
                 }
         if "control_modes" in raw_config:
             for mode_name, mode_config in raw_config["control_modes"].items():
+                platforms = self._process_mode_platforms(mode_config)
+                self._merge_root_dynamic_platform_ios(raw_config, platforms)
                 mode_configs[mode_name] = {
                     "condition": self._extract_static_condition(mode_config),
-                    "platforms": self._process_mode_platforms(mode_config),
+                    "platforms": platforms,
                 }
         cover_features = raw_config.get("cover_features")
         if isinstance(cover_features, dict) and isinstance(
@@ -254,11 +271,40 @@ class DeviceCentricConfigProcessor:
             for mode_name, mode_config in cover_features["control_modes"].items():
                 if not isinstance(mode_config, dict):
                     continue
+                platforms = self._process_mode_platforms(mode_config)
+                self._merge_root_dynamic_platform_ios(raw_config, platforms)
                 mode_configs[mode_name] = {
                     "condition": self._extract_static_condition(mode_config),
-                    "platforms": self._process_mode_platforms(mode_config),
+                    "platforms": platforms,
                 }
         return mode_configs
+
+    def _merge_root_dynamic_platform_ios(
+        self, raw_config: Dict[str, Any], platforms: Dict[str, Any]
+    ) -> None:
+        """Preserve root-level dynamic IOs that belong to each resolved mode.
+
+        Dynamic devices keep the canonical IO metadata at the root ``platforms``
+        block while mode descriptors select the platform subset to expose.  The
+        resolver consumes mode descriptors, so merge root IO metadata into a
+        mode when that mode already exposes the same platform.  Root ``sensor``
+        IOs are mode selector/status metadata and must be available in every
+        resolved mode.
+        """
+        root_platforms = raw_config.get("platforms", {})
+        if not isinstance(root_platforms, dict):
+            return
+
+        for platform, root_platform in root_platforms.items():
+            root_ios = root_platform.get("io_configs", {})
+            if not isinstance(root_ios, dict) or not root_ios:
+                continue
+            if platform != "sensor" and platform not in platforms:
+                continue
+
+            mode_platform = platforms.setdefault(platform, {})
+            for io_key, io_config in root_ios.items():
+                mode_platform.setdefault(io_key, io_config)
 
     def _extract_static_condition(self, mode_config: Dict[str, Any]) -> Dict[str, Any]:
         condition_str = mode_config.get("condition", "")
@@ -329,6 +375,12 @@ class DeviceCentricConfigProcessor:
                     "description": f"开关控制 {io_key}",
                     "rw": "RW",
                     "data_type": "binary_switch",
+                    "conversion": "type_bit_0",
+                    "processor_type": "type_bit_0_switch",
+                    "commands": {
+                        "on": {"type": 0x81, "val": 1},
+                        "off": {"type": 0x80, "val": 0},
+                    },
                 }
                 for io_key in mode_config["io"]
             }
@@ -341,7 +393,23 @@ class DeviceCentricConfigProcessor:
                 }
                 for io_key in mode_config["sensor_io"]
             }
+        self._ensure_switch_processor_configs(platforms)
         return platforms
+
+    @staticmethod
+    def _ensure_switch_processor_configs(platforms: Dict[str, Any]) -> None:
+        """Ensure native Gen2 switch IO configs declare their data processor."""
+        switch_configs = platforms.get("switch")
+        if not isinstance(switch_configs, dict):
+            return
+        for io_config in switch_configs.values():
+            if not isinstance(io_config, dict) or io_config.get("processor_type"):
+                continue
+            conversion = io_config.get("conversion")
+            if conversion == "type_bit_0":
+                io_config["processor_type"] = "type_bit_0_switch"
+            elif conversion == "direct_value":
+                io_config["processor_type"] = "direct_value"
 
     def _process_embedded_configs(
         self,
@@ -586,15 +654,15 @@ class DeviceCentricConfigProcessor:
 
 
 class ExtendedStaticConfigPreprocessor:
-    """Gen2-only static config preprocessor for DEVICE_CENTRIC_CONFIG records."""
+    """面向 DEVICE_CENTRIC_CONFIG 记录的 Gen2-only 静态配置预处理器。"""
 
     def __init__(self, raw_device_data: Dict[str, Any]):
         """
-        Initialize the strict Gen2 preprocessor.
+        初始化严格 Gen2 预处理器。
 
         Args:
-            raw_device_data: Raw device specs. Device records must be explicit
-                Generation 2 records; explicitly non-device entries are ignored.
+            raw_device_data: 原始设备规格。设备记录必须是显式 Gen2 记录；
+                显式非设备条目会被忽略。
         """
         self.raw_data = raw_device_data
         self.static_configs = {}
@@ -608,7 +676,7 @@ class ExtendedStaticConfigPreprocessor:
         self.device_centric_processor = DeviceCentricConfigProcessor()
 
     def generate_static_configs(self) -> Dict[str, Any]:
-        """Generate strict Gen2 static configs; reject legacy/mixed device input."""
+        """生成严格 Gen2 静态配置；拒绝 Gen2 之前或混合格式的设备输入。"""
         _LOGGER.info("开始生成Gen2-only静态配置")
 
         for device_type, raw_config in self.raw_data.items():
@@ -638,7 +706,7 @@ class ExtendedStaticConfigPreprocessor:
 
     @staticmethod
     def _is_explicit_non_device_entry(device_type: str, raw_config: Any) -> bool:
-        """Return True only for entries that are explicitly not device specs."""
+        """仅当条目被显式标记为非设备规格时返回 True。"""
         if not isinstance(device_type, str):
             return True
         if device_type in _EXPLICIT_TEST_ONLY_NON_DEVICE_ENTRIES:
@@ -659,12 +727,12 @@ class ExtendedStaticConfigPreprocessor:
             )
         if raw_config.get("_generation") != 2:
             raise ValueError(
-                f"{device_type}: legacy/non-Gen2 config rejected; "
+                f"{device_type}: pre-Gen2/non-Gen2 config rejected; "
                 "explicit _generation=2 is required"
             )
         if not self.device_centric_processor.is_device_centric_format(raw_config):
             raise ValueError(
-                f"{device_type}: legacy config shape rejected; "
+                f"{device_type}: pre-Gen2 config shape rejected; "
                 "DEVICE_CENTRIC_CONFIG Gen2 shape is required"
             )
         return raw_config
@@ -693,8 +761,7 @@ class ExtendedStaticConfigPreprocessor:
 
         if validation_errors:
             raise ValueError(
-                "Gen2 static config validation failed: "
-                + "; ".join(validation_errors)
+                "Gen2 static config validation failed: " + "; ".join(validation_errors)
             )
         _LOGGER.info("所有Gen2配置验证通过")
 

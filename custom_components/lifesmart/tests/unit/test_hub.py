@@ -267,7 +267,6 @@ class TestLifeSmartHub:
             mock_client = AsyncMock()
             mock_client_cls.return_value = mock_client
             mock_client.async_get_all_devices.return_value = []
-            mock_client.start_tcp_listener.side_effect = Exception("TCP连接失败")
 
             with pytest.raises(ConfigEntryNotReady, match="从本地网关获取设备列表失败"):
                 await hub.async_setup()
@@ -371,7 +370,7 @@ class TestLifeSmartHub:
             mock_client.async_get_all_devices.return_value = []
             # get_wss_url is already properly mocked in create_mock_oapi_client()
 
-            # Instead of testing get_ws_timeout call, test that the state manager is created
+            # Verify the state manager is created from native hub setup.
             with patch(
                 "custom_components.lifesmart.core.hub.LifeSmartStateManager"
             ) as mock_state_mgr_cls:
@@ -1035,9 +1034,7 @@ class TestLifeSmartStateManager:
 
             hub = mock_hub_class(hass, mock_config_entry_oapi)
 
-            with patch(
-                "homeassistant.helpers.dispatcher.dispatcher_send"
-            ) as mock_dispatcher:
+            with patch("homeassistant.helpers.dispatcher.dispatcher_send"):
                 await hub._async_periodic_refresh()
                 mock_hub_instance._async_periodic_refresh.assert_called_once()
 

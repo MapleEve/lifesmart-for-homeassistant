@@ -1,27 +1,172 @@
-name: "Upload Release Asset"
+name: "HACS Source Archive Release Gate"
 
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing v2026 release tag to validate, for example v2026.05.4"
+        required: true
+        type: string
+      target_sha:
+        description: "Optional exact commit SHA the tag must point to"
+        required: false
+        type: string
+        default: ""
+      verify_release:
+        description: "Also verify an existing GitHub Release has no custom assets"
+        required: true
+        type: boolean
+        default: false
   release:
-    types: [ published ]
+    types: [published]
+
+permissions:
+  contents: read
 
 jobs:
-  validate:
+  legacy-release-published-blocker:
+    name: "Block legacy post-publish release packaging"
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-
-      - name: Validate version consistency
+      - name: Explain manual source-archive gate requirement
         run: |
-          MANIFEST_VERSION=$(grep '"version"' custom_components/lifesmart/manifest.json | cut -d'"' -f4)
-          TAG_VERSION=${GITHUB_REF#refs/tags/}
-          echo "Manifest version: $MANIFEST_VERSION"
-          echo "Tag version: $TAG_VERSION"
-          if [ "$MANIFEST_VERSION" != "$TAG_VERSION" ]; then
-            echo "❌ Version mismatch: manifest=$MANIFEST_VERSION, tag=$TAG_VERSION"
+          echo "❌ Do not use release:published as a post-publish packaging gate."
+          echo "This release line uses standard HACS source-archive mode: no custom release asset upload."
+          echo "Run this workflow manually with workflow_dispatch before publishing the GitHub Release."
+          exit 1
+
+  release-gate:
+    name: "Validate HACS source-archive release metadata"
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      TAG_NAME: ${{ inputs.tag }}
+      TARGET_SHA: ${{ inputs.target_sha }}
+      VERIFY_RELEASE: ${{ inputs.verify_release }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout repository history
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Checkout requested v2026 tag and validate release line
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ -z "${TAG_NAME}" ]; then
+            echo "❌ tag input is required"
             exit 1
           fi
-          echo "✅ Version consistency validated"
+
+          case "${TAG_NAME}" in
+            *v25*|*V25*|*Gen2*|*gen2*|*GEN2*)
+              echo "❌ ${TAG_NAME} is not allowed on the v2026 source-archive release line"
+              exit 1
+              ;;
+          esac
+
+          case "${TAG_NAME}" in
+            v2026.*)
+              ;;
+            *)
+              echo "❌ Expected a v2026.* release tag, got ${TAG_NAME}"
+              exit 1
+              ;;
+          esac
+
+          git fetch --force --tags origin main
+
+          if ! git rev-parse --verify --quiet "refs/tags/${TAG_NAME}" >/dev/null; then
+            echo "❌ Tag does not exist: ${TAG_NAME}"
+            exit 1
+          fi
+
+          TAG_SHA="$(git rev-list -n 1 "refs/tags/${TAG_NAME}")"
+          MAIN_SHA="$(git rev-parse origin/main)"
+          echo "Tag: ${TAG_NAME}"
+          echo "Tag SHA: ${TAG_SHA}"
+          echo "origin/main SHA: ${MAIN_SHA}"
+
+          if [ "${TAG_SHA}" != "${MAIN_SHA}" ]; then
+            echo "❌ v2026 source-archive release tag must point to origin/main HEAD"
+            echo "tag=${TAG_SHA} origin/main=${MAIN_SHA}"
+            exit 1
+          fi
+
+          if [ -n "${TARGET_SHA}" ] && [ "${TARGET_SHA}" != "${TAG_SHA}" ]; then
+            echo "❌ target_sha must match the release tag commit: target=${TARGET_SHA}, tag=${TAG_SHA}"
+            exit 1
+          fi
+
+          git checkout --detach "${TAG_SHA}"
+          HEAD_SHA="$(git rev-parse HEAD)"
+          if [ "${HEAD_SHA}" != "${TAG_SHA}" ]; then
+            echo "❌ Checked out SHA ${HEAD_SHA}, expected tag SHA ${TAG_SHA}"
+            exit 1
+          fi
+
+          MANIFEST_VERSION="$(python3 - <<'PY'
+          import json
+          with open('custom_components/lifesmart/manifest.json', encoding='utf-8') as f:
+              print(json.load(f).get('version', ''))
+          PY
+          )"
+          echo "Manifest version: ${MANIFEST_VERSION}"
+          if [ "${MANIFEST_VERSION}" != "${TAG_NAME}" ]; then
+            echo "❌ Version mismatch: manifest=${MANIFEST_VERSION}, tag=${TAG_NAME}"
+            exit 1
+          fi
+
+      - name: Validate manifest and HACS source-archive contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          manifest_path = Path('custom_components/lifesmart/manifest.json')
+          hacs_path = Path('hacs.json')
+          required_files = [
+              manifest_path,
+              Path('custom_components/lifesmart/__init__.py'),
+              Path('custom_components/lifesmart/config_flow.py'),
+              hacs_path,
+          ]
+
+          manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+          hacs = json.loads(hacs_path.read_text(encoding='utf-8'))
+
+          errors = []
+          for path in required_files:
+              if not path.exists():
+                  errors.append(f'missing required source-archive file: {path}')
+          if manifest.get('domain') != 'lifesmart':
+              errors.append(f"manifest domain must be lifesmart, got {manifest.get('domain')!r}")
+          if manifest.get('config_flow') is not True:
+              errors.append('manifest config_flow must be true')
+          if not manifest.get('version'):
+              errors.append('manifest version is missing')
+          if hacs.get('content_in_root') is not False:
+              errors.append('hacs.json content_in_root must remain false for custom_components/lifesmart source-archive layout')
+          if 'zip_release' in hacs:
+              errors.append('hacs.json must not contain zip_release in source-archive mode')
+          if 'filename' in hacs:
+              errors.append('hacs.json must not contain filename in source-archive mode')
+
+          if errors:
+              print('❌ Metadata validation failed:')
+              for error in errors:
+                  print(f'- {error}')
+              raise SystemExit(1)
+
+          print('✅ manifest.json and hacs.json source-archive metadata validated')
+          PY
 
       - name: Run HACS validation
         uses: hacs/action@main
@@ -31,76 +176,23 @@ jobs:
       - name: Run HassFest validation
         uses: home-assistant/actions/hassfest@master
 
-  build:
-    needs: validate
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-
-      - name: Create optimized release package
+      - name: Verify GitHub Release has no custom assets
+        if: inputs.verify_release == true
+        shell: bash
         run: |
-          echo "🏗️ Creating optimized release package..."
-          mkdir -p release/custom_components
-          cp -r custom_components/lifesmart release/custom_components/
-          
-          # 清理不需要的文件和目录
-          echo "🧹 Cleaning up unnecessary files..."
-          cd release/custom_components/lifesmart
-          
-          # 删除测试相关文件和目录
-          rm -rf tests/
-          rm -rf __pycache__/
-          find . -name "*.pyc" -delete
-          find . -name "__pycache__" -type d -exec rm -rf {} + || true
-          find . -name "*.pytest_cache" -type d -exec rm -rf {} + || true
-          
-          # 删除开发工具文件
-          rm -f .coverage
-          rm -f coverage.xml
-          rm -f junit-*.xml
-          
-          echo "📦 Package contents:"
-          find . -type f | sort
-          
-          # 创建zip包
-          cd ../../
-          zip -r lifesmart.zip custom_components/lifesmart
-          
-          echo "✅ Release package created successfully"
+          set -euo pipefail
+          mkdir -p release
+          gh release view "${TAG_NAME}" --json assets,tagName,targetCommitish,url > release/release.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
 
-      - name: Generate release notes
-        run: |
-          echo "## 📋 版本更新说明" > RELEASE_NOTES.md
-          echo "" >> RELEASE_NOTES.md
-          echo "### 🔧 兼容性支持" >> RELEASE_NOTES.md
-          echo "- **Home Assistant**: 2023.6.0+" >> RELEASE_NOTES.md
-          echo "- **Python**: 3.11 - 3.13" >> RELEASE_NOTES.md
-          echo "- **测试覆盖**: 4个CI环境全面验证" >> RELEASE_NOTES.md
-          echo "" >> RELEASE_NOTES.md
-          echo "### 📦 安装说明" >> RELEASE_NOTES.md
-          echo "1. 下载 \`lifesmart.zip\`" >> RELEASE_NOTES.md
-          echo "2. 解压到 Home Assistant 的 \`custom_components\` 目录" >> RELEASE_NOTES.md
-          echo "3. 重启 Home Assistant" >> RELEASE_NOTES.md
-          echo "4. 在集成页面添加 LifeSmart IoT 集成" >> RELEASE_NOTES.md
-
-      - name: Upload zip to release
-        uses: svenstaro/upload-release-action@v2
-        with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: lifesmart.zip
-          asset_name: lifesmart.zip
-          tag: ${{ github.ref }}
-          overwrite: true
-
-      - name: Upload release notes
-        uses: svenstaro/upload-release-action@v2
-        with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: RELEASE_NOTES.md
-          asset_name: RELEASE_NOTES.md
-          tag: ${{ github.ref }}
-          overwrite: true
+          data = json.loads(Path('release/release.json').read_text(encoding='utf-8'))
+          assets = data.get('assets') or []
+          if assets:
+              print('❌ Source-archive mode must not publish custom release assets:')
+              for asset in assets:
+                  print(f"- {asset.get('name')} ({asset.get('size')} bytes)")
+              raise SystemExit(1)
+          print('✅ GitHub Release has no custom assets; HACS will use GitHub source archive')
+          PY

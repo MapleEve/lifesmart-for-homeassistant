@@ -29,8 +29,8 @@ from homeassistant.const import (
     CONF_TYPE,
     CONF_USERNAME,
 )
-from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lifesmart.core.const import (
@@ -86,19 +86,6 @@ def mock_hub():
     return hub
 
 
-@pytest.fixture
-def mock_service_call():
-    """提供模拟的服务调用。"""
-    return ServiceCall(
-        domain=DOMAIN,
-        service="trigger_scene",
-        data={
-            "agt": "test_hub",
-            "name": "test_scene",
-        },
-    )
-
-
 # ==================== 集成生命周期测试类 ====================
 
 
@@ -114,19 +101,17 @@ class TestIntegrationLifecycle:
     ):
         """测试云端模式的成功设置流程。"""
         # 使用虚拟测试设备和验证数据
-        virtual_devices = create_virtual_test_devices()
-        validated_config = create_mock_config_data_with_validation()
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_OL", "SL_LI_WW", "SL_SC_THL"]
-        )
+        create_virtual_test_devices()
+        create_mock_config_data_with_validation()
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
 
         # 验证设备数据完整性
         for device in mock_lifesmart_devices:
             validate_device_data(device)
 
         # 验证Hub管理
-        grouped_devices = group_devices_by_hub(mock_lifesmart_devices)
-        all_hubs = get_all_hub_ids()
+        group_devices_by_hub(mock_lifesmart_devices)
+        get_all_hub_ids()
 
         mock_config_entry.add_to_hass(hass)
 
@@ -212,9 +197,7 @@ class TestIntegrationLifecycle:
     ):
         """测试设置过程创建所有支持的平台。"""
         # 使用工厂函数创建设备
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_OL", "SL_LI_WW", "SL_SC_THL"]
-        )
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
         with patch(
@@ -238,15 +221,6 @@ class TestIntegrationLifecycle:
                         await hass.async_block_till_done()
 
                         # 验证所有平台被转发设置
-                        expected_platforms = {
-                            "SL_SC_G",
-                            "SL_NATURE",
-                            "SL_DOOYA",
-                            "light",
-                            "sensor",
-                            "switch",
-                            "remote",
-                        }
                         mock_forward.assert_called_once()
                         call_args = mock_forward.call_args[0]
                         assert (
@@ -261,10 +235,10 @@ class TestIntegrationLifecycle:
     ):
         """测试设置失败场景。"""
         # 使用失败场景Mock客户端
-        failed_client = create_mock_failed_oapi_client()
+        create_mock_failed_oapi_client()
 
         # 使用Mock状态管理器
-        mock_state_manager = create_mock_state_manager()
+        create_mock_state_manager()
 
         # 测试配置验证
         config_with_validation = create_mock_config_data_with_validation()
@@ -295,9 +269,7 @@ class TestIntegrationLifecycle:
     ):
         """测试成功卸载集成。"""
         # 使用工厂函数创建设备
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_OL", "SL_LI_WW", "SL_SC_THL"]
-        )
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
         # 先设置集成
@@ -350,9 +322,7 @@ class TestIntegrationLifecycle:
     ):
         """测试配置条目重新加载功能。"""
         # 使用工厂函数创建设备
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_OL", "SL_LI_WW", "SL_SC_THL"]
-        )
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
         # 设置集成
@@ -443,9 +413,7 @@ class TestErrorHandlingAndRecovery:
     ):
         """测试卸载过程中的错误处理。"""
         # 使用工厂函数创建设备
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_OL", "SL_LI_WW", "SL_SC_THL"]
-        )
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
         # 先设置集成
@@ -477,8 +445,11 @@ class TestErrorHandlingAndRecovery:
                 )
                 await hass.async_block_till_done()
 
-            # 即使hub卸载失败，整体卸载应该继续进行
-            assert result is True, "即使部分组件卸载失败，整体卸载应该成功"
+            # Hub 清理失败不能被伪装为成功；资源清理可继续，但卸载结果必须失败。
+            assert result is False, "Hub卸载失败时整体卸载必须返回False"
+            assert (
+                mock_config_entry.state != ConfigEntryState.NOT_LOADED
+            ), "失败卸载不能把配置条目标记为已卸载"
             assert "卸载错误" in caplog.text, "应该记录卸载错误"
 
     @pytest.mark.asyncio
@@ -534,59 +505,25 @@ class TestErrorHandlingAndRecovery:
             ), "配置数据缺失应该导致设置错误状态"
 
     @pytest.mark.asyncio
-    async def test_client_connection_failure_scenarios(
+    async def test_client_connection_failure_blocks_setup(
         self,
         hass: HomeAssistant,
         mock_config_entry: MockConfigEntry,
         mock_hub_for_testing,
     ):
-        """测试客户端连接失败场景 - 使用create_mock_failed_oapi_client函数。"""
-        from custom_components.lifesmart.tests.utils.typed_factories import (
-            create_mock_failed_oapi_client,
-        )
-
+        """客户端连接失败必须阻止setup，不允许先加载后运行时降级失败。"""
         mock_config_entry.add_to_hass(hass)
-        failed_client = create_mock_failed_oapi_client()
 
         with patch(
             "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
+            side_effect=ConfigEntryNotReady("Connection failed"),
         ):
-            with patch(
-                "custom_components.lifesmart.LifeSmartHub.get_client",
-                return_value=failed_client,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                    return_value=[],
-                ):
-                    # 设置集成
-                    result = await hass.config_entries.async_setup(
-                        mock_config_entry.entry_id
-                    )
-                    await hass.async_block_till_done()
+            result = await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
 
-                    assert result is True, "即使客户端配置有问题，初始设置也应该成功"
-
-                    # 验证失败的客户端配置
-                    entry_data = hass.data[DOMAIN][mock_config_entry.entry_id]
-                    client = entry_data["client"]
-
-                    # 测试认证失败
-                    auth_result = await client.async_refresh_token()
-                    assert auth_result is False, "失败客户端的认证应该返回False"
-
-                    login_result = await client.login_async()
-                    assert login_result is False, "失败客户端的登录应该返回False"
-
-                    # 测试设备获取异常
-                    try:
-                        await client.async_get_all_devices()
-                        assert False, "失败客户端应该抛出连接异常"
-                    except Exception as e:
-                        assert (
-                            str(e) == "Connection failed"
-                        ), "应该抛出预期的连接失败异常"
+        assert result is False, "客户端连接失败时setup必须失败并等待重试"
+        assert mock_config_entry.state == ConfigEntryState.SETUP_RETRY
+        assert mock_config_entry.entry_id not in hass.data.get(DOMAIN, {})
 
     @pytest.mark.asyncio
     async def test_authentication_failure_recovery(
@@ -594,51 +531,20 @@ class TestErrorHandlingAndRecovery:
         hass: HomeAssistant,
         mock_config_entry: MockConfigEntry,
         mock_hub_for_testing,
-        caplog,
     ):
-        """测试认证失败后的恢复机制。"""
-        from custom_components.lifesmart.tests.utils.typed_factories import (
-            create_mock_failed_oapi_client,
-            create_mock_oapi_client,
-        )
-
+        """认证失败必须阻止setup，不允许失败客户端先加载后运行时恢复。"""
         mock_config_entry.add_to_hass(hass)
-
-        # 第一次设置使用失败的客户端
-        failed_client = create_mock_failed_oapi_client()
-        successful_client = create_mock_oapi_client()
 
         with patch(
             "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
+            side_effect=LifeSmartAuthError("认证失败"),
         ):
-            with patch(
-                "custom_components.lifesmart.LifeSmartHub.get_client",
-                return_value=failed_client,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                    return_value=[],
-                ):
-                    # 初始设置
-                    result = await hass.config_entries.async_setup(
-                        mock_config_entry.entry_id
-                    )
-                    await hass.async_block_till_done()
-                    assert result is True, "初始设置应该成功"
+            result = await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
 
-        # 模拟恢复后的客户端替换
-        entry_data = hass.data[DOMAIN][mock_config_entry.entry_id]
-        entry_data["client"] = successful_client
-
-        # 验证恢复后的客户端工作正常
-        auth_result = await successful_client.async_refresh_token()
-        assert (
-            auth_result is not None and "usertoken" in auth_result
-        ), "恢复后的客户端认证应该成功"
-
-        devices_result = await successful_client.async_get_all_devices()
-        assert devices_result == [], "恢复后的客户端应该能正常获取设备"
+        assert result is False, "认证失败时setup必须失败，不能加载失败客户端"
+        assert mock_config_entry.state == ConfigEntryState.SETUP_ERROR
+        assert mock_config_entry.entry_id not in hass.data.get(DOMAIN, {})
 
     @pytest.mark.asyncio
     async def test_device_retrieval_failure_handling(
@@ -700,9 +606,7 @@ class TestPlatformLoading:
     ):
         """测试平台转发设置成功。"""
         # 使用工厂函数创建设备
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_OL", "SL_LI_WW", "SL_SC_THL"]
-        )
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
         with patch(
@@ -739,7 +643,9 @@ class TestPlatformLoading:
 
                         from custom_components.lifesmart import _get_active_platforms
 
-                        expected_platforms = _get_active_platforms(mock_lifesmart_devices)
+                        expected_platforms = _get_active_platforms(
+                            mock_lifesmart_devices
+                        )
                         assert set(platforms) == set(
                             expected_platforms
                         ), "应该只转发当前设备需要的平台"
@@ -754,9 +660,7 @@ class TestPlatformLoading:
     ):
         """测试平台转发设置失败的处理。"""
         # 使用工厂函数创建设备
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_OL", "SL_LI_WW", "SL_SC_THL"]
-        )
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
         with patch(
@@ -796,9 +700,7 @@ class TestPlatformLoading:
     ):
         """测试平台卸载成功。"""
         # 使用工厂函数创建设备
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_OL", "SL_LI_WW", "SL_SC_THL"]
-        )
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
         # 先设置
@@ -861,9 +763,7 @@ class TestServiceRegistration:
     ):
         """测试服务注册功能。"""
         # 使用工厂函数创建设备
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_OL", "SL_LI_WW", "SL_SC_THL"]
-        )
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
         with patch(
@@ -897,9 +797,7 @@ class TestServiceRegistration:
     ):
         """测试场景设置服务调用。"""
         # 使用工厂函数创建设备
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_OL", "SL_LI_WW", "SL_SC_THL"]
-        )
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
         with patch(
@@ -940,9 +838,7 @@ class TestServiceRegistration:
     ):
         """测试红外发送服务调用。"""
         # 使用工厂函数创建设备
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_OL", "SL_LI_WW", "SL_SC_THL"]
-        )
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
         with patch(
@@ -989,9 +885,7 @@ class TestServiceRegistration:
     ):
         """测试服务调用验证错误处理。"""
         # 使用工厂函数创建设备
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_OL", "SL_LI_WW", "SL_SC_THL"]
-        )
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
         with patch(
@@ -1009,17 +903,27 @@ class TestServiceRegistration:
                     await hass.config_entries.async_setup(mock_config_entry.entry_id)
                     await hass.async_block_till_done()
 
-        # 测试缺少必需参数的服务调用
-        # 由于服务没有严格的参数验证，这个测试只是为了确保不会崩溃
-        try:
+        # 测试缺少二选一参数的服务调用必须向 HA 调用方暴露明确错误，
+        # 不能 try/except pass 吞掉任意异常。
+        service_data = {
+            "agt": "test_hub",
+            "me": "ir_device",
+            "category": "tv",
+            "brand": "samsung",
+            "keys": "power",
+            # 缺少 ai/idx 二选一参数
+        }
+        with pytest.raises(
+            HomeAssistantError, match="'ai' 和 'idx' 参数必须提供其中一个"
+        ):
             await hass.services.async_call(
                 DOMAIN,
-                "press_switch",
-                {},  # 缺少必需的entity_id参数
+                "send_ir_keys",
+                service_data,
                 blocking=True,
             )
-        except Exception:
-            pass  # 预期会有异常，测试通过
+
+        mock_client.async_send_ir_key.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_service_unregistration_on_unload(
@@ -1031,9 +935,7 @@ class TestServiceRegistration:
     ):
         """测试卸载时服务取消注册。"""
         # 使用工厂函数创建设备
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_OL", "SL_LI_WW", "SL_SC_THL"]
-        )
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
         # 设置集成
@@ -1089,15 +991,6 @@ class TestConfigEntryLifecycle:
                 "agt": "cloud_hub",
                 "devtype": "SL_SW_TEST",
                 "me": "cloud_switch",
-                "data": {"L1": {"type": CMD_TYPE_ON}},
-            }
-        ]
-
-        local_devices = [
-            {
-                "agt": "local_hub",
-                "devtype": "SL_SW_TEST",
-                "me": "local_switch",
                 "data": {"L1": {"type": CMD_TYPE_ON}},
             }
         ]
@@ -1173,9 +1066,7 @@ class TestConfigEntryLifecycle:
     ):
         """测试配置条目状态转换。"""
         # 使用工厂函数创建设备
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_OL", "SL_LI_WW", "SL_SC_THL"]
-        )
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
         # 初始状态
@@ -1225,9 +1116,7 @@ class TestConfigEntryLifecycle:
     ):
         """测试配置条目选项更新处理。"""
         # 使用工厂函数创建设备
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_OL", "SL_LI_WW", "SL_SC_THL"]
-        )
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
         # 设置集成
@@ -1269,9 +1158,7 @@ class TestConcurrencyAndPerformance:
     ):
         """测试并发设置操作。"""
         # 使用工厂函数创建设备
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_OL", "SL_LI_WW", "SL_SC_THL"]
-        )
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         # 创建多个配置条目
         entries = []
         for i in range(3):
@@ -1329,9 +1216,7 @@ class TestConcurrencyAndPerformance:
     ):
         """测试设置超时处理。"""
         # 使用工厂函数创建设备
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_OL", "SL_LI_WW", "SL_SC_THL"]
-        )
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
         async def timeout_setup():
@@ -1367,9 +1252,7 @@ class TestConcurrencyAndPerformance:
     ):
         """测试卸载时的内存清理。"""
         # 使用工厂函数创建设备
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_OL", "SL_LI_WW", "SL_SC_THL"]
-        )
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
         # 设置集成
@@ -1420,9 +1303,7 @@ class TestConcurrencyAndPerformance:
         mock_config_entry.add_to_hass(hass)
 
         # 使用工厂函数创建设备
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_OL", "SL_LI_WW", "SL_SC_THL"]
-        )
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
 
         # 执行多次设置-卸载循环
         for cycle in range(3):

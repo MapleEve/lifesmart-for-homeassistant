@@ -15,6 +15,7 @@ class TestExtendedStaticConfigPreprocessor:
 
     @pytest.fixture
     def sample_gen2_device_data(self) -> Dict[str, Any]:
+        """PURE UNIT/SYNTHETIC legacy input schema fixture，不作为 release-positive。"""
         return {
             "TEST_SWITCH": {
                 "name": "测试开关",
@@ -164,7 +165,7 @@ class TestExtendedStaticConfigPreprocessor:
             }
         }
 
-        with pytest.raises(ValueError, match="legacy/non-Gen2 config rejected"):
+        with pytest.raises(ValueError, match="pre-Gen2/non-Gen2 config rejected"):
             ExtendedStaticConfigPreprocessor(data).generate_static_configs()
 
     def test_legacy_shape_fails_hard(self):
@@ -181,7 +182,7 @@ class TestExtendedStaticConfigPreprocessor:
             }
         }
 
-        with pytest.raises(ValueError, match="legacy/non-Gen2 config rejected"):
+        with pytest.raises(ValueError, match="pre-Gen2/non-Gen2 config rejected"):
             ExtendedStaticConfigPreprocessor(legacy_data).generate_static_configs()
 
     def test_generation_one_fails_hard(self):

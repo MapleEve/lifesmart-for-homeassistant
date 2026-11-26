@@ -27,7 +27,7 @@ LifeSmart 传感器平台实现 - Home Assistant 集成核心模块
 ==================================================================================
 
 1. **映射驱动的设备检测**
-   - 基于DEVICE_MAPPING统一配置管理
+   - 基于Gen2 设备规格统一配置管理
    - 自动识别设备类型和支持的传感器功能
    - 支持设备规格和IO口的动态映射
 
@@ -80,7 +80,7 @@ Home Assistant 集成规范
 5. 重启集成或重新配置设备
 
 创建者：@MapleEve
-技术架构：基于DEVICE_MAPPING的统一配置管理
+技术架构：基于Gen2 设备规格的统一配置管理
 最后更新：2025-08-12
 """
 
@@ -96,7 +96,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .core.const import (
@@ -106,7 +105,6 @@ from .core.const import (
     DEVICE_ID_KEY,
     DEVICE_NAME_KEY,
     DEVICE_DATA_KEY,
-    DEVICE_VERSION_KEY,
     LIFESMART_SIGNAL_UPDATE_ENTITY,
 )
 
@@ -114,7 +112,6 @@ from .core.const import (
 from .core.data.processors import process_io_data
 from .core.entity import LifeSmartEntity
 from .core.error_handling import (
-    handle_data_processing,
     handle_global_refresh,
     log_device_unavailable,
     log_subdevice_unavailable,
@@ -138,7 +135,7 @@ def _get_enhanced_io_config(
     """
     使用映射引擎获取IO口的增强配置信息。
 
-    这是传感器平台的核心配置获取函数，负责从DEVICE_MAPPING中解析设备的IO口配置，
+    这是传感器平台的核心配置获取函数，负责从Gen2 设备规格中解析设备的IO口配置，
     包括设备类别、测量单位、状态类别、数据处理器等完整的传感器配置信息。
 
     处理流程：
@@ -167,7 +164,7 @@ def _get_enhanced_io_config(
         数据转换等）都依赖于此函数返回的配置信息。配置格式必须符合增强
         结构标准，即包含 "description" 字段的字典格式。
     """
-    # Phase 2: 使用DeviceResolver统一接口 - 简化8行代码为2行
+    # 通过 DeviceResolver 统一接口读取 sensor 平台配置。
     from .core.resolver import get_device_resolver
 
     resolver = get_device_resolver()
@@ -177,25 +174,25 @@ def _get_enhanced_io_config(
         return None
 
     # 检查特定IO配置
-    if sub_key in platform_config.ios:
-        io_config = platform_config.ios[sub_key]
-        if io_config.is_valid():
+    if sub_key in platform_config:
+        io_config = platform_config[sub_key]
+        if isinstance(io_config, dict) and io_config.get("description"):
             # 使用原始描述，让 HA 原生翻译系统处理
-            description = io_config.description
+            description = io_config.get("description")
 
             return {
                 "description": description,
-                "cmd_type": io_config.cmd_type,
-                "idx": io_config.idx,
-                "device_class": io_config.device_class,
-                "state_class": io_config.state_class,
-                "unit_of_measurement": io_config.unit_of_measurement,
-                "conversion": getattr(io_config, "conversion", None),
-                "processor_type": getattr(io_config, "processor_type", None),
-                "icon": io_config.icon,
-                "entity_category": io_config.entity_category,
-                "value_template": io_config.value_template,
-                "state_mapping": io_config.state_mapping,
+                "cmd_type": io_config.get("cmd_type"),
+                "idx": io_config.get("idx"),
+                "device_class": io_config.get("device_class"),
+                "state_class": io_config.get("state_class"),
+                "unit_of_measurement": io_config.get("unit_of_measurement"),
+                "conversion": io_config.get("conversion"),
+                "processor_type": io_config.get("processor_type"),
+                "icon": io_config.get("icon"),
+                "entity_category": io_config.get("entity_category"),
+                "value_template": io_config.get("value_template"),
+                "state_mapping": io_config.get("state_mapping"),
             }
 
     return None
@@ -246,7 +243,7 @@ async def async_setup_entry(
 
     Note:
         此函数是传感器平台的核心入口点，实体创建的数量和类型完全依赖于
-        DEVICE_MAPPING中的配置。如果某个设备类型没有传感器配置，
+        Gen2 设备规格中的配置。如果某个设备类型没有传感器配置，
         将不会为该设备创建任何传感器实体。
     """
     hub = hass.data[DOMAIN][config_entry.entry_id]["hub"]
@@ -321,7 +318,7 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
     ==================================================================================
 
     1. **映射驱动的设备特性检测**
-       - 基于DEVICE_MAPPING自动确定设备类别（device_class）
+       - 基于Gen2 设备规格自动确定设备类别（device_class）
        - 自动识别和配置测量单位（unit_of_measurement）
        - 智能检测状态类别（state_class）用于长期统计
        - 支持自定义传感器属性和转换参数
@@ -414,7 +411,7 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
 
     1. **设备排除配置**：在集成配置中设置要排除的设备或Hub
     2. **自定义名称**：通过设备数据中的name字段自定义传感器名称
-    3. **额外属性**：在DEVICE_MAPPING中配置extra_attributes
+    3. **额外属性**：在Gen2 设备规格中配置extra_attributes
     4. **数据转换**：在映射配置中设置自定义转换参数
 
     **故障排查指导**：
@@ -426,7 +423,7 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
 
     Note:
         该类是用户直接使用的传感器实体，所有属性和方法的设计都考虑了用户体验
-        和Home Assistant的最佳实践。如果遇到传感器数据异常，首先检查DEVICE_MAPPING
+        和Home Assistant的最佳实践。如果遇到传感器数据异常，首先检查Gen2 设备规格
         中的配置是否正确和完整。
     """
 
@@ -501,7 +498,7 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
             或不存在，初始值将设置为None。后续的数据更新通过事件监听器处理。
 
             所有传感器属性（device_class、unit_of_measurement等）完全依赖于
-            DEVICE_MAPPING中的配置，如果映射配置不完整，某些属性可能为None。
+            Gen2 设备规格中的配置，如果映射配置不完整，某些属性可能为None。
         """
         super().__init__(raw_device, client)
         self._sub_key = sub_device_key
@@ -509,7 +506,7 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
         self._entry_id = entry_id
 
         self._attr_name = self._generate_sensor_name()
-        device_name_slug = self._name.lower().replace(" ", "_")
+        device_name_slug = self._device_name.lower().replace(" ", "_")
         sub_key_slug = self._sub_key.lower()
         self._attr_object_id = f"{device_name_slug}_{sub_key_slug}"
 
@@ -558,7 +555,7 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
             生成的名称会直接显示在Home Assistant的用户界面中，因此必须既简洁
             又具有描述性。名称中包含的空格会在生成object_id时被替换为下划线。
         """
-        base_name = self._name
+        base_name = self._device_name
         # 如果子设备有自己的名字，则使用它
         sub_name = self._sub_data.get(DEVICE_NAME_KEY)
         if sub_name and sub_name != self._sub_key:
@@ -571,7 +568,7 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
         """
         使用映射驱动方法确定设备类别。
 
-        这是传感器设备类别的核心确定函数，完全依赖DEVICE_MAPPING中的配置来确定
+        这是传感器设备类别的核心确定函数，完全依赖Gen2 设备规格中的配置来确定
         传感器的Home Assistant设备类别。设备类别决定了Home Assistant如何显示和处理
         该传感器，包括图标、统计图表、自动化规则等。
 
@@ -608,7 +605,7 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
             - 自动化规则：可以基于设备类别创建更智能的自动化
             - 云端集成：某些云服务可能会识别特定设备类别
 
-            如果某个传感器类型缺少设备类别配置，建议在DEVICE_MAPPING中添加
+            如果某个传感器类型缺少设备类别配置，建议在Gen2 设备规格中添加
             相应的device_class配置以获得更好的用户体验。
         """
         # 完全依赖映射获取设备类别
@@ -623,7 +620,7 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
         """
         使用映射驱动方法确定测量单位。
 
-        这是传感器测量单位的核心确定函数，完全依赖DEVICE_MAPPING中的配置来获取
+        这是传感器测量单位的核心确定函数，完全依赖Gen2 设备规格中的配置来获取
         传感器的测量单位信息。正确的测量单位对于Home Assistant的显示和数据处理至关重要，
         影响统计图表、数据分析和用户界面的数值显示。
 
@@ -743,7 +740,6 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
         io_config = _get_enhanced_io_config(self._raw_device, self._sub_key, self.hass)
         return io_config.get("state_class") if io_config else None
 
-    @handle_data_processing()
     def _extract_initial_value(self) -> float | int | None:
         """
         提取和处理传感器的初始数值 - 统一化数据处理入口。
@@ -753,7 +749,7 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
         接口，支持多种数据处理策略和错误处理机制。
 
         数据处理优先级：
-        1. **映射配置驱动处理**：优先使用DEVICE_MAPPING中定义的处理逻辑
+        1. **映射配置驱动处理**：优先使用Gen2 设备规格中定义的处理逻辑
            - 支持自定义数据处理器类型（processor_type）
            - 支持复杂的数据转换配置（conversion_config）
            - 支持IEEE754浮点数转换和其他高级功能
@@ -818,13 +814,13 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
         使用映射驱动方法转换原始数值 - 实时数据处理核心函数。
 
         这是实时数据更新过程中的核心数值转换函数，负责将从设备接收到的原始数值
-        转换为Home Assistant可使用的标准格式。该函数完全依赖DEVICE_MAPPING中的转换配置，
+        转换为Home Assistant可使用的标准格式。该函数完全依赖Gen2 设备规格中的转换配置，
         确保数据转换的一致性和准确性。
 
         数据处理流程：
         1. **参数验证**：检查原始值是否为None，如是则直接返回
         2. **数值类型转换**：尝试将原始值转换为float类型
-        3. **映射驱动处理**：优先使用DEVICE_MAPPING中的处理配置
+        3. **映射驱动处理**：优先使用Gen2 设备规格中的处理配置
         4. **默认后备处理**：如果没有映射配置，返回转换后的数值
 
         支持的数据转换类型：
@@ -868,9 +864,9 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
         Note:
             此函数是实时数据更新的关键环节，其性能和准确性直接影响
             传感器的响应速度和数据质量。所有的数据转换逻辑都应该在
-            DEVICE_MAPPING中配置，而不是在代码中硬编码，以确保灵活性和可维护性。
+            Gen2 设备规格中配置，而不是在代码中硬编码，以确保灵活性和可维护性。
 
-            如果遇到数值转换问题，应该首先检查DEVICE_MAPPING中的配置是否正确，
+            如果遇到数值转换问题，应该首先检查Gen2 设备规格中的配置是否正确，
             然后检查设备发送的原始数据格式是否符合预期。
         """
         if raw_value is None:
@@ -901,7 +897,7 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
         """
         从映射配置获取传感器的额外状态属性 - 属性扩展核心函数。
 
-        这是传感器属性扩展的核心函数，负责从 DEVICE_MAPPING 中获取和处理传感器的
+        这是传感器属性扩展的核心函数，负责从 Gen2 设备规格 中获取和处理传感器的
         额外状态属性。这些属性会显示在 Home Assistant 的传感器详情页面中，
         为用户提供更丰富的设备信息和诊断数据。
 
@@ -913,18 +909,18 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
         - 示例："device_model": "LS-TH01", "firmware_version": "1.2.3"
         - 配置格式：{"attribute_name": "fixed_value"}
 
-        **动态属性** (实时数据属性)：
-        - 从子设备实时数据中提取的动态值
-        - 会随设备状态更新而变化
-        - 示例："rssi": -65, "battery_voltage": 3.2
+        **动态属性占位** (实时数据字段引用)：
+        - 标识该属性来源于子设备实时数据字段
+        - 当前没有显式属性解析器时返回 None 表示未知
+        - 示例："rssi": "rssi", "battery_voltage": "voltage"
         - 配置格式：{"attribute_name": "data_field_name"}
 
         属性处理流程：
-        1. **获取映射配置**：从 DEVICE_MAPPING 中获取 IO 口配置
+        1. **获取映射配置**：从 Gen2 设备规格 中获取 IO 口配置
         2. **提取属性配置**：查找 extra_attributes 字段
         3. **逐个处理属性**：区分静态和动态属性
-        4. **统一处理接口**：使用 io_processors 统一处理动态属性
-        5. **错误降级机制**：处理失败时使用后备逻辑
+        4. **显式未知值**：动态属性字段引用不会复制原始数据
+        5. **严格错误处理**：缺少解析配置时返回 None，不伪造状态
 
         常见属性类型示例：
 
@@ -945,26 +941,26 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
         - "comfort_level": 舒适度等级
         - "trend": 数据变化趋势
 
-        错误处理和容错机制：
-        - io_processors 处理失败时自动降级到直接字段访问
-        - 静默失败机制，不中断其他属性的处理
-        - 详细的错误日志记录和上下文信息
+        错误处理机制：
+        - 动态属性字段引用不会直接暴露原始设备数据
+        - 缺少显式属性解析配置时返回 None 表示未知
+        - 不通过静默异常处理伪造属性值
         - 支持部分属性缺失的情况
 
         Returns:
             dict[str, Any] | None: 处理后的额外属性字典，包含：
                 - 静态属性：配置中定义的固定值
-                - 动态属性：从设备数据中提取的实时值
-                - 如果没有可用属性或处理失败则返回 None
+                - 动态属性：字段引用缺少显式解析配置时的 None/unknown
+                - 如果没有可用属性则返回 None
 
         Note:
             额外属性为用户提供了设备的详细信息，对于设备调试和故障排查非常有用。
-            属性的配置应该在 DEVICE_MAPPING 中进行，而不是在代码中硬编码。
+            属性的配置应该在 Gen2 设备规格 中进行，而不是在代码中硬编码。
 
-            动态属性会随着设备状态的更新而自动刷新，为用户提供实时的
-            设备监控信息。如果某个动态属性处理失败，不会影响其他属性的显示。
+            动态属性字段引用需要显式解析配置；缺少解析配置时返回 None 表示未知，
+            不会直接复制原始设备数据。如果某个动态属性无法解析，不会影响其他属性的显示。
         """
-        # 从DEVICE_MAPPING获取IO配置
+        # 从Gen2 设备规格获取IO配置
         io_config = _get_enhanced_io_config(self._raw_device, self._sub_key, self.hass)
         if not io_config:
             return None
@@ -974,32 +970,13 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
         if not extra_attributes:
             return None
 
-        # 处理静态和动态属性 - 使用io_processors统一处理
+        # 处理静态和动态属性。
         result = {}
         for attr_name, attr_value in extra_attributes.items():
             if isinstance(attr_value, str) and attr_value in self._sub_data:
-                # 动态属性：通过io_processors处理IO数据字段
-                from .core.data.processors.io_processors import process_io_attributes
-
-                # 创建属性配置，引用指定的IO数据字段
-                attr_config = {
-                    "attribute_generator": "default",
-                    "attribute_config": {attr_name: attr_value},
-                }
-
-                try:
-                    # 使用io_processors统一接口处理属性
-                    processed_attrs = process_io_attributes(
-                        attr_config, self._sub_data, None
-                    )
-                    if processed_attrs and attr_name in processed_attrs:
-                        result[attr_name] = processed_attrs[attr_name]
-                    else:
-                        # 如果处理失败，使用原有逻辑作为后备
-                        result[attr_name] = self._sub_data.get(attr_value)
-                except Exception:
-                    # 静默失败，使用后备逻辑，由handle_data_processing装饰器处理日志
-                    result[attr_name] = self._sub_data.get(attr_value)
+                # 动态属性字段引用必须由显式解析器提供；在没有解析器时
+                # 使用 None 表达未知，避免把原始设备字段伪装成已解析属性。
+                result[attr_name] = None
             else:
                 # 静态属性：直接使用配置值
                 result[attr_name] = attr_value
@@ -1013,13 +990,12 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
 
         合并基础属性和传感器特定属性。
         """
-        # Get base attributes from parent class
+        # 先保留父类提供的通用属性。
         base_attrs = super().extra_state_attributes
-        # Get sensor-specific extra attributes
+        # 再补充传感器专属属性。
         sensor_attrs = self._get_extra_attributes()
 
         if sensor_attrs:
-            # Merge base attributes with sensor-specific ones
             if base_attrs:
                 return {**base_attrs, **sensor_attrs}
             return sensor_attrs

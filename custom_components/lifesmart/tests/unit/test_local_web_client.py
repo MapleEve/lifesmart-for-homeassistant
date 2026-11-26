@@ -24,5 +24,8 @@ class TestLocalWebClientModule:
     def test_module_docstring(self):
         """测试模块是否有适当的文档。"""
         assert local_web_client.__doc__ is not None
-        assert "LifeSmart 本地 Web API 客户端" in local_web_client.__doc__
-        assert "LifeSmartLocalWebClient" in local_web_client.__doc__
+        assert "LifeSmart 本地 Web API 模块" in local_web_client.__doc__
+
+    def test_no_compatibility_stub_client(self):
+        """生产模块不保留本地 Web 兼容性客户端存根。"""
+        assert not hasattr(local_web_client, "LifeSmartWebClient")

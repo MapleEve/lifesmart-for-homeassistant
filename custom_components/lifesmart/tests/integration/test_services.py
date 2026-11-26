@@ -12,17 +12,51 @@
 from unittest.mock import AsyncMock
 
 import pytest
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 
-from custom_components.lifesmart.core.compatibility import create_service_call
+from custom_components.lifesmart.core.command_dispatch import get_io_command_with_value
 from custom_components.lifesmart.core.const import (
     DEVICE_ID_KEY,
+    DEVICE_TYPE_KEY,
     DOMAIN,
     HUB_ID_KEY,
     SUBDEVICE_INDEX_KEY,
 )
 from custom_components.lifesmart.services import LifeSmartServiceManager
+
+
+def _create_service_call(domain, service, service_data, hass):
+    """Create a Home Assistant ServiceCall directly for tests only."""
+    return ServiceCall(
+        hass=hass, domain=domain, service=service, data=service_data or {}
+    )
+
+
+def _expected_press_switch_command_args(
+    entity_attributes: dict[str, str], press_value: int
+) -> tuple[str, str, str, int, int]:
+    """Derive expected press_switch client args from production Gen2 metadata."""
+    device = {
+        HUB_ID_KEY: entity_attributes[HUB_ID_KEY],
+        DEVICE_ID_KEY: entity_attributes[DEVICE_ID_KEY],
+        DEVICE_TYPE_KEY: entity_attributes[DEVICE_TYPE_KEY],
+        "data": {},
+    }
+    command = get_io_command_with_value(
+        device,
+        "switch",
+        entity_attributes[SUBDEVICE_INDEX_KEY],
+        "press",
+        press_value,
+    )
+    return (
+        entity_attributes[HUB_ID_KEY],
+        entity_attributes[DEVICE_ID_KEY],
+        command.idx,
+        command.command_type,
+        command.val,
+    )
 
 
 class TestLifeSmartServiceManager:
@@ -35,7 +69,7 @@ class TestLifeSmartServiceManager:
         client.async_send_ir_key = AsyncMock()
         client.async_ir_control = AsyncMock()
         client.async_set_scene = AsyncMock()
-        client.press_switch_async = AsyncMock()
+        client.async_send_single_command = AsyncMock(return_value=0)
         return client
 
     @pytest.fixture
@@ -75,7 +109,7 @@ class TestLifeSmartServiceManager:
         }
 
         # 创建服务调用
-        call = create_service_call(DOMAIN, "send_ir_keys", service_data, hass)
+        call = _create_service_call(DOMAIN, "send_ir_keys", service_data, hass)
 
         # 执行服务
         await service_manager._send_ir_keys(call)
@@ -109,10 +143,11 @@ class TestLifeSmartServiceManager:
             "keys": ["power"],
         }
 
-        call = create_service_call(DOMAIN, "send_ir_keys", service_data, hass)
+        call = _create_service_call(DOMAIN, "send_ir_keys", service_data, hass)
 
-        # 服务不应该抛出异常，而是记录错误
-        await service_manager._send_ir_keys(call)
+        # API/command failures must propagate to the HA service caller.
+        with pytest.raises(HomeAssistantError, match="发送红外命令失败"):
+            await service_manager._send_ir_keys(call)
 
         mock_client.async_send_ir_key.assert_called_once()
 
@@ -139,7 +174,7 @@ class TestLifeSmartServiceManager:
         }
 
         # 创建服务调用
-        call = create_service_call(DOMAIN, "send_ackeys", service_data, hass)
+        call = _create_service_call(DOMAIN, "send_ackeys", service_data, hass)
 
         # 执行服务
         await service_manager._send_ackeys(call)
@@ -186,12 +221,42 @@ class TestLifeSmartServiceManager:
             "swing": 1,
         }
 
-        call = create_service_call(DOMAIN, "send_ackeys", service_data, hass)
+        call = _create_service_call(DOMAIN, "send_ackeys", service_data, hass)
 
-        # 服务不应该抛出异常，而是记录错误
-        await service_manager._send_ackeys(call)
+        # API/command failures must propagate to the HA service caller.
+        with pytest.raises(HomeAssistantError, match="发送空调红外命令失败"):
+            await service_manager._send_ackeys(call)
 
         mock_client.async_ir_control.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_send_ackeys_service_missing_ai_and_idx_fail_hard(
+        self, hass: HomeAssistant, service_manager, mock_client
+    ):
+        """空调服务缺少 ai/idx 必须 fail-hard，不能静默返回。"""
+        service_manager.register_services()
+
+        service_data = {
+            HUB_ID_KEY: "test_hub",
+            DEVICE_ID_KEY: "test_spot",
+            "category": "ac",
+            "brand": "gree",
+            "keys": "temp",
+            "power": 1,
+            "mode": 2,
+            "temp": 24,
+            "wind": 1,
+            "swing": 1,
+        }
+
+        call = _create_service_call(DOMAIN, "send_ackeys", service_data, hass)
+
+        with pytest.raises(
+            HomeAssistantError, match="'ai' 和 'idx' 参数必须提供其中一个"
+        ):
+            await service_manager._send_ackeys(call)
+
+        mock_client.async_ir_control.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_trigger_scene_service_success(
@@ -205,7 +270,7 @@ class TestLifeSmartServiceManager:
             "name": "scene_123",
         }
 
-        call = create_service_call(DOMAIN, "trigger_scene", service_data, hass)
+        call = _create_service_call(DOMAIN, "trigger_scene", service_data, hass)
 
         await service_manager._trigger_scene(call)
 
@@ -223,7 +288,7 @@ class TestLifeSmartServiceManager:
             # 缺少 agt
         }
 
-        call = create_service_call(DOMAIN, "trigger_scene", service_data, hass)
+        call = _create_service_call(DOMAIN, "trigger_scene", service_data, hass)
 
         # 应该抛出 HomeAssistantError
         with pytest.raises(HomeAssistantError, match="'agt' 参数不能为空"):
@@ -244,7 +309,7 @@ class TestLifeSmartServiceManager:
             # 缺少 name
         }
 
-        call = create_service_call(DOMAIN, "trigger_scene", service_data, hass)
+        call = _create_service_call(DOMAIN, "trigger_scene", service_data, hass)
 
         # 应该抛出 HomeAssistantError
         with pytest.raises(
@@ -269,10 +334,11 @@ class TestLifeSmartServiceManager:
             "name": "scene_123",
         }
 
-        call = create_service_call(DOMAIN, "trigger_scene", service_data, hass)
+        call = _create_service_call(DOMAIN, "trigger_scene", service_data, hass)
 
-        # 服务不应该抛出异常
-        await service_manager._trigger_scene(call)
+        # API failures must propagate to the HA service caller.
+        with pytest.raises(HomeAssistantError, match="触发场景失败"):
+            await service_manager._trigger_scene(call)
 
         mock_client.async_set_scene.assert_called_once()
 
@@ -287,7 +353,8 @@ class TestLifeSmartServiceManager:
         entity_attributes = {
             HUB_ID_KEY: "test_hub",
             DEVICE_ID_KEY: "test_device",
-            SUBDEVICE_INDEX_KEY: "L1",
+            DEVICE_TYPE_KEY: "SL_P_SW",
+            SUBDEVICE_INDEX_KEY: "P1",
         }
 
         hass.states.async_set("switch.test_switch", "on", attributes=entity_attributes)
@@ -297,12 +364,12 @@ class TestLifeSmartServiceManager:
             "duration": 2000,
         }
 
-        call = create_service_call(DOMAIN, "press_switch", service_data, hass)
+        call = _create_service_call(DOMAIN, "press_switch", service_data, hass)
 
         await service_manager._press_switch(call)
 
-        mock_client.press_switch_async.assert_called_once_with(
-            "L1", "test_hub", "test_device", 2000
+        mock_client.async_send_single_command.assert_called_once_with(
+            *_expected_press_switch_command_args(entity_attributes, 20)
         )
 
     @pytest.mark.asyncio
@@ -315,7 +382,8 @@ class TestLifeSmartServiceManager:
         entity_attributes = {
             HUB_ID_KEY: "test_hub",
             DEVICE_ID_KEY: "test_device",
-            SUBDEVICE_INDEX_KEY: "L1",
+            DEVICE_TYPE_KEY: "SL_P_SW",
+            SUBDEVICE_INDEX_KEY: "P1",
         }
 
         hass.states.async_set("switch.test_switch", "on", attributes=entity_attributes)
@@ -325,19 +393,19 @@ class TestLifeSmartServiceManager:
             # 没有指定 duration，应该使用默认值 1000
         }
 
-        call = create_service_call(DOMAIN, "press_switch", service_data, hass)
+        call = _create_service_call(DOMAIN, "press_switch", service_data, hass)
 
         await service_manager._press_switch(call)
 
-        mock_client.press_switch_async.assert_called_once_with(
-            "L1", "test_hub", "test_device", 1000
+        mock_client.async_send_single_command.assert_called_once_with(
+            *_expected_press_switch_command_args(entity_attributes, 10)
         )
 
     @pytest.mark.asyncio
     async def test_press_switch_service_missing_entity_id(
         self, hass: HomeAssistant, service_manager, mock_client
     ):
-        """测试点动开关服务缺少 entity_id 参数。"""
+        """测试点动开关服务缺少 entity_id 参数时 fail-hard。"""
         service_manager.register_services()
 
         service_data = {
@@ -345,18 +413,18 @@ class TestLifeSmartServiceManager:
             # 缺少 entity_id
         }
 
-        call = create_service_call(DOMAIN, "press_switch", service_data, hass)
+        call = _create_service_call(DOMAIN, "press_switch", service_data, hass)
 
-        await service_manager._press_switch(call)
+        with pytest.raises(HomeAssistantError, match="'entity_id' 参数不能为空"):
+            await service_manager._press_switch(call)
 
-        # 不应该调用客户端方法
-        mock_client.press_switch_async.assert_not_called()
+        mock_client.async_send_single_command.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_press_switch_service_entity_not_found(
         self, hass: HomeAssistant, service_manager, mock_client
     ):
-        """测试点动开关服务实体不存在的情况。"""
+        """测试点动开关服务实体不存在时 fail-hard。"""
         service_manager.register_services()
 
         service_data = {
@@ -364,18 +432,20 @@ class TestLifeSmartServiceManager:
             "duration": 1000,
         }
 
-        call = create_service_call(DOMAIN, "press_switch", service_data, hass)
+        call = _create_service_call(DOMAIN, "press_switch", service_data, hass)
 
-        await service_manager._press_switch(call)
+        with pytest.raises(
+            HomeAssistantError, match="未找到实体 switch.nonexistent_switch"
+        ):
+            await service_manager._press_switch(call)
 
-        # 不应该调用客户端方法
-        mock_client.press_switch_async.assert_not_called()
+        mock_client.async_send_single_command.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_press_switch_service_missing_attributes(
         self, hass: HomeAssistant, service_manager, mock_client
     ):
-        """测试点动开关服务实体缺少必要属性的情况。"""
+        """测试点动开关服务实体缺少必要属性时 fail-hard。"""
         service_manager.register_services()
 
         # 创建缺少必要属性的实体状态
@@ -386,12 +456,45 @@ class TestLifeSmartServiceManager:
             "duration": 1000,
         }
 
-        call = create_service_call(DOMAIN, "press_switch", service_data, hass)
+        call = _create_service_call(DOMAIN, "press_switch", service_data, hass)
 
-        await service_manager._press_switch(call)
+        with pytest.raises(HomeAssistantError, match="缺少必要属性") as exc_info:
+            await service_manager._press_switch(call)
 
-        # 不应该调用客户端方法
-        mock_client.press_switch_async.assert_not_called()
+        error_message = str(exc_info.value)
+        assert HUB_ID_KEY in error_message
+        assert DEVICE_ID_KEY in error_message
+        assert SUBDEVICE_INDEX_KEY in error_message
+        assert DEVICE_TYPE_KEY in error_message
+        mock_client.async_send_single_command.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_press_switch_service_missing_single_attribute_lists_field(
+        self, hass: HomeAssistant, service_manager, mock_client
+    ):
+        """点动开关缺单个实体元数据时必须列出缺失字段并失败。"""
+        service_manager.register_services()
+
+        hass.states.async_set(
+            "switch.test_switch",
+            "on",
+            attributes={
+                HUB_ID_KEY: "test_hub",
+                DEVICE_ID_KEY: "test_device",
+                DEVICE_TYPE_KEY: "SL_P_SW",
+            },
+        )
+
+        service_data = {
+            "entity_id": "switch.test_switch",
+            "duration": 1000,
+        }
+        call = _create_service_call(DOMAIN, "press_switch", service_data, hass)
+
+        with pytest.raises(HomeAssistantError, match=SUBDEVICE_INDEX_KEY):
+            await service_manager._press_switch(call)
+
+        mock_client.async_send_single_command.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_press_switch_service_with_exception(
@@ -400,12 +503,15 @@ class TestLifeSmartServiceManager:
         """测试点动开关服务遇到异常的情况。"""
         service_manager.register_services()
 
-        mock_client.press_switch_async.side_effect = Exception("Press switch failed")
+        mock_client.async_send_single_command.side_effect = Exception(
+            "Press switch failed"
+        )
 
         entity_attributes = {
             HUB_ID_KEY: "test_hub",
             DEVICE_ID_KEY: "test_device",
-            SUBDEVICE_INDEX_KEY: "L1",
+            DEVICE_TYPE_KEY: "SL_P_SW",
+            SUBDEVICE_INDEX_KEY: "P1",
         }
 
         hass.states.async_set("switch.test_switch", "on", attributes=entity_attributes)
@@ -415,12 +521,13 @@ class TestLifeSmartServiceManager:
             "duration": 1000,
         }
 
-        call = create_service_call(DOMAIN, "press_switch", service_data, hass)
+        call = _create_service_call(DOMAIN, "press_switch", service_data, hass)
 
-        # 服务不应该抛出异常
-        await service_manager._press_switch(call)
+        # Command/API failures must propagate to the HA service caller.
+        with pytest.raises(HomeAssistantError, match="点动开关失败"):
+            await service_manager._press_switch(call)
 
-        mock_client.press_switch_async.assert_called_once()
+        mock_client.async_send_single_command.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_service_manager_initialization(
@@ -473,7 +580,7 @@ class TestLifeSmartServiceManager:
         """参数化测试红外按键服务。"""
         service_manager.register_services()
 
-        call = create_service_call(DOMAIN, "send_ir_keys", service_data, hass)
+        call = _create_service_call(DOMAIN, "send_ir_keys", service_data, hass)
 
         await service_manager._send_ir_keys(call)
 

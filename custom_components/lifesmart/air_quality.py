@@ -53,6 +53,7 @@ from .core.entity import LifeSmartEntity
 from .core.helpers import generate_unique_id
 from .core.platform.platform_detection import get_air_quality_subdevices
 from .core.platform.platform_detection import safe_get
+from .core.resolver import get_device_resolver
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -187,7 +188,7 @@ class LifeSmartAirQuality(LifeSmartEntity, AirQualityEntity):
         Returns:
             生成的传感器显示名称字符串
         """
-        base_name = self._name
+        base_name = self._device_name
         # 如果子设备有自己的名字，则使用它
         sub_name = self._sub_data.get(DEVICE_NAME_KEY)
         if sub_name and sub_name != self._sub_key:
@@ -205,10 +206,16 @@ class LifeSmartAirQuality(LifeSmartEntity, AirQualityEntity):
         Returns:
             包含处理器配置的字典，如果未找到则返回None
         """
-        # Phase 2: 使用DeviceResolver统一接口 - 简化8行为3行
-        from .core.resolver import get_device_resolver
-
         resolver = get_device_resolver()
+        if hasattr(resolver, "get_io_config"):
+            io_config = resolver.get_io_config(
+                self._raw_device,
+                "air_quality",
+                self._sub_key,
+            )
+            if isinstance(io_config, dict) and io_config.get("metric") == metric:
+                return io_config.copy()
+
         platform_config = resolver.get_platform_config(self._raw_device, "air_quality")
 
         if not platform_config:
@@ -218,17 +225,14 @@ class LifeSmartAirQuality(LifeSmartEntity, AirQualityEntity):
                 f"{self._raw_device.get('me', 'unknown')}"
             )
 
+        io_configs = platform_config.get("io_configs", platform_config)
+        if not isinstance(io_configs, dict):
+            return None
+
         # 查找特定指标的配置
-        for io_key, io_config in platform_config.ios.items():
-            if hasattr(io_config, "metric") and getattr(io_config, "metric") == metric:
-                return {
-                    "processor_type": getattr(
-                        io_config, "processor_type", "direct_value"
-                    ),
-                    "metric": metric,
-                    "scale_factor": getattr(io_config, "scale_factor", 1.0),
-                    "unit": getattr(io_config, "unit", None),
-                }
+        for io_config in io_configs.values():
+            if isinstance(io_config, dict) and io_config.get("metric") == metric:
+                return io_config.copy()
 
         return None
 
@@ -239,65 +243,47 @@ class LifeSmartAirQuality(LifeSmartEntity, AirQualityEntity):
 
         解析各种空气质量指标并设置相应的属性值。
         """
+        self._attr_air_quality_index = None
+        self._attr_particulate_matter_2_5 = None
+        self._attr_particulate_matter_10 = None
+        self._attr_carbon_dioxide = None
+        self._attr_volatile_organic_compounds = None
+        self._attr_air_quality = None
+
         # AQI (Air Quality Index)
         aqi_config = self._get_io_config("aqi")
         if aqi_config:
-            aqi_value = process_io_data(
-                self.devtype, self._sub_key, aqi_config, self._sub_data
-            )
+            aqi_value = process_io_data(aqi_config, self._sub_data)
             if aqi_value is not None:
                 self._attr_air_quality_index = int(aqi_value)
-        else:
-            # 直接从val字段获取AQI
-            self._attr_air_quality_index = self._sub_data.get("val")
 
         # PM2.5
         pm25_config = self._get_io_config("pm25")
         if pm25_config:
-            pm25_value = process_io_data(
-                self.devtype, self._sub_key, pm25_config, self._sub_data
-            )
+            pm25_value = process_io_data(pm25_config, self._sub_data)
             if pm25_value is not None:
                 self._attr_particulate_matter_2_5 = float(pm25_value)
-        else:
-            # 尝试从其他字段获取PM2.5数据
-            self._attr_particulate_matter_2_5 = self._sub_data.get("pm25")
 
         # PM10
         pm10_config = self._get_io_config("pm10")
         if pm10_config:
-            pm10_value = process_io_data(
-                self.devtype, self._sub_key, pm10_config, self._sub_data
-            )
+            pm10_value = process_io_data(pm10_config, self._sub_data)
             if pm10_value is not None:
                 self._attr_particulate_matter_10 = float(pm10_value)
-        else:
-            # 尝试从其他字段获取PM10数据
-            self._attr_particulate_matter_10 = self._sub_data.get("pm10")
 
         # CO2
         co2_config = self._get_io_config("co2")
         if co2_config:
-            co2_value = process_io_data(
-                self.devtype, self._sub_key, co2_config, self._sub_data
-            )
+            co2_value = process_io_data(co2_config, self._sub_data)
             if co2_value is not None:
                 self._attr_carbon_dioxide = float(co2_value)
-        else:
-            # 尝试从其他字段获取CO2数据
-            self._attr_carbon_dioxide = self._sub_data.get("co2")
 
         # VOC (挥发性有机化合物)
         voc_config = self._get_io_config("voc")
         if voc_config:
-            voc_value = process_io_data(
-                self.devtype, self._sub_key, voc_config, self._sub_data
-            )
+            voc_value = process_io_data(voc_config, self._sub_data)
             if voc_value is not None:
                 self._attr_volatile_organic_compounds = float(voc_value)
-        else:
-            # 尝试从其他字段获取VOC数据
-            self._attr_volatile_organic_compounds = self._sub_data.get("voc")
 
         # 根据AQI值确定空气质量等级
         if (

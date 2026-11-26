@@ -197,7 +197,7 @@ def sample_packets(protocol):
                 {},
                 {
                     "_schg": {
-                        f"{PROTOCOL_TEST_VALUES['test_agt']}/ep/{PROTOCOL_TEST_VALUES['test_device_1']}/m/L1": {
+                        f"{PROTOCOL_TEST_VALUES['test_agt']}/me/ep/{PROTOCOL_TEST_VALUES['test_device_1']}/m/L1": {
                             "chg": {"val": 0, "type": CMD_TYPE_ON}
                         }
                     }
@@ -414,7 +414,7 @@ class TestNetworkConnectionManagement:
         client.writer = None  # 模拟未连接状态
 
         with patch(
-            "custom_components.lifesmart.core.local_tcp_client._LOGGER"
+            "custom_components.lifesmart.core.client.local_tcp_client._LOGGER"
         ) as mock_logger:
             result = await client._send_packet(b"test_data")
 
@@ -466,27 +466,8 @@ class TestNetworkConnectionManagement:
 
         mock_reader.read.side_effect = mock_read_side_effect
 
-        # 计数器来区分不同的wait_for调用
-        call_count = 0
-
-        async def wait_for_side_effect(coro, timeout=None):
-            nonlocal call_count
-            call_count += 1
-
-            if call_count == 1:
-                # 第一次调用：open_connection - 需要await协程
-                if hasattr(coro, "__await__"):
-                    # 如果是协程，先await它，然后返回我们的mock对象
-                    try:
-                        await coro
-                    except:
-                        pass  # 忽略mock中的错误
-                return (mock_reader, mock_writer)
-            else:
-                # 其他调用：正常await协程
-                return await coro
-
-        with patch("asyncio.wait_for", side_effect=wait_for_side_effect):
+        # 直接模拟open_connection，返回mock读写器，不打开真实socket
+        with patch("asyncio.open_connection", return_value=(mock_reader, mock_writer)):
             # 模拟协议解码：第一次EOFError，第二次成功
             with patch.object(client._proto, "decode") as mock_decode:
                 mock_decode.side_effect = [
@@ -775,56 +756,28 @@ class TestDeviceControlMethods:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "method_name, args, expected_call",
+        "args, expected_call",
         [
+            (("agt", "dev1", "L1", CMD_TYPE_ON, 1), ("dev1", "L1", CMD_TYPE_ON, 1)),
+            (("agt", "dev1", "L1", CMD_TYPE_OFF, 0), ("dev1", "L1", CMD_TYPE_OFF, 0)),
             (
-                "turn_on_light_switch_async",
-                ("L1", "agt", "dev1"),
-                ("dev1", "L1", CMD_TYPE_ON, 1),
-            ),
-            (
-                "turn_off_light_switch_async",
-                ("L1", "agt", "dev1"),
-                ("dev1", "L1", CMD_TYPE_OFF, 0),
+                ("agt", "dev1", "L1", CMD_TYPE_PRESS, 6),
+                ("dev1", "L1", CMD_TYPE_PRESS, 6),
             ),
         ],
-        ids=["TurnOnLight", "TurnOffLight"],
+        ids=["TurnOnNative", "TurnOffNative", "PressNative"],
     )
-    async def test_basic_switch_control(
-        self, mocked_client, method_name, args, expected_call
+    async def test_basic_native_single_command_control(
+        self, mocked_client, args, expected_call
     ):
-        """测试基础开关控制方法。"""
+        """测试 Gen2-native 底层单 IO 命令；不恢复 generic helper。"""
         with patch.object(
             mocked_client._factory, "build_epset_packet", return_value=b"packet"
         ) as mock_build:
-            method = getattr(mocked_client, method_name)
-            await method(*args)
+            await mocked_client.async_send_single_command(*args)
 
             mock_build.assert_called_once_with(*expected_call)
             mocked_client._send_packet.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        "duration, expected_val",
-        [
-            (50, 1),  # 短按
-            (550, 6),  # 长按
-            (1000, 10),  # 超长按
-        ],
-        ids=["ShortPress", "LongPress", "ExtraLongPress"],
-    )
-    async def test_press_switch_duration_mapping(
-        self, mocked_client, duration, expected_val
-    ):
-        """测试按压开关的持续时间映射。"""
-        with patch.object(
-            mocked_client._factory, "build_epset_packet", return_value=b"packet"
-        ) as mock_build:
-            await mocked_client.press_switch_async("L1", "agt", "dev1", duration)
-
-            mock_build.assert_called_once_with(
-                "dev1", "L1", CMD_TYPE_PRESS, expected_val
-            )
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -895,9 +848,9 @@ class TestDeviceControlMethods:
             (d for d in cover_devices if d["devtype"] == device_type), None
         )
 
-        assert test_device is not None, (
-            f"Device type {device_type} must exist in Gen2 cover fixtures"
-        )
+        assert (
+            test_device is not None
+        ), f"Device type {device_type} must exist in Gen2 cover fixtures"
 
         with patch.object(
             mocked_client._factory, "build_epset_packet", return_value=b"packet"
@@ -1366,7 +1319,9 @@ class TestErrorHandlingAndEdgeCases:
             mocked_client._factory, "build_epset_packet", return_value=b"packet"
         ):
             with pytest.raises(Exception, match="网络错误"):
-                await mocked_client.turn_on_light_switch_async("L1", "agt", "dev1")
+                await mocked_client.async_send_single_command(
+                    "agt", "dev1", "L1", CMD_TYPE_ON, 1
+                )
 
     @pytest.mark.asyncio
     async def test_malformed_status_update_handling(
@@ -1412,10 +1367,10 @@ class TestPerformanceAndConcurrency:
     async def test_concurrent_command_execution(self, mocked_client):
         """测试并发命令执行。"""
         commands = [
-            ("turn_on_light_switch_async", ("L1", "agt", "dev1")),
-            ("turn_off_light_switch_async", ("L2", "agt", "dev1")),
-            ("turn_on_light_switch_async", ("L3", "agt", "dev1")),
-            ("press_switch_async", ("P1", "agt", "dev2", 100)),
+            ("async_send_single_command", ("agt", "dev1", "L1", CMD_TYPE_ON, 1)),
+            ("async_send_single_command", ("agt", "dev1", "L2", CMD_TYPE_OFF, 0)),
+            ("async_send_single_command", ("agt", "dev1", "L3", CMD_TYPE_ON, 1)),
+            ("async_send_single_command", ("agt", "dev2", "P1", CMD_TYPE_PRESS, 1)),
             ("_async_set_scene", ("agt", "scene1")),
         ]
 
@@ -1459,7 +1414,7 @@ class TestPerformanceAndConcurrency:
                     {},
                     {
                         "_schg": {
-                            f"{PROTOCOL_TEST_VALUES['test_agt']}/ep/{PROTOCOL_TEST_VALUES['test_device_1']}/m/L{(i % 3) + 1}": {
+                            f"{PROTOCOL_TEST_VALUES['test_agt']}/me/ep/{PROTOCOL_TEST_VALUES['test_device_1']}/m/L{(i % 3) + 1}": {
                                 "chg": {"val": i % 2}
                             }
                         }
@@ -1498,8 +1453,8 @@ class TestPerformanceAndConcurrency:
             client._factory, "build_epset_packet", return_value=b"packet"
         ):
             for i in range(1000):
-                await client.turn_on_light_switch_async(
-                    f"L{i % 3 + 1}", "agt", f"dev{i % 10}"
+                await client.async_send_single_command(
+                    "agt", f"dev{i % 10}", f"L{i % 3 + 1}", CMD_TYPE_ON, 1
                 )
 
         # 验证客户端仍然正常工作

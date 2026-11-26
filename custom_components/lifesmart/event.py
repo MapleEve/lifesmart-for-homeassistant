@@ -8,7 +8,7 @@ LifeSmart 事件平台实现。
 - 实时事件触发和状态同步
 
 创建者：@MapleEve
-技术架构：基于DEVICE_MAPPING的统一配置管理
+技术架构：基于 Gen2 设备规格的统一配置管理
 """
 
 import logging
@@ -38,6 +38,7 @@ from .core.data.processors import process_io_data
 from .core.entity import LifeSmartEntity
 from .core.helpers import generate_unique_id
 from .core.platform.platform_detection import get_device_platform_mapping
+from .core.resolver import get_device_resolver
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -72,16 +73,27 @@ async def async_setup_entry(
         if "event" not in platform_mapping:
             continue
 
-        event_config = platform_mapping.get("event", {})
+        event_keys = platform_mapping.get("event", [])
+        if isinstance(event_keys, dict):
+            event_keys = list(event_keys)
+
+        event_config = get_device_resolver().get_platform_config(device, "event")
+        if not isinstance(event_config, dict):
+            _LOGGER.warning(
+                "Skipping event setup for %s: no resolved Gen2 event platform config",
+                device.get(DEVICE_NAME_KEY),
+            )
+            continue
 
         # 为每个支持的事件源创建实体
-        for event_key, event_cfg in event_config.items():
+        for event_key in event_keys:
+            event_cfg = event_config.get(event_key)
             if isinstance(event_cfg, dict) and event_cfg.get("enabled", True):
                 event = LifeSmartEvent(
                     device,
                     event_key,
                     event_cfg,
-                    hub,
+                    hub.get_client(),
                 )
                 events.append(event)
                 _LOGGER.debug(
@@ -107,7 +119,7 @@ class LifeSmartEvent(LifeSmartEntity, EventEntity):
         device: dict,
         sub_key: str,
         event_config: dict,
-        hub,
+        client,
     ) -> None:
         """
         初始化事件实体。
@@ -116,9 +128,11 @@ class LifeSmartEvent(LifeSmartEntity, EventEntity):
             device: 设备信息字典
             sub_key: 子设备键名
             event_config: 事件配置信息
-            hub: 集线器对象
+            client: LifeSmart API客户端实例
         """
-        super().__init__(device, sub_key, hub)
+        super().__init__(device, client)
+        self._device = device
+        self._sub_key = sub_key
         self._event_config = event_config
 
         # 从配置获取支持的事件类型
@@ -200,7 +214,7 @@ class LifeSmartEvent(LifeSmartEntity, EventEntity):
             return
 
         # 处理IO数据
-        processed_value = process_io_data(io_data, self._event_config)
+        processed_value = process_io_data(self._event_config, io_data)
 
         # 检查是否有新的事件数据
         if processed_value != self._last_event_data:

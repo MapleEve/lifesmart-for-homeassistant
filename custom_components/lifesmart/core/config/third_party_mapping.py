@@ -874,7 +874,7 @@ def is_third_party_device(device_type: DeviceType) -> bool:
         False
 
         >>> # 检查不存在的设备类型
-        >>> is_third_party_device("UNKNOWN_TYPE")
+        >>> is_third_party_device("V_UNLISTED_P")
         False
     """
     return device_type in THIRD_PARTY_DEVICES

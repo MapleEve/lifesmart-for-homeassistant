@@ -84,6 +84,46 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+_AUTO_NETWORK_MODE = "auto"
+_MANUAL_NETWORK_QUALITY_LEVELS = frozenset({"fast", "normal", "slow"})
+_VALID_NETWORK_MODES = _MANUAL_NETWORK_QUALITY_LEVELS | {_AUTO_NETWORK_MODE}
+
+
+def _normalize_network_mode(config_network_mode: Optional[str]) -> str:
+    """Normalize and validate configured network mode.
+
+    ``auto`` is a detector mode, not a network quality level. Invalid values are
+    rejected explicitly so they cannot masquerade as ``normal`` quality.
+    """
+    if config_network_mode is None:
+        return _AUTO_NETWORK_MODE
+
+    normalized = str(config_network_mode).strip().lower()
+    if normalized in _VALID_NETWORK_MODES:
+        return normalized
+
+    raise ValueError(
+        "Invalid network mode %r; expected one of: %s"
+        % (config_network_mode, ", ".join(sorted(_VALID_NETWORK_MODES)))
+    )
+
+
+def _validate_network_quality_level(network_quality: str) -> str:
+    """Validate an explicit network quality level.
+
+    Only concrete quality levels are accepted here. ``auto`` must go through the
+    detection path and unknown values must fail loudly instead of falling back to
+    ``normal``.
+    """
+    normalized = str(network_quality).strip().lower()
+    if normalized in _MANUAL_NETWORK_QUALITY_LEVELS:
+        return normalized
+
+    raise ValueError(
+        "Invalid network quality %r; expected one of: %s"
+        % (network_quality, ", ".join(sorted(_MANUAL_NETWORK_QUALITY_LEVELS)))
+    )
+
 
 class NetworkQualityDetector:
     """智能网络质量检测器 - LifeSmart IoT通信自适应核心类
@@ -201,7 +241,7 @@ class NetworkQualityDetector:
         3. **配置灵活性**: 支持运行时模式切换和参数调整
         4. **监控友好**: 完整的统计信息，便于系统监控和故障诊断
         """
-        self.config_network_mode = config_network_mode or "auto"
+        self.config_network_mode = _normalize_network_mode(config_network_mode)
         self.last_check_time = 0
         self.avg_latency = 0.0
         self.connection_success_rate = 1.0
@@ -301,8 +341,8 @@ class NetworkQualityDetector:
         3. **超时保护**: 5秒测量超时，防止长时间阻塞
         4. **资源回收**: 自动清理HTTP连接，避免资源泄漏
         """
-        # 如果配置了固定模式，直接返回
-        if self.config_network_mode != "auto":
+        # 如果配置了固定模式，直接返回；auto 是自动检测路径，不映射为 normal。
+        if self.config_network_mode != _AUTO_NETWORK_MODE:
             return self._map_config_mode_to_quality(self.config_network_mode)
 
         current_time = time.time()
@@ -703,7 +743,7 @@ class NetworkQualityDetector:
                 - 'fast': 高质量网络配置，适用于稳定高速网络环境
                 - 'normal': 标准网络配置，适用于一般家庭或办公网络
                 - 'slow': 保守网络配置，适用于不稳定或高延迟网络
-                - 'auto': 自动检测模式，回退到标准配置
+                - 'auto': 自动检测模式，进入实时检测路径
 
         Returns:
             标准化的网络质量级别字符串 ('fast', 'normal', 'slow')
@@ -717,22 +757,21 @@ class NetworkQualityDetector:
             'fast': 'fast',      # 1:1映射，用户选择快速模式
             'normal': 'normal',  # 1:1映射，用户选择标准模式
             'slow': 'slow',      # 1:1映射，用户选择保守模式
-            'auto': 'normal'     # 自动模式的安全回退
+            # 'auto' 是检测模式，不映射为固定质量级别
         }
         ```
 
-        🛡️ 安全回退机制
+        🛡️ 显式错误机制
         ===============
 
         错误处理策略:
-        - 未知模式: 回退到 'normal' 标准配置
-        - None值: 使用默认的 'normal' 配置
+        - 未知模式: 抛出 ValueError，防止伪装成 'normal' 标准配置
+        - None值: 初始化时使用默认的 'auto' 检测模式；本映射函数不接受 None
         - 大小写不敏感: 内部统一转换为小写处理
 
-        回退选择理由:
-        - 'normal' 作为最平衡的配置选择
-        - 既不过于激进也不过于保守
-        - 适用于大多数网络环境和设备类型
+        错误暴露理由:
+        - 配置错误应在入口处暴露，避免误导后续超时/心跳/重连策略
+        - 'auto' 是业务模式，应进入实时检测路径，而不是伪装成 'normal'
 
         📋 使用场景分析
         ===============
@@ -774,7 +813,7 @@ class NetworkQualityDetector:
         ===========
 
         1. **简单直观**: 配置名称与质量级别直接对应
-        2. **容错性强**: 未知配置自动回退到安全选择
+        2. **配置透明**: 未知配置显式报错，避免静默降级
         3. **扩展友好**: 易于添加新的配置模式
         4. **性能高效**: 简单映射，无复杂计算开销
 
@@ -792,13 +831,12 @@ class NetworkQualityDetector:
         - 简化问题排查和优化过程
         - 减少因网络检测引起的延迟
         """
-        mapping = {
-            "fast": "fast",
-            "normal": "normal",
-            "slow": "slow",
-            "auto": "normal",  # fallback
-        }
-        return mapping.get(config_mode, "normal")
+        normalized = str(config_mode).strip().lower()
+        if normalized == _AUTO_NETWORK_MODE:
+            raise ValueError(
+                "'auto' is a detection mode and must not be mapped to a fixed quality"
+            )
+        return _validate_network_quality_level(normalized)
 
     def get_timeout_config(self, quality_level: Optional[str] = None) -> Dict[str, Any]:
         """智能超时配置生成器 - 基于网络质量的自适应超时策略
@@ -865,7 +903,7 @@ class NetworkQualityDetector:
         动态配置策略:
         1. **质量级别自动选择**: 默认使用当前检测到的网络质量
         2. **配置安全复制**: 返回配置副本，避免意外修改
-        3. **回退机制**: 未知质量级别自动使用标准配置
+        3. **显式错误**: 未知质量级别抛出 ValueError，避免伪装成标准配置
 
         配置一致性保证:
         - 所有超时参数来自统一的配置常量 (const.py)
@@ -915,7 +953,7 @@ class NetworkQualityDetector:
 
         容错设计:
         - 配置缺失时使用默认值
-        - 无效质量级别自动回退
+        - 无效质量级别显式报错
         - 配置副本返回，避免外部修改
 
         边界条件处理:
@@ -932,7 +970,7 @@ class NetworkQualityDetector:
         3. 配置更新后重新获取，确保使用最新配置
         4. 定期检查配置合理性，根据实际表现调优
         """
-        level = quality_level or self.quality_level
+        level = _validate_network_quality_level(quality_level or self.quality_level)
 
         config_map = {
             "fast": WS_TIMEOUT_FAST_NETWORK,
@@ -940,7 +978,7 @@ class NetworkQualityDetector:
             "slow": WS_TIMEOUT_SLOW_NETWORK,
         }
 
-        return config_map.get(level, WS_TIMEOUT_NORMAL_NETWORK).copy()
+        return config_map[level].copy()
 
     def get_heartbeat_interval(self, quality_level: Optional[str] = None) -> int:
         """智能心跳间隔调度器 - 网络自适应的心跳保活策略
@@ -1061,7 +1099,7 @@ class NetworkQualityDetector:
 
         异常处理:
         - 配置缺失: 使用默认的标准网络配置
-        - 无效质量级别: 自动回退到标准配置
+        - 无效质量级别: 显式报错，避免伪装为标准网络配置
         - 配置值异常: 内置边界检查和合法性验证
 
         边界条件:
@@ -1089,7 +1127,7 @@ class NetworkQualityDetector:
         - 考虑设备类型和电量敏感性
         - 平衡用户体验和系统资源消耗
         """
-        level = quality_level or self.quality_level
+        level = _validate_network_quality_level(quality_level or self.quality_level)
 
         mapping = {
             "fast": WS_HEARTBEAT_CONFIG["fast_network"],
@@ -1097,7 +1135,7 @@ class NetworkQualityDetector:
             "slow": WS_HEARTBEAT_CONFIG["slow_network"],
         }
 
-        return mapping.get(level, WS_HEARTBEAT_CONFIG["normal_network"])
+        return mapping[level]
 
     def get_max_reconnect_attempts(self, quality_level: Optional[str] = None) -> int:
         """智能重连策略配置器 - 网络自适应的重连次数管理
@@ -1231,7 +1269,7 @@ class NetworkQualityDetector:
 
         容错机制:
         - 配置缺失: 使用标准网络的默认配置
-        - 无效质量级别: 自动回退到标准配置
+        - 无效质量级别: 显式报错，避免伪装为标准网络配置
         - 配置值异常: 内置合理范围检查
 
         边界限制:
@@ -1263,7 +1301,7 @@ class NetworkQualityDetector:
         3. 考虑用户类型和应用场景的差异化配置
         4. 定期评估和更新重连策略的有效性
         """
-        level = quality_level or self.quality_level
+        level = _validate_network_quality_level(quality_level or self.quality_level)
 
         mapping = {
             "fast": WS_RECONNECT_CONFIG["max_attempts_fast"],
@@ -1271,7 +1309,7 @@ class NetworkQualityDetector:
             "slow": WS_RECONNECT_CONFIG["max_attempts_slow"],
         }
 
-        return mapping.get(level, WS_RECONNECT_CONFIG["max_attempts_normal"])
+        return mapping[level]
 
     def get_stats(self) -> Dict[str, Any]:
         """网络质量统计数据收集器 - 全方位的诊断和监控信息
@@ -1671,6 +1709,7 @@ def calculate_reconnect_delay(
     - 批量处理多个连接的重连调度
     """
     config = WS_RECONNECT_CONFIG
+    network_quality = _validate_network_quality_level(network_quality)
 
     # 基础延迟计算（改进的指数退避）
     delay = base_delay * (config["backoff_multiplier"] ** (attempt - 1))

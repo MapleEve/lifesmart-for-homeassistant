@@ -63,7 +63,7 @@ def get_device_platform_mapping(device: dict) -> dict[str, list[str]]:
     这个函数现在使用新的mapping引擎，支持动态分类设备和复杂业务逻辑。
     单个物理设备可以使用不同IO口支持多个平台。
 
-    临时修复：为测试环境添加基本的设备支持，直到mapping引擎完整实现。
+    严格依赖 Gen2 resolver 输出；未知设备或未匹配动态模式返回空映射。
 
     Args:
         device: 设备字典，包含设备的基本信息和数据。
@@ -97,9 +97,7 @@ def get_device_platform_mapping(device: dict) -> dict[str, list[str]]:
             if platform_name in ["name", "_device_mode", "_error"]:
                 continue
 
-            if hasattr(ios, "ios") and isinstance(ios.ios, dict):
-                final_platforms[platform_name] = list(ios.ios.keys())
-            elif isinstance(ios, dict):
+            if isinstance(ios, dict):
                 final_platforms[platform_name] = list(ios.keys())
             elif isinstance(ios, list):
                 final_platforms[platform_name] = ios
@@ -111,21 +109,19 @@ def get_device_platform_mapping(device: dict) -> dict[str, list[str]]:
             final_platforms["switch"].extend(final_platforms["switch_extra"])
             del final_platforms["switch_extra"]
 
-        # 特殊处理: SL_NATURE 设备总是包含开关平台（兼容性处理）
-        if device_type == "SL_NATURE":
-            # SL_NATURE 在 is_switch() 检查时总是返回 True，但在获取子设备时按实际模式返回
-            # 只有在开关模式(P5=1)时才添加开关子设备
-            if "switch" not in final_platforms:
-                # 在温控模式下，不添加开关子设备，但 is_switch() 仍然返回 True
-                # 这通过在 is_switch() 函数中单独处理
-                pass
-            # 如果已经有开关平台，保持不变
+        # Root dynamic sensor P1 is preserved in resolver output as mode metadata,
+        # but SL_P/SL_JEMA should not be classified as HA sensor entities in
+        # switch/cover/free modes.
+        if device_type in {"SL_P", "SL_JEMA"} and final_platforms.get("sensor") == [
+            "P1"
+        ]:
+            del final_platforms["sensor"]
 
         # 如果有结果，返回
         if final_platforms:
             return final_platforms
 
-    # 完全依赖映射引擎，不再有硬编码回退
+    # 完全依赖映射引擎；未匹配时返回空映射。
     return {}
 
 
@@ -161,12 +157,6 @@ def is_sensor(device: dict) -> bool:
 
 def is_switch(device: dict) -> bool:
     """检查设备是否支持switch平台。"""
-    device_type = device.get("devtype", "")
-
-    # 特殊处理: SL_NATURE 设备作为设备类型总是支持开关功能
-    if device_type == "SL_NATURE":
-        return True
-
     platforms = get_device_platform_mapping(device)
     return "switch" in platforms
 
@@ -249,7 +239,7 @@ def get_light_subdevices(device: dict) -> list[str]:
 
     resolver = get_device_resolver()
     platform_config = resolver.get_platform_config(device, "light")
-    if not platform_config or not getattr(platform_config, "ios", None):
+    if not isinstance(platform_config, dict) or not platform_config:
         return light_subdevices
 
     composite_data_types = {
@@ -267,8 +257,9 @@ def get_light_subdevices(device: dict) -> list[str]:
 
     composite_keys = [
         io_key
-        for io_key, io_config in platform_config.ios.items()
-        if getattr(io_config, "data_type", None) in composite_data_types
+        for io_key, io_config in platform_config.items()
+        if isinstance(io_config, dict)
+        and io_config.get("data_type") in composite_data_types
         and io_key in light_subdevices
     ]
     if not composite_keys:
@@ -276,9 +267,10 @@ def get_light_subdevices(device: dict) -> list[str]:
 
     filtered_keys = [
         io_key
-        for io_key, io_config in platform_config.ios.items()
+        for io_key, io_config in platform_config.items()
         if io_key in light_subdevices
-        and getattr(io_config, "data_type", None) not in helper_only_data_types
+        and isinstance(io_config, dict)
+        and io_config.get("data_type") not in helper_only_data_types
     ]
     return filtered_keys or composite_keys
 
@@ -465,11 +457,11 @@ def is_momentary_button_device(
     if not binary_sensor_config:
         return False
 
-    io_config = getattr(binary_sensor_config, "ios", {}).get(sub_key)
-    if not io_config or not io_config.is_valid():
+    io_config = binary_sensor_config.get(sub_key)
+    if not isinstance(io_config, dict):
         return False
 
-    return bool(getattr(io_config, "momentary", False))
+    return bool(io_config.get("momentary", False))
 
 
 def get_binary_sensor_io_config(device: dict, sub_key: str) -> dict:
@@ -478,7 +470,7 @@ def get_binary_sensor_io_config(device: dict, sub_key: str) -> dict:
 
     增强版本：支持bitmask虚拟子设备配置获取。
 
-    从DEVICE_MAPPING中提取指定IO口的binary_sensor配置。
+    从 Gen2 设备规格中提取指定IO口的binary_sensor配置。
 
     Args:
         device: 设备字典
@@ -498,29 +490,31 @@ def get_binary_sensor_io_config(device: dict, sub_key: str) -> dict:
         {"devtype": device_type, "data": device.get("data", {})}, "binary_sensor"
     )
 
-    # 获取binary_sensor平台的IO配置。resolver返回PlatformConfig/IOConfig，
-    # 平台层消费者需要普通dict以便交给process_io_data。
+    # 获取binary_sensor平台的原生Gen2 IO配置。
     if not binary_sensor_config:
         return {}
 
-    io_config = getattr(binary_sensor_config, "ios", {}).get(sub_key)
-    if not io_config or not io_config.is_valid():
+    io_config = binary_sensor_config.get(sub_key)
+    if not isinstance(io_config, dict) or not io_config.get("description"):
         return {}
 
     return {
-        "description": io_config.description,
-        "data_type": io_config.data_type,
-        "cmd_type": io_config.cmd_type,
-        "idx": io_config.idx,
-        "device_class": io_config.device_class,
-        "state_class": io_config.state_class,
-        "unit_of_measurement": io_config.unit_of_measurement,
-        "conversion": getattr(io_config, "conversion", None),
-        "processor_type": getattr(io_config, "processor_type", None),
-        "icon": io_config.icon,
-        "entity_category": io_config.entity_category,
-        "value_template": io_config.value_template,
-        "state_mapping": io_config.state_mapping,
+        "description": io_config.get("description"),
+        "data_type": io_config.get("data_type"),
+        "cmd_type": io_config.get("cmd_type"),
+        "idx": io_config.get("idx"),
+        "device_class": io_config.get("device_class"),
+        "friendly_name": io_config.get("friendly_name"),
+        "state_class": io_config.get("state_class"),
+        "unit_of_measurement": io_config.get("unit_of_measurement"),
+        "conversion": io_config.get("conversion"),
+        "processor_type": io_config.get("processor_type"),
+        "attribute_generator": io_config.get("attribute_generator"),
+        "attribute_config": io_config.get("attribute_config"),
+        "icon": io_config.get("icon"),
+        "entity_category": io_config.get("entity_category"),
+        "value_template": io_config.get("value_template"),
+        "state_mapping": io_config.get("state_mapping"),
     }
 
 
@@ -541,14 +535,14 @@ def expand_bitmask_subdevices(
         扩展后的平台映射，格式: {"平台名": ["io1", "虚拟io1", "虚拟io2", ...]}
     """
     from ..data.processors.data_processors import is_alm_io_port, get_alm_subdevices
-    from ..config.device_specs import DEVICE_SPECS_DATA
+    from ..resolver import get_device_resolver
 
-    device_type = get_device_effective_type(device)
     device_data = device.get("data", {})
 
-    # 获取设备规格数据
-    device_specs = DEVICE_SPECS_DATA.get(device_type, {})
-    platform_config = device_specs.get(platform, {})
+    # 获取 Gen2 resolver 产出的原生平台 IO 配置。不要读取旧 top-level
+    # device_specs[platform] shape；当前生产规格在 platforms.<platform>.io_configs
+    # 下声明 IO，并由 resolver 规范化为平台 -> IO 字典。
+    platform_config = get_device_resolver().get_platform_config(device, platform)
 
     if not platform_config:
         return {}
@@ -626,34 +620,7 @@ def is_switch_subdevice(device_type: str, sub_key: str) -> bool:
     mock_device = {"devtype": device_type, "data": {normalized_sub_key: {"val": 1}}}
     subdevices = get_switch_subdevices(mock_device)
 
-    # 首先尝试映射引擎的结果
-    if normalized_sub_key in subdevices:
-        return True
-
-    # 特殊处理已知设备类型的边界情况（明确排除）
-    if device_type == "SL_SC_BB_V2" and normalized_sub_key == "P1":
-        return False  # 按钮开关P1不是开关子设备
-
-    if device_type == "SL_ETDOOR" and normalized_sub_key in ["P1", "P2", "HS"]:
-        return False  # 车库门的这些IO口不是开关子设备
-
-    # 对于明确无效的设备类型，返回False
-    if device_type == "INVALID_TYPE":
-        return False
-
-    # 对于未知设备类型或没有映射结果，使用回退逻辑
-    if device_type == "UNKNOWN_TYPE" or not subdevices:
-        # 通用开关子设备模式
-        switch_patterns = ["P1", "P2", "P3", "O", "L1", "L2", "L3"]
-        if normalized_sub_key in switch_patterns:
-            return True
-
-        # 排除不应该是开关的模式
-        excluded_patterns = ["P4", "P5", "P6", "P7", "P8", "P9", "P10"]
-        if normalized_sub_key in excluded_patterns:
-            return False
-
-    return False
+    return normalized_sub_key in subdevices
 
 
 def is_binary_sensor_subdevice(device_type: str, sub_key: str) -> bool:
@@ -672,43 +639,7 @@ def is_binary_sensor_subdevice(device_type: str, sub_key: str) -> bool:
     mock_device = {"devtype": device_type, "data": {normalized_sub_key: {"val": 1}}}
     subdevices = get_binary_sensor_subdevices(mock_device)
 
-    # 首先尝试映射引擎的结果
-    if normalized_sub_key in subdevices:
-        return True
-
-    # 对于已知设备类型的特殊处理
-    if device_type == "SL_SC_BB_V2" and normalized_sub_key == "P1":
-        return True  # 按钮开关P1是二元传感器
-
-    # 对于明确无效的设备类型，返回False
-    if device_type == "INVALID_TYPE":
-        return False
-
-    # 对于未知设备类型或没有映射结果，使用回退逻辑
-    if device_type == "UNKNOWN_TYPE" or not subdevices:
-        # 通用二元传感器子设备模式
-        binary_sensor_patterns = [
-            "G",
-            "M",
-            "WA",
-            "EVTLO",
-            "ALM",
-            "P1",
-            "P2",
-            "P3",
-            "A",
-            "A2",
-            "TR",
-            "SR",
-            "eB1",
-            "eB2",
-            "eB3",
-            "eB4",
-        ]
-        if normalized_sub_key in binary_sensor_patterns:
-            return True
-
-    return False
+    return normalized_sub_key in subdevices
 
 
 def is_cover_subdevice(device_type: str, sub_key: str) -> bool:
@@ -731,29 +662,7 @@ def is_cover_subdevice(device_type: str, sub_key: str) -> bool:
     mock_device = {"devtype": device_type, "data": {normalized_sub_key: {"val": 1}}}
     subdevices = get_cover_subdevices(mock_device)
 
-    # 然后尝试映射引擎的结果
-    if normalized_sub_key in subdevices:
-        return True
-
-    # 对于已知设备类型的特殊处理
-    if device_type == "SL_ETDOOR" and normalized_sub_key in ["P2", "HS"]:
-        return True  # 车库门的P2和HS是窗帘控制点
-
-    if device_type == "SL_DOOYA" and normalized_sub_key == "P1":
-        return True  # 杜亚窗帘的P1是窗帘控制点
-
-    # 对于明确无效的设备类型，返回False
-    if device_type == "INVALID_TYPE":
-        return False
-
-    # 对于未知设备类型或没有映射结果，使用回退逻辑
-    if device_type == "UNKNOWN_TYPE" or not subdevices:
-        # 通用窗帘子设备模式
-        cover_patterns = ["P1", "P2", "HS", "OP", "CL", "ST"]
-        if normalized_sub_key in cover_patterns:
-            return True
-
-    return False
+    return normalized_sub_key in subdevices
 
 
 def is_light_subdevice(device_type: str, sub_key: str) -> bool:
@@ -772,35 +681,7 @@ def is_light_subdevice(device_type: str, sub_key: str) -> bool:
     mock_device = {"devtype": device_type, "data": {normalized_sub_key: {"val": 1}}}
     subdevices = get_light_subdevices(mock_device)
 
-    # 首先尝试映射引擎的结果
-    if normalized_sub_key in subdevices:
-        return True
-
-    # 对于已知设备类型的特殊处理
-    if device_type == "SL_SW_IF3" and normalized_sub_key in [
-        "L1",
-        "L2",
-        "L3",
-        "P1",
-        "P2",
-        "P4",  # P4也是灯光子设备
-    ]:
-        return True  # 标准开关的灯光子设备
-
-    # 对于灯光设备，允许INVALID_TYPE使用回退逻辑（根据测试注释）
-    # 对于未知设备类型或没有映射结果，使用回退逻辑
-    if device_type in ["UNKNOWN_TYPE", "INVALID_TYPE"] or not subdevices:
-        # 通用灯光子设备模式
-        light_patterns = ["L1", "L2", "L3", "P1", "P2", "P3", "P4", "HS", "RGB", "RGBW"]
-        if normalized_sub_key in light_patterns:
-            return True
-
-        # 排除不应该是灯光的模式 (P5及以上)
-        excluded_patterns = ["P5", "P6", "P7", "P8", "P9", "P10"]
-        if normalized_sub_key in excluded_patterns:
-            return False
-
-    return False
+    return normalized_sub_key in subdevices
 
 
 def is_sensor_subdevice(device_type: str, sub_key: str) -> bool:
@@ -819,40 +700,7 @@ def is_sensor_subdevice(device_type: str, sub_key: str) -> bool:
     mock_device = {"devtype": device_type, "data": {normalized_sub_key: {"val": 1}}}
     subdevices = get_sensor_subdevices(mock_device)
 
-    # 首先尝试映射引擎的结果
-    if normalized_sub_key in subdevices:
-        return True
-
-    # 特殊处理已知设备类型的边界情况
-    if device_type == "SL_ETDOOR" and normalized_sub_key == "P1":
-        return False  # 车库门P1(灯光控制)不创建传感器子设备
-
-    # 对于明确无效的设备类型，返回False
-    if device_type == "INVALID_TYPE":
-        return False
-
-    # 对于未知设备类型或没有映射结果，使用回退逻辑
-    if device_type == "UNKNOWN_TYPE" or not subdevices:
-        # 通用传感器子设备模式
-        sensor_patterns = [
-            "T",
-            "H",
-            "Z",
-            "V",
-            "BAT",
-            "P2",
-            "P3",
-            "P4",
-            "P5",
-            "EPA",
-            "EE",
-            "EP",
-            "P1",
-        ]
-        if normalized_sub_key in sensor_patterns:
-            return True
-
-    return False
+    return normalized_sub_key in subdevices
 
 
 def is_bitmask_virtual_subdevice(sub_key: str) -> bool:

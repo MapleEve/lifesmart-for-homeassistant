@@ -21,8 +21,7 @@
 ├── core/
 │   ├── hub.py           # 🏢 中央协调器 - 管理设备连接和数据流
 │   ├── client_base.py   # 🔌 客户端抽象层 - TCP/OpenAPI双协议支持
-│   ├── const.py         # 📋 常量定义 - 域名、平台、消息类型等
-│   └── compatibility.py # 🔄 版本差异处理 - 处理HA版本差异
+│   └── const.py         # 📋 常量定义 - 域名、平台、消息类型等
 ├── services.py          # 🛠️  服务管理器 - 注册LifeSmart专用服务
 └── [platform].py       # 📱 平台实现 - sensor, light, climate等
 
@@ -48,7 +47,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
-from .core import compatibility  # 导出版本差异处理功能
 from .core.const import DOMAIN, SUPPORTED_PLATFORMS, UPDATE_LISTENER
 from .core.helpers import get_supported_platforms
 from .core.hub import LifeSmartHub
@@ -60,7 +58,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def _get_active_platforms(devices: list[dict]) -> list:
-    """Return HA platforms required by the current Gen2 device set."""
+    """返回当前 Gen2 设备集合实际需要加载的 HA 平台。"""
     active_platforms = set()
 
     for device in devices:
@@ -259,9 +257,9 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
 
     错误处理策略:
     =============
-    - 使用"继续卸载"原则：即使某个步骤失败，也继续执行后续清理
-    - Hub清理失败时记录错误但不中断整体卸载流程
-    - 平台卸载失败时返回False，但仍执行数据清理
+    - 平台卸载失败时返回False，并避免声明卸载成功
+    - Hub或监听器清理失败时返回False，确保失败状态可观测
+    - 数据与服务清理仍尽力执行，避免泄漏，但不会把真实错误伪装成成功
 
     性能考虑:
     =========
@@ -283,11 +281,11 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
 
     Returns:
         bool: True表示卸载成功，False表示卸载过程中遇到错误
-              即使返回False，资源清理仍会尽可能完成
+              返回False时资源清理仍会尽可能完成
 
     Raises:
-        Exception: 一般不会抛出异常，所有错误都会被捕获并记录
-                   这确保卸载过程的健壮性
+        Exception: Home Assistant 外层可能捕获不可预期异常；已知清理失败
+                   会记录并通过 False 返回值暴露
 
     调用时机:
     ========
@@ -324,7 +322,9 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
             config_entry, SUPPORTED_PLATFORMS
         )
 
-        # 第二阶段：核心资源清理（即使平台卸载失败也要执行）
+        cleanup_ok = True
+
+        # 第二阶段：核心资源清理（仅在平台卸载成功后执行）
         # ==============================================
         if unload_ok:
             _LOGGER.debug(
@@ -347,8 +347,9 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
                     await hub_data["hub"].async_unload()
                     _LOGGER.debug("Hub cleanup completed successfully")
                 except Exception as e:
-                    # Hub清理失败不应阻止其他清理操作
-                    # 记录详细错误信息用于调试，但继续执行后续清理
+                    cleanup_ok = False
+                    # Hub清理失败必须体现在卸载结果中，不能伪装为成功。
+                    # 继续执行后续清理只是为了避免资源泄漏。
                     _LOGGER.error(
                         "Error occurred while unloading Hub for entry %s: %s",
                         entry_id,
@@ -366,6 +367,7 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
                     _LOGGER.debug("Removing configuration update listener")
                     hub_data[UPDATE_LISTENER]()
                 except Exception as e:
+                    cleanup_ok = False
                     _LOGGER.error(
                         "Error removing update listener for entry %s: %s", entry_id, e
                     )
@@ -421,6 +423,8 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
                 entry_id,
             )
 
+        unload_ok = unload_ok and cleanup_ok
+
         # 记录卸载完成状态
         _LOGGER.info(
             "LifeSmart integration unloading completed for entry %s (success: %s)",
@@ -430,7 +434,11 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
         return unload_ok
 
     except Exception as e:
-        _LOGGER.error("Error occurred while unloading LifeSmart integration: %s", e)
+        _LOGGER.error(
+            "Error occurred while unloading LifeSmart integration: %s",
+            e,
+            exc_info=True,
+        )
         return False
 
 
@@ -523,7 +531,7 @@ async def _async_update_listener(
     ========
     - 重载前备份关键状态信息
     - 优先保证核心功能的连续性
-    - 提供降级模式处理重载失败
+    - 重载失败必须可观测，不提供降级成功路径
     - 记录配置变更的详细日志
     """
     # 记录配置更新检测和重载启动
@@ -540,26 +548,13 @@ async def _async_update_listener(
         config_entry.options,
     )
 
-    try:
-        # 执行完整的集成重载
-        # async_reload会依次调用：
-        # 1. async_unload_entry - 清理现有资源
-        # 2. async_setup_entry - 使用新配置重新初始化
-        await hass.config_entries.async_reload(config_entry.entry_id)
+    # 执行完整的集成重载
+    # async_reload会依次调用：
+    # 1. async_unload_entry - 清理现有资源
+    # 2. async_setup_entry - 使用新配置重新初始化
+    await hass.config_entries.async_reload(config_entry.entry_id)
 
-        _LOGGER.info(
-            "LifeSmart integration reload completed successfully for entry %s",
-            config_entry.entry_id,
-        )
-
-    except Exception as e:
-        # 重载失败的详细错误记录
-        _LOGGER.error(
-            "Failed to reload LifeSmart integration for entry %s after "
-            "configuration update: %s",
-            config_entry.entry_id,
-            str(e),
-            exc_info=True,
-        )
-        # 不重新抛出异常，让Home Assistant处理错误显示
-        # 用户会在UI中看到重载失败的通知
+    _LOGGER.info(
+        "LifeSmart integration reload completed successfully for entry %s",
+        config_entry.entry_id,
+    )

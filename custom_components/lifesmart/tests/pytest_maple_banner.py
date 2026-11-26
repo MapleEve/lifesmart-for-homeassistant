@@ -8,6 +8,7 @@ import platform
 import subprocess
 import sys
 from datetime import datetime
+from importlib.metadata import PackageNotFoundError, version
 from typing import Tuple
 
 
@@ -67,23 +68,9 @@ def get_environment_info() -> dict[str, str]:
 
     # pytest-homeassistant-custom-component版本
     try:
-        import pytest_homeassistant_custom_component
-
-        info["pytest_ha"] = pytest_homeassistant_custom_component.__version__
-    except (ImportError, AttributeError):
-        # 如果没有__version__属性，尝试从包信息获取
-        try:
-            import warnings
-
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", UserWarning)
-                import pkg_resources
-
-                info["pytest_ha"] = pkg_resources.get_distribution(
-                    "pytest-homeassistant-custom-component"
-                ).version
-        except:
-            info["pytest_ha"] = "unknown"
+        info["pytest_ha"] = version("pytest-homeassistant-custom-component")
+    except PackageNotFoundError:
+        info["pytest_ha"] = "unknown"
 
     # 当前conda环境
     info["conda_env"] = os.environ.get("CONDA_DEFAULT_ENV", "none")

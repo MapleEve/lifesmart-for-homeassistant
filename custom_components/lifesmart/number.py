@@ -43,9 +43,8 @@ from .core.const import (
     NUMBER_MIN_VALUE,
     NUMBER_MAX_VALUE,
     NUMBER_STEP,
-    # 命令常量
-    CMD_TYPE_SET_VAL,
 )
+from .core.command_dispatch import async_send_io_command_with_value
 from .core.data.processors import process_io_data
 from .core.entity import LifeSmartEntity
 from .core.helpers import generate_unique_id
@@ -53,6 +52,31 @@ from .core.platform.platform_detection import get_device_platform_mapping
 from .core.resolver import get_device_resolver
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _get_number_mapping(source_mapping: dict | None) -> dict:
+    """只从当前 Gen2 source mapping 返回 number IO 配置。"""
+    if not isinstance(source_mapping, dict):
+        return {}
+
+    platforms = source_mapping.get("platforms")
+    if isinstance(platforms, dict):
+        number_platform = platforms.get("number")
+        if isinstance(number_platform, dict):
+            io_configs = number_platform.get("io_configs")
+            if isinstance(io_configs, dict):
+                return io_configs
+
+    return {}
+
+
+def _get_number_platform_config(device: dict[str, Any]) -> dict[str, Any]:
+    """返回当前设备已解析的 Gen2 原生 number 平台 IO 配置。"""
+    resolver = get_device_resolver()
+    platform_config = resolver.get_platform_config(device, "number")
+    if isinstance(platform_config, dict):
+        return platform_config
+    return {}
 
 
 async def async_setup_entry(
@@ -87,19 +111,13 @@ async def async_setup_entry(
         if not number_subdevices:
             continue
 
-        resolver = get_device_resolver()
-        resolution_result = resolver.resolve_device_config(device)
-        if not resolution_result.success or not resolution_result.device_config:
+        number_mapping = _get_number_platform_config(device)
+        if not number_mapping:
             _LOGGER.warning(
-                "Skipping number setup for %s: %s",
+                "Skipping number setup for %s: no resolved Gen2 number platform config",
                 device.get(DEVICE_NAME_KEY),
-                resolution_result.error_message,
             )
             continue
-
-        number_mapping = resolution_result.device_config.source_mapping.get(
-            "number", {}
-        )
 
         # 为每个支持的数值控制器创建实体
         for number_key in number_subdevices:
@@ -208,6 +226,11 @@ class LifeSmartNumber(LifeSmartEntity, NumberEntity):
         return self._attr_name
 
     @property
+    def native_step(self) -> float | None:
+        """返回 HA NumberEntity 原生步长配置。"""
+        return self._attr_native_step
+
+    @property
     def available(self) -> bool:
         """
         返回实体是否可用。
@@ -227,16 +250,16 @@ class LifeSmartNumber(LifeSmartEntity, NumberEntity):
 
             # 根据配置转换值
             device_value = self._convert_to_device_value(value)
-            cmd_type = self._get_configured_command_type(CMD_TYPE_SET_VAL)
+            command_name = self._get_set_command_name()
 
-            await self._send_number_command(cmd_type, device_value)
+            await self._send_number_command(command_name, device_value)
 
             _LOGGER.debug(
-                "Set number %s to %s (device value: %s, cmd_type: %s) on device %s",
+                "Set number %s to %s (device value: %s, command: %s) on device %s",
                 self._sub_key,
                 value,
                 device_value,
-                cmd_type,
+                command_name,
                 self._device.get(DEVICE_NAME_KEY),
             )
 
@@ -248,6 +271,7 @@ class LifeSmartNumber(LifeSmartEntity, NumberEntity):
                 self._device.get(DEVICE_NAME_KEY),
                 err,
             )
+            raise
 
     def _convert_to_device_value(self, ha_value: float) -> Any:
         """将HA值转换为设备值。"""
@@ -305,16 +329,16 @@ class LifeSmartNumber(LifeSmartEntity, NumberEntity):
             )
             return None
 
-    def _get_configured_command_type(self, default_cmd_type: int) -> int:
-        """Return the configured LifeSmart command type for this number entity."""
+    def _get_set_command_name(self) -> str:
+        """返回当前 number 实体配置的 Gen2 写入命令名。"""
         commands = self._number_config.get("commands") or {}
         if not isinstance(commands, dict):
-            return default_cmd_type
+            return "set_value"
 
         set_capable_command_names = (
+            "set_value",
             "enable_and_set",
             "disable_and_set",
-            "set_value",
             "set_config",
             "set_sensitivity",
             "set_threshold",
@@ -325,29 +349,29 @@ class LifeSmartNumber(LifeSmartEntity, NumberEntity):
         )
         for command_name in set_capable_command_names:
             command = commands.get(command_name)
-            if isinstance(command, dict) and "type" in command:
-                return command["type"]
+            if isinstance(command, dict):
+                return command_name
 
         for command_name, command in commands.items():
             if (
                 isinstance(command_name, str)
                 and "set" in command_name.lower()
                 and isinstance(command, dict)
-                and "type" in command
             ):
-                return command["type"]
+                return command_name
 
-        return default_cmd_type
+        return "set_value"
 
-    async def _send_number_command(self, cmd_type: int, value: Any) -> None:
+    async def _send_number_command(self, command_name: str, value: Any) -> None:
         """
         向数值控制器发送命令。
         """
-        await self._client.async_send_command(
-            self.agt,
-            self.me,
+        await async_send_io_command_with_value(
+            self._client,
+            self._device,
+            "number",
             self._sub_key,
-            cmd_type,
+            command_name,
             value,
         )
 

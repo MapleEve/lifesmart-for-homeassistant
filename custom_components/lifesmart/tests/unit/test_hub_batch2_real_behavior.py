@@ -1,0 +1,716 @@
+"""Batch2 real-behavior coverage for hub.py without real network."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import aiohttp
+import pytest
+from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_TYPE, CONF_USERNAME
+from homeassistant.exceptions import ConfigEntryNotReady
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.lifesmart.core.concurrency_manager import ConcurrencyManager
+from custom_components.lifesmart.core.const import (
+    CONF_AI_INCLUDE_AGTS,
+    CONF_AI_INCLUDE_ITEMS,
+    CONF_EXCLUDE_AGTS,
+    CONF_EXCLUDE_ITEMS,
+    CONF_LIFESMART_APPKEY,
+    CONF_LIFESMART_APPTOKEN,
+    CONF_LIFESMART_AUTH_METHOD,
+    CONF_LIFESMART_USERID,
+    CONF_LIFESMART_USERPASSWORD,
+    CONF_LIFESMART_USERTOKEN,
+    CONF_WS_HEARTBEAT_INTERVAL,
+    CONF_WS_MAX_RECONNECT_ATTEMPTS,
+    CONF_WS_NETWORK_MODE,
+    DEVICE_ID_KEY,
+    DEVICE_TYPE_KEY,
+    DOMAIN,
+    HUB_ID_KEY,
+    LIFESMART_SIGNAL_UPDATE_ENTITY,
+    SUBDEVICE_INDEX_KEY,
+)
+from custom_components.lifesmart.core.exceptions import LifeSmartAPIError, LifeSmartAuthError
+from custom_components.lifesmart.core.hub import LifeSmartHub, LifeSmartStateManager
+
+
+@pytest.fixture
+def cloud_entry():
+    return MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_TYPE: CONN_CLASS_CLOUD_PUSH,
+            CONF_LIFESMART_APPKEY: "appkey",
+            CONF_LIFESMART_APPTOKEN: "apptoken",
+            CONF_LIFESMART_USERID: "userid",
+            CONF_LIFESMART_USERTOKEN: "old-token",
+            CONF_LIFESMART_USERPASSWORD: "secret",
+            CONF_LIFESMART_AUTH_METHOD: "token",
+        },
+        entry_id="entry-batch2",
+        options={},
+    )
+
+
+@pytest.fixture
+def local_entry():
+    return MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_TYPE: "local_push",
+            CONF_HOST: "192.0.2.10",
+            CONF_PORT: 8888,
+            CONF_USERNAME: "admin",
+            CONF_PASSWORD: "pass",
+        },
+        entry_id="local-entry-batch2",
+        options={},
+    )
+
+
+@pytest.mark.asyncio
+async def test_oapi_authentication_password_login_updates_token_and_entry(
+    hass, cloud_entry
+):
+    cloud_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        cloud_entry,
+        data={**cloud_entry.data, CONF_LIFESMART_AUTH_METHOD: "password"},
+    )
+    hub = LifeSmartHub(hass, cloud_entry)
+    client = MagicMock()
+    client.login_async = AsyncMock(return_value={"usertoken": "login-token"})
+    client.async_refresh_token = AsyncMock(
+        return_value={"usertoken": "fresh-token", "expiredtime": 9876543210}
+    )
+    hub.client = client
+
+    auth_response = await hub._handle_oapi_authentication(cloud_entry.data.copy())
+
+    assert auth_response == {"usertoken": "fresh-token", "expiredtime": 9876543210}
+    client.login_async.assert_awaited_once()
+    client.async_refresh_token.assert_awaited_once()
+    assert cloud_entry.data[CONF_LIFESMART_USERTOKEN] == "fresh-token"
+
+
+@pytest.mark.asyncio
+async def test_oapi_authentication_token_reauth_branch_raises_not_ready(
+    hass, cloud_entry
+):
+    cloud_entry.add_to_hass(hass)
+    hub = LifeSmartHub(hass, cloud_entry)
+    client = MagicMock()
+    client.async_refresh_token = AsyncMock(side_effect=LifeSmartAuthError("expired"))
+    hub.client = client
+
+    with patch.object(cloud_entry, "async_start_reauth") as reauth:
+        with pytest.raises(ConfigEntryNotReady, match="令牌已失效"):
+            await hub._handle_oapi_authentication(cloud_entry.data.copy())
+
+    reauth.assert_called_once_with(hass)
+
+
+@pytest.mark.asyncio
+async def test_setup_local_client_cleans_cancelled_task_when_no_devices(
+    hass, local_entry
+):
+    local_entry.add_to_hass(hass)
+    hub = LifeSmartHub(hass, local_entry)
+
+    async def never_finishes():
+        await asyncio.Event().wait()
+
+    pending_task = asyncio.create_task(never_finishes())
+
+    def fake_create_task(coro, *args, **kwargs):
+        assert asyncio.iscoroutine(coro)
+        coro.close()
+        return pending_task
+
+    with patch("custom_components.lifesmart.core.hub.LifeSmartTCPClient") as cls:
+        client = cls.return_value
+        client.async_connect = AsyncMock()
+        client.async_get_all_devices = AsyncMock(return_value=[])
+        with patch.object(hass, "async_create_task", side_effect=fake_create_task):
+            with pytest.raises(ConfigEntryNotReady):
+                await hub._setup_local_client()
+
+    assert pending_task.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_hub_update_filters_dispatches_syncs_and_recovers(hass, cloud_entry):
+    cloud_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        cloud_entry,
+        options={
+            CONF_EXCLUDE_ITEMS: "blocked-device",
+            CONF_EXCLUDE_AGTS: "blocked-hub",
+            CONF_AI_INCLUDE_ITEMS: "ai-device",
+            CONF_AI_INCLUDE_AGTS: "ai-hub",
+        },
+    )
+    hub = LifeSmartHub(hass, cloud_entry)
+    hub.client = MagicMock()
+    hub.client.async_get_all_devices = AsyncMock(return_value=[{"me": "dev2"}])
+
+    dispatched = []
+
+    def fake_dispatch(hass_arg, signal, data=None):
+        dispatched.append((hass_arg, signal, data))
+
+    normal_payload = {
+        "msg": {
+            DEVICE_TYPE_KEY: "SL_SW_IF3",
+            HUB_ID_KEY: "hub1",
+            DEVICE_ID_KEY: "device1",
+            SUBDEVICE_INDEX_KEY: "P1",
+            "val": 1,
+        }
+    }
+    blocked_payload = {
+        "msg": {
+            DEVICE_TYPE_KEY: "SL_SW_IF3",
+            HUB_ID_KEY: "blocked-hub",
+            DEVICE_ID_KEY: "blocked-device",
+            SUBDEVICE_INDEX_KEY: "P1",
+        }
+    }
+    ai_payload = {
+        "msg": {
+            DEVICE_TYPE_KEY: "SL_SCENE",
+            HUB_ID_KEY: "ai-hub",
+            DEVICE_ID_KEY: "ai-device",
+            SUBDEVICE_INDEX_KEY: "s",
+        }
+    }
+
+    with patch("custom_components.lifesmart.core.hub.dispatcher_send", fake_dispatch):
+        await hub.data_update_handler(normal_payload)
+        await hub.data_update_handler(blocked_payload)
+        with patch.object(hub, "_handle_ai_event", wraps=hub._handle_ai_event) as ai:
+            await hub.data_update_handler(ai_payload)
+            ai.assert_called_once()
+        await hub._schedule_device_sync()
+
+    assert dispatched[0][1].startswith(f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_sl_sw_if3")
+    assert dispatched[-1] == (hass, LIFESMART_SIGNAL_UPDATE_ENTITY, None)
+    assert hub.devices == [{"me": "dev2"}]
+
+    await hub._mark_device_problematic("SL_SW_IF3")
+    await hub._mark_device_problematic("SL_SW_IF3")
+    assert hub._problematic_devices["SL_SW_IF3"]["count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_hub_error_path_schedules_recovery_without_leaking_task(
+    hass, cloud_entry
+):
+    cloud_entry.add_to_hass(hass)
+    hub = LifeSmartHub(hass, cloud_entry)
+    captured = []
+
+    def fake_create_task(coro):
+        captured.append(coro)
+        coro.close()
+        return MagicMock()
+
+    with (
+        patch("custom_components.lifesmart.core.hub.generate_unique_id", side_effect=RuntimeError("bad id")),
+        patch("custom_components.lifesmart.core.hub.asyncio.create_task", fake_create_task),
+    ):
+        await hub.data_update_handler(
+            {
+                "msg": {
+                    DEVICE_TYPE_KEY: "SL_SW_IF3",
+                    HUB_ID_KEY: "hub1",
+                    DEVICE_ID_KEY: "device1",
+                    SUBDEVICE_INDEX_KEY: "P1",
+                }
+            }
+        )
+
+    assert len(captured) == 1
+
+
+class FakeWebSocket:
+    def __init__(self, response):
+        self.response = response
+        self.sent = []
+        self.closed = False
+        self.close_calls = []
+        self._messages = []
+
+    async def send_str(self, payload):
+        self.sent.append(payload)
+
+    async def receive(self, timeout=None):
+        self.receive_timeout = timeout
+        return self.response
+
+    async def close(self, code=1000):
+        self.close_calls.append(code)
+        self.closed = True
+
+    async def wait_for_close(self):
+        return None
+
+    def queue_messages(self, *messages):
+        self._messages.extend(messages)
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if not self._messages:
+            raise StopAsyncIteration
+        return self._messages.pop(0)
+
+
+def make_manager(hass, cloud_entry, *, options=None):
+    if options:
+        hass.config_entries.async_update_entry(cloud_entry, options=options)
+    client = MagicMock()
+    client.generate_wss_auth.return_value = json.dumps({"auth": "ok"})
+    client.async_refresh_token = AsyncMock(
+        return_value={"usertoken": "new-token", "expiredtime": 9999999999}
+    )
+    manager = LifeSmartStateManager(
+        hass=hass,
+        config_entry=cloud_entry,
+        client=client,
+        ws_url="wss://example.invalid/ws",
+        refresh_callback=AsyncMock(),
+        concurrency_manager=ConcurrencyManager(),
+        retry_interval=1,
+        max_retries=3,
+    )
+    return manager, client
+
+
+@pytest.mark.asyncio
+async def test_state_manager_auth_success_rejection_and_disconnect_refresh(
+    hass, cloud_entry
+):
+    cloud_entry.add_to_hass(hass)
+    manager, client = make_manager(hass, cloud_entry)
+    manager._ws = FakeWebSocket(
+        SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data='{"code":0,"message":"success"}')
+    )
+    manager._last_disconnect_time = datetime.now() - timedelta(minutes=31)
+
+    await manager._perform_auth()
+
+    assert manager._ws.sent == [json.dumps({"auth": "ok"})]
+    assert manager._last_disconnect_time is None
+    assert manager._retry_count == 0
+    manager.refresh_callback.assert_called_once()
+
+    manager._ws = FakeWebSocket(
+        SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data='{"code":1,"message":"no"}')
+    )
+    with pytest.raises(PermissionError, match="no"):
+        await manager._perform_auth()
+
+    manager._ws = FakeWebSocket(SimpleNamespace(type=aiohttp.WSMsgType.BINARY, data=b""))
+    with pytest.raises(PermissionError, match="非预期"):
+        await manager._perform_auth()
+
+    client.generate_wss_auth.assert_called()
+
+
+@pytest.mark.asyncio
+async def test_state_manager_message_consumer_process_text_and_retry(monkeypatch, hass, cloud_entry):
+    cloud_entry.add_to_hass(hass)
+    manager, _client = make_manager(
+        hass,
+        cloud_entry,
+        options={
+            CONF_WS_NETWORK_MODE: "auto",
+            CONF_WS_HEARTBEAT_INTERVAL: 17,
+            CONF_WS_MAX_RECONNECT_ATTEMPTS: 4,
+        },
+    )
+    hub = SimpleNamespace(data_update_handler=AsyncMock())
+    hass.data.setdefault(DOMAIN, {})[cloud_entry.entry_id] = {"hub": hub}
+
+    await manager._process_text_message('{"type":"io","msg":{"val":1}}')
+    await manager._process_text_message('{broken json')
+    await manager._process_text_message('{"type":"notice"}')
+    hub.data_update_handler.assert_awaited_once_with({"type": "io", "msg": {"val": 1}})
+
+    manager._ws = FakeWebSocket(SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data="{}"))
+    manager._ws.queue_messages(
+        SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data='{"type":"io","msg":{"v":2}}'),
+        SimpleNamespace(type=aiohttp.WSMsgType.ERROR, data="closed"),
+    )
+    await manager._message_consumer()
+    assert hub.data_update_handler.await_count == 2
+
+    sleeps = []
+
+    async def fake_sleep(delay):
+        sleeps.append(delay)
+
+    monkeypatch.setattr("custom_components.lifesmart.core.hub.asyncio.sleep", fake_sleep)
+    monkeypatch.setattr(
+        "custom_components.lifesmart.core.hub.calculate_reconnect_delay",
+        lambda retry, base, quality: 0.25 + retry,
+    )
+    await manager._schedule_retry()
+    assert manager._retry_count == 1
+    assert sleeps == [1.25]
+    assert manager._get_heartbeat_interval() == 17
+    assert manager._get_max_reconnect_attempts() == 4
+    stats = manager.get_network_stats()
+    assert stats["heartbeat_interval"] == 17
+    assert stats["max_retries"] == 4
+
+
+@pytest.mark.asyncio
+async def test_state_manager_stop_closes_ws_cancels_tasks_and_updates_quality(
+    monkeypatch, hass, cloud_entry
+):
+    cloud_entry.add_to_hass(hass)
+    manager, _client = make_manager(hass, cloud_entry)
+    manager._ws = FakeWebSocket(SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data="{}"))
+
+    await manager.stop()
+
+    assert manager._should_stop is True
+    assert manager._ws is None
+
+    manager._retry_count = 9
+
+    async def fake_detect(url):
+        assert url == "wss://example.invalid/ws"
+        return "poor"
+
+    manager._network_detector.detect_network_quality = fake_detect
+    await manager._update_network_quality()
+    assert manager._current_network_quality == "poor"
+    assert manager._retry_count == 4
+
+
+@pytest.mark.asyncio
+async def test_state_manager_create_websocket_uses_fake_session(monkeypatch, hass, cloud_entry):
+    cloud_entry.add_to_hass(hass)
+    manager, _client = make_manager(hass, cloud_entry)
+    ws = object()
+    calls = []
+
+    class FakeSession:
+        async def ws_connect(self, *args, **kwargs):
+            calls.append((args, kwargs))
+            return ws
+
+    monkeypatch.setattr(
+        "custom_components.lifesmart.core.hub.async_get_clientsession",
+        lambda hass_arg: FakeSession(),
+    )
+    assert await manager._create_websocket() is ws
+    assert calls[0][0] == ("wss://example.invalid/ws",)
+    assert calls[0][1]["compress"] == 15
+    assert calls[0][1]["receive_timeout"] == 30
+
+
+@pytest.mark.asyncio
+async def test_hub_async_setup_registers_background_tasks_and_stats(hass, cloud_entry):
+    cloud_entry.add_to_hass(hass)
+    created_devices = [
+        {HUB_ID_KEY: "agt-000001", DEVICE_ID_KEY: "dev1"},
+        {HUB_ID_KEY: "agt-000002", DEVICE_ID_KEY: "dev2"},
+    ]
+    registry_calls = []
+    unsubs = []
+
+    class FakeRegistry:
+        def async_get_or_create(self, **kwargs):
+            registry_calls.append(kwargs)
+
+    class FakeStateManager:
+        instances = []
+
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.expiry = None
+            self.started = False
+            FakeStateManager.instances.append(self)
+
+        def set_token_expiry(self, expiry):
+            self.expiry = expiry
+
+        def start(self):
+            self.started = True
+
+        def get_network_stats(self):
+            return {"ws": "ok"}
+
+        async def stop(self):
+            self.stopped = True
+
+    with (
+        patch("custom_components.lifesmart.core.hub.dr.async_get", return_value=FakeRegistry()),
+        patch("custom_components.lifesmart.core.hub.LifeSmartStateManager", FakeStateManager),
+        patch(
+            "custom_components.lifesmart.core.hub.async_track_time_interval",
+            side_effect=lambda *args: unsubs.append(args) or (lambda: unsubs.append("unsub")),
+        ),
+        patch("custom_components.lifesmart.core.hub.LifeSmartOpenAPIClient") as client_cls,
+    ):
+        client = client_cls.return_value
+        client.async_refresh_token = AsyncMock(
+            return_value={"usertoken": "fresh-token", "expiredtime": 1234567890}
+        )
+        client.async_get_all_devices = AsyncMock(return_value=created_devices)
+        client.get_wss_url.return_value = "wss://example.invalid/ws"
+
+        hub = LifeSmartHub(hass, cloud_entry)
+        assert await hub.async_setup() is True
+
+    assert hub.devices == created_devices
+    assert len(registry_calls) == 2
+    assert registry_calls[0]["manufacturer"] == "LifeSmart"
+    assert FakeStateManager.instances[0].expiry == 1234567890
+    assert FakeStateManager.instances[0].started is True
+    assert hub.get_devices() is created_devices
+    assert hub.get_client() is client
+    assert hub.get_network_stats()["ws"] == "ok"
+    assert hub.get_network_stats()["connection_type"] == "cloud"
+    assert hub.get_concurrency_stats()["active_operations"] == 0
+
+
+@pytest.mark.asyncio
+async def test_hub_setup_and_periodic_refresh_error_boundaries(hass, cloud_entry):
+    cloud_entry.add_to_hass(hass)
+    hub = LifeSmartHub(hass, cloud_entry)
+
+    with patch.object(hub, "_async_create_client_and_get_devices", side_effect=RuntimeError("boom")):
+        with pytest.raises(ConfigEntryNotReady, match="Hub 设置失败"):
+            await hub.async_setup()
+
+    with (
+        patch("custom_components.lifesmart.core.hub.LifeSmartOpenAPIClient"),
+        patch.object(hub, "_handle_oapi_authentication", side_effect=LifeSmartAuthError("bad auth")),
+    ):
+        with pytest.raises(ConfigEntryNotReady, match="认证失败"):
+            await hub._setup_oapi_client(cloud_entry.data.copy())
+
+    with patch("custom_components.lifesmart.core.hub.LifeSmartOpenAPIClient") as client_cls:
+        client_cls.return_value.async_refresh_token = AsyncMock(
+            return_value={"usertoken": "old-token"}
+        )
+        client_cls.return_value.async_get_all_devices = AsyncMock(
+            side_effect=LifeSmartAPIError("api down")
+        )
+        with pytest.raises(ConfigEntryNotReady, match="API错误"):
+            await hub._setup_oapi_client(cloud_entry.data.copy())
+
+    dispatched = []
+    hub.client = MagicMock()
+    hub.client.async_get_all_devices = AsyncMock(return_value=[{"dev": 1}])
+    with patch("custom_components.lifesmart.core.hub.dispatcher_send", lambda *args: dispatched.append(args)):
+        await hub._async_periodic_refresh()
+    assert hub.devices == [{"dev": 1}]
+    assert dispatched == [(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)]
+
+    hub.client.async_get_all_devices = AsyncMock(side_effect=LifeSmartAPIError("api"))
+    await hub._async_periodic_refresh()
+    hub.client.async_get_all_devices = AsyncMock(side_effect=RuntimeError("generic"))
+    await hub._async_periodic_refresh()
+
+
+@pytest.mark.asyncio
+async def test_hub_unload_cleanup_and_local_callback_paths(hass, cloud_entry):
+    cloud_entry.add_to_hass(hass)
+    hub = LifeSmartHub(hass, cloud_entry)
+    calls = []
+    hub._refresh_task_unsub = lambda: calls.append("unsub")
+    hub._state_manager = SimpleNamespace(stop=AsyncMock(), get_network_stats=lambda: {})
+    hub.client = MagicMock()
+    hub.client.disconnect = AsyncMock()
+
+    async def never_finishes():
+        await asyncio.Event().wait()
+
+    hub._local_task = asyncio.create_task(never_finishes())
+    with patch.object(hub._concurrency_manager, "shutdown", AsyncMock()) as shutdown:
+        await hub.async_unload()
+
+    assert calls == ["unsub"]
+    hub._state_manager.stop.assert_awaited_once()
+    hub.client.disconnect.assert_awaited_once()
+    assert hub._local_task.cancelled()
+    shutdown.assert_awaited_once()
+
+    with patch.object(hub, "data_update_handler", AsyncMock()) as handler:
+        await hub._local_update_callback({"msg": {"x": 1}})
+    handler.assert_awaited_once_with({"msg": {"x": 1}})
+
+
+@pytest.mark.asyncio
+async def test_hub_sync_problem_and_recovery_branches(monkeypatch, hass, cloud_entry):
+    cloud_entry.add_to_hass(hass)
+    hub = LifeSmartHub(hass, cloud_entry)
+    sleeps = []
+
+    async def fake_sleep(delay):
+        sleeps.append(delay)
+
+    monkeypatch.setattr("custom_components.lifesmart.core.hub.asyncio.sleep", fake_sleep)
+    hub.client = MagicMock()
+    hub.client.async_get_all_devices = AsyncMock(side_effect=LifeSmartAPIError("api"))
+    await hub._schedule_device_sync()
+    hub.client.async_get_all_devices = AsyncMock(side_effect=RuntimeError("boom"))
+    await hub._schedule_device_sync()
+
+    for _ in range(11):
+        await hub._mark_device_problematic("NOISY_TYPE")
+    assert hub._problematic_devices["NOISY_TYPE"]["count"] == 11
+
+    hub._state_manager = SimpleNamespace(_ws=SimpleNamespace(closed=True))
+    hub.client.async_get_all_devices = AsyncMock(return_value=[{"ok": True}])
+    dispatched = []
+    with patch("custom_components.lifesmart.core.hub.dispatcher_send", lambda *args: dispatched.append(args)):
+        await hub._trigger_recovery_procedure({"raw": True})
+    assert 10 in sleeps
+    assert hub.devices == [{"ok": True}]
+    assert dispatched[-1] == (hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+
+    with patch.object(hub, "_schedule_device_sync", AsyncMock(side_effect=RuntimeError("recover"))):
+        await hub._trigger_recovery_procedure({"raw": "bad"})
+
+
+@pytest.mark.asyncio
+async def test_state_manager_start_token_handler_and_connection_error_branches(
+    monkeypatch, hass, cloud_entry
+):
+    cloud_entry.add_to_hass(hass)
+    manager, client = make_manager(hass, cloud_entry)
+
+    created = []
+
+    real_create_task = hass.loop.create_task
+
+    def fake_create_task(coro, *args, **kwargs):
+        task = real_create_task(coro, *args, **kwargs)
+        created.append(task)
+        return task
+
+    with patch.object(hass.loop, "create_task", side_effect=fake_create_task):
+        manager.start()
+    assert len(created) == 2
+    assert manager._should_stop is False
+    manager._should_stop = True
+    for task in created:
+        task.cancel()
+    await asyncio.gather(*created, return_exceptions=True)
+
+    manager, client = make_manager(hass, cloud_entry)
+    manager._token_expiry_time = 1_000
+    sleep_calls = []
+
+    async def cancel_after_loop(delay):
+        sleep_calls.append(delay)
+        if len(sleep_calls) >= 2:
+            raise asyncio.CancelledError
+
+    with (
+        patch("custom_components.lifesmart.core.hub.asyncio.sleep", cancel_after_loop),
+        patch("custom_components.lifesmart.core.hub.time.time", lambda: 900),
+    ):
+        await manager._token_refresh_handler()
+    client.async_refresh_token.assert_awaited_once()
+    assert cloud_entry.data[CONF_LIFESMART_USERTOKEN] == "new-token"
+    assert manager._token_expiry_time == 9999999999
+
+    manager, client = make_manager(hass, cloud_entry)
+    client.async_refresh_token = AsyncMock(side_effect=LifeSmartAuthError("expired"))
+    manager._token_expiry_time = 1_000
+    sleep_calls.clear()
+    with (
+        patch("custom_components.lifesmart.core.hub.asyncio.sleep", cancel_after_loop),
+        patch("custom_components.lifesmart.core.hub.time.time", lambda: 900),
+    ):
+        await manager._token_refresh_handler()
+    client.async_refresh_token.assert_awaited_once()
+
+    manager, _client = make_manager(hass, cloud_entry)
+    retry_calls = []
+    async def fake_retry():
+        retry_calls.append(manager._retry_count)
+        manager._retry_count += 1
+
+    manager._schedule_retry = AsyncMock(side_effect=fake_retry)
+
+    manager._create_websocket = AsyncMock(side_effect=ConnectionError("net"))
+    await manager._connection_handler()
+    assert manager._create_websocket.await_count == 4
+    assert retry_calls == [0, 1, 2, 3]
+
+
+@pytest.mark.asyncio
+async def test_state_manager_misc_error_edges(monkeypatch, hass, cloud_entry):
+    cloud_entry.add_to_hass(hass)
+    manager, _client = make_manager(hass, cloud_entry)
+    manager._ws = FakeWebSocket(SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data="{}"))
+    manager._ws.queue_messages(SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data='{"type":"io"}'))
+    with patch(
+        "custom_components.lifesmart.core.hub.ConcurrencyManager.safe_message_processing",
+        new=AsyncMock(side_effect=RuntimeError("consumer")),
+    ):
+        with pytest.raises(RuntimeError, match="consumer"):
+            await manager._message_consumer()
+
+    await manager._process_text_message('{"type":"io","msg":{"v":3}}')
+
+    manager._retry_count = 99
+    await manager._schedule_retry()
+    assert manager._retry_count == 100
+
+    async def bad_quality(url):
+        raise RuntimeError("quality")
+
+    manager._network_detector.detect_network_quality = bad_quality
+    await manager._update_network_quality()
+
+    manager, _client = make_manager(hass, cloud_entry)
+    manager._ws = FakeWebSocket(SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data="{}"))
+
+    async def timeout_close(code=1000):
+        raise asyncio.TimeoutError
+
+    manager._ws.close = timeout_close
+    await manager.stop()
+
+    manager, _client = make_manager(hass, cloud_entry)
+    manager._ws = FakeWebSocket(SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data="{}"))
+
+    async def error_close(code=1000):
+        raise RuntimeError("close")
+
+    manager._ws.close = error_close
+    await manager.stop()
+
+
+def test_hub_filter_config_and_local_network_stats(hass, cloud_entry):
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=cloud_entry.data,
+        entry_id="filter-entry-batch4",
+        options={CONF_EXCLUDE_ITEMS: " dev-a, dev-b ", CONF_EXCLUDE_AGTS: " hub-a "},
+    )
+    hub = LifeSmartHub(hass, entry)
+    hub.client = object()
+    hub.devices = [{"a": 1}, {"b": 2}]
+    assert hub.get_exclude_config() == ({"dev-a", "dev-b"}, {"hub-a"})
+    stats = hub.get_network_stats()
+    assert stats["connection_type"] == "local"
+    assert stats["total_devices"] == 2

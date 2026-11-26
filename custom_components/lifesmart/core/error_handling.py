@@ -143,9 +143,12 @@ LifeSmart 统一错误处理模块
 版本：v2.5.0 - 统一错误处理架构
 """
 
+import inspect
 import logging
 from functools import wraps
 from typing import Any, Callable, Dict, List, Optional, Type
+
+from homeassistant.exceptions import HomeAssistantError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1012,7 +1015,7 @@ def handle_errors(
     🔧 技术实现
     ===========
 
-    - **函数类型检测**: 使用asyncio.iscoroutinefunction()自动识别异步函数
+    - **函数类型检测**: 使用inspect.iscoroutinefunction()自动识别异步函数
     - **上下文提取**: 通过反射机制自动获取实体信息
     - **模板化日志**: 使用str.format()进行结构化消息格式化
     - **异常链保持**: 使用raise...from...保持完整的错误调用链
@@ -1093,6 +1096,7 @@ def handle_errors(
                     entity_id=entity_id,  # 实体唯一标识符
                     error=str(e),  # 原始错误消息
                     func_name=func.__name__,  # 原始函数名，用于调试
+                    data_type=getattr(self, "_sub_key", "data"),
                 )
 
                 # 3.3 结构化日志记录
@@ -1117,6 +1121,14 @@ def handle_errors(
                     self.async_write_ha_state()
 
                 # 3.6 异常传播控制
+                # command_dispatch raises HomeAssistantError for failed
+                # LifeSmart result codes. DeviceError is the integration's
+                # explicit device-control failure type. These must never be
+                # swallowed by broad platform decorators, otherwise HA service
+                # calls can appear successful after rejected device commands.
+                if isinstance(e, (HomeAssistantError, DeviceError)):
+                    raise
+
                 # 根据配置决定是否重新抛出异常供上层处理
                 if raise_on_error:
                     # 如果原异常已经是LifeSmart异常系列，直接重新抛出
@@ -1163,12 +1175,16 @@ def handle_errors(
                     entity_id=entity_id,
                     error=str(e),
                     func_name=func.__name__,
+                    data_type=getattr(self, "_sub_key", "data"),
                 )
 
                 # 日志记录（与异步版本相同）
                 getattr(_LOGGER, log_level.lower())(formatted_message)
 
                 # 异常处理（简化版）
+                if isinstance(e, (HomeAssistantError, DeviceError)):
+                    raise
+
                 if raise_on_error:
                     # 同步函数的异常统一包装为DataProcessingError
                     # 这是因为同步函数通常用于数据处理而非设备控制
@@ -1182,10 +1198,9 @@ def handle_errors(
         # =============================================
 
         # 根据函数是否为协程选择合适的包装器
-        import asyncio  # 延迟导入，避免模块级别的循环依赖
-
-        # 使用asyncio的内置函数检测是否为协程函数
-        if asyncio.iscoroutinefunction(func):
+        # 使用inspect的内置函数检测是否为协程函数
+        # （asyncio 模块的同名函数自 Python 3.14 起弃用）
+        if inspect.iscoroutinefunction(func):
             # 返回异步包装器，保持函数的异步特性
             return async_wrapper
         else:

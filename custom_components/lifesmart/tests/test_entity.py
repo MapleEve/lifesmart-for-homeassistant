@@ -8,6 +8,7 @@
 - 与 Home Assistant 的集成接口
 """
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -91,6 +92,83 @@ class TestLifeSmartEntity:
         assert attributes[HUB_ID_KEY] == "test_hub_123", "Hub ID应该在属性中"
         assert attributes[DEVICE_ID_KEY] == "test_device_456", "设备ID应该在属性中"
         assert attributes[DEVICE_TYPE_KEY] == "SL_SW_IF3", "设备类型应该在属性中"
+
+    def test_device_info_uses_strict_resolver_metadata(
+        self, mock_client, sample_device_data
+    ):
+        """device_info 应直接使用 Gen2 resolver 解析出的厂商和型号。"""
+        result = SimpleNamespace(
+            success=True,
+            device_config=SimpleNamespace(
+                manufacturer="LifeSmart",
+                model="SL_SW_IF3",
+            ),
+            error_message=None,
+        )
+        resolver = SimpleNamespace(resolve_device_config=MagicMock(return_value=result))
+
+        with patch(
+            "custom_components.lifesmart.core.entity.get_device_resolver",
+            return_value=resolver,
+        ):
+            device_info = LifeSmartEntity(sample_device_data, mock_client).device_info
+
+        resolver.resolve_device_config.assert_called_once_with(sample_device_data)
+        assert device_info["identifiers"] == {
+            ("lifesmart", "test_hub_123", "test_device_456")
+        }
+        assert device_info["name"] == "测试设备"
+        assert device_info["manufacturer"] == "LifeSmart"
+        assert device_info["model"] == "SL_SW_IF3"
+        assert device_info["via_device"] == ("lifesmart", "test_hub_123")
+        assert "config_url" not in device_info
+
+    def test_device_info_raises_on_resolver_import_or_build_error(
+        self, mock_client, sample_device_data
+    ):
+        """device_info 不应吞掉 resolver 导入/构建异常并返回简化信息。"""
+        with patch(
+            "custom_components.lifesmart.core.entity.get_device_resolver",
+            side_effect=ImportError("resolver unavailable"),
+        ):
+            with pytest.raises(ImportError, match="resolver unavailable"):
+                _ = LifeSmartEntity(sample_device_data, mock_client).device_info
+
+    def test_device_info_raises_on_resolution_failure(
+        self, mock_client, sample_device_data
+    ):
+        """device_info 不应在解析失败时 fallback 为简化 DeviceInfo。"""
+        result = SimpleNamespace(
+            success=False,
+            device_config=None,
+            error_message="Unknown device type: SL_UNKNOWN",
+        )
+        resolver = SimpleNamespace(resolve_device_config=MagicMock(return_value=result))
+
+        with patch(
+            "custom_components.lifesmart.core.entity.get_device_resolver",
+            return_value=resolver,
+        ):
+            with pytest.raises(HomeAssistantError, match="Unknown device type"):
+                _ = LifeSmartEntity(sample_device_data, mock_client).device_info
+
+    def test_device_info_raises_when_resolver_metadata_incomplete(
+        self, mock_client, sample_device_data
+    ):
+        """device_info 要求 resolver 输出包含厂商和型号。"""
+        result = SimpleNamespace(
+            success=True,
+            device_config=SimpleNamespace(manufacturer="LifeSmart", model=None),
+            error_message=None,
+        )
+        resolver = SimpleNamespace(resolve_device_config=MagicMock(return_value=result))
+
+        with patch(
+            "custom_components.lifesmart.core.entity.get_device_resolver",
+            return_value=resolver,
+        ):
+            with pytest.raises(HomeAssistantError, match="missing manufacturer/model"):
+                _ = LifeSmartEntity(sample_device_data, mock_client).device_info
 
     def test_property_accessors(self, mock_client, sample_device_data):
         """测试属性访问器。"""

@@ -121,5 +121,121 @@
       "operation_record": "Operation Record"
     },
     "config": {}
+  },
+  "error": {
+    "api": {
+      "10001": {
+        "description": "Invalid request format",
+        "advice": "Verify JSON data structure and field types match API documentation."
+      },
+      "10002": {
+        "description": "AppKey does not exist",
+        "advice": "Check that your AppKey is correctly entered in the integration configuration."
+      },
+      "10003": {
+        "description": "HTTP GET not supported",
+        "advice": "This is a development error; this endpoint should use POST method."
+      },
+      "10004": {
+        "description": "Invalid signature",
+        "advice": "Check signature algorithm, timestamp, or credentials."
+      },
+      "10005": {
+        "description": "User not authorized",
+        "advice": "Check that your UserToken is correct, or verify authorization on the LifeSmart platform."
+      },
+      "10006": {
+        "description": "User authorization expired",
+        "advice": "UserToken has expired. Please re-authenticate in options to obtain a new token."
+      },
+      "10007": {
+        "description": "Illegal access",
+        "advice": "Your IP address may not be whitelisted. Check LifeSmart platform security settings."
+      },
+      "10008": {
+        "description": "Internal error",
+        "advice": "LifeSmart server internal error occurred. Try again later or contact support."
+      },
+      "10009": {
+        "description": "Failed to set property",
+        "advice": "Check if the device is online and supports this property, or review logs for details."
+      },
+      "10010": {
+        "description": "Illegal method",
+        "advice": "The called API method does not exist or has been deprecated."
+      },
+      "10011": {
+        "description": "Operation timeout",
+        "advice": "Network connection is unstable or LifeSmart server timed out. Check your network."
+      },
+      "10012": {
+        "description": "Username already exists",
+        "advice": "This username is already registered. Please use a different username."
+      },
+      "10013": {
+        "description": "Device not ready",
+        "advice": "The device may be offline or busy. Ensure the device is online and retry."
+      },
+      "10014": {
+        "description": "Device already registered by another account",
+        "advice": "Unbind the device from the original account before adding it."
+      },
+      "10015": {
+        "description": "Insufficient permissions",
+        "advice": "Current account lacks permissions for this operation. Contact administrator."
+      },
+      "10016": {
+        "description": "Device does not support this operation",
+        "advice": "The attempted operation is not supported by this device model. Check device docs."
+      },
+      "10017": {
+        "description": "Invalid data",
+        "advice": "The submitted parameter value or format is incorrect. Please verify."
+      },
+      "10018": {
+        "description": "GPS location access denied",
+        "advice": "Check application location permissions or geofence settings."
+      },
+      "10019": {
+        "description": "Requested object does not exist",
+        "advice": "The device ID, scene ID, etc. in the request does not exist. Check configuration."
+      },
+      "10020": {
+        "description": "Device already exists in account",
+        "advice": "This device is already in your account. No need to add it again."
+      },
+      "10022": {
+        "description": "Request address needs redirect",
+        "advice": "The API server address may have changed. Try updating the integration."
+      }
+    },
+    "category": {
+      "config_issues": "Configuration Issues",
+      "user_authorization": "User Authorization",
+      "security_policy": "Security Policy",
+      "permission_management": "Permission Management",
+      "server_error": "Server Error",
+      "network_issues": "Network Issues",
+      "device_operation": "Device Operation",
+      "device_management": "Device Management",
+      "data_validation": "Data Validation",
+      "method_call": "Method Call",
+      "resource_location": "Resource Location",
+      "default": "General Error"
+    },
+    "recommendation": {
+      "config_issues": "Review your integration configuration settings.",
+      "user_authorization": "Re-authenticate your LifeSmart account in integration options.",
+      "security_policy": "Check LifeSmart platform security and IP whitelist settings.",
+      "permission_management": "Contact your LifeSmart account administrator to grant required permissions.",
+      "server_error": "Wait a moment and retry. If the issue persists, contact LifeSmart support.",
+      "network_issues": "Verify your network connection and LifeSmart server accessibility.",
+      "device_operation": "Ensure the device is online and supports the attempted operation.",
+      "device_management": "Check device registration status on the LifeSmart platform.",
+      "data_validation": "Verify the data format and values match the API requirements.",
+      "method_call": "This API method is not available. Check for integration updates.",
+      "resource_location": "The requested resource was not found. Verify IDs in configuration.",
+      "default": "Check the logs for detailed error information or contact the developer."
+    }
   }
 }

@@ -20,9 +20,6 @@ import re
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Any, Pattern
 
-from homeassistant.components.binary_sensor import BinarySensorDeviceClass
-from homeassistant.components.sensor import SensorDeviceClass
-
 _LOGGER = logging.getLogger(__name__)
 
 

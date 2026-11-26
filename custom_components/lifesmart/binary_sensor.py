@@ -22,7 +22,7 @@ LifeSmart二元传感器平台集成模块 - 智能家居感应器设备支持
     - 异常处理和错误恢复机制
 
 作者: @MapleEve
-版本: 支持HA 2022.10+ 和 LifeSmart 云端/本地API
+版本: 支持HA 2026.2+ / Python 3.13+ 和 LifeSmart 云端/本地API
 """
 
 import logging
@@ -163,16 +163,18 @@ class LifeSmartBinarySensor(LifeSmartEntity, BinarySensorEntity):
         self._sub_data = sub_device_data
         self._entry_id = entry_id
 
-        # 为bitmask虚拟子设备生成更友好的名称
+        friendly_name = self._get_native_friendly_name()
+        name_suffix = f" {friendly_name}" if friendly_name else ""
+
+        # 为bitmask虚拟子设备生成更友好的 object_id
         if self._is_bitmask_virtual_subdevice():
-            friendly_name = self._get_bitmask_friendly_name()
-            self._attr_name = f"{self._name} {friendly_name}"
-            device_name_slug = self._name.lower().replace(" ", "_")
+            self._attr_name = f"{self._device_name}{name_suffix}"
+            device_name_slug = self._device_name.lower().replace(" ", "_")
             sub_key_slug = sub_device_key.lower().replace("_bit", "_")
             self._attr_object_id = f"{device_name_slug}_{sub_key_slug}"
         else:
-            self._attr_name = f"{self._name} {self._sub_key.upper()}"
-            device_name_slug = self._name.lower().replace(" ", "_")
+            self._attr_name = f"{self._device_name}{name_suffix}"
+            device_name_slug = self._device_name.lower().replace(" ", "_")
             sub_key_slug = self._sub_key.lower()
             self._attr_object_id = f"{device_name_slug}_{sub_key_slug}"
 
@@ -181,21 +183,25 @@ class LifeSmartBinarySensor(LifeSmartEntity, BinarySensorEntity):
         )
         self._update_state(self._sub_data)
 
-    def _get_bitmask_friendly_name(self) -> str:
+    def _get_native_friendly_name(self) -> str | None:
         """
-        获取bitmask虚拟子设备的友好名称。
+        获取原生 Gen2 映射中显式声明的友好名称。
 
         Returns:
-            友好的设备名称
+            友好的设备名称；未显式声明时返回 None，不使用 IO key 兜底命名。
         """
         io_config = get_binary_sensor_io_config(self._raw_device, self._sub_key)
+        if not io_config:
+            raise DeviceMappingNotFoundError(
+                f"设备 {self.devtype} 的二元传感器 {self._sub_key} 没有找到映射配置"
+            )
+
         friendly_name = io_config.get("friendly_name")
 
         if friendly_name:
             return friendly_name
 
-        # Fallback: 使用默认格式
-        return self._sub_key.upper()
+        return None
 
     @callback
     def _update_state(self, data: dict) -> None:
@@ -219,6 +225,12 @@ class LifeSmartBinarySensor(LifeSmartEntity, BinarySensorEntity):
         if device_class:
             self._attr_device_class = device_class
 
+        is_momentary_button = self._is_momentary_button_device()
+        if is_momentary_button and "val" not in data:
+            self._attr_is_on = None
+            self._attrs = self._get_attributes()
+            return
+
         # 首先，使用通用的 _parse_state 来确定当前事件是否应该为 'on'
         is_currently_on = self._parse_state()
         self._attr_is_on = is_currently_on
@@ -227,9 +239,9 @@ class LifeSmartBinarySensor(LifeSmartEntity, BinarySensorEntity):
         self._attrs = self._get_attributes()
 
         # 最后，处理瞬时按钮的特殊重置逻辑 - 使用映射驱动判断
-        if self._is_momentary_button_device() and is_currently_on:
+        if is_momentary_button and is_currently_on:
             # 更新事件相关的属性
-            val = data.get("val", 0)
+            val = data["val"]
             event_map = {1: "single_click", 2: "double_click", 255: "long_press"}
             self._attrs["last_event"] = event_map.get(val, "unknown")
             self._attrs["last_event_time"] = dt_util.utcnow().isoformat()
@@ -251,19 +263,19 @@ class LifeSmartBinarySensor(LifeSmartEntity, BinarySensorEntity):
 
     @callback
     def _determine_device_class(self) -> BinarySensorDeviceClass | None:
-        """从DEVICE_MAPPING获取设备类别。"""
+        """从 Gen2 设备规格获取设备类别。"""
         io_config = get_binary_sensor_io_config(self._raw_device, self._sub_key)
         return io_config.get("device_class") if io_config else None
 
     @callback
     def _is_momentary_button_device(self) -> bool:
-        """从DEVICE_MAPPING判断是否为瞬时按钮设备。"""
+        """从 Gen2 设备规格判断是否为瞬时按钮设备。"""
         return is_momentary_button_device(
             self.devtype, self._sub_key, self._raw_device.get(DEVICE_DATA_KEY, {})
         )
 
     @callback
-    def _parse_state(self) -> bool:
+    def _parse_state(self) -> bool | None:
         """使用新的逻辑处理器系统解析设备状态。
 
         增强版本：支持bitmask虚拟子设备状态解析。
@@ -277,12 +289,12 @@ class LifeSmartBinarySensor(LifeSmartEntity, BinarySensorEntity):
 
         io_config = get_binary_sensor_io_config(self._raw_device, self._sub_key)
         if not io_config:
-            # 严格要求：没有映射配置时抛出错误，不允许fallback到默认处理器
+            # 严格要求：没有映射配置时抛出错误，不允许使用默认处理器
             raise DeviceMappingNotFoundError(
                 f"设备 {self._device_id} 的二元传感器 {self._sub_key} 没有找到映射配置"
             )
 
-        # Use new logic processor system
+        # 使用新的逻辑处理器系统。
         return process_io_data(io_config, self._sub_data)
 
     @callback
@@ -293,7 +305,7 @@ class LifeSmartBinarySensor(LifeSmartEntity, BinarySensorEntity):
         return is_bitmask_virtual_subdevice(self._sub_key)
 
     @callback
-    def _parse_bitmask_bit_state(self) -> bool:
+    def _parse_bitmask_bit_state(self) -> bool | None:
         """
         解析ALM虚拟子设备的bit状态。
 
@@ -322,9 +334,12 @@ class LifeSmartBinarySensor(LifeSmartEntity, BinarySensorEntity):
 
         # 获取原始IO口数据
         source_io_data = safe_get(
-            self._raw_device, DEVICE_DATA_KEY, source_io_port, default={}
+            self._raw_device, DEVICE_DATA_KEY, source_io_port, default=None
         )
-        raw_value = source_io_data.get("val", 0)
+        if not isinstance(source_io_data, dict) or "val" not in source_io_data:
+            return None
+
+        raw_value = source_io_data["val"]
 
         # 使用ALM数据处理器提取bit状态
         return alm_data_processor.extract_bit_value(raw_value, bit_position)
@@ -341,16 +356,13 @@ class LifeSmartBinarySensor(LifeSmartEntity, BinarySensorEntity):
 
         io_config = get_binary_sensor_io_config(self._raw_device, self._sub_key)
         if io_config:
-            try:
-                return process_io_attributes(
-                    io_config,
-                    self._sub_data,
-                    self._attr_is_on,
-                )
-            except Exception:
-                pass
+            return process_io_attributes(
+                io_config,
+                self._sub_data,
+                self._attr_is_on,
+            )
 
-        # 严格要求：没有映射配置时抛出错误，不允许fallback到默认行为
+        # 严格要求：没有映射配置时抛出错误，不允许使用默认行为
         raise DeviceMappingNotFoundError(
             f"设备 {self.devtype} 的二元传感器 {self._sub_key} 没有找到属性映射配置"
         )

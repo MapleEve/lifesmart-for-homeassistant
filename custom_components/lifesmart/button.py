@@ -39,30 +39,27 @@ from .core.const import (
     DEVICE_NAME_KEY,
     DEVICE_DATA_KEY,
     LIFESMART_SIGNAL_UPDATE_ENTITY,
-    # 按钮平台相关
-    # 命令常量
-    CMD_TYPE_PRESS,
 )
+from .core.command_dispatch import async_send_io_command
 from .core.entity import LifeSmartEntity
 from .core.helpers import generate_unique_id
 from .core.platform.platform_detection import get_button_subdevices, safe_get
-from .core.compatibility import get_button_device_class
 
 _LOGGER = logging.getLogger(__name__)
 
 
 def _get_enhanced_io_config(device: dict, sub_key: str) -> dict | None:
     """
-    Get button IO port configuration information using the mapping engine.
+    使用 DeviceResolver 获取 button IO 口配置信息。
 
     Args:
-        device: Device dictionary
-        sub_key: IO port key name
+        device: 设备字典
+        sub_key: IO 口键名
 
     Returns:
-        IO port configuration dictionary, or None if not found
+        IO 口配置字典；未找到时返回 None
     """
-    # Phase 2: 使用DeviceResolver统一接口 - 简化8行为3行
+    # 通过 DeviceResolver 统一接口读取 button 平台配置。
     from .core.resolver import get_device_resolver
 
     resolver = get_device_resolver()
@@ -72,13 +69,14 @@ def _get_enhanced_io_config(device: dict, sub_key: str) -> dict | None:
         return None
 
     # 检查IO配置是否存在
-    io_config = platform_config.ios.get(sub_key)
-    if io_config and io_config.description:
+    io_config = platform_config.get(sub_key)
+    if isinstance(io_config, dict) and io_config.get("description"):
         return {
-            "description": io_config.description,
-            "data_type": io_config.data_type,
-            "rw": io_config.rw,
-            "device_class": getattr(io_config, "device_class", None),
+            "description": io_config.get("description"),
+            "data_type": io_config.get("data_type"),
+            "rw": io_config.get("rw"),
+            "device_class": io_config.get("device_class"),
+            "commands": io_config.get("commands", {}),
         }
 
     return None
@@ -123,13 +121,13 @@ async def async_setup_entry(
 
         # 为每个按钮子设备创建实体
         for btn_key in button_subdevices:
-            # Use helper function to get IO configuration
+            # 读取当前按钮 IO 配置。
             io_config = _get_enhanced_io_config(device, btn_key)
             if not io_config:
                 continue
 
             btn_data = safe_get(device, DEVICE_DATA_KEY, btn_key, default={})
-            if btn_data:  # Only create entity when button data exists
+            if btn_data:  # 只有存在实际按钮数据时才创建实体
                 button = LifeSmartButton(
                     raw_device=device,
                     client=hub.get_client(),
@@ -188,7 +186,7 @@ class LifeSmartButton(LifeSmartEntity, ButtonEntity):
         self._button_config = button_config or {}
         self._entry_id = entry_id
 
-        # Generate button name and ID
+        # 生成按钮名称和 ID。
         self._attr_name = self._generate_button_name()
         self._attr_unique_id = generate_unique_id(
             self.devtype,
@@ -197,21 +195,12 @@ class LifeSmartButton(LifeSmartEntity, ButtonEntity):
             sub_device_key,
         )
 
-        self._attr_device_class = ButtonDeviceClass.GENERIC
+        self._attr_device_class = None
 
-        # Get device class from resolved IO configuration first, then runtime data
-        raw_device_class = self._button_config.get(
-            "device_class"
-        ) or sub_device_data.get("device_class")
+        # 仅使用解析后的 IO 配置获取设备类别；运行时数据不得覆盖平台元数据。
+        raw_device_class = self._button_config.get("device_class")
         if raw_device_class:
-            compat_identify_class = get_button_device_class()
-            if raw_device_class == "identify" and compat_identify_class is not None:
-                self._attr_device_class = compat_identify_class
-            else:
-                try:
-                    self._attr_device_class = ButtonDeviceClass(raw_device_class)
-                except ValueError:
-                    _LOGGER.warning("Invalid button device class: %s", raw_device_class)
+            self._attr_device_class = ButtonDeviceClass(raw_device_class)
 
     @callback
     def _generate_button_name(self) -> str | None:
@@ -221,12 +210,12 @@ class LifeSmartButton(LifeSmartEntity, ButtonEntity):
         Returns:
             基于设备类型和子设备键的唯一标识符
         """
-        base_name = self._name
-        # If sub-device has its own name, use it
+        base_name = self._device_name
+        # 子设备有独立名称时优先使用。
         sub_name = self._btn_config.get(DEVICE_NAME_KEY)
         if sub_name and sub_name != self._sub_key:
             return f"{base_name} {sub_name}"
-        # Otherwise, use base name + IO port index
+        # 否则使用基础设备名和 IO 口索引。
         return f"{base_name} Button {self._sub_key.upper()}"
 
     @property
@@ -247,27 +236,30 @@ class LifeSmartButton(LifeSmartEntity, ButtonEntity):
         """
         try:
             # 发送按钮按下命令
-            await self._client.async_send_single_command(
-                self.agt,
-                self.me,
+            result = await async_send_io_command(
+                self._client,
+                self._raw_device,
+                "button",
                 self._sub_key,
-                CMD_TYPE_PRESS,
-                1,  # 按下状态
+                "press",
             )
+            if result != 0:
+                raise HomeAssistantError(f"Failed to press button {self._attr_name}")
 
             _LOGGER.debug(
                 "Pressed button %s on device %s",
                 self._sub_key,
-                self._name,
+                self._device_name,
             )
 
         except Exception as err:
             _LOGGER.error(
                 "Failed to press button %s on device %s: %s",
                 self._sub_key,
-                self._name,
+                self._device_name,
                 err,
             )
+            raise
 
     @callback
     def _handle_coordinator_update(self) -> None:

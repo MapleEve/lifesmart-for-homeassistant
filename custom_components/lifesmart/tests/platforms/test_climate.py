@@ -16,12 +16,8 @@
     这种方法对于测试复杂的状态机（如风机盘管的模式切换）至关重要。
 """
 
-from unittest.mock import AsyncMock, patch
-
-# 兼容性模块导入 - 获取兼容的气候实体功能常量
-from custom_components.lifesmart.core.compatibility import get_climate_entity_features
-
-CLIMATE_FEATURES = get_climate_entity_features()
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.components.climate import (
@@ -34,6 +30,7 @@ from homeassistant.components.climate import (
     FAN_MEDIUM,
     FAN_HIGH,
     FAN_AUTO,
+    ClimateEntityFeature,
 )
 from homeassistant.components.climate.const import (
     # ATTR_* 常量位于 homeassistant.components.climate.const 中
@@ -46,7 +43,19 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.lifesmart.core.const import *
+from custom_components.lifesmart.core.const import (
+    DEVICE_ID_KEY,
+    DEVICE_TYPE_KEY,
+    DOMAIN,
+    HUB_ID_KEY,
+    LIFESMART_SIGNAL_UPDATE_ENTITY,
+)
+from custom_components.lifesmart.climate import (
+    LIFESMART_CP_AIR_HVAC_MODE_MAP as HA_CP_AIR_HVAC_MODE_MAP,
+)
+from custom_components.lifesmart.core.config.device_specs import (
+    LIFESMART_CP_AIR_HVAC_MODE_MAP as RAW_CP_AIR_HVAC_MODE_MAP,
+)
 from ..utils.helpers import (
     find_test_device,
     create_mock_hub,
@@ -58,7 +67,6 @@ from ..utils.helpers import (
     group_devices_by_hub,
     get_all_hub_ids,
     validate_device_data,
-    get_entity_unique_id,
 )
 from ..utils.constants import (
     FRIENDLY_DEVICE_NAMES,
@@ -77,6 +85,20 @@ def get_entity_unique_id(device: dict) -> str:
     return generate_unique_id(
         device[DEVICE_TYPE_KEY], device[HUB_ID_KEY], device[DEVICE_ID_KEY], None
     )
+
+
+def test_climate_adapter_maps_pure_device_spec_hvac_strings_to_ha_modes():
+    """Climate platform is the HA adapter for pure string HVAC values."""
+    assert RAW_CP_AIR_HVAC_MODE_MAP == {
+        0: "cool",
+        1: "heat",
+        2: "fan_only",
+    }
+    assert HA_CP_AIR_HVAC_MODE_MAP == {
+        0: HVACMode.COOL,
+        1: HVACMode.HEAT,
+        2: HVACMode.FAN_ONLY,
+    }
 
 
 # ============================================================================
@@ -109,9 +131,7 @@ async def setup_integration_fancoil_only(
     # 使用新的辅助函数创建Mock Hub
     mock_hub = create_mock_hub([fancoil_device], mock_client)
 
-    with patch(
-        "custom_components.lifesmart.LifeSmartHub", return_value=mock_hub
-    ):
+    with patch("custom_components.lifesmart.LifeSmartHub", return_value=mock_hub):
         await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
     assert mock_config_entry.state == ConfigEntryState.LOADED
@@ -139,9 +159,7 @@ async def setup_integration_floorheat_only(
     # 使用新的辅助函数创建Mock Hub
     mock_hub = create_mock_hub([floor_device], mock_client)
 
-    with patch(
-        "custom_components.lifesmart.LifeSmartHub", return_value=mock_hub
-    ):
+    with patch("custom_components.lifesmart.LifeSmartHub", return_value=mock_hub):
         await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
     assert mock_config_entry.state == ConfigEntryState.LOADED
@@ -158,7 +176,9 @@ async def setup_integration_nature_fancoil_mode(
 
     # 使用工厂函数创建超能面板温控版设备
     devices = create_gen2_devices(["SL_NATURE"])
-    nature_device = find_test_device(devices, "climate_nature_thermo")  # SL_NATURE 超能面板
+    nature_device = find_test_device(
+        devices, "climate_nature_thermo"
+    )  # SL_NATURE 超能面板
     assert nature_device is not None, "应该找到超能面板测试设备"
 
     mock_config_entry = MockConfigEntry(
@@ -169,9 +189,7 @@ async def setup_integration_nature_fancoil_mode(
     # 使用新的辅助函数创建Mock Hub
     mock_hub = create_mock_hub([nature_device], mock_client)
 
-    with patch(
-        "custom_components.lifesmart.LifeSmartHub", return_value=mock_hub
-    ):
+    with patch("custom_components.lifesmart.LifeSmartHub", return_value=mock_hub):
         await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
     assert mock_config_entry.state == ConfigEntryState.LOADED
@@ -231,7 +249,7 @@ class TestClimateSetup:
         validate_device_data(fancoil_device)
 
         # 验证Hub管理和设备分组
-        all_hub_ids = get_all_hub_ids()
+        get_all_hub_ids()
         grouped_devices = group_devices_by_hub(devices_list)
         assert len(grouped_devices) > 0, "应该有设备按Hub分组"
 
@@ -249,9 +267,7 @@ class TestClimateSetup:
         assert (
             hass.states.get("climate.nature_panel_thermo") is not None
         ), "超能面板温控实体应存在"
-        assert (
-            hass.states.get("climate.floor_heat") is not None
-        ), "地暖实体应存在"
+        assert hass.states.get("climate.floor_heat") is not None, "地暖实体应存在"
         assert (
             hass.states.get("climate.fan_coil_thermostat") is not None
         ), "风机盘管实体应存在"
@@ -305,7 +321,8 @@ class TestClimateEntity:
     """
 
     @pytest.mark.parametrize(
-        "entity_id, entity_name, me, devtype, expected_state, expected_attrs, expected_features",
+        "entity_id, entity_name, me, devtype, expected_state, "
+        "expected_attrs, expected_features",
         [
             (
                 "climate.nature_panel_thermo",
@@ -314,10 +331,10 @@ class TestClimateEntity:
                 "SL_NATURE",
                 HVACMode.COOL,
                 {"current_temperature": 22.5, "temperature": 24.0, "fan_mode": FAN_LOW},
-                CLIMATE_FEATURES["TARGET_TEMPERATURE"]
-                | CLIMATE_FEATURES["FAN_MODE"]
-                | CLIMATE_FEATURES["TURN_ON"]
-                | CLIMATE_FEATURES["TURN_OFF"],
+                ClimateEntityFeature.TARGET_TEMPERATURE
+                | ClimateEntityFeature.FAN_MODE
+                | ClimateEntityFeature.TURN_ON
+                | ClimateEntityFeature.TURN_OFF,
             ),
             (
                 "climate.floor_heat",
@@ -326,9 +343,9 @@ class TestClimateEntity:
                 "SL_CP_DN",
                 HVACMode.AUTO,
                 {"current_temperature": 21.5, "temperature": 23.0},
-                CLIMATE_FEATURES["TARGET_TEMPERATURE"]
-                | CLIMATE_FEATURES["TURN_ON"]
-                | CLIMATE_FEATURES["TURN_OFF"],
+                ClimateEntityFeature.TARGET_TEMPERATURE
+                | ClimateEntityFeature.TURN_ON
+                | ClimateEntityFeature.TURN_OFF,
             ),
             (
                 "climate.fan_coil_thermostat",
@@ -337,10 +354,10 @@ class TestClimateEntity:
                 "SL_CP_AIR",
                 HVACMode.HEAT,
                 {"fan_mode": FAN_LOW, "temperature": 25.0, "current_temperature": 23.5},
-                CLIMATE_FEATURES["TARGET_TEMPERATURE"]
-                | CLIMATE_FEATURES["FAN_MODE"]
-                | CLIMATE_FEATURES["TURN_ON"]
-                | CLIMATE_FEATURES["TURN_OFF"],
+                ClimateEntityFeature.TARGET_TEMPERATURE
+                | ClimateEntityFeature.FAN_MODE
+                | ClimateEntityFeature.TURN_ON
+                | ClimateEntityFeature.TURN_OFF,
             ),
         ],
         ids=[
@@ -393,7 +410,13 @@ class TestClimateEntity:
                 SERVICE_SET_HVAC_MODE,
                 {ATTR_HVAC_MODE: HVACMode.COOL},
                 "async_set_climate_hvac_mode",
-                ("H0LHHHInGL3XYzTVTqm8UH", "climate_nature_thermo", "SL_NATURE", HVACMode.COOL, 0),
+                (
+                    "H0LHHHInGL3XYzTVTqm8UH",
+                    "climate_nature_thermo",
+                    "SL_NATURE",
+                    HVACMode.COOL,
+                    0,
+                ),
             ),
             (
                 "climate.floor_heat",
@@ -706,7 +729,8 @@ async def setup_climate_entity_for_errors(
 
         with (
             patch(
-                "custom_components.lifesmart.core.client.openapi_client.LifeSmartOpenAPIClient",
+                "custom_components.lifesmart.core.client.openapi_client."
+                "LifeSmartOpenAPIClient",
                 return_value=mock_client,
             ),
             patch(
@@ -724,6 +748,40 @@ async def setup_climate_entity_for_errors(
 
 class TestClimateEntityErrorHandling:
     """测试气候实体的错误处理和边界情况。"""
+
+    def test_unknown_climate_devtype_requires_explicit_state_updater(self, monkeypatch):
+        """PURE UNIT strict guard: unknown devtype must not use a default updater."""
+        from custom_components.lifesmart.climate import LifeSmartClimate
+
+        class FakeResolver:
+            def resolve_device_config(self, _device):
+                return SimpleNamespace(
+                    source_mapping={
+                        "_generation": 2,
+                        "climate_config": {
+                            "hvac_modes": {"modes": {"1": "heat"}},
+                            "temperature": {"range": [5, 35]},
+                        },
+                    }
+                )
+
+        monkeypatch.setattr(
+            "custom_components.lifesmart.core.resolver.get_device_resolver",
+            lambda: FakeResolver(),
+        )
+
+        with pytest.raises(ValueError, match="Missing Gen2 climate state updater"):
+            LifeSmartClimate(
+                raw_device={
+                    "agt": "test_hub_001",
+                    "me": "unknown_climate_001",
+                    "devtype": "UNKNOWN_CLIMATE",
+                    "data": {},
+                    "name": "Unknown Climate",
+                },
+                client=MagicMock(),
+                entry_id="test_entry",
+            )
 
     @pytest.mark.asyncio
     async def test_unsupported_device_type_not_created(

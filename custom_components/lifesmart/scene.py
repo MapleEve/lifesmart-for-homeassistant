@@ -140,7 +140,7 @@ class LifeSmartScene(LifeSmartEntity, Scene):
         """
         生成用户友好的场景名称。
         """
-        base_name = self._name
+        base_name = self._device_name
         # 如果子设备有自己的名字，则使用它
         sub_name = self._sub_data.get(DEVICE_NAME_KEY)
         if sub_name and sub_name != self._sub_key:
@@ -205,7 +205,7 @@ class LifeSmartScene(LifeSmartEntity, Scene):
                 "Activated scene %s (%s) on device %s",
                 self._scene_name or self._sub_key,
                 self._scene_id,
-                self._name,
+                self._device_name,
             )
 
             # 更新状态
@@ -215,7 +215,7 @@ class LifeSmartScene(LifeSmartEntity, Scene):
             _LOGGER.error(
                 "Failed to activate scene %s on device %s: %s",
                 self._sub_key,
-                self._name,
+                self._device_name,
                 err,
             )
 
@@ -224,10 +224,10 @@ class LifeSmartScene(LifeSmartEntity, Scene):
         """
         为该场景返回额外的状态属性。
         """
-        # Get base attributes from parent class
+        # 先保留父类提供的通用属性。
         base_attrs = super().extra_state_attributes or {}
 
-        # Add scene-specific attributes
+        # 再补充场景专属属性。
         scene_attrs = {}
 
         if self._scene_id is not None:
@@ -239,7 +239,6 @@ class LifeSmartScene(LifeSmartEntity, Scene):
         if self._last_activated:
             scene_attrs["last_activated"] = self._last_activated.isoformat()
 
-        # Merge attributes
         if scene_attrs:
             return {**base_attrs, **scene_attrs}
 

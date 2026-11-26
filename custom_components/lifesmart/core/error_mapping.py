@@ -10,7 +10,7 @@ API错误处理的核心模块：
 - 分类管理：按照错误类型进行逻辑分组（认证、设备、网络等）
 - 多语言支持：支持中英文错误信息（预留国际化接口）
 - 用户指导：为每个错误提供具体的解决建议
-- 动态范围处理：对未定义的错误代码提供智能分类
+- 未映射错误处理：对未知错误代码提供明确 UNKNOWN/UNMAPPED 语义
 """
 
 from typing import Tuple, Optional, TYPE_CHECKING
@@ -83,6 +83,16 @@ RECOMMENDATION_TRANSLATION_KEYS = {
 }
 
 
+UNMAPPED_ERROR_ADVICE = "这是一个未映射的错误，请检查日志或联系开发者获取帮助。"
+
+UNMAPPED_ERROR_RANGE_DESCRIPTIONS = {
+    "api_auth": "API请求或认证错误范围",
+    "device_operation": "设备操作或状态错误范围",
+    "server_internal": "服务器内部错误范围",
+    "unknown": "未知业务错误范围",
+}
+
+
 def get_error_advice(
     error_code: int,
     hass: Optional["HomeAssistant"] = None,
@@ -104,27 +114,21 @@ def get_error_advice(
         - advice (str): 解决建议（如果提供hass则为翻译版本）
         - category (str | None): 错误逻辑分类，或None
     """
-    if error_code in ERROR_CODE_MAPPING:
-        translation_key_prefix, category_key = ERROR_CODE_MAPPING[error_code]
+    _ = translation_domain
 
-        if hass is not None:
-            # TODO: 使用 hass.localize() 实现完整的国际化翻译
-            # 目前使用中文回退消息，直到实现完整的异步集成
-            desc, advice = _get_chinese_messages(error_code) or _get_fallback_messages(
-                error_code
-            )
-            category = category_key
-        else:
-            # 回退模式 - 使用中文消息
-            desc, advice = _get_chinese_messages(error_code) or _get_fallback_messages(
-                error_code
-            )
-            category = category_key
+    if error_code in ERROR_CODE_MAPPING:
+        _, category_key = ERROR_CODE_MAPPING[error_code]
+
+        # 翻译字符串已存入 translations/{lang}.json → error.api.{code}.*
+        # 前端通过 HA 翻译系统消费；后端使用 _get_known_error_messages()
+        # 提供即时回退消息（中文），确保 hass=None 时也能返回有效文本。
+        desc, advice = _get_known_error_messages(error_code)
+        category = category_key
 
         return desc, advice, category
 
-    # 对于未定义的错误代码，根据数值范围生成动态描述
-    # 通过错误代码的数值范围来判断可能的错误类型和处理方式
+    # 对于未映射的错误代码，仅提供显式 UNMAPPED 描述。
+    # 数值范围只作为排查线索，不作为已知错误分类返回。
     error_ranges = {
         (10000, 10100): "api_auth",
         (10100, 10200): "device_operation",
@@ -136,174 +140,48 @@ def get_error_advice(
         "unknown",
     )
 
-    if hass is not None:
-        desc = _get_range_description_with_fallback(
-            translation_domain, range_key, error_code
-        )
-
-        advice = "这是一个未定义的错误，请检查日志 " "或联系开发者获取帮助。"
-    else:
-        # 回退消息
-        range_descriptions = {
-            "api_auth": "API请求或认证错误",
-            "device_operation": "设备操作或状态错误",
-            "server_internal": "服务器内部错误",
-            "unknown": "未知业务错误",
-        }
-        desc = range_descriptions.get(range_key, "未知错误")
-        advice = "这是一个未定义的错误，请检查日志 " "或联系开发者获取帮助。"
+    desc = _get_unmapped_error_description(range_key, error_code)
+    advice = UNMAPPED_ERROR_ADVICE
 
     return desc, advice, None
 
 
-def _get_range_description_with_fallback(
-    translation_domain: str, range_key: str, error_code: int
-) -> str:
-    """获取范围描述，在无翻译时回退到中文。
+def _get_unmapped_error_description(range_key: str, error_code: int) -> str:
+    """获取未映射错误代码的显式 UNKNOWN/UNMAPPED 描述。
 
-    对于未定义的错误代码，根据其数值范围提供合适的描述。
-    支持多语言翻译，但目前使用中文回退消息。
+    对未出现在 ERROR_CODE_MAPPING 中的错误代码，只返回排查线索，
+    不返回已知错误分类，避免把未知错误伪装成已有映射。
 
     Args:
-        translation_domain: 翻译域
         range_key: 范围键（api_auth, device_operation 等）
         error_code: 错误代码数字
 
     Returns:
         范围描述字符串
     """
-    # 目前使用中文回退描述，直到实现完整的异步集成
-    range_descriptions = {
-        "api_auth": "API请求或认证错误",
-        "device_operation": "设备操作或状态错误",
-        "server_internal": "服务器内部错误",
-        "unknown": "未知业务错误",
-    }
-    return range_descriptions.get(range_key, f"错误 {error_code}")
+    range_description = UNMAPPED_ERROR_RANGE_DESCRIPTIONS.get(
+        range_key, UNMAPPED_ERROR_RANGE_DESCRIPTIONS["unknown"]
+    )
+    return f"未映射LifeSmart错误 {error_code}（{range_description}）"
 
 
-def _get_fallback_messages(error_code: int) -> Tuple[str, str]:
-    """在翻译不可用时获取错误代码的回退中文消息。
+def _get_known_error_messages(error_code: int) -> Tuple[str, str]:
+    """获取显式映射的 LifeSmart API 错误代码中文消息。
 
-    这个函数为所有已知的LifeSmart API错误代码提供中文的错误描述和
-    解决建议，确保用户在任何情况下都能获得有用的错误信息。
+    这个函数只为 ERROR_CODE_MAPPING 中的已知 LifeSmart API 错误代码
+    提供中文的错误描述和解决建议。若映射表新增了错误码但未同步消息，
+    直接抛出 KeyError，避免静默降级为未知错误或吞掉映射不一致问题。
 
     Args:
         error_code: 数字错误代码
 
     Returns:
         包含中文（描述，建议）的元组
+
+    Raises:
+        KeyError: ERROR_CODE_MAPPING 中存在但缺少对应消息时抛出
     """
-    fallback_messages = {
-        10001: (
-            "请求格式无效",
-            "请验证JSON数据结构和字段类型 " "是否符合API文档要求。",
-        ),
-        10002: (
-            "AppKey不存在",
-            "请检查您的AppKey是否在 " "集成配置中正确填写。",
-        ),
-        10003: (
-            "不支持HTTP GET请求",
-            "这是一个开发错误，该接口应使用POST方法。",
-        ),
-        10004: (
-            "签名无效",
-            "请检查签名算法、时间戳 " "或凭据是否正确。",
-        ),
-        10005: (
-            "用户未授权",
-            "请检查用户令牌（UserToken）是否正确， " "或检查在LifeSmart平台上的授权。",
-        ),
-        10006: (
-            "用户授权已过期",
-            "用户令牌（UserToken）已过期，请在选项中 " "重新认证以获取新令牌。",
-        ),
-        10007: (
-            "非法访问",
-            "您的IP地址可能不在白名单中， " "请检查LifeSmart平台安全设置。",
-        ),
-        10008: (
-            "内部错误",
-            "LifeSmart服务器内部发生未知错误， " "请稍后重试或联系技术支持。",
-        ),
-        10009: (
-            "设置属性失败",
-            "检查设备是否在线并支持此属性设置， " "或查看日志获取详细信息。",
-        ),
-        10010: (
-            "非法方法",
-            "调用的API方法名不存在或已被弃用。",
-        ),
-        10011: (
-            "操作超时",
-            "网络连接不稳定或LifeSmart服务器响应 " "超时，请检查您的网络连接。",
-        ),
-        10012: (
-            "用户名已存在",
-            "此用户名已被注册，请更换用户名。",
-        ),
-        10013: (
-            "设备未就绪",
-            "设备可能当前处于离线或繁忙状态， " "请确保设备在线后重试。",
-        ),
-        10014: (
-            "设备已被其他账户注册",
-            "请先从原账户解绑此设备，然后再尝试添加。",
-        ),
-        10015: (
-            "权限不足",
-            "当前账户权限不足以执行 " "此操作，请联系管理员提升权限。",
-        ),
-        10016: (
-            "设备不支持此操作",
-            "您尝试的操作不被此设备 " "型号支持，请查阅设备文档。",
-        ),
-        10017: (
-            "数据无效",
-            "提交给设备的参数值或格式 " "不正确，请检查。",
-        ),
-        10018: (
-            "GPS位置非法访问被拒绝",
-            "请检查应用程序的地理位置权限 " "或相关场景地理围栏设置。",
-        ),
-        10019: (
-            "请求的对象不存在",
-            "请求中的设备ID、场景ID等不存在， " "请检查配置或设备是否已被删除。",
-        ),
-        10020: (
-            "设备已在账户中存在",
-            "此设备已在您的账户下，无需重复添加。",
-        ),
-        10022: (
-            "请求地址需要重定向",
-            "API服务器地址可能已更改，请尝试更新集成。",
-        ),
-    }
-
-    return fallback_messages.get(
-        error_code,
-        (
-            f"未知错误 {error_code}",
-            "这是一个未定义的错误，请检查日志 " "或联系开发者获取帮助。",
-        ),
-    )
-
-
-def _get_chinese_messages(error_code: int) -> Tuple[str, str] | None:
-    """获取错误代码的中文消息。
-
-    这个函数提供所有LifeSmart API错误代码的中文版本描述和建议。
-    目前直接返回完整的中文错误消息，为未来的国际化集成留出接口。
-
-    Args:
-        error_code: 数字错误代码
-
-    Returns:
-        包含中文（描述，建议）的元组，如果未找到则返回None
-    """
-    # 目前直接使用完整的中文错误消息 - 为未来的i18n集成留出接口
-    chinese_messages = {
+    known_error_messages = {
         10001: (
             "请求格式无效",
             "请验证JSON数据结构和字段类型是否符合API文档要求。",
@@ -390,4 +268,4 @@ def _get_chinese_messages(error_code: int) -> Tuple[str, str] | None:
         ),
     }
 
-    return chinese_messages.get(error_code)
+    return known_error_messages[error_code]

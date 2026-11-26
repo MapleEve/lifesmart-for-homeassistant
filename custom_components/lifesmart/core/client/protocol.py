@@ -32,7 +32,7 @@ class LSTimestamp:
     raw_data: bytes
 
     def as_dict(self) -> dict:
-        """将其转换为字典格式，以兼容旧代码或序列化需求。"""
+        """将其转换为字典格式，用于结构化序列化。"""
         return {
             "type": "timestamp",
             "index": self.index,
