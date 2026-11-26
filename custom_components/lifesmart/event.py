@@ -1,11 +1,10 @@
 """
 LifeSmart 事件平台实现。
 
-本模块实现LifeSmart智能家居系统的事件实体，支持：
-- 多类型事件处理（按钮、传感器、门窗等）
-- 映射驱动的事件配置和检测
-- 智能事件类型判断和数据处理
-- 实时事件触发和状态同步
+本模块实现LifeSmart智能家居系统的事件实体：
+- 事件类型只由 IO 配置的 event_value_map 决定，不按设备类型猜测
+- 逐实体实时推送每条判定一次并触发事件，不按值去重
+- 全局刷新只按 hub 当前设备表更新可用性，不触发事件
 
 创建者：@MapleEve
 技术架构：基于 Gen2 设备规格的统一配置管理
@@ -94,6 +93,7 @@ async def async_setup_entry(
                     event_key,
                     event_cfg,
                     hub.get_client(),
+                    config_entry.entry_id,
                 )
                 events.append(event)
                 _LOGGER.debug(
@@ -111,7 +111,8 @@ class LifeSmartEvent(LifeSmartEntity, EventEntity):
     """
     LifeSmart事件实现。
 
-    支持多类型设备的事件处理，包括按钮、传感器、门窗感应器等。
+    事件类型由该 IO 配置的 event_value_map 决定：处理后的值转成整数后在
+    map 中查到的事件类型才触发。
     """
 
     def __init__(
@@ -120,6 +121,7 @@ class LifeSmartEvent(LifeSmartEntity, EventEntity):
         sub_key: str,
         event_config: dict,
         client,
+        entry_id: str,
     ) -> None:
         """
         初始化事件实体。
@@ -129,11 +131,22 @@ class LifeSmartEvent(LifeSmartEntity, EventEntity):
             sub_key: 子设备键名
             event_config: 事件配置信息
             client: LifeSmart API客户端实例
+            entry_id: 配置条目ID，用于在全局刷新时读取 hub 当前设备表
         """
         super().__init__(device, client)
         self._device = device
         self._sub_key = sub_key
         self._event_config = event_config
+        self._entry_id = entry_id
+        self._attr_available = bool(device.get(DEVICE_DATA_KEY, {}))
+
+        if not isinstance(event_config.get("event_value_map"), dict):
+            _LOGGER.error(
+                "Event config for %s %s has no event_value_map; "
+                "this event entity will not trigger",
+                device.get(DEVICE_TYPE_KEY),
+                sub_key,
+            )
 
         # 从配置获取支持的事件类型
         self._attr_event_types = event_config.get(
@@ -147,8 +160,6 @@ class LifeSmartEvent(LifeSmartEntity, EventEntity):
         except ValueError:
             self._attr_device_class = EventDeviceClass.GENERIC
             _LOGGER.warning("Invalid event device class: %s", device_class)
-
-        self._last_event_data = None
 
     @property
     def unique_id(self) -> str:
@@ -175,8 +186,10 @@ class LifeSmartEvent(LifeSmartEntity, EventEntity):
     def available(self) -> bool:
         """
         返回True如果实体可用。
+
+        构造时按传入的设备数据取初值，之后由全局刷新按 hub 当前设备表更新。
         """
-        return bool(self._device.get(DEVICE_DATA_KEY, {}))
+        return self._attr_available
 
     def _trigger_event(self, event_type: str, event_data: dict | None = None) -> None:
         """
@@ -190,8 +203,8 @@ class LifeSmartEvent(LifeSmartEntity, EventEntity):
             _LOGGER.warning("Unsupported event type: %s", event_type)
             return
 
-        # 触发事件
-        self._trigger_event_with_data(event_type, event_data or {})
+        # 交给 Home Assistant EventEntity 记录本次事件
+        super()._trigger_event(event_type, event_data or {})
 
         _LOGGER.debug(
             "Triggered event %s for device %s with data: %s",
@@ -200,106 +213,130 @@ class LifeSmartEvent(LifeSmartEntity, EventEntity):
             event_data,
         )
 
-    @callback
-    def _handle_coordinator_update(self) -> None:
+    @staticmethod
+    def _to_map_key(processed_value: Any) -> int | None:
         """
-        处理来自协调器的更新数据。
-
-        处理IO数据并根据数值变化触发相应事件。
-        """
-        device_data = self._device.get(DEVICE_DATA_KEY, {})
-        io_data = device_data.get(self._sub_key)
-
-        if io_data is None:
-            return
-
-        # 处理IO数据
-        processed_value = process_io_data(self._event_config, io_data)
-
-        # 检查是否有新的事件数据
-        if processed_value != self._last_event_data:
-            self._last_event_data = processed_value
-
-            # 根据处理后的值确定事件类型
-            event_type, event_data = self._determine_event(processed_value)
-            if event_type:
-                self._trigger_event(event_type, event_data)
-
-        self.async_write_ha_state()
-
-    def _determine_event(self, processed_value: Any) -> tuple[str | None, dict]:
-        """
-        根据处理后的值确定事件类型和数据。
+        把处理后的值转成 event_value_map 的整数键。
 
         Args:
-            processed_value: 经过处理的设备数据值
+            processed_value: process_io_data 的返回值
 
         Returns:
-            tuple: (event_type, event_data) 事件类型和数据
+            int | None: 整数键；None、布尔、非整数或不能转成整数时返回 None
         """
-        event_data = {}
+        if processed_value is None or isinstance(processed_value, bool):
+            return None
+        if isinstance(processed_value, int):
+            return processed_value
+        if isinstance(processed_value, float):
+            return int(processed_value) if processed_value.is_integer() else None
+        if isinstance(processed_value, str):
+            try:
+                return int(processed_value.strip())
+            except ValueError:
+                return None
+        return None
 
-        if isinstance(processed_value, dict):
-            # 复杂事件数据
-            event_type = processed_value.get("event_type")
-            event_data = processed_value.get("event_data", {})
+    def _handle_io_data(self, io_data: dict) -> None:
+        """
+        按 event_value_map 判定一条 IO 数据，命中则触发事件。
 
-            # 添加通用属性
-            event_data["device_type"] = self._device.get(DEVICE_TYPE_KEY)
-            event_data["sub_key"] = self._sub_key
+        Args:
+            io_data: 本 sub_key 的 IO 数据（含 type、val 等字段）
+        """
+        event_value_map = self._event_config.get("event_value_map")
+        if not isinstance(event_value_map, dict):
+            _LOGGER.debug(
+                "No event_value_map for %s %s; event not triggered",
+                self._device.get(DEVICE_TYPE_KEY),
+                self._sub_key,
+            )
+            return
 
-        elif isinstance(processed_value, bool):
-            # 布尔值：按钮按下/释放
-            event_type = "button_press" if processed_value else None
-            event_data = {
-                "pressed": processed_value,
+        processed_value = process_io_data(self._event_config, io_data)
+        map_key = self._to_map_key(processed_value)
+        event_type = event_value_map.get(map_key) if map_key is not None else None
+        if event_type is None:
+            _LOGGER.debug(
+                "Value %r of %s %s is not in event_value_map; event not triggered",
+                processed_value,
+                self._device.get(DEVICE_TYPE_KEY),
+                self._sub_key,
+            )
+            return
+
+        self._trigger_event(
+            event_type,
+            {
+                "value": processed_value,
                 "device_type": self._device.get(DEVICE_TYPE_KEY),
                 "sub_key": self._sub_key,
-            }
+            },
+        )
+        self.async_write_ha_state()
 
-        elif isinstance(processed_value, (int, float)):
-            # 数值：可能是传感器触发
-            if processed_value > 0:
-                # 根据设备类型判断事件类型
-                device_type = self._device.get(DEVICE_TYPE_KEY, "")
-                if "DOOR" in device_type or "WIN" in device_type:
-                    event_type = (
-                        "door_opened" if processed_value == 1 else "door_closed"
-                    )
-                elif "PIR" in device_type or "SC" in device_type:
-                    event_type = "motion_detected"
-                else:
-                    event_type = "sensor_triggered"
+    @callback
+    def _handle_update(self, new_data: dict) -> None:
+        """
+        处理逐实体实时推送。
 
-                event_data = {
-                    "value": processed_value,
-                    "device_type": device_type,
-                    "sub_key": self._sub_key,
-                }
-            else:
-                event_type = None
+        载荷解析与 sensor 平台一致：有 msg 取 msg[sub_key]；有 sub_key 键取该键；
+        否则按平铺 IO 处理。每条推送判定一次，不按值去重。
+        """
+        if not new_data:
+            return
 
+        if "msg" in new_data and isinstance(new_data["msg"], dict):
+            io_data = new_data["msg"].get(self._sub_key, {})
+        elif self._sub_key in new_data:
+            io_data = new_data[self._sub_key]
         else:
-            # 其他类型
-            event_type = "data_updated"
-            event_data = {
-                "value": str(processed_value),
-                "device_type": self._device.get(DEVICE_TYPE_KEY),
-                "sub_key": self._sub_key,
-            }
+            io_data = new_data
 
-        return event_type, event_data
+        if not io_data:
+            return
+
+        self._handle_io_data(io_data)
+
+    @callback
+    def _handle_global_refresh(self) -> None:
+        """
+        处理全局刷新：只按 hub 当前设备表更新可用性，不触发事件。
+        """
+        hub = self.hass.data[DOMAIN][self._entry_id]["hub"]
+        current_device = next(
+            (
+                device
+                for device in hub.get_devices()
+                if device.get(HUB_ID_KEY) == self.agt
+                and device.get(DEVICE_ID_KEY) == self.me
+            ),
+            None,
+        )
+        self._attr_available = current_device is not None and self._sub_key in (
+            current_device.get(DEVICE_DATA_KEY) or {}
+        )
+        self.async_write_ha_state()
 
     async def async_added_to_hass(self) -> None:
         """
-        订阅状态更新。
+        订阅逐实体实时推送与全局刷新。
+
+        初始数据不触发事件。
         """
         await super().async_added_to_hass()
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,
+                f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{self.unique_id}",
+                self._handle_update,
+            )
+        )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
                 LIFESMART_SIGNAL_UPDATE_ENTITY,
-                self._handle_coordinator_update,
+                self._handle_global_refresh,
             )
         )
 

@@ -1,5 +1,5 @@
 """
-StaticConfigPreprocessor扩展 - Gen2-only DEVICE_CENTRIC_CONFIG预处理器
+ExtendedStaticConfigPreprocessor - Gen2-only DEVICE_CENTRIC_CONFIG预处理器
 
 核心功能:
 - 仅接受显式 _generation=2 的DEVICE_CENTRIC_CONFIG设备规格

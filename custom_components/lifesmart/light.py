@@ -1804,7 +1804,8 @@ class LifeSmartDimmerLight(LifeSmartBaseLight):
             safe_get(p2_data, "val"), "dimmer color temperature"
         )
         if temp_raw is not None:
-            ratio = (255 - temp_raw) / 255.0
+            # 规格 2.4.3 / 2.5 P2：[0,255]，0 表示暖光，255 表示冷光
+            ratio = temp_raw / 255.0
             self._attr_color_temp_kelvin = self._attr_min_color_temp_kelvin + ratio * (
                 self._attr_max_color_temp_kelvin - self._attr_min_color_temp_kelvin
             )
@@ -1850,7 +1851,8 @@ class LifeSmartDimmerLight(LifeSmartBaseLight):
                 if (max_k - min_k) != 0
                 else 0
             )
-            temp_val = round(255 - (ratio * 255))
+            # 规格 P2 色温值：0 暖光（min_kelvin），255 冷光（max_kelvin）
+            temp_val = round(ratio * 255)
 
             command_specs = [
                 (
