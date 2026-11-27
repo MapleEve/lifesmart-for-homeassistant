@@ -1,5 +1,6 @@
 """Strict Gen2 sensor platform tests."""
 
+import copy
 from unittest.mock import MagicMock
 
 import pytest
@@ -33,6 +34,7 @@ from ..utils.helpers import (
     group_devices_by_hub,
     validate_device_data,
 )
+from ..utils.typed_factories import create_power_meter_plug
 
 
 def _sensor_platform_devices():
@@ -52,20 +54,7 @@ def _sensor_platform_devices():
             "stat": 1,
             "ver": "0.0.0.7",
         },
-        {
-            "agt": get_hub_id(1),
-            "me": "4c7d",
-            "devtype": "SL_OE_3C",
-            "name": "Washing Machine Plug",
-            "data": {
-                "P1": {"type": lifesmart_const.CMD_TYPE_ON, "val": 1},
-                "P2": {"v": 1.5, "val": 1069547520},
-                "P3": {"v": 1200.0, "val": 1150681088},
-                "P4": {"type": lifesmart_const.CMD_TYPE_OFF, "val": 3000},
-            },
-            "stat": 1,
-            "ver": "0.0.0.7",
-        },
+        create_power_meter_plug(),
         {
             "agt": get_hub_id(6),
             "me": "SL_LK_LS",
@@ -171,7 +160,7 @@ class TestSensorSetup:
         for hub_index in range(len(TEST_HUB_IDS)):
             assert isinstance(filter_devices_by_hub(devices, hub_index), list)
 
-        assert len(hass.states.async_entity_ids("sensor")) == 18
+        assert len(hass.states.async_entity_ids("sensor")) == 19
 
         entity_registry = er.async_get(hass)
         created_entities = {
@@ -191,6 +180,7 @@ class TestSensorSetup:
             "sensor.study_co2_p5",
             "sensor.washing_machine_plug_p2",
             "sensor.washing_machine_plug_p3",
+            "sensor.washing_machine_plug_p4",
             "sensor.main_lock_bat",
             "sensor.boundary_test_sensor_t",
             "sensor.boundary_test_sensor_h",
@@ -344,9 +334,11 @@ class TestSensorEntity:
         domain_data = hass.data[lifesmart_const.DOMAIN][
             setup_integration_sensor_only.entry_id
         ]
-        devices = domain_data["devices"]
-        domain_data["devices"] = [
-            device for device in devices if device.get("me") != "SL_SC_THL"
+        # 模拟 hub 刷新整表替换（core/hub.py:450、:605 的 self.devices = new_devices）：
+        # 全局刷新读 hub 当前设备表，装载时保存的 domain_data["devices"] 保持不动。
+        hub = domain_data["hub"]
+        hub.get_devices.return_value = [
+            device for device in hub.get_devices() if device.get("me") != "SL_SC_THL"
         ]
 
         async_dispatcher_send(hass, lifesmart_const.LIFESMART_SIGNAL_UPDATE_ENTITY)
@@ -367,10 +359,10 @@ class TestSensorEntity:
             ),
             (
                 "sensor.washing_machine_plug_p3",
-                "4c7d",
+                "sensor_power_plug",
                 "P3",
                 1200,
-                {"val": 1153142784},
+                {"type": 3, "val": 1153142784},
                 1500.5,
             ),
             (
@@ -458,11 +450,17 @@ class TestSensorEntity:
         self, hass: HomeAssistant, setup_integration_sensor_only: ConfigEntry
     ):
         entity_id = "sensor.living_room_env_h"
-        devices = hass.data[lifesmart_const.DOMAIN][
-            setup_integration_sensor_only.entry_id
-        ]["devices"]
-        env_device = next(device for device in devices if device["me"] == "SL_SC_THL")
+        # 模拟 hub 刷新整表替换（core/hub.py:450、:605 的 self.devices = new_devices）：
+        # 新表是 hub 当前表的深拷贝，旧表中的设备数据不被就地修改。
+        hub = hass.data[lifesmart_const.DOMAIN][setup_integration_sensor_only.entry_id][
+            "hub"
+        ]
+        new_devices = copy.deepcopy(hub.get_devices())
+        env_device = next(
+            device for device in new_devices if device["me"] == "SL_SC_THL"
+        )
         env_device["data"].pop("H")
+        hub.get_devices.return_value = new_devices
 
         async_dispatcher_send(hass, lifesmart_const.LIFESMART_SIGNAL_UPDATE_ENTITY)
         await hass.async_block_till_done()

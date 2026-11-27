@@ -186,6 +186,29 @@ def mock_cover_devices_only():
     return create_gen2_devices(["SL_DOOYA"])
 
 
+@pytest.fixture
+def mock_outlet_devices_2_1():
+    """
+    创建规格基线 2.1 插座系列 9 个型号各一台的模拟数据列表。
+    按规格基线章节顺序：2.1.1 传统插座系列、2.1.2 计量插座系列。
+    """
+    from .utils.typed_factories import create_gen2_devices
+
+    return create_gen2_devices(
+        [
+            "SL_OL",
+            "SL_OL_3C",
+            "SL_OL_DE",
+            "SL_OL_UK",
+            "SL_OL_UL",
+            "OD_WE_OT1",
+            "SL_OE_3C",
+            "SL_OE_DE",
+            "SL_OE_W",
+        ]
+    )
+
+
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations):
     """
@@ -623,6 +646,31 @@ async def setup_integration_cover_only(
         mock_hub_class,
         mock_cover_devices_only,
         "SL_DOOYA",
+    ):
+        yield result
+
+
+@pytest.fixture
+async def setup_integration_outlets_2_1(
+    hass: HomeAssistant,
+    mock_config_entry: ConfigEntry,
+    mock_client: AsyncMock,
+    mock_hub_class: MagicMock,
+    mock_outlet_devices_2_1: list,
+):
+    """
+    专用的 setup fixture，仅加载规格基线 2.1 插座系列 9 个型号各一台。
+
+    用于逐 IO 验证 2.1.1 传统插座系列与 2.1.2 计量插座系列的
+    switch、sensor、number 实体。
+    """
+    async for result in _setup_integration_platform_generic(
+        hass,
+        mock_config_entry,
+        mock_client,
+        mock_hub_class,
+        mock_outlet_devices_2_1,
+        "outlets_2_1",
     ):
         yield result
 

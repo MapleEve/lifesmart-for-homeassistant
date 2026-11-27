@@ -197,27 +197,29 @@ class LifeSmartSwitch(LifeSmartEntity, SwitchEntity):
 
     @callback
     def _determine_device_class(self) -> SwitchDeviceClass:
-        """使用映射引擎获取设备类别。"""
+        """按 io_config 显式声明的 device_class 返回设备类别。
+
+        io_config 声明了 device_class 时按声明取值；未声明时为 SWITCH。
+        声明值不是合法的 SwitchDeviceClass 取值时视为配置错误，抛出
+        HomeAssistantError，不静默回落。
+        """
         # 通过 DeviceResolver 统一接口读取平台配置。
         from .core.resolver import get_device_resolver
 
         resolver = get_device_resolver()
         io_config = resolver.get_io_config(self._raw_device, "switch", self._sub_key)
 
-        # 从配置中获取设备类别
         if io_config and io_config.get("device_class"):
-            return io_config.get("device_class")
+            declared = io_config["device_class"]
+            try:
+                return SwitchDeviceClass(declared)
+            except ValueError as err:
+                raise HomeAssistantError(
+                    f"Invalid switch device_class {declared!r} for device "
+                    f"{self._raw_device.get('me', 'unknown')} IO port {self._sub_key}"
+                ) from err
 
-        result = resolver.resolve_device_config(self._raw_device)
-        device_config = (
-            result.device_config if result and result.device_config else None
-        )
-        model = (device_config.model if device_config else self.devtype) or ""
-        category = (device_config.category if device_config else None) or ""
-        if category == "switch" and model.startswith("SL_OL"):
-            return SwitchDeviceClass.OUTLET
-
-        # 默认为开关
+        # 未声明时为开关
         return SwitchDeviceClass.SWITCH
 
     @callback
@@ -352,7 +354,9 @@ class LifeSmartSwitch(LifeSmartEntity, SwitchEntity):
         - 定期状态校验
         - 设备离线恢复后的状态更新
         """
-        devices = self.hass.data[DOMAIN][self._entry_id]["devices"]
+        # 读 hub 当前设备表：hub 刷新时整表替换 self.devices，
+        # hass.data 中装载时保存的 "devices" 列表不会随之更新。
+        devices = self.hass.data[DOMAIN][self._entry_id]["hub"].get_devices()
         current_device = next(
             (
                 d

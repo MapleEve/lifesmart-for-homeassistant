@@ -101,9 +101,14 @@ class TestBatch11SensorRuntime:
         assert sensor.available is True
         sensor.async_write_ha_state.assert_called_once()
 
-        # Global refresh updates value and availability from hass.data.
+        # Global refresh updates value and availability from the hub's current
+        # device table (hub.get_devices()), not the "devices" list saved at setup.
         hass.data.setdefault(DOMAIN, {})["entry"] = {
-            "devices": [_device(data={"P1": {"val": 199, "name": "Temp"}})]
+            "hub": SimpleNamespace(
+                get_devices=MagicMock(
+                    return_value=[_device(data={"P1": {"val": 199, "name": "Temp"}})]
+                )
+            )
         }
         sensor.async_write_ha_state.reset_mock()
         await sensor._handle_global_refresh()
@@ -146,12 +151,18 @@ class TestBatch11SensorRuntime:
         )
         sensor._attr_available = True
 
-        hass.data.setdefault(DOMAIN, {})["entry"] = {"devices": []}
+        hass.data.setdefault(DOMAIN, {})["entry"] = {
+            "hub": SimpleNamespace(get_devices=MagicMock(return_value=[]))
+        }
         await sensor._handle_global_refresh()
         assert sensor.available is False
 
         sensor._attr_available = True
-        hass.data[DOMAIN]["entry"] = {"devices": [_device(data={})]}
+        hass.data[DOMAIN]["entry"] = {
+            "hub": SimpleNamespace(
+                get_devices=MagicMock(return_value=[_device(data={})])
+            )
+        }
         await sensor._handle_global_refresh()
         assert sensor.available is False
 
@@ -591,7 +602,9 @@ class TestBatch11ButtonFanLockRuntime:
         number_client = SimpleNamespace(
             async_send_single_command=AsyncMock(return_value=1)
         )
-        number = LifeSmartNumber(number_device, "P2", number_cfg, number_client)
+        number = LifeSmartNumber(
+            number_device, "P2", number_cfg, number_client, "entry"
+        )
         with pytest.raises(HomeAssistantError, match="result=1"):
             await number.async_set_native_value(12)
 
