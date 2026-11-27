@@ -50,6 +50,7 @@ _RAW_DEVICE_DATA = {
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
                         "processor_type": "type_bit_0_switch",
+                        "device_class": "outlet",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -79,6 +80,7 @@ _RAW_DEVICE_DATA = {
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
                         "processor_type": "type_bit_0_switch",
+                        "device_class": "outlet",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -108,6 +110,7 @@ _RAW_DEVICE_DATA = {
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
                         "processor_type": "type_bit_0_switch",
+                        "device_class": "outlet",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -137,6 +140,7 @@ _RAW_DEVICE_DATA = {
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
                         "processor_type": "type_bit_0_switch",
+                        "device_class": "outlet",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -166,6 +170,7 @@ _RAW_DEVICE_DATA = {
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
                         "processor_type": "type_bit_0_switch",
+                        "device_class": "outlet",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -195,6 +200,7 @@ _RAW_DEVICE_DATA = {
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
                         "processor_type": "type_bit_0_switch",
+                        "device_class": "outlet",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -225,6 +231,24 @@ _RAW_DEVICE_DATA = {
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
                         "processor_type": "type_bit_0_switch",
+                        "device_class": "outlet",
+                        "commands": {
+                            "on": {
+                                "type": CMD_TYPE_ON,
+                                "val": 1,
+                            },
+                            "off": {
+                                "type": CMD_TYPE_OFF,
+                                "val": 0,
+                            },
+                        },
+                    },
+                    "P4": {
+                        "description": "power_threshold_enable",
+                        "data_type": "binary_switch",
+                        "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "outlet",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -243,8 +267,8 @@ _RAW_DEVICE_DATA = {
                     "P2": {
                         "description": "energy",
                         "data_type": "energy",
-                        "conversion": "ieee754_float",
-                                      "processor_type": "ieee754_float",
+                        "conversion": "v_field",
+                        "processor_type": "v_field",
                         "device_class": "energy",
                         "unit_of_measurement": "kWh",
                         "state_class": "total_increasing",
@@ -252,11 +276,18 @@ _RAW_DEVICE_DATA = {
                     "P3": {
                         "description": "power",
                         "data_type": "power",
-                        "conversion": "ieee754_float",
-                                      "processor_type": "ieee754_float",
+                        "conversion": "v_field",
+                        "processor_type": "v_field",
                         "device_class": "power",
                         "unit_of_measurement": "W",
                         "state_class": "measurement",
+                    },
+                    "P4": {
+                        "description": "power_threshold",
+                        "data_type": "power_threshold",
+                        "conversion": "direct_value",
+                        "processor_type": "direct_value",
+                        "unit_of_measurement": "W",
                     },
                 },
             },
@@ -264,22 +295,21 @@ _RAW_DEVICE_DATA = {
                 "io_configs": {
                     "P4": {
                         "description": "power_threshold",
-                        "data_type": "power",
+                        "data_type": "power_threshold",
                         "conversion": "direct_value",
-                                      "processor_type": "direct_value",
+                        "processor_type": "direct_value",
                         "device_class": "power",
                         "unit_of_measurement": "W",
-                        "min": 0,
-                        "max": 3500,
+                        "min": 0,  # 非规格来源，PM 裁定
+                        "max": 3500,  # 非规格来源，PM 裁定
+                        "step": 1,  # 非规格来源，PM 裁定
+                        "device_value_type": "int",
+                        "set_command_by_state": {
+                            "state_processor_type": "type_bit_0_switch",
+                            "on": "enable_and_set",
+                            "off": "disable_and_set",
+                        },
                         "commands": {
-                            "enable": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "disable": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
                             "enable_and_set": {
                                 "type": CMD_TYPE_SET_VAL,
                             },
@@ -306,6 +336,24 @@ _RAW_DEVICE_DATA = {
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
                         "processor_type": "type_bit_0_switch",
+                        "device_class": "outlet",
+                        "commands": {
+                            "on": {
+                                "type": CMD_TYPE_ON,
+                                "val": 1,
+                            },
+                            "off": {
+                                "type": CMD_TYPE_OFF,
+                                "val": 0,
+                            },
+                        },
+                    },
+                    "P4": {
+                        "description": "power_threshold_enable",
+                        "data_type": "binary_switch",
+                        "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "outlet",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -324,8 +372,8 @@ _RAW_DEVICE_DATA = {
                     "P2": {
                         "description": "energy",
                         "data_type": "energy",
-                        "conversion": "ieee754_float",
-                                      "processor_type": "ieee754_float",
+                        "conversion": "v_field",
+                        "processor_type": "v_field",
                         "device_class": "energy",
                         "unit_of_measurement": "kWh",
                         "state_class": "total_increasing",
@@ -333,11 +381,18 @@ _RAW_DEVICE_DATA = {
                     "P3": {
                         "description": "power",
                         "data_type": "power",
-                        "conversion": "ieee754_float",
-                                      "processor_type": "ieee754_float",
+                        "conversion": "v_field",
+                        "processor_type": "v_field",
                         "device_class": "power",
                         "unit_of_measurement": "W",
                         "state_class": "measurement",
+                    },
+                    "P4": {
+                        "description": "power_threshold",
+                        "data_type": "power_threshold",
+                        "conversion": "direct_value",
+                        "processor_type": "direct_value",
+                        "unit_of_measurement": "W",
                     },
                 },
             },
@@ -347,16 +402,19 @@ _RAW_DEVICE_DATA = {
                         "description": "power_threshold",
                         "data_type": "power_threshold",
                         "conversion": "direct_value",
-                                      "processor_type": "direct_value",
+                        "processor_type": "direct_value",
+                        "device_class": "power",
+                        "unit_of_measurement": "W",
+                        "min": 0,  # 非规格来源，PM 裁定
+                        "max": 3500,  # 非规格来源，PM 裁定
+                        "step": 1,  # 非规格来源，PM 裁定
+                        "device_value_type": "int",
+                        "set_command_by_state": {
+                            "state_processor_type": "type_bit_0_switch",
+                            "on": "enable_and_set",
+                            "off": "disable_and_set",
+                        },
                         "commands": {
-                            "enable": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "disable": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
                             "enable_and_set": {
                                 "type": CMD_TYPE_SET_VAL,
                             },
@@ -383,6 +441,24 @@ _RAW_DEVICE_DATA = {
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
                         "processor_type": "type_bit_0_switch",
+                        "device_class": "outlet",
+                        "commands": {
+                            "on": {
+                                "type": CMD_TYPE_ON,
+                                "val": 1,
+                            },
+                            "off": {
+                                "type": CMD_TYPE_OFF,
+                                "val": 0,
+                            },
+                        },
+                    },
+                    "P4": {
+                        "description": "power_threshold_enable",
+                        "data_type": "binary_switch",
+                        "conversion": "type_bit_0",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "outlet",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -401,8 +477,8 @@ _RAW_DEVICE_DATA = {
                     "P2": {
                         "description": "energy",
                         "data_type": "energy",
-                        "conversion": "ieee754_float",
-                                      "processor_type": "ieee754_float",
+                        "conversion": "v_field",
+                        "processor_type": "v_field",
                         "device_class": "energy",
                         "unit_of_measurement": "kWh",
                         "state_class": "total_increasing",
@@ -410,11 +486,18 @@ _RAW_DEVICE_DATA = {
                     "P3": {
                         "description": "power",
                         "data_type": "power",
-                        "conversion": "ieee754_float",
-                                      "processor_type": "ieee754_float",
+                        "conversion": "v_field",
+                        "processor_type": "v_field",
                         "device_class": "power",
                         "unit_of_measurement": "W",
                         "state_class": "measurement",
+                    },
+                    "P4": {
+                        "description": "power_threshold",
+                        "data_type": "power_threshold",
+                        "conversion": "direct_value",
+                        "processor_type": "direct_value",
+                        "unit_of_measurement": "W",
                     },
                 },
             },
@@ -424,16 +507,19 @@ _RAW_DEVICE_DATA = {
                         "description": "power_threshold",
                         "data_type": "power_threshold",
                         "conversion": "direct_value",
-                                      "processor_type": "direct_value",
+                        "processor_type": "direct_value",
+                        "device_class": "power",
+                        "unit_of_measurement": "W",
+                        "min": 0,  # 非规格来源，PM 裁定
+                        "max": 3500,  # 非规格来源，PM 裁定
+                        "step": 1,  # 非规格来源，PM 裁定
+                        "device_value_type": "int",
+                        "set_command_by_state": {
+                            "state_processor_type": "type_bit_0_switch",
+                            "on": "enable_and_set",
+                            "off": "disable_and_set",
+                        },
                         "commands": {
-                            "enable": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "disable": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
                             "enable_and_set": {
                                 "type": CMD_TYPE_SET_VAL,
                             },

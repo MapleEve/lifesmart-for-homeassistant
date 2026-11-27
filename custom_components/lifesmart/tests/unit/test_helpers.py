@@ -125,9 +125,7 @@ class TestDeviceTypeCheckers:
     def test_is_light_with_factory_devices(self):
         """使用工厂函数创建的设备数据测试 is_light 函数。"""
         # 获取灯光类设备
-        light_devices = create_gen2_devices(
-            ["SL_LI_WW", "SL_CT_RGBW", "SL_SPOT"]
-        )
+        light_devices = create_gen2_devices(["SL_LI_WW", "SL_CT_RGBW", "SL_SPOT"])
 
         # 白光调光灯
         light_bright = find_test_device_by_type(light_devices, "SL_LI_WW")
@@ -302,13 +300,17 @@ class TestDeviceTypeCheckers:
         base_device["data"]["P5"]["val"] = 3
         assert is_switch(base_device) is False
         assert is_climate(base_device) is True  # P5=3是温控版
-        assert is_sensor(base_device) is False  # thermostat mode is climate + binary_sensor
+        assert (
+            is_sensor(base_device) is False
+        )  # thermostat mode is climate + binary_sensor
 
         # 测试位掩码处理: P5=0x0103 & 0xFF = 3
         base_device["data"]["P5"]["val"] = 0x0103
         assert is_switch(base_device) is False
         assert is_climate(base_device) is True  # P5&0xFF=3是温控版
-        assert is_sensor(base_device) is False  # thermostat mode is climate + binary_sensor
+        assert (
+            is_sensor(base_device) is False
+        )  # thermostat mode is climate + binary_sensor
 
 
 class TestFindTestDevice:
@@ -353,14 +355,13 @@ class TestSwitchSubdeviceAndGetters:
 
         # 计量插座
         assert is_switch_subdevice("SL_OE_3C", "P1") is True
-        assert is_switch_subdevice("SL_OE_3C", "P4") is False
+        # P4 门限使能开关（main 已有）
+        assert is_switch_subdevice("SL_OE_3C", "P4") is True
         assert is_switch_subdevice("SL_OE_3C", "P2") is False
 
     def test_get_switch_subdevices_with_factory_devices(self):
         """使用工厂函数创建的设备数据测试获取开关子设备。"""
-        switch_devices = create_gen2_devices(
-            ["SL_SW_IF3", "SL_OL", "SL_P_SW"]
-        )
+        switch_devices = create_gen2_devices(["SL_SW_IF3", "SL_OL", "SL_P_SW"])
 
         # 标准三路开关
         sw_if3 = find_test_device(switch_devices, "SL_SW_IF3")
@@ -644,7 +645,7 @@ class TestSubdeviceLogicParametrized:
             ("SL_P_SW", "P10", False),  # P10超出范围
             ("SL_OL", "O", True),  # 智能插座开关
             ("SL_OE_3C", "P1", True),  # 计量插座P1是开关
-            ("SL_OE_3C", "P4", False),  # 计量插座P4是number/threshold
+            ("SL_OE_3C", "P4", True),  # P4 门限使能开关（main 已有）
             (
                 "SL_ETDOOR",
                 "P2",
@@ -997,7 +998,9 @@ class TestDeviceTypeAdvancedScenarios:
             "data": {"P5": {"val": 0x0103}},  # 高位有其他数据，低8位是3
         }
         assert is_climate(nature_temp_control) is True, "P5的低8位为3应该是温控版"
-        assert is_sensor(nature_temp_control) is False, "温控版超能面板当前不产生sensor实体"
+        assert (
+            is_sensor(nature_temp_control) is False
+        ), "温控版超能面板当前不产生sensor实体"
 
         # P5值为非3的情况
         nature_switch = {"devtype": "SL_NATURE", "data": {"P5": {"val": 1}}}
@@ -1178,7 +1181,9 @@ class TestHelpersCoverageEnhancement:
         """测试灯光子设备的边界条件。"""
         # strict Gen2 不再对generic设备添加P/L/HS灯光回退
         for p in ["P1", "P2", "P3", "P4"]:
-            assert is_light_subdevice("generic", p) is False, f"{p}不应该通过回退成为灯光子设备"
+            assert (
+                is_light_subdevice("generic", p) is False
+            ), f"{p}不应该通过回退成为灯光子设备"
 
         # 测试L子设备
         for light_key in ["L1", "L2", "L3"]:
@@ -1187,7 +1192,9 @@ class TestHelpersCoverageEnhancement:
             ), f"{light_key}不应该通过回退成为灯光子设备"
 
         # 测试特殊的HS子设备
-        assert is_light_subdevice("generic", "HS") is False, "HS不应该通过回退成为灯光子设备"
+        assert (
+            is_light_subdevice("generic", "HS") is False
+        ), "HS不应该通过回退成为灯光子设备"
 
         # 测试被排除的P子设备
         for p in ["P5", "P6", "P7", "P8", "P9", "P10"]:
@@ -1592,11 +1599,15 @@ class TestHelpersCoverageEnhancement:
         """测试超能面板传感器判断的完整覆盖。"""
         # 测试P5=3的超能面板（温控版）
         nature_climate = {"devtype": "SL_NATURE", "data": {"P5": {"val": 3}}}
-        assert is_sensor(nature_climate) is False, "P5=3的超能面板当前是climate+binary_sensor"
+        assert (
+            is_sensor(nature_climate) is False
+        ), "P5=3的超能面板当前是climate+binary_sensor"
 
         # 测试P5!=3的超能面板
         nature_non_climate = {"devtype": "SL_NATURE", "data": {"P5": {"val": 1}}}
-        assert is_sensor(nature_non_climate) is True, "P5=1的超能面板当前暴露P4/P5传感器"
+        assert (
+            is_sensor(nature_non_climate) is True
+        ), "P5=1的超能面板当前暴露P4/P5传感器"
 
         # 测试缺少P5数据的超能面板
         nature_no_p5 = {"devtype": "SL_NATURE", "data": {}}
@@ -1814,7 +1825,9 @@ class TestMissingCodePathsCoverage:
         """测试is_light_subdevice对P数字键的边界处理"""
         # strict Gen2 不再对generic设备添加P/L/HS灯光回退
         for p in ["P1", "P2", "P3", "P4"]:
-            assert is_light_subdevice("generic", p) is False, f"{p}不应该通过回退成为灯光子设备"
+            assert (
+                is_light_subdevice("generic", p) is False
+            ), f"{p}不应该通过回退成为灯光子设备"
 
         # 测试P5及以上应该被排除
         for p in ["P5", "P6", "P7", "P8", "P9", "P10"]:
@@ -1827,7 +1840,9 @@ class TestMissingCodePathsCoverage:
             ), f"{light_l_key}不应该通过回退成为灯光子设备"
 
         # 测试HS特殊键
-        assert is_light_subdevice("generic", "HS") is False, "HS不应该通过回退成为灯光子设备"
+        assert (
+            is_light_subdevice("generic", "HS") is False
+        ), "HS不应该通过回退成为灯光子设备"
 
     def test_device_type_missing_data_structure(self):
         """测试缺少数据结构的设备。"""
@@ -1885,7 +1900,11 @@ class TestDeviceTypeDetectionEdgeCases:
         device_no_data = {"devtype": "SL_SW_IF3"}
 
         subdevices = get_switch_subdevices(device_no_data)
-        assert subdevices == ["L1", "L2", "L3"], "平台映射来自Gen2规格，不依赖当前data键"
+        assert subdevices == [
+            "L1",
+            "L2",
+            "L3",
+        ], "平台映射来自Gen2规格，不依赖当前data键"
 
     def test_is_switch_with_empty_subdevices(self):
         """测试设备类型检测函数只接受设备字典参数。"""

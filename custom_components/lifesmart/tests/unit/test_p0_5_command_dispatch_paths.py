@@ -65,8 +65,12 @@ async def test_sl_p_sw_switch_turn_on_uses_commands_not_light_switch_helper(hass
     device = create_gen2_devices(["SL_P_SW"])[0]
     client = SimpleNamespace(
         async_send_single_command=AsyncMock(return_value=0),
-        turn_on_light_switch_async=AsyncMock(side_effect=AssertionError("legacy helper used")),
-        turn_off_light_switch_async=AsyncMock(side_effect=AssertionError("legacy helper used")),
+        turn_on_light_switch_async=AsyncMock(
+            side_effect=AssertionError("legacy helper used")
+        ),
+        turn_off_light_switch_async=AsyncMock(
+            side_effect=AssertionError("legacy helper used")
+        ),
     )
     switch = LifeSmartSwitch(
         raw_device=device,
@@ -104,9 +108,7 @@ async def test_async_send_io_command_success_returns_zero(monkeypatch):
     )
     client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
 
-    result = await async_send_io_command(
-        client, device, "switch", "P1", "on"
-    )
+    result = await async_send_io_command(client, device, "switch", "P1", "on")
 
     assert result == 0
     resolver.get_io_config.assert_any_call(device, "switch", "P1")
@@ -126,9 +128,7 @@ async def test_async_send_io_command_nonzero_result_raises_contract_error(monkey
     client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=17))
 
     with pytest.raises(HomeAssistantError) as exc_info:
-        await async_send_io_command(
-            client, device, "switch", "P1", "on"
-        )
+        await async_send_io_command(client, device, "switch", "P1", "on")
 
     error_message = str(exc_info.value)
     assert "device-p0-5" in error_message
@@ -147,9 +147,7 @@ async def test_sl_p_sw_real_device_specs_switch_p1_command_dispatch_success():
     device = create_gen2_devices(["SL_P_SW"])[0]
     client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
 
-    result = await async_send_io_command(
-        client, device, "switch", "P1", "on"
-    )
+    result = await async_send_io_command(client, device, "switch", "P1", "on")
 
     assert result == 0
     expected = get_io_command(device, "switch", "P1", "on")
@@ -228,10 +226,14 @@ def _patch_command_resolver(monkeypatch, commands: dict) -> MagicMock:
     return resolver
 
 
-def _patch_synthetic_light_constructor_config(monkeypatch, light_module, commands_by_io: dict) -> None:
+def _patch_synthetic_light_constructor_config(
+    monkeypatch, light_module, commands_by_io: dict
+) -> None:
     """PURE UNIT/SYNTHETIC light constructor seam; not release-positive metadata."""
 
-    def _synthetic_require_light_io_config(raw_device: dict, io_key: str | None) -> dict:
+    def _synthetic_require_light_io_config(
+        raw_device: dict, io_key: str | None
+    ) -> dict:
         return {
             "description": f"synthetic P0-5 light {io_key} io",
             "data_type": "binary_switch",
@@ -247,7 +249,9 @@ def _patch_synthetic_light_constructor_config(monkeypatch, light_module, command
     )
 
 
-def _patch_platform_resolver(monkeypatch, module_path: str, platform_config: dict) -> MagicMock:
+def _patch_platform_resolver(
+    monkeypatch, module_path: str, platform_config: dict
+) -> MagicMock:
     resolver = MagicMock()
     resolver.get_platform_config.return_value = platform_config
     monkeypatch.setattr(
@@ -269,7 +273,9 @@ def _client_base_with_send_spy(monkeypatch) -> LifeSmartClientBase:
 
 
 @pytest.mark.asyncio
-async def test_synthetic_fan_boundary_turn_on_uses_resolved_command_metadata(monkeypatch):
+async def test_synthetic_fan_boundary_turn_on_uses_resolved_command_metadata(
+    monkeypatch,
+):
     """PURE UNIT/SYNTHETIC boundary; not release-positive metadata evidence."""
     import custom_components.lifesmart.fan as fan_module
 
@@ -338,7 +344,9 @@ async def test_synthetic_siren_boundary_turn_off_uses_resolved_command_metadata(
     )
     client = SimpleNamespace(
         async_send_single_command=AsyncMock(return_value=0),
-        async_send_command=AsyncMock(side_effect=AssertionError("legacy siren send used")),
+        async_send_command=AsyncMock(
+            side_effect=AssertionError("legacy siren send used")
+        ),
     )
     siren = LifeSmartSiren(device, client, "entry-p0-5", "P1", device["data"]["P1"])
     siren.hass = hass
@@ -443,7 +451,9 @@ async def test_number_set_value_uses_resolved_command_metadata(monkeypatch):
     )
     client = SimpleNamespace(
         async_send_single_command=AsyncMock(return_value=0),
-        async_send_command=AsyncMock(side_effect=AssertionError("legacy number send used")),
+        async_send_command=AsyncMock(
+            side_effect=AssertionError("legacy number send used")
+        ),
     )
     number = LifeSmartNumber(
         device,
@@ -456,6 +466,7 @@ async def test_number_set_value_uses_resolved_command_metadata(monkeypatch):
             "commands": {"set_value": {"type": 931}},
         },
         client,
+        "entry",
     )
 
     await number.async_set_native_value(62)
@@ -468,7 +479,9 @@ async def test_number_set_value_uses_resolved_command_metadata(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_light_brightness_turn_on_uses_resolved_command_metadata(monkeypatch, hass):
+async def test_light_brightness_turn_on_uses_resolved_command_metadata(
+    monkeypatch, hass
+):
     """Light single-command writes must use resolver command metadata type."""
     import custom_components.lifesmart.light as light_module
 
@@ -488,8 +501,12 @@ async def test_light_brightness_turn_on_uses_resolved_command_metadata(monkeypat
     monkeypatch.setattr(light_module, "process_light_state", _synthetic_light_state)
     client = SimpleNamespace(
         async_send_single_command=AsyncMock(return_value=0),
-        turn_on_light_switch_async=AsyncMock(side_effect=AssertionError("legacy light helper used")),
-        turn_off_light_switch_async=AsyncMock(side_effect=AssertionError("legacy light helper used")),
+        turn_on_light_switch_async=AsyncMock(
+            side_effect=AssertionError("legacy light helper used")
+        ),
+        turn_off_light_switch_async=AsyncMock(
+            side_effect=AssertionError("legacy light helper used")
+        ),
     )
     light = LifeSmartBrightnessLight(device, client, "entry-p0-5", "P1")
     light.hass = hass
@@ -557,12 +574,8 @@ async def test_light_dual_rgbw_effect_uses_resolved_multi_command_metadata(
     }
     resolver = MagicMock()
     resolver.get_io_config.side_effect = lambda raw_device, platform, io_key: {
-        "RGBW": {
-            "commands": {"on": {"idx": "RGBW_META", "type": 951, "val": 7}}
-        },
-        "DYN": {
-            "commands": {"set_effect_on": {"idx": "DYN_META", "type": 952}}
-        },
+        "RGBW": {"commands": {"on": {"idx": "RGBW_META", "type": 951, "val": 7}}},
+        "DYN": {"commands": {"set_effect_on": {"idx": "DYN_META", "type": 952}}},
     }[io_key]
     monkeypatch.setattr(
         "custom_components.lifesmart.core.command_dispatch.get_device_resolver",

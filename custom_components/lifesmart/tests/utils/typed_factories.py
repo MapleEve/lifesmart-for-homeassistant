@@ -50,8 +50,9 @@ def create_power_meter_plug() -> Dict[str, Any]:
         "name": "Washing Machine Plug",
         "data": {
             "P1": {"type": CMD_TYPE_ON, "val": 1},  # 开关状态
-            "P2": {"v": 1.5, "val": 1069547520},  # 累计用电量 IEEE754
-            "P3": {"v": 1200.0, "val": 1150681088},  # 当前功率 IEEE754
+            # P2/P3 的 type 3 不是该 IO 行所列字段，取附录 3.4.1 浮点类型例值（推论）
+            "P2": {"type": 3, "v": 1.5, "val": 1069547520},  # 累计用电量 IEEE754
+            "P3": {"type": 3, "v": 1200.0, "val": 1150681088},  # 当前功率 IEEE754
             "P4": {"type": CMD_TYPE_OFF, "val": 3000},  # 功率门限
         },
         "stat": 1,
@@ -247,6 +248,125 @@ def create_smart_lock() -> Dict[str, Any]:
             "EVTLO": {"val": 4121, "type": 1},  # 实时开锁信息
             "ALM": {"val": 2},  # 告警信息
             "BAT": {"val": 88},  # 电池电量
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# ============================================================================
+# === 2.1 插座系列其余型号（按规格基线章节顺序） ===
+#
+# IO 字段依据规格基线 2.1.1/2.1.2（经仓库规格 md）：
+# - O / P1 开关、P4 功率门限只写 type、val；
+# - P2 用电量、P3 功率写 type、val、v，其中 type 3 取附录 3.4.1 浮点类型例值（推论）。
+# 设备层字段沿用既有工厂（agt、me、devtype、name、data、stat、ver），不写 fullCls。
+# agt、me、name 为测试身份。
+# ============================================================================
+
+
+# 2.1.1 SL_OL_3C - 智慧插座
+def create_smart_plug_3c() -> Dict[str, Any]:
+    """创建智慧插座设备 (SL_OL_3C)，依据规格基线 2.1.1。"""
+    return {
+        "agt": get_hub_id(0),
+        "me": "sw_ol_3c",
+        "devtype": "SL_OL_3C",
+        "name": "Smart Outlet 3C",
+        "data": {"O": {"type": CMD_TYPE_ON, "val": 1}},
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.1.1 SL_OL_DE - 智慧插座
+def create_smart_plug_de() -> Dict[str, Any]:
+    """创建智慧插座设备 (SL_OL_DE)，依据规格基线 2.1.1。"""
+    return {
+        "agt": get_hub_id(0),
+        "me": "sw_ol_de",
+        "devtype": "SL_OL_DE",
+        "name": "Smart Outlet DE",
+        "data": {"O": {"type": CMD_TYPE_ON, "val": 1}},
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.1.1 SL_OL_UK - 智慧插座
+def create_smart_plug_uk() -> Dict[str, Any]:
+    """创建智慧插座设备 (SL_OL_UK)，依据规格基线 2.1.1。"""
+    return {
+        "agt": get_hub_id(0),
+        "me": "sw_ol_uk",
+        "devtype": "SL_OL_UK",
+        "name": "Smart Outlet UK",
+        "data": {"O": {"type": CMD_TYPE_ON, "val": 1}},
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.1.1 SL_OL_UL - 智慧插座
+def create_smart_plug_ul() -> Dict[str, Any]:
+    """创建智慧插座设备 (SL_OL_UL)，依据规格基线 2.1.1。"""
+    return {
+        "agt": get_hub_id(0),
+        "me": "sw_ol_ul",
+        "devtype": "SL_OL_UL",
+        "name": "Smart Outlet UL",
+        "data": {"O": {"type": CMD_TYPE_ON, "val": 1}},
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.1.1 OD_WE_OT1 - 智慧插座
+def create_outdoor_plug_ot1() -> Dict[str, Any]:
+    """创建智慧插座设备 (OD_WE_OT1)，依据规格基线 2.1.1。"""
+    return {
+        "agt": get_hub_id(0),
+        "me": "od_we_ot1",
+        "devtype": "OD_WE_OT1",
+        "name": "Outdoor Outlet OT1",
+        "data": {"P1": {"type": CMD_TYPE_ON, "val": 1}},
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.1.2 SL_OE_DE - 计量插座
+def create_power_meter_plug_de() -> Dict[str, Any]:
+    """创建计量插座设备 (SL_OE_DE)，依据规格基线 2.1.2。"""
+    return {
+        "agt": get_hub_id(1),
+        "me": "oe_de",
+        "devtype": "SL_OE_DE",
+        "name": "Power Meter Plug DE",
+        "data": {
+            "P1": {"type": CMD_TYPE_ON, "val": 1},  # 开关状态
+            "P2": {"type": 3, "v": 1.5, "val": 1069547520},  # 累计用电量 IEEE754
+            "P3": {"type": 3, "v": 1200.0, "val": 1150681088},  # 当前功率 IEEE754
+            "P4": {"type": CMD_TYPE_OFF, "val": 3000},  # 功率门限
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.1.2 SL_OE_W - 计量插座
+def create_power_meter_plug_w() -> Dict[str, Any]:
+    """创建计量插座设备 (SL_OE_W)，依据规格基线 2.1.2。"""
+    return {
+        "agt": get_hub_id(1),
+        "me": "oe_w",
+        "devtype": "SL_OE_W",
+        "name": "Power Meter Plug W",
+        "data": {
+            "P1": {"type": CMD_TYPE_ON, "val": 1},  # 开关状态
+            "P2": {"type": 3, "v": 1.5, "val": 1069547520},  # 累计用电量 IEEE754
+            "P3": {"type": 3, "v": 1200.0, "val": 1150681088},  # 当前功率 IEEE754
+            "P4": {"type": CMD_TYPE_OFF, "val": 3000},  # 功率门限
         },
         "stat": 1,
         "ver": "0.0.0.7",
@@ -555,7 +675,14 @@ def _device(me: str, devtype: str, name: str, data: Dict[str, Any]) -> Dict[str,
 
 GEN2_DEVICE_FACTORIES = {
     "SL_OL": create_smart_plug,
+    "SL_OL_3C": create_smart_plug_3c,
+    "SL_OL_DE": create_smart_plug_de,
+    "SL_OL_UK": create_smart_plug_uk,
+    "SL_OL_UL": create_smart_plug_ul,
+    "OD_WE_OT1": create_outdoor_plug_ot1,
     "SL_OE_3C": create_power_meter_plug,
+    "SL_OE_DE": create_power_meter_plug_de,
+    "SL_OE_W": create_power_meter_plug_w,
     "SL_SW_IF3": create_switch_if3,
     "SL_LI_WW": create_dimmer_light,
     "SL_CT_RGBW": create_rgbw_light,
@@ -563,7 +690,10 @@ GEN2_DEVICE_FACTORIES = {
         "single_io_rgbw_single_test",
         "SL_LI_RGBW",
         "Single IO RGBW Single Test",
-        {"RGBW": {"type": CMD_TYPE_ON, "val": 0x00FF0080}, "DYN": {"type": CMD_TYPE_OFF, "val": 0}},
+        {
+            "RGBW": {"type": CMD_TYPE_ON, "val": 0x00FF0080},
+            "DYN": {"type": CMD_TYPE_OFF, "val": 0},
+        },
     ),
     "SL_SC_RGB": create_mock_device_single_io_rgb_light,
     "SL_SPOT": create_mock_device_spot_rgb_light,
@@ -571,7 +701,10 @@ GEN2_DEVICE_FACTORIES = {
         "quantum_light",
         "OD_WE_QUAN",
         "Quantum Light",
-        {"P1": {"type": CMD_TYPE_ON, "val": 100}, "P2": {"type": CMD_TYPE_ON, "val": 0x00FF0000}},
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 100},
+            "P2": {"type": CMD_TYPE_ON, "val": 0x00FF0000},
+        },
     ),
     "SL_LI_GD1": lambda: _device(
         "wall_dimmer_light",
@@ -583,13 +716,21 @@ GEN2_DEVICE_FACTORIES = {
         "outdoor_light",
         "SL_LI_UG1",
         "Outdoor Light",
-        {"P1": {"type": CMD_TYPE_ON, "val": 100 << 24}, "P2": {"val": 100}, "P3": {"val": 0}, "P4": {"v": 100, "val": 100}},
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 100 << 24},
+            "P2": {"val": 100},
+            "P3": {"val": 0},
+            "P4": {"v": 100, "val": 100},
+        },
     ),
     "MSL_IRCTL": lambda: _device(
         "spot_rgbw_light",
         "MSL_IRCTL",
         "Spot RGBW Light",
-        {"RGBW": {"type": CMD_TYPE_ON, "val": 0x00FF0080}, "DYN": {"type": CMD_TYPE_OFF, "val": 0}},
+        {
+            "RGBW": {"type": CMD_TYPE_ON, "val": 0x00FF0080},
+            "DYN": {"type": CMD_TYPE_OFF, "val": 0},
+        },
     ),
     "SL_SC_THL": create_environment_sensor,
     "SL_SC_G": create_door_sensor,
@@ -597,7 +738,10 @@ GEN2_DEVICE_FACTORIES = {
         "SL_SC_MHW", "SL_SC_MHW", "Motion Sensor", {"M": {"val": 1}, "V": {"val": 82}}
     ),
     "SL_SC_WA": lambda: _device(
-        "SL_SC_WA", "SL_SC_WA", "Water Leak Sensor", {"WA": {"val": 1}, "V": {"val": 78}}
+        "SL_SC_WA",
+        "SL_SC_WA",
+        "Water Leak Sensor",
+        {"WA": {"val": 1}, "V": {"val": 78}},
     ),
     "SL_LK_LS": create_smart_lock,
     "SL_SC_BB": lambda: _device(
@@ -607,8 +751,12 @@ GEN2_DEVICE_FACTORIES = {
         "SL_P_B", "SL_P_B", "Button", {"B": {"val": 1}, "V": {"val": 95}}
     ),
     "SL_DOOYA": create_curtain_motor,
-    "SL_ETDOOR": lambda: _device("SL_ETDOOR", "SL_ETDOOR", "Garage Door", {"P1": {"val": 0}}),
-    "SL_SW_WIN": lambda: _device("SL_SW_WIN", "SL_SW_WIN", "Generic Cover", {"P1": {"val": 50}}),
+    "SL_ETDOOR": lambda: _device(
+        "SL_ETDOOR", "SL_ETDOOR", "Garage Door", {"P1": {"val": 0}}
+    ),
+    "SL_SW_WIN": lambda: _device(
+        "SL_SW_WIN", "SL_SW_WIN", "Generic Cover", {"P1": {"val": 50}}
+    ),
     "SL_NATURE": create_thermostat_panel,
     "V_AIR_P": lambda: _device(
         "V_AIR_P",

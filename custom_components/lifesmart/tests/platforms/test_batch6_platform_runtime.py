@@ -1,5 +1,6 @@
 """PURE UNIT/SYNTHETIC Batch6 platform runtime branch coverage without real HA live/network."""
 
+import copy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -24,6 +25,9 @@ from custom_components.lifesmart.core.const import (
     HUB_ID_KEY,
     DOMAIN,
 )
+
+from ..utils.helpers import get_hub_id
+from ..utils.typed_factories import create_power_meter_plug
 
 
 def _device(devtype="SL_SW_IF3", me="dev1", data=None, name="Batch6 Device"):
@@ -349,9 +353,6 @@ class TestBatch6NumberAndSwitchRuntimeBranches:
     @pytest.mark.asyncio
     async def test_number_mapping_conversion_commands_updates_and_device_info(self):
         """PURE UNIT/SYNTHETIC guard plus entity runtime branches; production config used for release-positive command metadata."""
-        from custom_components.lifesmart.core.command_dispatch import (
-            get_io_command_with_value,
-        )
         from custom_components.lifesmart.core.config.device_specs import (
             DEVICE_SPECS_DATA,
         )
@@ -370,44 +371,63 @@ class TestBatch6NumberAndSwitchRuntimeBranches:
             "io_configs"
         ]["P4"]
         client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
-        number_device = _device(
-            "SL_OE_3C",
-            me="sensor_power_plug",
-            data={"P4": {"val": 50}},
-            name="Number Device",
-        )
+        number_device = copy.deepcopy(create_power_meter_plug())
+        number_device[DEVICE_DATA_KEY]["P4"] = {"type": CMD_TYPE_ON, "val": 50}
         number = LifeSmartNumber(
             number_device,
             "P4",
             {**number_config, "step": 0.5, "mode": "bad", "device_class": "bad"},
             client,
+            "entry",
         )
         assert number.mode == NumberMode.SLIDER
         assert number.native_step == 0.5
         assert number.available is True
+        # 规格基线 2.1.2 P4：按当前上报 type 的奇偶选设门限命令（PM 答复「按奇偶读」）。
+        # 奇（使能）→ enable_and_set（207），偶（不使能）→ disable_and_set（206），
+        # 缺 type 时使能状态未知，报错不下发。
         assert number._get_set_command_name() == "enable_and_set"
-        assert number._convert_to_device_value(25) == 25
+        number._io_data = {"type": CMD_TYPE_OFF, "val": 50}
+        assert number._get_set_command_name() == "disable_and_set"
+        number._io_data = {"val": 50}
+        with pytest.raises(HomeAssistantError):
+            number._get_set_command_name()
+        number._io_data = {"type": CMD_TYPE_ON, "val": 50}
+        assert number._get_set_command_name() == "enable_and_set"
+        device_value = number._convert_to_device_value(25)
+        assert device_value == 25
+        assert isinstance(device_value, int)
         assert number._convert_from_device_value("bad") is None
         assert number.device_info["manufacturer"]
 
         await number.async_set_native_value(4000)
-        expected_set = get_io_command_with_value(
-            number_device, "number", "P4", "enable_and_set", 3500
-        )
+        # 使能并设门限：type=207,val=门限值（规格基线 2.1.2 P4）；4000 夹到上限 3500。
         client.async_send_single_command.assert_awaited_once_with(
-            "hub1",
+            get_hub_id(1),
             "sensor_power_plug",
-            expected_set.idx,
-            expected_set.command_type,
-            expected_set.val,
+            "P4",
+            207,
+            3500,
         )
+        assert isinstance(client.async_send_single_command.await_args.args[4], int)
         number.async_write_ha_state = MagicMock()
         number._number_config = {
             "conversion": "scale",
             "scale": 10,
             "processor_type": "direct_value",
         }
-        number._handle_coordinator_update()
+        number.hass = SimpleNamespace(
+            data={
+                DOMAIN: {
+                    "entry": {
+                        "hub": SimpleNamespace(
+                            get_devices=MagicMock(return_value=[number_device])
+                        )
+                    }
+                }
+            }
+        )
+        number._handle_global_refresh()
         assert number.native_value == 5
         number.async_write_ha_state.assert_called_once()
 
@@ -416,6 +436,7 @@ class TestBatch6NumberAndSwitchRuntimeBranches:
             "P2",
             {"min_value": 0, "max_value": 10, "conversion": "inverse", "commands": []},
             SimpleNamespace(async_send_single_command=AsyncMock()),
+            "entry",
         )
         assert inverse._get_set_command_name() == "set_value"
         assert inverse._convert_to_device_value(3) == 7
@@ -468,27 +489,36 @@ class TestBatch6NumberAndSwitchRuntimeBranches:
         )
         assert switch.is_on is False
 
+        # 全局刷新读 hub 当前设备表（hub.get_devices()），不读装载时的 "devices"。
         hass.data.setdefault(DOMAIN, {})["entry"] = {
-            "devices": [
-                _device(
-                    "SL_P_SW",
-                    me="SL_P_SW",
-                    data={"P1": {"type": CMD_TYPE_ON, "val": 1}},
+            "hub": SimpleNamespace(
+                get_devices=MagicMock(
+                    return_value=[
+                        _device(
+                            "SL_P_SW",
+                            me="SL_P_SW",
+                            data={"P1": {"type": CMD_TYPE_ON, "val": 1}},
+                        )
+                    ]
                 )
-            ]
+            )
         }
         await switch._handle_global_refresh()
         assert switch.is_on is True
 
         switch._attr_is_on = False
         hass.data[DOMAIN]["entry"] = {
-            "devices": [
-                _device(
-                    "OTHER_SWITCH",
-                    me="other",
-                    data={"P1": {"type": CMD_TYPE_ON, "val": 1}},
+            "hub": SimpleNamespace(
+                get_devices=MagicMock(
+                    return_value=[
+                        _device(
+                            "OTHER_SWITCH",
+                            me="other",
+                            data={"P1": {"type": CMD_TYPE_ON, "val": 1}},
+                        )
+                    ]
                 )
-            ]
+            )
         }
         await switch._handle_global_refresh()
         assert switch.is_on is False

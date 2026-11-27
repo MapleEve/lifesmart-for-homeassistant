@@ -32,6 +32,17 @@ def _resolution(source_mapping):
     )
 
 
+def _hass_with_hub_devices(devices):
+    """hass stub whose hub returns the given current device table."""
+    return SimpleNamespace(
+        data={
+            DOMAIN: {
+                "entry": {"hub": SimpleNamespace(get_devices=lambda: list(devices))}
+            }
+        }
+    )
+
+
 def _number_device(data=None):
     return {
         "agt": "hub_number",
@@ -127,6 +138,7 @@ async def test_number_set_native_value_clamps_converts_and_uses_configured_comma
             "scale": 2,
         },
         client,
+        "entry",
     )
 
     await entity.async_set_native_value(300)
@@ -158,6 +170,7 @@ async def test_number_set_native_value_uses_resolver_metadata_when_entity_config
             "commands": {"read": {"type": 0x10}},
         },
         client,
+        "entry",
     )
 
     await entity.async_set_native_value(12)
@@ -179,12 +192,14 @@ def test_number_conversion_modes_and_invalid_device_values_are_deterministic():
         "P1",
         {"description": "direct", "min": 0, "max": 100},
         SimpleNamespace(async_send_command=AsyncMock()),
+        "entry",
     )
     percentage = LifeSmartNumber(
         _number_device(),
         "P2",
         {"description": "percent", "min": 10, "max": 30, "conversion": "percentage"},
         SimpleNamespace(async_send_command=AsyncMock()),
+        "entry",
     )
     scaled = LifeSmartNumber(
         _number_device(),
@@ -197,12 +212,14 @@ def test_number_conversion_modes_and_invalid_device_values_are_deterministic():
             "scale": 4,
         },
         SimpleNamespace(async_send_command=AsyncMock()),
+        "entry",
     )
     inverse = LifeSmartNumber(
         _number_device(),
         "P4",
         {"description": "inverse", "min": 10, "max": 20, "conversion": "inverse"},
         SimpleNamespace(async_send_command=AsyncMock()),
+        "entry",
     )
 
     assert direct._convert_to_device_value(12.5) == 12.5
@@ -218,9 +235,10 @@ def test_number_conversion_modes_and_invalid_device_values_are_deterministic():
 
 
 def test_number_update_processes_io_data_and_writes_ha_state(monkeypatch):
-    """Coordinator updates should process IO payload before storing native value."""
+    """Global refresh should process IO payload before storing native value."""
+    device = _number_device({"P3": {"val": 26}})
     entity = LifeSmartNumber(
-        _number_device({"P3": {"val": 26}}),
+        device,
         "P3",
         {
             "description": "scaled",
@@ -231,11 +249,13 @@ def test_number_update_processes_io_data_and_writes_ha_state(monkeypatch):
             "processor_type": "direct_value",
         },
         SimpleNamespace(async_send_command=AsyncMock()),
+        "entry",
     )
     writes = []
     monkeypatch.setattr(entity, "async_write_ha_state", lambda: writes.append(True))
+    entity.hass = _hass_with_hub_devices([device])
 
-    entity._handle_coordinator_update()
+    entity._handle_global_refresh()
 
     assert entity.native_value == 13
     assert writes == [True]
@@ -243,16 +263,19 @@ def test_number_update_processes_io_data_and_writes_ha_state(monkeypatch):
 
 def test_number_update_ignores_missing_io_data(monkeypatch):
     """Missing IO payload should not force unavailable or write stale HA state."""
+    device = _number_device({})
     entity = LifeSmartNumber(
-        _number_device({}),
+        device,
         "missing",
         {"description": "missing", "min": 0, "max": 100},
         SimpleNamespace(async_send_command=AsyncMock()),
+        "entry",
     )
     writes = []
     monkeypatch.setattr(entity, "async_write_ha_state", lambda: writes.append(True))
+    entity.hass = _hass_with_hub_devices([device])
 
-    entity._handle_coordinator_update()
+    entity._handle_global_refresh()
 
     assert entity.native_value is None
     assert writes == []

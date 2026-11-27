@@ -1082,7 +1082,9 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
 
         检查设备和子设备的存在性，更新可用性状态。
         """
-        devices = self.hass.data[DOMAIN][self._entry_id]["devices"]
+        # 读 hub 当前设备表：hub 刷新时整表替换 self.devices，
+        # hass.data 中装载时保存的 "devices" 列表不会随之更新。
+        devices = self.hass.data[DOMAIN][self._entry_id]["hub"].get_devices()
         current_device = next(
             (
                 d
