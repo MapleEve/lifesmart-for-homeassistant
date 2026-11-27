@@ -65,6 +65,7 @@ def create_switch_if3() -> Dict[str, Any]:
     """
     创建三联开关设备 (SL_SW_IF3)。
     基于官方文档2.2.1的SL_SW_IF3真实规格。
+    dark1–3、bright1–3 依据规格基线 2.2.1 子表 B，只写 type、val。
     """
     return {
         "agt": get_hub_id(1),
@@ -76,6 +77,14 @@ def create_switch_if3() -> Dict[str, Any]:
             "L1": {"type": CMD_TYPE_ON, "val": 1, "name": "Living", "v": 1},
             "L2": {"type": CMD_TYPE_OFF, "val": 0, "name": "study", "v": 0},
             "L3": {"type": CMD_TYPE_ON, "val": 1, "name": "Kid", "v": 1},
+            # 关状态指示灯：静态蓝（W=0，bit0~7 Blue）
+            "dark1": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "dark2": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "dark3": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            # 开状态指示灯：附录 3.2 动态值「青草」（W>0 为动态模式）
+            "bright1": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+            "bright2": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+            "bright3": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
         },
         "stat": 1,
         "ver": "0.0.0.7",
@@ -367,6 +376,346 @@ def create_power_meter_plug_w() -> Dict[str, Any]:
             "P2": {"type": 3, "v": 1.5, "val": 1069547520},  # 累计用电量 IEEE754
             "P3": {"type": 3, "v": 1200.0, "val": 1150681088},  # 当前功率 IEEE754
             "P4": {"type": CMD_TYPE_OFF, "val": 3000},  # 功率门限
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# ============================================================================
+# === 2.2.1 传统开关系列（按规格基线表内顺序） ===
+#
+# IO 字段依据规格基线 2.2.1（经仓库规格 md），每个 IO 只写 type、val：
+# - L1/L2/L3 开关：type%2==1 打开、type%2==0 关闭，val 忽略；
+# - 子表 A（SL_SF_RC、SL_SW_RC）dark/bright：val 为指示灯亮度 0～1023；
+# - 子表 B/C/D dark*/bright*：val 位域 bit0~7 Blue、bit8~15 Green、
+#   bit16~23 Red、bit24~31 White，White>0 为动态模式（动态值见附录 3.2）。
+# dark* 取静态蓝 0x000000FF，bright* 取附录 3.2「青草」0x8218CC80。
+# 设备层字段同 2.1（agt、me、devtype、name、data、stat、ver），不写 fullCls；
+# 版本变体（SL_SW_IF1/2/3 的基础码与 V2/V3/V4）在 conftest fixture 中深拷贝设置。
+# SL_SW_IF3 沿用既有工厂 create_switch_if3。agt、me、name 为测试身份。
+# ============================================================================
+
+
+# 2.2.1 子表 A SL_SF_RC
+def create_switch_sf_rc() -> Dict[str, Any]:
+    """创建传统开关设备 (SL_SF_RC)，依据规格基线 2.2.1。"""
+    return {
+        "agt": get_hub_id(1),
+        "me": "sl_sf_rc",
+        "devtype": "SL_SF_RC",
+        "name": "Switch SF RC",
+        "data": {
+            "L1": {"type": CMD_TYPE_ON, "val": 1},
+            "L2": {"type": CMD_TYPE_OFF, "val": 0},
+            "L3": {"type": CMD_TYPE_ON, "val": 1},
+            "dark": {"type": CMD_TYPE_OFF, "val": 341},  # 关状态指示灯亮度
+            "bright": {"type": CMD_TYPE_ON, "val": 1023},  # 开状态指示灯亮度
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.2.1 子表 A SL_SW_RC
+def create_switch_sw_rc() -> Dict[str, Any]:
+    """创建传统开关设备 (SL_SW_RC)，依据规格基线 2.2.1。"""
+    return {
+        "agt": get_hub_id(1),
+        "me": "sl_sw_rc",
+        "devtype": "SL_SW_RC",
+        "name": "Switch SW RC",
+        "data": {
+            "L1": {"type": CMD_TYPE_ON, "val": 1},
+            "L2": {"type": CMD_TYPE_OFF, "val": 0},
+            "L3": {"type": CMD_TYPE_ON, "val": 1},
+            "dark": {"type": CMD_TYPE_OFF, "val": 341},  # 关状态指示灯亮度
+            "bright": {"type": CMD_TYPE_ON, "val": 1023},  # 开状态指示灯亮度
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.2.1 子表 B SL_SF_IF3
+def create_switch_sf_if3() -> Dict[str, Any]:
+    """创建传统开关设备 (SL_SF_IF3)，依据规格基线 2.2.1。"""
+    return {
+        "agt": get_hub_id(1),
+        "me": "sl_sf_if3",
+        "devtype": "SL_SF_IF3",
+        "name": "Switch SF IF3",
+        "data": {
+            "L1": {"type": CMD_TYPE_ON, "val": 1},
+            "L2": {"type": CMD_TYPE_OFF, "val": 0},
+            "L3": {"type": CMD_TYPE_ON, "val": 1},
+            "dark1": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "dark2": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "dark3": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "bright1": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+            "bright2": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+            "bright3": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.2.1 子表 B SL_SW_CP3
+def create_switch_cp3() -> Dict[str, Any]:
+    """创建传统开关设备 (SL_SW_CP3)，依据规格基线 2.2.1。"""
+    return {
+        "agt": get_hub_id(1),
+        "me": "sl_sw_cp3",
+        "devtype": "SL_SW_CP3",
+        "name": "Switch SW CP3",
+        "data": {
+            "L1": {"type": CMD_TYPE_ON, "val": 1},
+            "L2": {"type": CMD_TYPE_OFF, "val": 0},
+            "L3": {"type": CMD_TYPE_ON, "val": 1},
+            "dark1": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "dark2": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "dark3": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "bright1": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+            "bright2": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+            "bright3": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.2.1 子表 B SL_SW_RC3
+def create_switch_rc3() -> Dict[str, Any]:
+    """创建传统开关设备 (SL_SW_RC3)，依据规格基线 2.2.1。"""
+    return {
+        "agt": get_hub_id(1),
+        "me": "sl_sw_rc3",
+        "devtype": "SL_SW_RC3",
+        "name": "Switch SW RC3",
+        "data": {
+            "L1": {"type": CMD_TYPE_ON, "val": 1},
+            "L2": {"type": CMD_TYPE_OFF, "val": 0},
+            "L3": {"type": CMD_TYPE_ON, "val": 1},
+            "dark1": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "dark2": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "dark3": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "bright1": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+            "bright2": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+            "bright3": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.2.1 子表 C SL_SW_IF2
+def create_switch_if2() -> Dict[str, Any]:
+    """创建传统开关设备 (SL_SW_IF2)，依据规格基线 2.2.1。"""
+    return {
+        "agt": get_hub_id(1),
+        "me": "sl_sw_if2",
+        "devtype": "SL_SW_IF2",
+        "name": "Switch SW IF2",
+        "data": {
+            "L1": {"type": CMD_TYPE_ON, "val": 1},
+            "L2": {"type": CMD_TYPE_OFF, "val": 0},
+            "dark1": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "dark2": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "bright1": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+            "bright2": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.2.1 子表 C SL_SF_IF2
+def create_switch_sf_if2() -> Dict[str, Any]:
+    """创建传统开关设备 (SL_SF_IF2)，依据规格基线 2.2.1。"""
+    return {
+        "agt": get_hub_id(1),
+        "me": "sl_sf_if2",
+        "devtype": "SL_SF_IF2",
+        "name": "Switch SF IF2",
+        "data": {
+            "L1": {"type": CMD_TYPE_ON, "val": 1},
+            "L2": {"type": CMD_TYPE_OFF, "val": 0},
+            "dark1": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "dark2": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "bright1": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+            "bright2": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.2.1 子表 C SL_SW_CP2
+def create_switch_cp2() -> Dict[str, Any]:
+    """创建传统开关设备 (SL_SW_CP2)，依据规格基线 2.2.1。"""
+    return {
+        "agt": get_hub_id(1),
+        "me": "sl_sw_cp2",
+        "devtype": "SL_SW_CP2",
+        "name": "Switch SW CP2",
+        "data": {
+            "L1": {"type": CMD_TYPE_ON, "val": 1},
+            "L2": {"type": CMD_TYPE_OFF, "val": 0},
+            "dark1": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "dark2": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "bright1": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+            "bright2": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.2.1 子表 C SL_SW_FE2
+def create_switch_fe2() -> Dict[str, Any]:
+    """创建传统开关设备 (SL_SW_FE2)，依据规格基线 2.2.1。"""
+    return {
+        "agt": get_hub_id(1),
+        "me": "sl_sw_fe2",
+        "devtype": "SL_SW_FE2",
+        "name": "Switch SW FE2",
+        "data": {
+            "L1": {"type": CMD_TYPE_ON, "val": 1},
+            "L2": {"type": CMD_TYPE_OFF, "val": 0},
+            "dark1": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "dark2": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "bright1": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+            "bright2": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.2.1 子表 C SL_SW_RC2
+def create_switch_rc2() -> Dict[str, Any]:
+    """创建传统开关设备 (SL_SW_RC2)，依据规格基线 2.2.1。"""
+    return {
+        "agt": get_hub_id(1),
+        "me": "sl_sw_rc2",
+        "devtype": "SL_SW_RC2",
+        "name": "Switch SW RC2",
+        "data": {
+            "L1": {"type": CMD_TYPE_ON, "val": 1},
+            "L2": {"type": CMD_TYPE_OFF, "val": 0},
+            "dark1": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "dark2": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "bright1": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+            "bright2": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.2.1 子表 D SL_SW_IF1
+def create_switch_if1() -> Dict[str, Any]:
+    """创建传统开关设备 (SL_SW_IF1)，依据规格基线 2.2.1。"""
+    return {
+        "agt": get_hub_id(1),
+        "me": "sl_sw_if1",
+        "devtype": "SL_SW_IF1",
+        "name": "Switch SW IF1",
+        "data": {
+            "L1": {"type": CMD_TYPE_ON, "val": 1},
+            "dark": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "bright": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.2.1 子表 D SL_SF_IF1
+def create_switch_sf_if1() -> Dict[str, Any]:
+    """创建传统开关设备 (SL_SF_IF1)，依据规格基线 2.2.1。"""
+    return {
+        "agt": get_hub_id(1),
+        "me": "sl_sf_if1",
+        "devtype": "SL_SF_IF1",
+        "name": "Switch SF IF1",
+        "data": {
+            "L1": {"type": CMD_TYPE_ON, "val": 1},
+            "dark": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "bright": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.2.1 子表 D SL_SW_CP1
+def create_switch_cp1() -> Dict[str, Any]:
+    """创建传统开关设备 (SL_SW_CP1)，依据规格基线 2.2.1。"""
+    return {
+        "agt": get_hub_id(1),
+        "me": "sl_sw_cp1",
+        "devtype": "SL_SW_CP1",
+        "name": "Switch SW CP1",
+        "data": {
+            "L1": {"type": CMD_TYPE_ON, "val": 1},
+            "dark": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "bright": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.2.1 子表 D SL_SW_FE1
+def create_switch_fe1() -> Dict[str, Any]:
+    """创建传统开关设备 (SL_SW_FE1)，依据规格基线 2.2.1。"""
+    return {
+        "agt": get_hub_id(1),
+        "me": "sl_sw_fe1",
+        "devtype": "SL_SW_FE1",
+        "name": "Switch SW FE1",
+        "data": {
+            "L1": {"type": CMD_TYPE_ON, "val": 1},
+            "dark": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "bright": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.2.1 子表 D SL_OL_W（PM「当开关」：L1 为开关）
+def create_switch_ol_w() -> Dict[str, Any]:
+    """创建传统开关设备 (SL_OL_W)，依据规格基线 2.2.1。"""
+    return {
+        "agt": get_hub_id(1),
+        "me": "sl_ol_w",
+        "devtype": "SL_OL_W",
+        "name": "Switch OL W",
+        "data": {
+            "L1": {"type": CMD_TYPE_ON, "val": 1},
+            "dark": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "bright": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+# 2.2.1 子表 D SL_SW_RC1
+def create_switch_rc1() -> Dict[str, Any]:
+    """创建传统开关设备 (SL_SW_RC1)，依据规格基线 2.2.1。"""
+    return {
+        "agt": get_hub_id(1),
+        "me": "sl_sw_rc1",
+        "devtype": "SL_SW_RC1",
+        "name": "Switch SW RC1",
+        "data": {
+            "L1": {"type": CMD_TYPE_ON, "val": 1},
+            "dark": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "bright": {"type": CMD_TYPE_ON, "val": 0x8218CC80},
         },
         "stat": 1,
         "ver": "0.0.0.7",
@@ -683,7 +1032,23 @@ GEN2_DEVICE_FACTORIES = {
     "SL_OE_3C": create_power_meter_plug,
     "SL_OE_DE": create_power_meter_plug_de,
     "SL_OE_W": create_power_meter_plug_w,
+    "SL_SF_RC": create_switch_sf_rc,
+    "SL_SW_RC": create_switch_sw_rc,
     "SL_SW_IF3": create_switch_if3,
+    "SL_SF_IF3": create_switch_sf_if3,
+    "SL_SW_CP3": create_switch_cp3,
+    "SL_SW_RC3": create_switch_rc3,
+    "SL_SW_IF2": create_switch_if2,
+    "SL_SF_IF2": create_switch_sf_if2,
+    "SL_SW_CP2": create_switch_cp2,
+    "SL_SW_FE2": create_switch_fe2,
+    "SL_SW_RC2": create_switch_rc2,
+    "SL_SW_IF1": create_switch_if1,
+    "SL_SF_IF1": create_switch_sf_if1,
+    "SL_SW_CP1": create_switch_cp1,
+    "SL_SW_FE1": create_switch_fe1,
+    "SL_OL_W": create_switch_ol_w,
+    "SL_SW_RC1": create_switch_rc1,
     "SL_LI_WW": create_dimmer_light,
     "SL_CT_RGBW": create_rgbw_light,
     "SL_LI_RGBW": lambda: _device(

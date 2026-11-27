@@ -209,6 +209,64 @@ def mock_outlet_devices_2_1():
     )
 
 
+@pytest.fixture
+def mock_switch_devices_2_2_1():
+    """
+    创建规格基线 2.2.1 传统开关系列 17 个型号各一台的模拟数据列表。
+    按规格基线表内顺序：子表 A、B、C、D。
+    """
+    from .utils.typed_factories import create_gen2_devices
+
+    return create_gen2_devices(
+        [
+            "SL_SF_RC",
+            "SL_SW_RC",
+            "SL_SW_IF3",
+            "SL_SF_IF3",
+            "SL_SW_CP3",
+            "SL_SW_RC3",
+            "SL_SW_IF2",
+            "SL_SF_IF2",
+            "SL_SW_CP2",
+            "SL_SW_FE2",
+            "SL_SW_RC2",
+            "SL_SW_IF1",
+            "SL_SF_IF1",
+            "SL_SW_CP1",
+            "SL_SW_FE1",
+            "SL_OL_W",
+            "SL_SW_RC1",
+        ]
+    )
+
+
+@pytest.fixture
+def mock_switch_if_version_devices_2_2_1():
+    """
+    创建 SL_SW_IF3、SL_SW_IF2、SL_SW_IF1 的版本变体模拟数据列表，共 12 台。
+
+    每个码 4 台：base（删除 fullCls）、V2、V3、V4（fullCls 为 `<码>_Vn`）。
+    设备取自对应工厂的深拷贝，只改 me（加 `_base`/`_v2`/`_v3`/`_v4` 后缀）
+    与 fullCls，IO 数据不变。
+    """
+    from copy import deepcopy
+
+    from .utils.typed_factories import GEN2_DEVICE_FACTORIES
+
+    devices = []
+    for devtype in ("SL_SW_IF3", "SL_SW_IF2", "SL_SW_IF1"):
+        factory_device = GEN2_DEVICE_FACTORIES[devtype]()
+        for variant in ("base", "V2", "V3", "V4"):
+            device = deepcopy(factory_device)
+            device["me"] = f"{factory_device['me']}_{variant.lower()}"
+            if variant == "base":
+                device.pop("fullCls", None)
+            else:
+                device["fullCls"] = f"{devtype}_{variant}"
+            devices.append(device)
+    return devices
+
+
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations):
     """
@@ -671,6 +729,54 @@ async def setup_integration_outlets_2_1(
         mock_hub_class,
         mock_outlet_devices_2_1,
         "outlets_2_1",
+    ):
+        yield result
+
+
+@pytest.fixture
+async def setup_integration_switches_2_2_1(
+    hass: HomeAssistant,
+    mock_config_entry: ConfigEntry,
+    mock_client: AsyncMock,
+    mock_hub_class: MagicMock,
+    mock_switch_devices_2_2_1: list,
+):
+    """
+    专用的 setup fixture，仅加载规格基线 2.2.1 传统开关系列 17 个型号各一台。
+
+    用于逐 IO 验证 L 口开关（switch）与 dark*/bright* 指示灯（light）实体。
+    """
+    async for result in _setup_integration_platform_generic(
+        hass,
+        mock_config_entry,
+        mock_client,
+        mock_hub_class,
+        mock_switch_devices_2_2_1,
+        "switches_2_2_1",
+    ):
+        yield result
+
+
+@pytest.fixture
+async def setup_integration_switches_2_2_1_versions(
+    hass: HomeAssistant,
+    mock_config_entry: ConfigEntry,
+    mock_client: AsyncMock,
+    mock_hub_class: MagicMock,
+    mock_switch_if_version_devices_2_2_1: list,
+):
+    """
+    专用的 setup fixture，仅加载 SL_SW_IF3/IF2/IF1 的 12 台版本变体。
+
+    用于验证版本变体的实体集合、unique_id 与设备注册表 model。
+    """
+    async for result in _setup_integration_platform_generic(
+        hass,
+        mock_config_entry,
+        mock_client,
+        mock_hub_class,
+        mock_switch_if_version_devices_2_2_1,
+        "switches_2_2_1_versions",
     ):
         yield result
 

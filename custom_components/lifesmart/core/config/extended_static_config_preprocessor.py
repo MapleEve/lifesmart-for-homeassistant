@@ -228,7 +228,11 @@ class DeviceCentricConfigProcessor:
     def _process_version_modes_from_new_format(
         self, version_modes: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """Process DEVICE_CENTRIC version_modes as strict static descriptors."""
+        """Process DEVICE_CENTRIC version_modes as strict static descriptors.
+
+        版本项声明了 model 时一并带入，供解析器选中该版本时作为设备型号；
+        未声明则不写该键。
+        """
         processed_versions = {}
         if not isinstance(version_modes, dict):
             return processed_versions
@@ -240,6 +244,8 @@ class DeviceCentricConfigProcessor:
                 "name": version_config.get("name", str(version)),
                 "platforms": self._process_platforms_from_new_format(version_config),
             }
+            if "model" in version_config:
+                processed_versions[version]["model"] = version_config["model"]
         return processed_versions
 
     def _process_dynamic_modes_from_new_format(
