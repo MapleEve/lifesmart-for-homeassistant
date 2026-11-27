@@ -1097,7 +1097,7 @@ class TestLightCoverageEnhancement:
         entity_id = "light.white_light_bulb"
         initial_state = _state(hass, entity_id).state
         entry_id = list(hass.data[DOMAIN].keys())[0]
-        hass.data[DOMAIN][entry_id]["devices"] = []
+        hass.data[DOMAIN][entry_id]["hub"].get_devices.return_value = []
 
         async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
         await hass.async_block_till_done()

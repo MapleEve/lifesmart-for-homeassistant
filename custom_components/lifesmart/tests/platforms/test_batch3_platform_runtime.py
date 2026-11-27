@@ -553,15 +553,15 @@ class TestBatch3LightRuntime:
         assert light.is_on is True
         assert light._raw_device[DEVICE_DATA_KEY][light_io]["type"] == CMD_TYPE_ON
 
-        hass.data.setdefault(DOMAIN, {})["entry"] = {
-            "devices": [
-                _device(
-                    "SL_SW_IF3",
-                    me="sw1",
-                    data={light_io: {"type": CMD_TYPE_OFF, "val": 0}},
-                )
-            ]
-        }
+        hub = MagicMock()
+        hub.get_devices.return_value = [
+            _device(
+                "SL_SW_IF3",
+                me="sw1",
+                data={light_io: {"type": CMD_TYPE_OFF, "val": 0}},
+            )
+        ]
+        hass.data.setdefault(DOMAIN, {})["entry"] = {"hub": hub}
         light._handle_global_refresh()
         assert light.is_on is False
 

@@ -436,6 +436,7 @@ def _create_light_entity_from_mapping(
     │ "spot_rgb"      │ LifeSmartSPOTRGBL    │ SPOT RGB灯带            │
     │ "spot_rgbw"     │ LifeSmartSPOTRGBWL   │ SPOT RGBW灯带           │
     │ "single_io_rgbw"│ LifeSmartSingleIORG  │ 单IO RGBW灯泡/灯带      │
+    │ "indicator"     │ LifeSmartIndicatorL  │ 开关面板指示灯          │
     │ "dual_rgbw"     │ LifeSmartDualIORGBWL │ 双IO RGBW控制器         │
     │ "quantum"       │ LifeSmartQuantumL    │ 量子灯(OD_WE_QUAN)      │
     │ "cover_light"   │ LifeSmartCoverLight  │ 车库门/窗帘附属灯       │
@@ -499,6 +500,8 @@ def _create_light_entity_from_mapping(
         return LifeSmartSPOTRGBLight(device, client, entry_id)
     elif data_type == "single_io_rgbw_light":
         return LifeSmartSingleIORGBWLight(device, client, entry_id, sub_key)
+    elif data_type == "indicator_light":
+        return LifeSmartIndicatorLight(device, client, entry_id, sub_key)
     elif data_type == "cover_light":
         return LifeSmartCoverLight(device, client, entry_id, sub_key)
     else:  # 默认基础灯光
@@ -695,7 +698,7 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin, AB
         ├── 唯一标识: 基于DOMAIN+agt+me的设备唯一标识符
         ├── 设备名称: 用户友好的设备显示名称
         ├── 制造商信息: LifeSmart品牌标识
-        ├── 设备型号: 基于devtype的设备型号
+        ├── 设备型号: 基于 Gen2 resolver 解析出的型号
         ├── 固件版本: 设备的软件版本信息
         └── 网关关联: 通过via_device关联到对应的LifeSmart网关
 
@@ -720,11 +723,24 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin, AB
             # 制造商: "LifeSmart"
             # 版本: "1.2.3"
         """
+        from .core.resolver import get_device_resolver
+
+        # 与 core/entity.py 的 device_info 同一路径取型号：版本化设备取已声明的
+        # 版本 model，避免同一设备的 switch/light 实体在设备注册表里互相覆盖 model。
+        resolver = get_device_resolver()
+        result = resolver.resolve_device_config(self._raw_device)
+        if not result or not result.success or not result.device_config:
+            error_message = result.error_message if result else "unknown error"
+            raise HomeAssistantError(
+                f"Device {self.me} failed strict Gen2 resolution for device_info: "
+                f"{error_message}"
+            )
+
         return DeviceInfo(
             identifiers={(DOMAIN, self.agt, self.me)},
             name=self._device_name,
             manufacturer=MANUFACTURER,
-            model=self.devtype,
+            model=result.device_config.model,
             sw_version=self._raw_device.get(DEVICE_VERSION_KEY, "unknown"),
             via_device=(DOMAIN, self.agt),
         )
@@ -963,7 +979,7 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin, AB
         └── 状态更新后必须调用async_write_ha_state()
         """
         try:
-            devices = self.hass.data[DOMAIN][self._entry_id]["devices"]
+            devices = self.hass.data[DOMAIN][self._entry_id]["hub"].get_devices()
             current_device = next(
                 (
                     d
@@ -2341,6 +2357,247 @@ class LifeSmartSingleIORGBWLight(LifeSmartBaseLight):
             self._attr_is_on = original_is_on
             self.async_write_ha_state()
             raise
+
+
+class LifeSmartIndicatorLight(LifeSmartBaseLight):
+    """
+    开关面板指示灯 - 规格基线 2.2.1 传统开关系列的 dark/bright 类 IO
+
+    显示模式由 Gen2 io_config 决定:
+    ├── RGB 模式 (has_color 为真):
+    │   ├── val: bit0~7 Blue、bit8~15 Green、bit16~23 Red、bit24~31 White
+    │   ├── White>0: 动态模式，动态值见附录 3.2 动态颜色（DYN）定义
+    │   └── White=0: 静态 RGB；HA 呈现为 RGB 色模式 + 附录 3.2 效果
+    └── 亮度模式 (has_color 为假):
+        └── val: 指示灯亮度，区间取 io_config["range"]，与 HA 亮度 0-255 线性换算
+
+    状态解析:
+    ├── 开关态一律经 process_light_state 的 switch_processor (type 奇偶)
+    └── RGB 分量经 _parse_color_value 解析；val 未知时颜色/亮度/效果保持 None
+
+    下发命令 (全部取自 io_config commands 元数据):
+    ├── on / off: 普通开灯/关灯，乐观更新只改 type，不改 val
+    ├── set_color_on / set_brightness_on: 0xff 携带颜色、动态值或亮度值
+    └── set_color_off / set_brightness_off: 0xfe 携带当前值关灯；
+        当前值未知时改发 off
+    """
+
+    def __init__(self, raw_device: dict, client: Any, entry_id: str, io_key: str):
+        # 模式与亮度区间在基类 __init__ 调用 _initialize_state 之前确定。
+        io_config = _require_light_io_config(raw_device, io_key)
+        self._rgb_mode = bool(io_config.get("has_color"))
+        self._value_range: tuple[int, int] | None = (
+            None
+            if self._rgb_mode
+            else self._require_value_range(raw_device, io_key, io_config)
+        )
+        self._pending_command: tuple[bool, str, Any] | None = None
+        super().__init__(raw_device, client, entry_id, io_key)
+        if self._rgb_mode:
+            self._attr_supported_features = LightEntityFeature.EFFECT
+            self._attr_effect_list = DYN_EFFECT_LIST
+
+    @staticmethod
+    def _require_value_range(
+        raw_device: dict, io_key: str, io_config: dict[str, Any]
+    ) -> tuple[int, int]:
+        """读取亮度模式的显式取值区间；缺失或无效时明确失败。"""
+        value_range = io_config.get("range")
+        if (
+            isinstance(value_range, (list, tuple))
+            and len(value_range) == 2
+            and all(type(bound) is int for bound in value_range)
+            and value_range[0] < value_range[1]
+        ):
+            return value_range[0], value_range[1]
+        raise HomeAssistantError(
+            "Missing explicit Gen2 indicator brightness range for "
+            f"device {raw_device.get(DEVICE_TYPE_KEY, 'unknown')} IO {io_key!r}: "
+            f"{value_range!r}"
+        )
+
+    @property
+    def _set_on_command(self) -> str:
+        return "set_color_on" if self._rgb_mode else "set_brightness_on"
+
+    @property
+    def _set_off_command(self) -> str:
+        return "set_color_off" if self._rgb_mode else "set_brightness_off"
+
+    @staticmethod
+    def _normalize_rgb(rgb: tuple[int, ...]) -> tuple[int, int, int]:
+        """把 RGB 归一到最大通道为 255；全黑时取白色。"""
+        peak = max(rgb)
+        if peak <= 0:
+            return (255, 255, 255)
+        red, green, blue = (round(channel * 255 / peak) for channel in rgb)
+        return (red, green, blue)
+
+    @staticmethod
+    def _encode_rgb(rgb: tuple[int, int, int], brightness: int) -> int:
+        """按亮度缩放 RGB 并编码为 White=0 的静态颜色值。"""
+        red, green, blue = (round(channel * brightness / 255) for channel in rgb)
+        return (red << 16) | (green << 8) | blue
+
+    def _decode_rgb_value(
+        self, value: Any
+    ) -> tuple[tuple[int, int, int] | None, int | None, str | None]:
+        """解析 RGB 模式 val，返回 (rgb_color, brightness, effect)。"""
+        if value is None:
+            return None, None, None
+
+        parsed_color = _parse_color_value(value, has_white=True)
+        if parsed_color is None:
+            return None, None, None
+
+        red, green, blue, white = parsed_color
+        if white > 0:
+            # White>0 为动态模式；未在附录 3.2 列出的动态值保持未知效果。
+            effect = next(
+                (
+                    name
+                    for name, effect_val in DYN_EFFECT_MAP.items()
+                    if effect_val == value
+                ),
+                None,
+            )
+            return None, 255, effect
+
+        peak = max(red, green, blue)
+        if peak == 0:
+            return None, 0, None
+        return self._normalize_rgb((red, green, blue)), peak, None
+
+    def _current_brightness_value(self) -> int | None:
+        """返回亮度模式下区间内的当前 val；未知或越界时返回 None。"""
+        value = safe_get(self._sub_data, "val")
+        low, high = self._value_range
+        if type(value) is int and low <= value <= high:
+            return value
+        return None
+
+    def _value_to_brightness(self, value: int) -> int:
+        low, high = self._value_range
+        return round((value - low) * 255 / (high - low))
+
+    def _brightness_to_value(self, brightness: int) -> int:
+        low, high = self._value_range
+        return low + round(brightness * (high - low) / 255)
+
+    @callback
+    def _initialize_state(self) -> None:
+        """从当前指示灯 IO 数据解析开关、亮度、颜色与效果状态。"""
+
+        io_config = _require_light_io_config(self._raw_device, self._sub_key)
+        light_state = process_light_state(io_config, self._sub_data)
+        self._attr_is_on = light_state.get("is_on", False)
+
+        if self._rgb_mode:
+            self._attr_supported_color_modes = {ColorMode.RGB}
+            self._attr_color_mode = ColorMode.RGB
+            rgb_color, brightness, effect = self._decode_rgb_value(
+                safe_get(self._sub_data, "val")
+            )
+            self._attr_rgb_color = rgb_color
+            self._attr_brightness = brightness
+            self._attr_effect = effect
+            return
+
+        self._attr_supported_color_modes = {ColorMode.BRIGHTNESS}
+        self._attr_color_mode = ColorMode.BRIGHTNESS
+        raw_value = self._current_brightness_value()
+        self._attr_brightness = (
+            None if raw_value is None else self._value_to_brightness(raw_value)
+        )
+
+    def _build_command(self, turn_on: bool, **kwargs: Any) -> tuple[str, Any]:
+        """按当前子数据与 HA 参数确定 (命令名, val)；val 为哨兵时取元数据值。"""
+        current_val = safe_get(self._sub_data, "val")
+
+        if not turn_on:
+            if self._rgb_mode:
+                current_known = type(current_val) is int
+            else:
+                current_known = self._current_brightness_value() is not None
+            if current_known:
+                # 0xfe 携带当前值关灯，保留颜色/动态值/亮度设置。
+                return self._set_off_command, current_val
+            return "off", _METADATA_COMMAND_VALUE
+
+        if not self._rgb_mode:
+            if ATTR_BRIGHTNESS in kwargs:
+                return self._set_on_command, self._brightness_to_value(
+                    kwargs[ATTR_BRIGHTNESS]
+                )
+            return "on", _METADATA_COMMAND_VALUE
+
+        if ATTR_EFFECT in kwargs:
+            effect = kwargs[ATTR_EFFECT]
+            if effect not in DYN_EFFECT_MAP:
+                raise HomeAssistantError(
+                    f"Unsupported LifeSmart indicator effect {effect!r} for "
+                    f"device {self.me} IO {self._sub_key}"
+                )
+            return self._set_on_command, DYN_EFFECT_MAP[effect]
+
+        current_rgb, current_brightness, _ = self._decode_rgb_value(current_val)
+        if ATTR_RGB_COLOR in kwargs:
+            if ATTR_BRIGHTNESS in kwargs:
+                brightness = kwargs[ATTR_BRIGHTNESS]
+            elif current_rgb is not None:
+                brightness = current_brightness
+            else:
+                brightness = 255
+            return self._set_on_command, self._encode_rgb(
+                self._normalize_rgb(tuple(kwargs[ATTR_RGB_COLOR])), brightness
+            )
+
+        if ATTR_BRIGHTNESS in kwargs:
+            rgb = current_rgb if current_rgb is not None else (255, 255, 255)
+            return self._set_on_command, self._encode_rgb(rgb, kwargs[ATTR_BRIGHTNESS])
+
+        return "on", _METADATA_COMMAND_VALUE
+
+    def _get_state_attributes(self) -> list[str]:
+        """乐观更新回滚时连同子数据一起恢复。"""
+        return [*super()._get_state_attributes(), "_sub_data"]
+
+    def _apply_optimistic_update(self, turn_on: bool, **kwargs: Any) -> None:
+        """按将要下发的命令更新子数据：on/off 只改 type，set_* 同时改 type 与 val。"""
+        command_name, command_value = self._build_command(turn_on, **kwargs)
+        if command_value is _METADATA_COMMAND_VALUE:
+            command = get_io_command(
+                self._raw_device, "light", self._sub_key, command_name
+            )
+            new_sub_data = {**self._sub_data, "type": command.command_type}
+        else:
+            command = get_io_command_with_value(
+                self._raw_device, "light", self._sub_key, command_name, command_value
+            )
+            new_sub_data = {
+                **self._sub_data,
+                "type": command.command_type,
+                "val": command.val,
+            }
+
+        self._pending_command = (turn_on, command_name, command_value)
+        self._sub_data = new_sub_data
+        self._initialize_state()
+
+    def _take_command_info(self, turn_on: bool, **kwargs: Any) -> dict:
+        """取乐观更新阶段确定的命令；未经乐观更新时按当前状态计算。"""
+        pending, self._pending_command = self._pending_command, None
+        if pending is not None and pending[0] is turn_on:
+            _, command_name, command_value = pending
+        else:
+            command_name, command_value = self._build_command(turn_on, **kwargs)
+        return self._light_command_info(self._sub_key, command_name, command_value)
+
+    def _prepare_turn_on_command(self, **kwargs: Any) -> dict:
+        return self._take_command_info(True, **kwargs)
+
+    def _prepare_turn_off_command(self, **kwargs: Any) -> dict:
+        return self._take_command_info(False, **kwargs)
 
 
 class LifeSmartDualIORGBWLight(LifeSmartBaseLight):

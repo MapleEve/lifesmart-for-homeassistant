@@ -38,8 +38,8 @@ def _assert_io_fields_preserved(resolver) -> None:
     assert rw_processor_io["rw"] == rw_processor_raw["rw"]
     assert rw_processor_io["processor_type"] == rw_processor_raw["processor_type"]
 
-    range_raw = _raw_io("SL_SW_RC1", "light", "dark")
-    range_io = _resolved_io(resolver, "SL_SW_RC1", "light", "dark")
+    range_raw = _raw_io("SL_SF_RC", "light", "dark")
+    range_io = _resolved_io(resolver, "SL_SF_RC", "light", "dark")
     assert range_io["range"] == range_raw["range"]
 
     min_max_raw = _raw_io("SL_SC_CN", "number", "P2")
@@ -68,9 +68,7 @@ def test_production_binary_sensor_io_configs_declare_processor_type():
     missing = []
     for device_type, raw_spec in _RAW_DEVICE_DATA.items():
         io_configs = (
-            raw_spec.get("platforms", {})
-            .get("binary_sensor", {})
-            .get("io_configs", {})
+            raw_spec.get("platforms", {}).get("binary_sensor", {}).get("io_configs", {})
         )
         for io_key, io_config in io_configs.items():
             if "processor_type" not in io_config:

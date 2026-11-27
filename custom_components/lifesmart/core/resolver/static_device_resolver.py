@@ -10,6 +10,7 @@
 """
 
 import logging
+import re
 from typing import Dict, Any, Optional, List
 from dataclasses import dataclass
 from enum import Enum
@@ -224,15 +225,24 @@ class StaticDeviceResolver:
     def _resolve_versioned_device_static(
         self, config: Dict[str, Any], device: Dict[str, Any], device_type: str
     ) -> ResolutionResult:
-        """只根据显式版本证据解析多版本设备。"""
+        """根据显式版本证据解析多版本设备。
+
+        根级 platforms 非空的版本化设备（基础码自身即为一个可用配置），
+        没有版本证据或证据版本未在 version_modes 声明时解析到根级（基础码）配置；
+        根级 platforms 为空的版本化设备在这两种情况下保持严格报错。
+        选中版本时，版本项声明的 model 优先于根级 model。
+        """
         version_configs = config.get("_version_configs", {})
         if not version_configs:
             return ResolutionResult.error_result(
                 f"No version configurations found for versioned device {device_type}"
             )
 
+        root_platforms = config.get("platforms") or {}
         device_version = self._extract_version_from_device(device, device_type)
         if not device_version:
+            if root_platforms:
+                return self._resolve_versioned_root_static(config, device_type)
             return ResolutionResult.error_result(
                 f"Missing explicit version evidence for versioned device {device_type}"
             )
@@ -245,6 +255,8 @@ class StaticDeviceResolver:
                 break
 
         if selected_key is None:
+            if root_platforms:
+                return self._resolve_versioned_root_static(config, device_type)
             return ResolutionResult.error_result(
                 f"No strict configuration found for {device_type} "
                 f"version {device_version}"
@@ -262,19 +274,40 @@ class StaticDeviceResolver:
                 features=selected_features,
                 device_mode=str(selected_key).upper(),
                 source_mapping=config,
+                model=selected_config.get("model"),
+            )
+        )
+
+    def _resolve_versioned_root_static(
+        self, config: Dict[str, Any], device_type: str
+    ) -> ResolutionResult:
+        """把版本化设备解析到根级（基础码）配置，与非版本化设备的返回一致。"""
+        self._stats["successful_resolutions"] += 1
+        return ResolutionResult.success_result(
+            DeviceConfig(
+                device_type=device_type,
+                name=config.get("name", device_type),
+                platforms=config.get("platforms", {}),
+                features=config.get("_features", {}),
+                source_mapping=config,
             )
         )
 
     def _extract_version_from_device(
         self, device: Dict[str, Any], device_type: str
     ) -> Optional[str]:
-        """从 fullCls 或 version 中提取显式 Vn 证据，忽略大小写。"""
+        """从 fullCls 或 version 中提取显式 Vn 证据，忽略大小写。
+
+        fullCls 按 ``<设备码>_V<数字>`` 匹配（数字后不再接数字），取任意 Vn。
+        """
         normalized_device_type = str(device_type).upper()
         full_cls = str(device.get("fullCls") or "").upper()
         if full_cls:
-            for version in ("V1", "V2", "V3"):
-                if f"{normalized_device_type}_{version}" in full_cls:
-                    return version
+            match = re.search(
+                re.escape(normalized_device_type) + r"_(V\d+)(?!\d)", full_cls
+            )
+            if match:
+                return match.group(1)
 
         version = device.get("version")
         if version is not None and str(version).strip():

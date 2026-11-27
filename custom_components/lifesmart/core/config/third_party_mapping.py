@@ -449,7 +449,7 @@ THIRD_PARTY_DEVICES: Dict[DeviceType, Dict[VersionString, DeviceInfo]] = {
 # 系统需要根据设备的fullCls字段来准确识别具体版本，确保功能映射的准确性。
 #
 # 【版本管理策略】
-# 1. 只有在IO口和功能上真正存在差异的设备才需要版本区分
+# 1. 只有在IO口和功能上真正存在差异的设备才需要版本区分；或附录 3.1 为各版本给出不同名称的设备（SL_SW_IF1/2/3，IO 同表）
 # 2. 版本区分基于设备的fullCls字段，如SL_SW_DM1_V1、SL_SW_DM1_V2
 # 3. 每个版本都有详细的功能描述和IO口规范说明
 # 4. 支持实验性版本的渐进式稳定化过程
@@ -462,6 +462,58 @@ THIRD_PARTY_DEVICES: Dict[DeviceType, Dict[VersionString, DeviceInfo]] = {
 # - support_level: 支持级别，影响用户界面的显示和推荐
 
 VERSIONED_DEVICE_TYPES: Dict[DeviceType, Dict[VersionString, DeviceInfo]] = {
+    # 2.2.1 传统开关系列版本（附录 3.1 名称，PM 裁定加 version_modes）
+    "SL_SW_IF3": {
+        "V2": {
+            "type": "switch",
+            "description": "流光开关PRO三键",
+            "third_party": False,
+        },
+        "V3": {
+            "type": "switch",
+            "description": "小云智能开关三键",
+            "third_party": False,
+        },
+        "V4": {
+            "type": "switch",
+            "description": "铂悦开关三键",
+            "third_party": False,
+        },
+    },
+    "SL_SW_IF2": {
+        "V2": {
+            "type": "switch",
+            "description": "流光开关PRO二键",
+            "third_party": False,
+        },
+        "V3": {
+            "type": "switch",
+            "description": "小云智能开关二键",
+            "third_party": False,
+        },
+        "V4": {
+            "type": "switch",
+            "description": "铂悦开关二键",
+            "third_party": False,
+        },
+    },
+    "SL_SW_IF1": {
+        "V2": {
+            "type": "switch",
+            "description": "流光开关PRO一键",
+            "third_party": False,
+        },
+        "V3": {
+            "type": "switch",
+            "description": "小云智能开关一键",
+            "third_party": False,
+        },
+        "V4": {
+            "type": "switch",
+            "description": "铂悦开关一键",
+            "third_party": False,
+        },
+    },
     # ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
     # 调光开关系列版本管理 (SL_SW_DM1 - Smart Light Switch Dimmer Series)
     # ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -794,12 +846,14 @@ def get_versioned_device_info(
     - 支持版本间的功能对比和选择建议
 
     【当前支持的设备】
+    - SL_SW_IF1/IF2/IF3: 传统开关系列（V2/V3/V4，附录 3.1 名称）
     - SL_SW_DM1: 调光开关系列 (V1动态调光开关 vs V2可控硅调光开关)
     - SL_LI_WW: 白光调光灯系列 (V1智能灯泡 vs V2工业控制器)
 
     Args:
         device_type (DeviceType): 设备类型标识符
             当前支持：
+            - "SL_SW_IF1"、"SL_SW_IF2"、"SL_SW_IF3": 传统开关系列
             - "SL_SW_DM1": 调光开关系列
             - "SL_LI_WW": 白光调光灯系列
 
@@ -892,9 +946,10 @@ def is_versioned_device(device_type: DeviceType) -> bool:
     - 硬件功能特性不同
     - 控制逻辑或协议差异
     - 应用场景和技术规格不同
+    - 附录 3.1 为各版本给出不同名称（SL_SW_IF1/IF2/IF3，IO 同表）
 
     【版本管理策略】
-    - 只有功能差异显著的设备才需要版本区分
+    - 只有功能差异显著的设备才需要版本区分；或附录 3.1 为各版本给出不同名称的设备
     - 版本信息必须来源于设备的fullCls字段
     - 每个版本都需要详细的功能说明和使用指南
     - 支持版本间的平滑升级和兼容性处理
