@@ -225,6 +225,68 @@ class TestProtocolSpecialTypes:
 
         assert decoded_message == normal_message, "不含enum前缀的字典应该保持不变"
 
+    def test_enum_numeric_id_packing(self, protocol: LifeSmartProtocol):
+        """数字 enum id（如 "enum:91"）必须打包为 0x13 + 单字节 int。
+
+        get-config 使用 act="enum:91"，嵌套字段使用 "enum:14"/"enum:98" 等数字 id。
+        这些 id 不在 REVERSE_KEY_MAPPING 中，若按字符串 "enum:91" 编码，
+        本地网关会以 ENADF1 拒绝，本地模式无法完成设备加载。
+        """
+        assert protocol._pack_value("enum:91") == b"\x13\x5b"
+        assert protocol._pack_value("enum:14") == b"\x13\x0e"
+        assert protocol._pack_value("enum:0") == b"\x13\x00"
+        assert protocol._pack_value("enum:255") == b"\x13\xff"
+
+        # 命名 enum 仍走映射：'val' -> 41 (0x29)
+        assert protocol._pack_value("enum:val") == b"\x13\x29"
+
+        # 非数字、未映射的 enum 字符串按普通字符串编码
+        assert protocol._pack_value("enum:notanumber") == b"\x11\x0fenum:notanumber"
+
+    def test_get_config_packet_packs_numeric_enums(self):
+        """get-config 包中的 act 与嵌套键必须以 0x13 数字 enum 编码，不出现字面量。"""
+        packet = LifeSmartPacketFactory("agt", "node").build_get_config_packet("node")
+
+        assert b"\x13\x5b" in packet, "act=enum:91 应编码为 0x13 0x5b"
+        assert b"enum:" not in packet, "数字 enum id 不应按字符串编码"
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            (bytes.fromhex("4051f33333333333"), 71.8),
+            (bytes.fromhex("c004000000000000"), -2.5),
+            (bytes.fromhex("0000000000000000"), 0.0),
+        ],
+    )
+    def test_float_type_decoding(
+        self, protocol: LifeSmartProtocol, raw: bytes, expected: float
+    ):
+        """0x05 按大端 IEEE 754 64 位 double 解码，类型码后紧跟 8 字节。"""
+        stream = BytesIO(b"\x05" + raw)
+        data_type = stream.read(1)[0]
+        decoded = protocol._parse_value(stream, data_type)
+
+        assert isinstance(decoded, float), "0x05 应解码为 float"
+        assert decoded == expected, "浮点值应按大端 double 解码"
+        assert stream.tell() == 9, "0x05 只应消耗类型码之后的 8 字节"
+
+    def test_float_value_in_packet(self, protocol: LifeSmartProtocol):
+        """包内 0x05 浮点值解码后，后续字段仍按正确偏移解析。"""
+        body = (
+            b"\x02"  # 字典含 2 个键值对
+            + b"\x13\x29"  # 键 enum:val
+            + b"\x05"
+            + bytes.fromhex("4051f33333333333")  # 71.8
+            + b"\x13\x4e"  # 键 enum:type
+            + b"\x04\x08"  # ZigZag varint 8 -> 4
+        )
+        packet = b"GL00\x00\x00" + len(body).to_bytes(4, "big") + body
+
+        remaining, decoded = protocol.decode(packet)
+
+        assert remaining == b"", "整包应被完整消费"
+        assert decoded == [{"val": 71.8, "type": 4}], "浮点值及其后字段应正确解码"
+
     def test_special_null_handling(self, protocol: LifeSmartProtocol):
         """测试特殊NULL值的处理。"""
         test_cases = [
@@ -431,13 +493,13 @@ class TestProtocolErrorHandling:
         with pytest.raises(EOFError, match="字符串数据不足"):
             protocol._parse_value(BytesIO(incomplete_string_data), 0x11)  # 字符串类型码
 
-    def test_incomplete_hex_data(self, protocol: LifeSmartProtocol):
-        """测试十六进制数据不完整的情况。"""
-        # 模拟HEX数据不完整（需要8字节但只有4字节）
-        incomplete_hex_data = b"\x01\x11\x22\x33"
+    def test_incomplete_float_data(self, protocol: LifeSmartProtocol):
+        """测试浮点数数据不完整的情况。"""
+        # 模拟Float数据不完整（需要8字节但只有4字节）
+        incomplete_float_data = b"\x01\x11\x22\x33"
 
-        with pytest.raises(EOFError, match="HEX 数据不完整"):
-            protocol._parse_value(BytesIO(incomplete_hex_data), 0x05)  # HEX类型码
+        with pytest.raises(EOFError, match="Float 数据不完整"):
+            protocol._parse_value(BytesIO(incomplete_float_data), 0x05)  # 浮点数类型码
 
     def test_incomplete_timestamp_data(self, protocol: LifeSmartProtocol):
         """测试时间戳数据不完整的情况。"""

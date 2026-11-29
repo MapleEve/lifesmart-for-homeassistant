@@ -152,9 +152,13 @@ class LifeSmartProtocol:
             if value.startswith("enum:"):
                 key = value[5:]
                 enum_id = self.REVERSE_KEY_MAPPING.get(key)
+                # 数字 enum id（如 get-config 的 act="enum:91"）直接作为单字节 id，
+                # 否则网关会以 ENADF1 拒绝按字符串编码的 "enum:91"
+                if enum_id is None and key.isdecimal():
+                    enum_id = int(key)
                 if enum_id is not None:
                     return struct.pack("BB", 0x13, enum_id)
-                # 如果没有找到对应的enum_id，则作为普通字符串处理
+                # 既非命名 enum 也非数字 id，则作为普通字符串处理
                 return self._string_to_bin(value)
             if isKey and self.REVERSE_KEY_MAPPING.get(value):
                 enum_id = self.REVERSE_KEY_MAPPING.get(value)
@@ -224,17 +228,11 @@ class LifeSmartProtocol:
                 zz = self._decode_varint(stream)
                 return (zz >> 1) ^ -(zz & 1)  # 反 ZigZag
 
-            if data_type == 0x05:  # HEX类型处理
-                index = stream.read(1)[0]
-                hex_data = stream.read(8)
-                if len(hex_data) < 8:
-                    raise EOFError("HEX 数据不完整")
-                return {
-                    "type": "HEX",
-                    "index": index,
-                    "value": hex_data.hex(),
-                    "raw": hex_data,
-                }
+            elif data_type == 0x05:  # 64 位浮点数 (IEEE 754 Double，大端)
+                raw = stream.read(8)
+                if len(raw) < 8:
+                    raise EOFError("Float 数据不完整")
+                return struct.unpack(">d", raw)[0]
 
             elif data_type == 0x06:  # 时间戳类型处理
                 index = stream.read(1)[0]

@@ -7,6 +7,7 @@
 
 import asyncio
 import logging
+import re
 from typing import Callable, Any
 
 from .protocol import LifeSmartPacketFactory, LifeSmartProtocol
@@ -16,6 +17,10 @@ from ..data.conversion import normalize_device_names
 from ..platform.platform_detection import safe_get
 
 _LOGGER = logging.getLogger(__name__)
+
+# _schg 推送路径: {agt}/me/ep/{devid}/m/{idx}
+# 兼容旧格式（省略 me 段）: {agt}/ep/{devid}/m/{idx}
+_SCHG_PATH_RE = re.compile(r"[^/]*(?:/me)?/ep/(?P<devid>[^/]+)/m/(?P<idx>[^/]+)")
 
 
 class LifeSmartTCPClient(LifeSmartClientBase):
@@ -266,23 +271,10 @@ class LifeSmartTCPClient(LifeSmartClientBase):
                                     for schg_key, schg_data in schg.items():
                                         if not isinstance(schg_key, str):
                                             continue
-                                        parts = schg_key.split("/")
+                                        path = _SCHG_PATH_RE.fullmatch(schg_key)
 
-                                        dev_id, sub_key = None, None
-
-                                        if (
-                                            len(parts) == 6
-                                            and parts[1] == "me"
-                                            and parts[2] == "ep"
-                                            and parts[4] == "m"
-                                        ):
-                                            dev_id, sub_key = parts[3], parts[5]
-
-                                        if (
-                                            dev_id
-                                            and sub_key
-                                            and dev_id in self.devices
-                                        ):
+                                        if path and path["devid"] in self.devices:
+                                            dev_id, sub_key = path["devid"], path["idx"]
                                             device_data = self.devices[
                                                 dev_id
                                             ].setdefault("data", {})
