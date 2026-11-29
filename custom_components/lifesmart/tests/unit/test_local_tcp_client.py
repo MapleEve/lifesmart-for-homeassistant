@@ -204,6 +204,19 @@ def sample_packets(protocol):
                 },
             ]
         ),
+        # 旧格式推送路径省略 me 段: {agt}/ep/{devid}/m/{idx}
+        "status_update_legacy_path": protocol.encode(
+            [
+                {},
+                {
+                    "_schg": {
+                        f"{PROTOCOL_TEST_VALUES['test_agt']}/ep/{PROTOCOL_TEST_VALUES['test_device_1']}/m/L2": {
+                            "chg": {"val": 1, "type": CMD_TYPE_ON}
+                        }
+                    }
+                },
+            ]
+        ),
         "device_deleted": protocol.encode(
             [{}, {"_sdel": {"key": PROTOCOL_TEST_VALUES["test_device_1"]}}]
         ),
@@ -580,8 +593,17 @@ class TestDeviceManagementAndDataProcessing:
         client.disconnect()
 
     @pytest.mark.asyncio
-    async def test_status_update_processing(self, mock_connection, sample_packets):
-        """测试状态更新的处理。"""
+    @pytest.mark.parametrize(
+        ("packet_key", "expected_idx", "expected_val"),
+        [
+            ("status_update", "L1", 0),  # {agt}/me/ep/{devid}/m/{idx}
+            ("status_update_legacy_path", "L2", 1),  # {agt}/ep/{devid}/m/{idx}
+        ],
+    )
+    async def test_status_update_processing(
+        self, mock_connection, sample_packets, packet_key, expected_idx, expected_val
+    ):
+        """测试状态更新的处理（6 段与旧格式 5 段推送路径）。"""
         reader, writer, mock_open = mock_connection
         client = LifeSmartTCPClient("host", 1234, "user", "pass")
         callback = AsyncMock()
@@ -594,19 +616,26 @@ class TestDeviceManagementAndDataProcessing:
         await asyncio.sleep(0.1)
 
         # 发送状态更新
-        reader.feed_data(sample_packets["status_update"])
+        reader.feed_data(sample_packets[packet_key])
         await asyncio.sleep(0.1)
 
         # 验证回调被调用
-        callback.assert_called()
+        callback.assert_called_once()
         call_args = callback.call_args[0][0]
         assert call_args["type"] == "io", "应该是io类型的消息"
         assert "msg" in call_args, "应该包含msg字段"
 
         msg = call_args["msg"]
         assert msg["me"] == PROTOCOL_TEST_VALUES["test_device_1"], "设备ID应该正确"
-        assert msg["idx"] == "L1", "子设备索引应该正确"
+        assert msg["idx"] == expected_idx, "子设备索引应该正确"
         assert msg["agt"] == PROTOCOL_TEST_VALUES["test_agt"], "AGT应该正确"
+        assert msg["val"] == expected_val, "推送的 chg 值应合并进消息"
+        assert (
+            client.devices[PROTOCOL_TEST_VALUES["test_device_1"]]["data"][expected_idx][
+                "val"
+            ]
+            == expected_val
+        ), "推送的 chg 值应写回设备缓存"
 
         # 清理
         client.disconnect()
