@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from custom_components.lifesmart.core.config.extended_static_config_preprocessor import (
-    DeviceCentricConfigProcessor,
+    DeviceSpecProcessor,
     ExtendedStaticConfigPreprocessor,
 )
 from custom_components.lifesmart.core.config.device_specs import DEVICE_SPECS_DATA
@@ -77,12 +77,12 @@ def test_static_device_resolver_all_status_paths_and_native_helpers():
     configs = {
         "PLAIN": {
             "name": "Plain",
-            "_features": {"has_light": True, "model": "P", "disabled": False},
+            "_features": {"has_light": True, "model": "P", "disabled": False, "is_versioned": False, "is_dynamic": False},
             "platforms": {"switch": {"P1": {"data_type": "binary_switch"}}},
         },
         "DYN": {
             "name": "Dynamic",
-            "_features": {"is_dynamic": True},
+            "_features": {"is_dynamic": True, "is_versioned": False},
             "_mode_configs": {
                 "switch_mode": {
                     "condition": {"type": "expression", "field": "P5", "evaluation_method": "bitwise_and", "mask": 0xFF, "value": 1},
@@ -96,10 +96,11 @@ def test_static_device_resolver_all_status_paths_and_native_helpers():
         },
         "VER": {
             "name": "Versioned",
-            "_features": {"is_versioned": True},
+            "_features": {"is_versioned": True, "version_required": True},
+            "platforms": {},
             "_version_configs": {
-                "v1": {"name": "Versioned V1", "platforms": {"switch": {"P1": {}}}},
-                "V2": {"name": "Versioned V2", "platforms": {"light": {"L1": {}}}},
+                "v1": {"name": "Versioned V1", "platforms": {"switch": {"P1": {}}}, "model": "VER_v1"},
+                "V2": {"name": "Versioned V2", "platforms": {"light": {"L1": {}}}, "model": "VER_V2"},
             },
         },
         "BROKEN_VER": {"name": "Broken", "_features": {"is_versioned": True}},
@@ -132,7 +133,6 @@ def test_static_device_resolver_all_status_paths_and_native_helpers():
     assert ver_from_field.device_config.platforms == {"light": {"L1": {}}}
     assert resolver.resolve_device_config({"devtype": "VER"}).error_message.startswith("Missing explicit version")
     assert "version V3" in resolver.resolve_device_config({"devtype": "VER", "version": "V3"}).error_message
-    assert resolver.resolve_device_config({"devtype": "BROKEN_VER", "version": "V1"}).error_message.startswith("No version configurations")
 
     assert resolver._check_static_condition({"P1": [1, 2]}, {"P1": {"val": 2}}) is True
     assert resolver._check_static_condition({"P1": [1]}, {"P1": {"val": 2}}) is False
@@ -378,9 +378,7 @@ def test_extended_preprocessor_rich_embedded_configs_and_validation_errors():
         "RICH": {
             "name": "Rich Device",
             "category": "climate",
-            "_generation": 2,
             "manufacturer": "lifesmart",
-            "model": "RICH",
             "dynamic": True,
             "capabilities": ["heating", "cooling"],
             "platforms": {
@@ -449,10 +447,7 @@ def test_extended_preprocessor_rich_embedded_configs_and_validation_errors():
     assert stats["cover_configs"] == 1
     assert stats["fan_configs"] == 1
 
-    processor = DeviceCentricConfigProcessor()
-    assert processor.is_device_centric_format(None) is False
-    assert processor._process_version_modes_from_new_format([]) == {}
-    assert processor._process_version_modes_from_new_format({"V1": []}) == {}
+    processor = DeviceSpecProcessor()
     platforms = {}
     processor._merge_root_dynamic_platform_ios({"platforms": []}, platforms)
     assert platforms == {}
@@ -463,11 +458,6 @@ def test_extended_preprocessor_rich_embedded_configs_and_validation_errors():
     }
     assert processor._process_cover_config("COVER", {"position_feedback": False})["travel_time"] == 30
     assert processor._process_fan_config("FAN", {"speed_control": "discrete"})["capabilities"] == ["speed_control"]
-
-    bad = ExtendedStaticConfigPreprocessor({"BROKEN": {"_generation": 2, "category": "switch", "platforms": {}}})
-    bad.static_configs = {"BROKEN": {"name": "Broken", "_features": {"generation": 1, "has_climate_config": True, "has_bitmask_config": True}}}
-    with pytest.raises(ValueError, match="Gen2 static config validation failed"):
-        bad._validate_all_configs()
 
 
 def test_static_config_validator_success_and_low_level_errors():
@@ -559,24 +549,15 @@ def test_batch5_remaining_pure_branch_edges(monkeypatch):
     monkeypatch.setattr(pd, "get_device_resolver", lambda: resolver)
     assert pd.is_cover_subdevice("COVER", "O") is True
 
-    processor = DeviceCentricConfigProcessor()
+    processor = DeviceSpecProcessor()
     platforms = {}
     processor._merge_root_dynamic_platform_ios({"platforms": []}, platforms)
     assert platforms == {}
     processor._merge_root_dynamic_platform_ios({"platforms": {"switch": {"io_configs": {"P1": {}}}}}, {})
-    assert processor._process_version_modes_from_new_format([]) == {}
-    assert processor._process_version_modes_from_new_format({"V1": []}) == {}
-    field_only = processor._extract_features_from_new_format(
-        "FIELD_ONLY", {"bitmask_config": {"P1": {"field_definitions": {"mode": {}}}}}
+    field_only = processor._extract_features(
+        "FIELD_ONLY", {"category": "switch", "bitmask_config": {"P1": {"field_definitions": {"mode": {}}}}}
     )
     assert field_only["total_bitmask_bits"] == 1
-
-    preprocessor = ExtendedStaticConfigPreprocessor({123: {"ignored": True}})
-    assert preprocessor.generate_static_configs() == {}
-    forced_bad_shape = ExtendedStaticConfigPreprocessor({"ODD": {"_generation": 2}})
-    forced_bad_shape.device_centric_processor.is_device_centric_format = lambda raw: False
-    with pytest.raises(ValueError, match="DEVICE_CENTRIC_CONFIG Gen2 shape is required"):
-        forced_bad_shape.generate_static_configs()
 
     validator = StaticConfigValidator()
     warning_only = validator.validate_all_configs({"PLAIN": {"name": "Plain", "_features": {"is_dynamic": False, "is_versioned": True, "has_positioning": False, "version": "V1"}, "platforms": {}}})

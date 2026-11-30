@@ -5,6 +5,7 @@ import importlib
 import importlib.abc
 import importlib.util
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -42,7 +43,12 @@ REMOVED_PRODUCTION_MODULES = (
 )
 
 EXCLUDED_DIR_PARTS = {"tests", "tmp"}
-DEVICE_SPECS_PATH = PACKAGE_ROOT / "core/config/device_specs.py"
+CONFIG_ROOT = PACKAGE_ROOT / "core/config"
+DEVICE_SPECS_PATH = CONFIG_ROOT / "device_specs.py"
+SPECS_ROOT = CONFIG_ROOT / "specs"
+SPECS_PACKAGE = f"{LIFESMART_PACKAGE}.core.config.specs"
+SPEC_DATA_ALLOWED_IMPORTS = ("typing", "__future__")
+PURE_CONFIG_PACKAGE = "lifesmart_pure_config"
 
 
 class _HomeAssistantImportBlocker(importlib.abc.MetaPathFinder):
@@ -50,7 +56,9 @@ class _HomeAssistantImportBlocker(importlib.abc.MetaPathFinder):
 
     def find_spec(self, fullname, path=None, target=None):
         if fullname == "homeassistant" or fullname.startswith("homeassistant."):
-            raise AssertionError(f"device_specs imported Home Assistant module {fullname}")
+            raise AssertionError(
+                f"device_specs imported Home Assistant module {fullname}"
+            )
         return None
 
 
@@ -66,7 +74,7 @@ def _resolve_import_from_module(
         return module or ""
 
     current_parts = current_module.split(".")
-    base_parts = current_parts[: -level]
+    base_parts = current_parts[:-level]
     if module:
         base_parts.extend(module.split("."))
     return ".".join(base_parts)
@@ -116,7 +124,9 @@ def _find_banned_imports(path: Path) -> list[str]:
 
 def test_legacy_resolver_registry_strategy_paths_are_not_in_production_package():
     """Deleted legacy modules must not remain importable from production package paths."""
-    existing_paths = [path for path in REMOVED_PRODUCTION_PATHS if (PACKAGE_ROOT / path).exists()]
+    existing_paths = [
+        path for path in REMOVED_PRODUCTION_PATHS if (PACKAGE_ROOT / path).exists()
+    ]
 
     assert existing_paths == []
 
@@ -161,7 +171,9 @@ def test_device_specs_has_no_homeassistant_or_ha_facing_const_imports():
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name == "homeassistant" or alias.name.startswith("homeassistant."):
+                if alias.name == "homeassistant" or alias.name.startswith(
+                    "homeassistant."
+                ):
                     violations.append(f"{node.lineno}: import {alias.name}")
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
@@ -173,19 +185,124 @@ def test_device_specs_has_no_homeassistant_or_ha_facing_const_imports():
     assert violations == []
 
 
-def test_device_specs_loads_as_pure_python_data_without_homeassistant(monkeypatch):
-    """device_specs.py must be executable without Home Assistant installed/importable."""
-    blocker = _HomeAssistantImportBlocker()
-    monkeypatch.setattr(sys, "meta_path", [blocker, *sys.meta_path])
+def _is_allowed_spec_data_import(module: str, level: int) -> bool:
+    """Absolute imports may reach only the stdlib allow-list; the specs subtree
+    must be reached relatively, because an absolute path runs the integration
+    package ``__init__`` and with it Home Assistant."""
+    if level == 0:
+        return module in SPEC_DATA_ALLOWED_IMPORTS
+    return module == SPECS_PACKAGE or module.startswith(f"{SPECS_PACKAGE}.")
 
+
+def _spec_data_import_violations(
+    source: str, current_module: str, origin: str
+) -> list[str]:
+    tree = ast.parse(source, filename=origin)
+    violations: list[str] = []
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imports = [(alias.name, 0) for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            imports = [
+                (
+                    _resolve_import_from_module(
+                        current_module, node.module, node.level
+                    ),
+                    node.level,
+                )
+            ]
+        else:
+            continue
+        violations.extend(
+            f"{origin}:{node.lineno}: {module}"
+            for module, level in imports
+            if not _is_allowed_spec_data_import(module, level)
+        )
+
+    return violations
+
+
+def _find_spec_data_import_violations(path: Path) -> list[str]:
+    return _spec_data_import_violations(
+        path.read_text(encoding="utf-8"), _module_name_for_file(path), str(path)
+    )
+
+
+def test_spec_data_imports_only_typing_and_specs_package():
+    """device_specs.py and specs/ may import only typing, __future__ and specs/.
+
+    Static check: an absolute import of the integration package may already be
+    cached in the test session, so the runtime blocker below cannot catch it.
+    """
+    paths = [DEVICE_SPECS_PATH, *sorted(SPECS_ROOT.rglob("*.py"))]
+    violations = [
+        violation
+        for path in paths
+        for violation in _find_spec_data_import_violations(path)
+    ]
+
+    assert violations == []
+
+
+@pytest.mark.parametrize(
+    ("source", "reported_module"),
+    [
+        (
+            f"from {SPECS_PACKAGE}.command_types import CMD_TYPE_ON",
+            f"{SPECS_PACKAGE}.command_types",
+        ),
+        (f"import {SPECS_PACKAGE}", SPECS_PACKAGE),
+        ("from ..const import CMD_TYPE_ON", f"{LIFESMART_PACKAGE}.core.config.const"),
+    ],
+)
+def test_spec_data_import_check_rejects_absolute_specs_and_outside_relative_imports(
+    source: str, reported_module: str
+):
+    """The static check must reject an absolute path into specs/, not only
+    imports that resolve outside the specs subtree."""
+    violations = _spec_data_import_violations(
+        source, f"{SPECS_PACKAGE}.section_2_1_1", "<probe>"
+    )
+
+    assert violations == [f"<probe>:1: {reported_module}"]
+
+
+@pytest.fixture
+def pure_config_package(monkeypatch):
+    """Synthetic parent package over core/config that never runs the integration
+    package ``__init__`` and blocks every Home Assistant import."""
+    monkeypatch.setattr(
+        sys, "meta_path", [_HomeAssistantImportBlocker(), *sys.meta_path]
+    )
+    package = types.ModuleType(PURE_CONFIG_PACKAGE)
+    package.__path__ = [str(CONFIG_ROOT)]
+    monkeypatch.setitem(sys.modules, PURE_CONFIG_PACKAGE, package)
+
+    yield PURE_CONFIG_PACKAGE
+
+    for name in [
+        name for name in sys.modules if name.startswith(f"{PURE_CONFIG_PACKAGE}.")
+    ]:
+        del sys.modules[name]
+
+
+def test_device_specs_loads_as_pure_python_data_without_homeassistant(
+    pure_config_package,
+):
+    """device_specs.py and specs/ must be executable without Home Assistant."""
     spec = importlib.util.spec_from_file_location(
-        "lifesmart_pure_device_specs_for_test",
+        f"{pure_config_package}.device_specs",
         DEVICE_SPECS_PATH,
     )
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+
+    specs_package = sys.modules[f"{pure_config_package}.specs"]
+    assert Path(specs_package.__file__).parent == SPECS_ROOT
+    assert set(specs_package.SECTION_DEVICES) <= set(module.DEVICE_SPECS_DATA)
 
     assert module.TOTAL_DEVICES == 126
     assert "VIRTUAL_TEST" not in module.DEVICE_SPECS_DATA

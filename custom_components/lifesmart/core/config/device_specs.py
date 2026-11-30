@@ -1,4417 +1,38 @@
 """
-LifeSmart 设备规格纯数据层 - (126 个设备)
+LifeSmart 设备规格汇总入口
 由 @MapleEve 初始创建和维护
 
-此文件包含所有设备的规格数据，已转换为纯Python数据结构。
-所有HA常量已清理为纯字符串格式，实现数据层的完全独立。
-
-设备按照官方文档 "LifeSmart 智慧设备规格属性说明.md" 的章节顺序排列：
-2.1 插座系列 → 2.2 开关系列 → 2.3 窗帘控制 → 2.4 灯光系列 → ... → 2.14 超能面板
+已拆出的规格章节来自 specs/，其余是尚未拆出的余量；本模块把两者按规格章节顺序
+合成为 _RAW_DEVICE_DATA，并导出生产与测试使用的全部规格名字。规格是纯 Python
+数据，不依赖 Home Assistant。
 """
 
 from typing import Dict, Any
 
-# LifeSmart command type values are duplicated here intentionally so this
-# lowest-level device data module can be imported without Home Assistant or the
-# HA-facing core.const module. Keep these numeric values aligned with
-# custom_components.lifesmart.core.const.
-CMD_TYPE_ON = 0x81
-CMD_TYPE_OFF = 0x80
-CMD_TYPE_PRESS = 0x89
-CMD_TYPE_SET_VAL = 0xCF
-CMD_TYPE_SET_TEMP_DECIMAL = 0x88
-CMD_TYPE_SET_CONFIG = 0xCE
-CMD_TYPE_SET_INDICATOR_BRIGHTNESS = 0xDF
-CMD_TYPE_SET_RAW_OFF = 0xFE
-CMD_TYPE_SET_RAW_ON = 0xFF
+from .specs import SECTION_DEVICES
+from .specs.command_types import (
+    CMD_TYPE_OFF,
+    CMD_TYPE_ON,
+    CMD_TYPE_PRESS,
+    CMD_TYPE_SET_CONFIG,
+    CMD_TYPE_SET_INDICATOR_BRIGHTNESS,
+    CMD_TYPE_SET_RAW_OFF,
+    CMD_TYPE_SET_RAW_ON,
+    CMD_TYPE_SET_TEMP_DECIMAL,
+    CMD_TYPE_SET_VAL,
+)
 
 # 总设备数量
 TOTAL_DEVICES = 126
 
-# ================= 设备映射按官方文档顺序排列 =================
-# (Device Mapping in Official Documentation Order)
-# 🚨 严格按照官方文档 "LifeSmart 智慧设备规格属性说明.md" 的章节顺序排列
-# 🚨 2.1 插座系列 → 2.2 开关系列 → 2.3 窗帘控制 → 2.4 灯光系列 → ... → 2.14 超能面板
-
-_RAW_DEVICE_DATA = {
-    # ================= 2.1 插座系列 (Outlet Series) =================
-    # 2.1.1 传统插座系列 (Traditional Outlet Series)
-    "SL_OL": {
-        "name": "智慧插座",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_OL",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "O": {
-                        "description": "switch",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "device_class": "outlet",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    "SL_OL_3C": {
-        "name": "智慧插座",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_OL_3C",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "O": {
-                        "description": "switch",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "device_class": "outlet",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    "SL_OL_DE": {
-        "name": "德标插座",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_OL_DE",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "O": {
-                        "description": "switch",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "device_class": "outlet",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    "SL_OL_UK": {
-        "name": "英标插座",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_OL_UK",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "O": {
-                        "description": "switch",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "device_class": "outlet",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    "SL_OL_UL": {
-        "name": "美标插座",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_OL_UL",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "O": {
-                        "description": "switch",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "device_class": "outlet",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    "OD_WE_OT1": {
-        "name": "Wi-Fi插座",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "OD_WE_OT1",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "P1": {
-                        "description": "switch",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "device_class": "outlet",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    # 2.1.2 计量插座系列 (Energy Monitoring Outlet Series)
-    "SL_OE_3C": {
-        "name": "计量插座",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_OE_3C",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "P1": {
-                        "description": "switch",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "device_class": "outlet",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "P4": {
-                        "description": "power_threshold_enable",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "device_class": "outlet",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-            "sensor": {
-                "io_configs": {
-                    "P2": {
-                        "description": "energy",
-                        "data_type": "energy",
-                        "conversion": "v_field",
-                        "processor_type": "v_field",
-                        "device_class": "energy",
-                        "unit_of_measurement": "kWh",
-                        "state_class": "total_increasing",
-                    },
-                    "P3": {
-                        "description": "power",
-                        "data_type": "power",
-                        "conversion": "v_field",
-                        "processor_type": "v_field",
-                        "device_class": "power",
-                        "unit_of_measurement": "W",
-                        "state_class": "measurement",
-                    },
-                    "P4": {
-                        "description": "power_threshold",
-                        "data_type": "power_threshold",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "unit_of_measurement": "W",
-                    },
-                },
-            },
-            "number": {
-                "io_configs": {
-                    "P4": {
-                        "description": "power_threshold",
-                        "data_type": "power_threshold",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "device_class": "power",
-                        "unit_of_measurement": "W",
-                        "min": 0,  # 非规格来源，PM 裁定
-                        "max": 3500,  # 非规格来源，PM 裁定
-                        "step": 1,  # 非规格来源，PM 裁定
-                        "device_value_type": "int",
-                        "set_command_by_state": {
-                            "state_processor_type": "type_bit_0_switch",
-                            "on": "enable_and_set",
-                            "off": "disable_and_set",
-                        },
-                        "commands": {
-                            "enable_and_set": {
-                                "type": CMD_TYPE_SET_VAL,
-                            },
-                            "disable_and_set": {
-                                "type": CMD_TYPE_SET_CONFIG,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    "SL_OE_DE": {
-        "name": "计量插座德标",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_OE_DE",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "P1": {
-                        "description": "switch",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "device_class": "outlet",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "P4": {
-                        "description": "power_threshold_enable",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "device_class": "outlet",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-            "sensor": {
-                "io_configs": {
-                    "P2": {
-                        "description": "energy",
-                        "data_type": "energy",
-                        "conversion": "v_field",
-                        "processor_type": "v_field",
-                        "device_class": "energy",
-                        "unit_of_measurement": "kWh",
-                        "state_class": "total_increasing",
-                    },
-                    "P3": {
-                        "description": "power",
-                        "data_type": "power",
-                        "conversion": "v_field",
-                        "processor_type": "v_field",
-                        "device_class": "power",
-                        "unit_of_measurement": "W",
-                        "state_class": "measurement",
-                    },
-                    "P4": {
-                        "description": "power_threshold",
-                        "data_type": "power_threshold",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "unit_of_measurement": "W",
-                    },
-                },
-            },
-            "number": {
-                "io_configs": {
-                    "P4": {
-                        "description": "power_threshold",
-                        "data_type": "power_threshold",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "device_class": "power",
-                        "unit_of_measurement": "W",
-                        "min": 0,  # 非规格来源，PM 裁定
-                        "max": 3500,  # 非规格来源，PM 裁定
-                        "step": 1,  # 非规格来源，PM 裁定
-                        "device_value_type": "int",
-                        "set_command_by_state": {
-                            "state_processor_type": "type_bit_0_switch",
-                            "on": "enable_and_set",
-                            "off": "disable_and_set",
-                        },
-                        "commands": {
-                            "enable_and_set": {
-                                "type": CMD_TYPE_SET_VAL,
-                            },
-                            "disable_and_set": {
-                                "type": CMD_TYPE_SET_CONFIG,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    "SL_OE_W": {
-        "name": "计量插座",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_OE_W",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "P1": {
-                        "description": "switch",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "device_class": "outlet",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "P4": {
-                        "description": "power_threshold_enable",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "device_class": "outlet",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-            "sensor": {
-                "io_configs": {
-                    "P2": {
-                        "description": "energy",
-                        "data_type": "energy",
-                        "conversion": "v_field",
-                        "processor_type": "v_field",
-                        "device_class": "energy",
-                        "unit_of_measurement": "kWh",
-                        "state_class": "total_increasing",
-                    },
-                    "P3": {
-                        "description": "power",
-                        "data_type": "power",
-                        "conversion": "v_field",
-                        "processor_type": "v_field",
-                        "device_class": "power",
-                        "unit_of_measurement": "W",
-                        "state_class": "measurement",
-                    },
-                    "P4": {
-                        "description": "power_threshold",
-                        "data_type": "power_threshold",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "unit_of_measurement": "W",
-                    },
-                },
-            },
-            "number": {
-                "io_configs": {
-                    "P4": {
-                        "description": "power_threshold",
-                        "data_type": "power_threshold",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "device_class": "power",
-                        "unit_of_measurement": "W",
-                        "min": 0,  # 非规格来源，PM 裁定
-                        "max": 3500,  # 非规格来源，PM 裁定
-                        "step": 1,  # 非规格来源，PM 裁定
-                        "device_value_type": "int",
-                        "set_command_by_state": {
-                            "state_processor_type": "type_bit_0_switch",
-                            "on": "enable_and_set",
-                            "off": "disable_and_set",
-                        },
-                        "commands": {
-                            "enable_and_set": {
-                                "type": CMD_TYPE_SET_VAL,
-                            },
-                            "disable_and_set": {
-                                "type": CMD_TYPE_SET_CONFIG,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
+# 余量按规格章节顺序排列，各章节批迁出到 specs/。
+_UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     # ================= 2.2 开关系列 (Switch Series) =================
-    # 2.2.1 传统开关系列 (Traditional Switch Series)
-    "SL_SW_RC1": {
-        "name": "白玉/墨玉流光开关一键",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_SW_RC1",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "L1": {
-                        "description": "switch_1",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-            "light": {
-                "io_configs": {
-                    "dark": {
-                        "description": "indicator_brightness_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright": {
-                        "description": "indicator_brightness_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    "SL_SW_RC2": {
-        "name": "白玉/墨玉流光开关二键",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_SW_RC2",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "L1": {
-                        "description": "switch_1",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "L2": {
-                        "description": "switch_2",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-            "light": {
-                "io_configs": {
-                    "dark1": {
-                        "description": "indicator_brightness_1_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "dark2": {
-                        "description": "indicator_brightness_2_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright1": {
-                        "description": "indicator_brightness_1_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright2": {
-                        "description": "indicator_brightness_2_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    "SL_SW_RC3": {
-        "name": "白玉/墨玉流光开关三键",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_SW_RC3",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "L1": {
-                        "description": "switch_1",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "L2": {
-                        "description": "switch_2",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "L3": {
-                        "description": "switch_3",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-            "light": {
-                "io_configs": {
-                    "dark1": {
-                        "description": "indicator_brightness_1_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "dark2": {
-                        "description": "indicator_brightness_2_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "dark3": {
-                        "description": "indicator_brightness_3_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright1": {
-                        "description": "indicator_brightness_1_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright2": {
-                        "description": "indicator_brightness_2_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright3": {
-                        "description": "indicator_brightness_3_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    # 2.2.1 传统开关系列补充 (Traditional Switch Series Supplement)
-    "SL_SF_RC": {
-        "name": "单火触摸开关/入墙开关",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_SF_RC",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "L1": {
-                        "description": "switch_1",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "L2": {
-                        "description": "switch_2",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "L3": {
-                        "description": "switch_3",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-            "light": {
-                "io_configs": {
-                    "dark": {
-                        "description": "indicator_brightness_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": True,
-                        "has_color": False,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "brightness_processor": "direct_value",
-                        "range": [0, 1023],
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_brightness_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_brightness_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright": {
-                        "description": "indicator_brightness_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": True,
-                        "has_color": False,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "brightness_processor": "direct_value",
-                        "range": [0, 1023],
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_brightness_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_brightness_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    "SL_SW_RC": {
-        "name": "触摸开关，极星开关(零火版)",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_SW_RC",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "L1": {
-                        "description": "switch_1",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "L2": {
-                        "description": "switch_2",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "L3": {
-                        "description": "switch_3",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-            "light": {
-                "io_configs": {
-                    "dark": {
-                        "description": "indicator_brightness_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": True,
-                        "has_color": False,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "brightness_processor": "direct_value",
-                        "range": [0, 1023],
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_brightness_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_brightness_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright": {
-                        "description": "indicator_brightness_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": True,
-                        "has_color": False,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "brightness_processor": "direct_value",
-                        "range": [0, 1023],
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_brightness_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_brightness_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    "SL_SW_IF3": {
-        "name": "流光开关三键",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_SW_IF3",
-        "_generation": 2,
-        "versioned": True,
-        "version_modes": {
-            "V2": {
-                "name": "流光开关PRO三键",
-                "manufacturer": "lifesmart",
-                "model": "SL_SW_IF3_V2",
-                "_generation": 2,
-                "platforms": {
-                    "switch": {
-                        "io_configs": {
-                            "L1": {
-                                "description": "switch_1",
-                                "data_type": "binary_switch",
-                                "conversion": "type_bit_0",
-                                "processor_type": "type_bit_0_switch",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                },
-                            },
-                            "L2": {
-                                "description": "switch_2",
-                                "data_type": "binary_switch",
-                                "conversion": "type_bit_0",
-                                "processor_type": "type_bit_0_switch",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                },
-                            },
-                            "L3": {
-                                "description": "switch_3",
-                                "data_type": "binary_switch",
-                                "conversion": "type_bit_0",
-                                "processor_type": "type_bit_0_switch",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                    "light": {
-                        "io_configs": {
-                            "dark1": {
-                                "description": "indicator_brightness_1_off",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "dark2": {
-                                "description": "indicator_brightness_2_off",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "dark3": {
-                                "description": "indicator_brightness_3_off",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "bright1": {
-                                "description": "indicator_brightness_1_on",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "bright2": {
-                                "description": "indicator_brightness_2_on",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "bright3": {
-                                "description": "indicator_brightness_3_on",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-            "V3": {
-                "name": "小云智能开关三键",
-                "manufacturer": "lifesmart",
-                "model": "SL_SW_IF3_V3",
-                "_generation": 2,
-                "platforms": {
-                    "switch": {
-                        "io_configs": {
-                            "L1": {
-                                "description": "switch_1",
-                                "data_type": "binary_switch",
-                                "conversion": "type_bit_0",
-                                "processor_type": "type_bit_0_switch",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                },
-                            },
-                            "L2": {
-                                "description": "switch_2",
-                                "data_type": "binary_switch",
-                                "conversion": "type_bit_0",
-                                "processor_type": "type_bit_0_switch",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                },
-                            },
-                            "L3": {
-                                "description": "switch_3",
-                                "data_type": "binary_switch",
-                                "conversion": "type_bit_0",
-                                "processor_type": "type_bit_0_switch",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                    "light": {
-                        "io_configs": {
-                            "dark1": {
-                                "description": "indicator_brightness_1_off",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "dark2": {
-                                "description": "indicator_brightness_2_off",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "dark3": {
-                                "description": "indicator_brightness_3_off",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "bright1": {
-                                "description": "indicator_brightness_1_on",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "bright2": {
-                                "description": "indicator_brightness_2_on",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "bright3": {
-                                "description": "indicator_brightness_3_on",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-            "V4": {
-                "name": "铂悦开关三键",
-                "manufacturer": "lifesmart",
-                "model": "SL_SW_IF3_V4",
-                "_generation": 2,
-                "platforms": {
-                    "switch": {
-                        "io_configs": {
-                            "L1": {
-                                "description": "switch_1",
-                                "data_type": "binary_switch",
-                                "conversion": "type_bit_0",
-                                "processor_type": "type_bit_0_switch",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                },
-                            },
-                            "L2": {
-                                "description": "switch_2",
-                                "data_type": "binary_switch",
-                                "conversion": "type_bit_0",
-                                "processor_type": "type_bit_0_switch",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                },
-                            },
-                            "L3": {
-                                "description": "switch_3",
-                                "data_type": "binary_switch",
-                                "conversion": "type_bit_0",
-                                "processor_type": "type_bit_0_switch",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                    "light": {
-                        "io_configs": {
-                            "dark1": {
-                                "description": "indicator_brightness_1_off",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "dark2": {
-                                "description": "indicator_brightness_2_off",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "dark3": {
-                                "description": "indicator_brightness_3_off",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "bright1": {
-                                "description": "indicator_brightness_1_on",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "bright2": {
-                                "description": "indicator_brightness_2_on",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "bright3": {
-                                "description": "indicator_brightness_3_on",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-        },
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "L1": {
-                        "description": "switch_1",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "L2": {
-                        "description": "switch_2",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "L3": {
-                        "description": "switch_3",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-            "light": {
-                "io_configs": {
-                    "dark1": {
-                        "description": "indicator_brightness_1_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "dark2": {
-                        "description": "indicator_brightness_2_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "dark3": {
-                        "description": "indicator_brightness_3_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright1": {
-                        "description": "indicator_brightness_1_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright2": {
-                        "description": "indicator_brightness_2_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright3": {
-                        "description": "indicator_brightness_3_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    "SL_SF_IF3": {
-        "name": "单火流光开关三键",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_SF_IF3",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "L1": {
-                        "description": "switch_1",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "L2": {
-                        "description": "switch_2",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "L3": {
-                        "description": "switch_3",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-            "light": {
-                "io_configs": {
-                    "dark1": {
-                        "description": "indicator_brightness_1_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "dark2": {
-                        "description": "indicator_brightness_2_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "dark3": {
-                        "description": "indicator_brightness_3_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright1": {
-                        "description": "indicator_brightness_1_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright2": {
-                        "description": "indicator_brightness_2_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright3": {
-                        "description": "indicator_brightness_3_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    "SL_SW_CP3": {
-        "name": "橙朴流光开关三键",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_SW_CP3",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "L1": {
-                        "description": "switch_1",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "L2": {
-                        "description": "switch_2",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "L3": {
-                        "description": "switch_3",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-            "light": {
-                "io_configs": {
-                    "dark1": {
-                        "description": "indicator_brightness_1_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "dark2": {
-                        "description": "indicator_brightness_2_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "dark3": {
-                        "description": "indicator_brightness_3_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright1": {
-                        "description": "indicator_brightness_1_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright2": {
-                        "description": "indicator_brightness_2_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright3": {
-                        "description": "indicator_brightness_3_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    "SL_SW_IF2": {
-        "name": "流光开关二键",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_SW_IF2",
-        "_generation": 2,
-        "versioned": True,
-        "version_modes": {
-            "V2": {
-                "name": "流光开关PRO二键",
-                "manufacturer": "lifesmart",
-                "model": "SL_SW_IF2_V2",
-                "_generation": 2,
-                "platforms": {
-                    "switch": {
-                        "io_configs": {
-                            "L1": {
-                                "description": "switch_1",
-                                "data_type": "binary_switch",
-                                "conversion": "type_bit_0",
-                                "processor_type": "type_bit_0_switch",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                },
-                            },
-                            "L2": {
-                                "description": "switch_2",
-                                "data_type": "binary_switch",
-                                "conversion": "type_bit_0",
-                                "processor_type": "type_bit_0_switch",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                    "light": {
-                        "io_configs": {
-                            "dark1": {
-                                "description": "indicator_brightness_1_off",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "dark2": {
-                                "description": "indicator_brightness_2_off",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "bright1": {
-                                "description": "indicator_brightness_1_on",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "bright2": {
-                                "description": "indicator_brightness_2_on",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-            "V3": {
-                "name": "小云智能开关二键",
-                "manufacturer": "lifesmart",
-                "model": "SL_SW_IF2_V3",
-                "_generation": 2,
-                "platforms": {
-                    "switch": {
-                        "io_configs": {
-                            "L1": {
-                                "description": "switch_1",
-                                "data_type": "binary_switch",
-                                "conversion": "type_bit_0",
-                                "processor_type": "type_bit_0_switch",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                },
-                            },
-                            "L2": {
-                                "description": "switch_2",
-                                "data_type": "binary_switch",
-                                "conversion": "type_bit_0",
-                                "processor_type": "type_bit_0_switch",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                    "light": {
-                        "io_configs": {
-                            "dark1": {
-                                "description": "indicator_brightness_1_off",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "dark2": {
-                                "description": "indicator_brightness_2_off",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "bright1": {
-                                "description": "indicator_brightness_1_on",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "bright2": {
-                                "description": "indicator_brightness_2_on",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-            "V4": {
-                "name": "铂悦开关二键",
-                "manufacturer": "lifesmart",
-                "model": "SL_SW_IF2_V4",
-                "_generation": 2,
-                "platforms": {
-                    "switch": {
-                        "io_configs": {
-                            "L1": {
-                                "description": "switch_1",
-                                "data_type": "binary_switch",
-                                "conversion": "type_bit_0",
-                                "processor_type": "type_bit_0_switch",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                },
-                            },
-                            "L2": {
-                                "description": "switch_2",
-                                "data_type": "binary_switch",
-                                "conversion": "type_bit_0",
-                                "processor_type": "type_bit_0_switch",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                    "light": {
-                        "io_configs": {
-                            "dark1": {
-                                "description": "indicator_brightness_1_off",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "dark2": {
-                                "description": "indicator_brightness_2_off",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "bright1": {
-                                "description": "indicator_brightness_1_on",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "bright2": {
-                                "description": "indicator_brightness_2_on",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-        },
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "L1": {
-                        "description": "switch_1",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "L2": {
-                        "description": "switch_2",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-            "light": {
-                "io_configs": {
-                    "dark1": {
-                        "description": "indicator_brightness_1_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "dark2": {
-                        "description": "indicator_brightness_2_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright1": {
-                        "description": "indicator_brightness_1_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright2": {
-                        "description": "indicator_brightness_2_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    "SL_SF_IF2": {
-        "name": "单火流光开关二键",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_SF_IF2",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "L1": {
-                        "description": "switch_1",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "L2": {
-                        "description": "switch_2",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                }
-            },
-            "light": {
-                "io_configs": {
-                    "dark1": {
-                        "description": "indicator_brightness_1_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "dark2": {
-                        "description": "indicator_brightness_2_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright1": {
-                        "description": "indicator_brightness_1_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright2": {
-                        "description": "indicator_brightness_2_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                }
-            },
-        },
-    },
-    "SL_SW_CP2": {
-        "name": "橙朴流光开关二键",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_SW_CP2",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "L1": {
-                        "description": "switch_1",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "L2": {
-                        "description": "switch_2",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                }
-            },
-            "light": {
-                "io_configs": {
-                    "dark1": {
-                        "description": "indicator_brightness_1_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "dark2": {
-                        "description": "indicator_brightness_2_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright1": {
-                        "description": "indicator_brightness_1_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright2": {
-                        "description": "indicator_brightness_2_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                }
-            },
-        },
-    },
-    "SL_SW_FE2": {
-        "name": "塞纳/格致开关二键",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_SW_FE2",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "L1": {
-                        "description": "switch_1",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "L2": {
-                        "description": "switch_2",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                }
-            },
-            "light": {
-                "io_configs": {
-                    "dark1": {
-                        "description": "indicator_brightness_1_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "dark2": {
-                        "description": "indicator_brightness_2_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright1": {
-                        "description": "indicator_brightness_1_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright2": {
-                        "description": "indicator_brightness_2_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                }
-            },
-        },
-    },
-    "SL_SW_IF1": {
-        "name": "流光开关一键",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_SW_IF1",
-        "_generation": 2,
-        "versioned": True,
-        "version_modes": {
-            "V2": {
-                "name": "流光开关PRO一键",
-                "manufacturer": "lifesmart",
-                "model": "SL_SW_IF1_V2",
-                "_generation": 2,
-                "platforms": {
-                    "switch": {
-                        "io_configs": {
-                            "L1": {
-                                "description": "switch_1",
-                                "data_type": "binary_switch",
-                                "conversion": "type_bit_0",
-                                "processor_type": "type_bit_0_switch",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                    "light": {
-                        "io_configs": {
-                            "dark": {
-                                "description": "indicator_brightness_off",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "bright": {
-                                "description": "indicator_brightness_on",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-            "V3": {
-                "name": "小云智能开关一键",
-                "manufacturer": "lifesmart",
-                "model": "SL_SW_IF1_V3",
-                "_generation": 2,
-                "platforms": {
-                    "switch": {
-                        "io_configs": {
-                            "L1": {
-                                "description": "switch_1",
-                                "data_type": "binary_switch",
-                                "conversion": "type_bit_0",
-                                "processor_type": "type_bit_0_switch",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                    "light": {
-                        "io_configs": {
-                            "dark": {
-                                "description": "indicator_brightness_off",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "bright": {
-                                "description": "indicator_brightness_on",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-            "V4": {
-                "name": "铂悦开关一键",
-                "manufacturer": "lifesmart",
-                "model": "SL_SW_IF1_V4",
-                "_generation": 2,
-                "platforms": {
-                    "switch": {
-                        "io_configs": {
-                            "L1": {
-                                "description": "switch_1",
-                                "data_type": "binary_switch",
-                                "conversion": "type_bit_0",
-                                "processor_type": "type_bit_0_switch",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                    "light": {
-                        "io_configs": {
-                            "dark": {
-                                "description": "indicator_brightness_off",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                            "bright": {
-                                "description": "indicator_brightness_on",
-                                "data_type": "indicator_light",
-                                "conversion": "direct_value",
-                                "processor_type": "direct_value",
-                                "has_brightness": False,
-                                "has_color": True,
-                                "has_color_temp": False,
-                                "switch_processor": "type_bit_0_switch",
-                                "color_processor": "rgbw_color",
-                                "commands": {
-                                    "on": {
-                                        "type": CMD_TYPE_ON,
-                                        "val": 1,
-                                    },
-                                    "off": {
-                                        "type": CMD_TYPE_OFF,
-                                        "val": 0,
-                                    },
-                                    "set_color_on": {
-                                        "type": CMD_TYPE_SET_RAW_ON,
-                                    },
-                                    "set_color_off": {
-                                        "type": CMD_TYPE_SET_RAW_OFF,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-        },
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "L1": {
-                        "description": "switch_1",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-            "light": {
-                "io_configs": {
-                    "dark": {
-                        "description": "indicator_brightness_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright": {
-                        "description": "indicator_brightness_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    "SL_SF_IF1": {
-        "name": "单火流光开关一键",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_SF_IF1",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "L1": {
-                        "description": "switch_1",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-            "light": {
-                "io_configs": {
-                    "dark": {
-                        "description": "indicator_brightness_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright": {
-                        "description": "indicator_brightness_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    "SL_SW_CP1": {
-        "name": "橙朴流光开关一键",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_SW_CP1",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "L1": {
-                        "description": "switch_1",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-            "light": {
-                "io_configs": {
-                    "dark": {
-                        "description": "indicator_brightness_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright": {
-                        "description": "indicator_brightness_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    "SL_SW_FE1": {
-        "name": "塞纳/格致开关一键",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_SW_FE1",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "L1": {
-                        "description": "switch_1",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-            "light": {
-                "io_configs": {
-                    "dark": {
-                        "description": "indicator_brightness_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright": {
-                        "description": "indicator_brightness_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
-    "SL_OL_W": {
-        "name": "入墙插座",
-        "category": "switch",
-        "manufacturer": "lifesmart",
-        "model": "SL_OL_W",
-        "_generation": 2,
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "L1": {
-                        "description": "switch_1",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                },
-            },
-            "light": {
-                "io_configs": {
-                    "dark": {
-                        "description": "indicator_brightness_off",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                    "bright": {
-                        "description": "indicator_brightness_on",
-                        "data_type": "indicator_light",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "has_brightness": False,
-                        "has_color": True,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "color_processor": "rgbw_color",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                            "set_color_on": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                            },
-                            "set_color_off": {
-                                "type": CMD_TYPE_SET_RAW_OFF,
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    },
     # 2.2.2 恒星/辰星/极星开关系列 (Star Series Switch)
     "SL_SW_ND1": {
         "name": "恒星/辰星开关一键",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "SL_SW_ND1",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -4452,8 +73,6 @@ _RAW_DEVICE_DATA = {
         "name": "恒星/辰星开关二键",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "SL_SW_ND2",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -4510,8 +129,6 @@ _RAW_DEVICE_DATA = {
         "name": "恒星/辰星开关三键",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "SL_SW_ND3",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -4584,8 +201,6 @@ _RAW_DEVICE_DATA = {
         "name": "恒星/辰星开关伴侣一键",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "SL_MC_ND1",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -4626,8 +241,6 @@ _RAW_DEVICE_DATA = {
         "name": "恒星/辰星开关伴侣二键",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "SL_MC_ND2",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -4684,8 +297,6 @@ _RAW_DEVICE_DATA = {
         "name": "恒星/辰星开关伴侣三键",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "SL_MC_ND3",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -4759,8 +370,6 @@ _RAW_DEVICE_DATA = {
         "name": "单路开关控制器",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "SL_S",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -4788,8 +397,6 @@ _RAW_DEVICE_DATA = {
         "name": "开关智控器",
         "category": "light",
         "manufacturer": "lifesmart",
-        "model": "SL_SPWM",
-        "_generation": 2,
         "platforms": {
             "light": {
                 "io_configs": {
@@ -4828,8 +435,6 @@ _RAW_DEVICE_DATA = {
         "name": "九路开关控制器",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "SL_P_SW",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -5125,8 +730,6 @@ _RAW_DEVICE_DATA = {
         "name": "高级环境传感器",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_SC_B1",
-        "_generation": 2,
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -5184,8 +787,6 @@ _RAW_DEVICE_DATA = {
         "name": "随心开关",
         "category": "button",
         "manufacturer": "lifesmart",
-        "model": "SL_SC_BB",
-        "_generation": 2,
         "platforms": {
             "event": {
                 "io_configs": {
@@ -5219,8 +820,6 @@ _RAW_DEVICE_DATA = {
         "name": "随心按键",
         "category": "button",
         "manufacturer": "lifesmart",
-        "model": "SL_P_B",
-        "_generation": 2,
         "platforms": {
             "event": {
                 "io_configs": {
@@ -5255,15 +854,11 @@ _RAW_DEVICE_DATA = {
         "name": "动态调光开关",
         "category": "light",
         "manufacturer": "lifesmart",
-        "model": "SL_SW_DM1",
-        "_generation": 2,
-        "versioned": True,
+        "platforms": {},
+        "version_required": True,
         "version_modes": {
             "V1": {
                 "name": "动态调光开关",
-                "manufacturer": "lifesmart",
-                "model": "SL_SW_DM1_V1",
-                "_generation": 2,
                 "platforms": {
                     "light": {
                         "io_configs": {
@@ -5369,9 +964,6 @@ _RAW_DEVICE_DATA = {
             },
             "V2": {
                 "name": "星玉调光开关(可控硅)",
-                "manufacturer": "lifesmart",
-                "model": "SL_SW_DM1_V2",
-                "_generation": 2,
                 "platforms": {
                     "light": {
                         "io_configs": {
@@ -5437,15 +1029,11 @@ _RAW_DEVICE_DATA = {
         "name": "白光智能灯泡",
         "category": "light",
         "manufacturer": "lifesmart",
-        "model": "SL_LI_WW",
-        "_generation": 2,
-        "versioned": True,
+        "platforms": {},
+        "version_required": True,
         "version_modes": {
             "V1": {
                 "name": "智能灯泡(冷暖白)",
-                "manufacturer": "lifesmart",
-                "model": "SL_LI_WW_V1",
-                "_generation": 2,
                 "platforms": {
                     "light": {
                         "io_configs": {
@@ -5497,9 +1085,6 @@ _RAW_DEVICE_DATA = {
             },
             "V2": {
                 "name": "调光调色智控器(O-10V)",
-                "manufacturer": "lifesmart",
-                "model": "SL_LI_WW_V2",
-                "_generation": 2,
                 "platforms": {
                     "light": {
                         "io_configs": {
@@ -5556,8 +1141,6 @@ _RAW_DEVICE_DATA = {
         "name": "奇点开关模块一键",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "SL_SW_MJ1",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -5585,8 +1168,6 @@ _RAW_DEVICE_DATA = {
         "name": "奇点开关模块二键",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "SL_SW_MJ2",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -5630,8 +1211,6 @@ _RAW_DEVICE_DATA = {
         "name": "奇点开关模块三键",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "SL_SW_MJ3",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -5692,8 +1271,6 @@ _RAW_DEVICE_DATA = {
         "name": "随心按键",
         "category": "button",
         "manufacturer": "lifesmart",
-        "model": "SL_SC_BB_V2",
-        "_generation": 2,
         "platforms": {
             "event": {
                 "io_configs": {
@@ -5736,8 +1313,6 @@ _RAW_DEVICE_DATA = {
         "name": "星玉开关一键",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "SL_SW_NS1",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -5825,8 +1400,6 @@ _RAW_DEVICE_DATA = {
         "name": "星玉开关二键",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "SL_SW_NS2",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -5986,8 +1559,6 @@ _RAW_DEVICE_DATA = {
         "name": "视界触摸开关三键/星玉开关",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "SL_SW_NS3",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -6220,8 +1791,6 @@ _RAW_DEVICE_DATA = {
         "name": "极星开关（120零火版）一键",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "SL_SW_BS1",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -6249,8 +1818,6 @@ _RAW_DEVICE_DATA = {
         "name": "极星开关（120零火版）二键",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "SL_SW_BS2",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -6294,8 +1861,6 @@ _RAW_DEVICE_DATA = {
         "name": "极星开关(120零火版)三键",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "SL_SW_BS3",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -6356,8 +1921,6 @@ _RAW_DEVICE_DATA = {
         "name": "星玉调光开关（可控硅）",
         "category": "light",
         "manufacturer": "lifesmart",
-        "model": "SL_SW_WW",
-        "_generation": 2,
         "platforms": {
             "light": {
                 "io_configs": {
@@ -6407,11 +1970,9 @@ _RAW_DEVICE_DATA = {
     },
     # 2.2.14 星玉情景面板（Nature Switch Scene Panel)
     "SL_SW_NS6": {
-        "_generation": 2,
         "manufacturer": "lifesmart",
         "name": "星玉情景面板",
         "category": "switch",
-        "model": "SL_SW_NS6",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -6536,8 +2097,6 @@ _RAW_DEVICE_DATA = {
         "name": "窗帘控制器",
         "category": "cover",
         "manufacturer": "lifesmart",
-        "model": "SL_SW_WIN",
-        "_generation": 2,  # DEVICE_CENTRIC_CONFIG格式标识
         "cover_features": {
             "position_feedback": False,
             "optimistic_mode": True,
@@ -6691,9 +2250,7 @@ _RAW_DEVICE_DATA = {
         "name": "流光窗帘控制器",
         "category": "cover",
         "manufacturer": "lifesmart",
-        "model": "SL_CN_IF",
-        "_generation": 2,  # DEVICE_CENTRIC_CONFIG格式标识
-        # 显式Gen2非定位窗帘控制配置
+        # 显式非定位窗帘控制配置
         "cover_features": {
             "position_feedback": False,  # 无位置反馈
             "optimistic_mode": True,  # 乐观判断状态
@@ -6835,9 +2392,7 @@ _RAW_DEVICE_DATA = {
         "name": "格致/塞纳三键窗帘",
         "category": "cover",
         "manufacturer": "lifesmart",
-        "model": "SL_CN_FE",
-        "_generation": 2,  # DEVICE_CENTRIC_CONFIG格式标识
-        # 显式Gen2非定位窗帘控制配置
+        # 显式非定位窗帘控制配置
         "cover_features": {
             "position_feedback": False,  # 无位置反馈
             "optimistic_mode": True,  # 乐观判断状态
@@ -6892,8 +2447,6 @@ _RAW_DEVICE_DATA = {
         "name": "窗帘电机",
         "category": "cover",
         "manufacturer": "lifesmart",
-        "model": "SL_DOOYA",
-        "_generation": 2,
         "cover_features": {
             "position_feedback": True,
         },
@@ -6944,9 +2497,7 @@ _RAW_DEVICE_DATA = {
         "name": "智界窗帘电机智控器",
         "category": "cover",
         "manufacturer": "lifesmart",
-        "model": "SL_P_V2",
-        "_generation": 2,  # DEVICE_CENTRIC_CONFIG格式标识
-        # 显式Gen2非定位窗帘控制配置
+        # 显式非定位窗帘控制配置
         "cover_features": {
             "position_feedback": False,  # 无位置反馈
             "optimistic_mode": True,  # 乐观判断状态
@@ -7014,8 +2565,6 @@ _RAW_DEVICE_DATA = {
         "name": "幻彩灯带",
         "category": "light",
         "manufacturer": "lifesmart",
-        "model": "SL_CT_RGBW",
-        "_generation": 2,
         "platforms": {
             "light": {
                 "io_configs": {
@@ -7061,8 +2610,6 @@ _RAW_DEVICE_DATA = {
         "name": "胶囊灯泡",
         "category": "light",
         "manufacturer": "lifesmart",
-        "model": "SL_LI_RGBW",
-        "_generation": 2,
         "platforms": {
             "light": {
                 "io_configs": {
@@ -7108,8 +2655,6 @@ _RAW_DEVICE_DATA = {
         "name": "幻彩灯带（不带白光)",
         "category": "light",
         "manufacturer": "lifesmart",
-        "model": "SL_SC_RGB",
-        "_generation": 2,
         "platforms": {
             "light": {
                 "io_configs": {
@@ -7138,8 +2683,6 @@ _RAW_DEVICE_DATA = {
         "name": "量子灯",
         "category": "light",
         "manufacturer": "lifesmart",
-        "model": "OD_WE_QUAN",
-        "_generation": 2,
         "platforms": {
             "light": {
                 "io_configs": {
@@ -7180,8 +2723,6 @@ _RAW_DEVICE_DATA = {
         "name": "调光壁灯",
         "category": "light",
         "manufacturer": "lifesmart",
-        "model": "SL_LI_GD1",
-        "_generation": 2,
         "platforms": {
             "light": {
                 "io_configs": {
@@ -7235,8 +2776,6 @@ _RAW_DEVICE_DATA = {
         "name": "花园地灯",
         "category": "light",
         "manufacturer": "lifesmart",
-        "model": "SL_LI_UG1",
-        "_generation": 2,
         "platforms": {
             "light": {
                 "io_configs": {
@@ -7296,8 +2835,6 @@ _RAW_DEVICE_DATA = {
         "name": "超级碗（基础版，蓝牙版）",
         "category": "light",
         "manufacturer": "lifesmart",
-        "model": "MSL_IRCTL",
-        "_generation": 2,
         "platforms": {
             "light": {
                 "io_configs": {
@@ -7342,8 +2879,6 @@ _RAW_DEVICE_DATA = {
         "name": "超级碗 （闪联版)",
         "category": "light",
         "manufacturer": "lifesmart",
-        "model": "OD_WE_IRCTL",
-        "_generation": 2,
         "platforms": {
             "light": {
                 "io_configs": {
@@ -7372,8 +2907,6 @@ _RAW_DEVICE_DATA = {
         "name": "超级碗(CoSS版)",
         "category": "light",
         "manufacturer": "lifesmart",
-        "model": "SL_SPOT",
-        "_generation": 2,
         "platforms": {
             "light": {
                 "io_configs": {
@@ -7402,8 +2935,6 @@ _RAW_DEVICE_DATA = {
         "name": "红外吸顶灯",
         "category": "light",
         "manufacturer": "lifesmart",
-        "model": "SL_LI_IR",
-        "_generation": 2,
         "platforms": {
             "light": {
                 "io_configs": {
@@ -7465,8 +2996,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "红外模块",
         "category": "remote",
         "manufacturer": "lifesmart",
-        "model": "SL_P_IR",
-        "_generation": 2,
         # 官方文档2.5注意：红外模块/超级碗(Mini版)没有灯光控制，不需要关注IO属性；红外功能不映射HA灯光实体。
         "platforms": {},
     },
@@ -7475,8 +3004,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "语音小Q",
         "category": "voice_assistant",
         "manufacturer": "lifesmart",
-        "model": "SL_SC_CV",
-        "_generation": 2,
         # 官方文档仅在附录索引列出设备名称，未给出可映射到HA平台的IO属性表；不得保留旧的未溯源P1 switch。
         "platforms": {},
     },
@@ -7487,8 +3014,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "门禁感应器",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_SC_G",
-        "_generation": 2,
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -7523,8 +3048,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "多功能(CUBE)门禁感应器",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_SC_BG",
-        "_generation": 2,
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -7575,8 +3098,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "门窗感应器",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_SC_GS",
-        "_generation": 2,
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -7619,8 +3140,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "动态感应器",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_SC_MHW",
-        "_generation": 2,
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -7655,8 +3174,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "多功能 (CUBE)动态感应器",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_SC_BM",
-        "_generation": 2,
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -7691,8 +3208,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "动态感应器 (7号电池版)",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_SC_CM",
-        "_generation": 2,
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -7737,8 +3252,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "动态感应器PRO",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_BP_MZ",
-        "_generation": 2,
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -7783,8 +3296,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "环境感应器",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_SC_THL",
-        "_generation": 2,
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -7836,8 +3347,6 @@ _RAW_DEVICE_DATA = {
         "name": "多功能 (CUBE)环境感应器",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_SC_BE",
-        "_generation": 2,
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -7885,8 +3394,6 @@ _RAW_DEVICE_DATA = {
         "name": "水浸感应器",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_SC_WA",
-        "_generation": 2,
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -7928,8 +3435,6 @@ _RAW_DEVICE_DATA = {
         "name": "气体感应器(甲醛)",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_SC_CH",
-        "_generation": 2,
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -7990,8 +3495,6 @@ _RAW_DEVICE_DATA = {
         "name": "气体感应器(燃气)",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_SC_CP",
-        "_generation": 2,
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -8049,8 +3552,6 @@ _RAW_DEVICE_DATA = {
         "name": "环境感应器(CO2+TVOC)",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_SC_CQ",
-        "_generation": 2,
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -8116,8 +3617,6 @@ _RAW_DEVICE_DATA = {
         "name": "ELIQ电量计量器",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "ELIQ_EM",
-        "_generation": 2,
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -8138,8 +3637,6 @@ _RAW_DEVICE_DATA = {
         "name": "烟雾感应器",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_P_A",
-        "_generation": 2,
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -8171,8 +3668,6 @@ _RAW_DEVICE_DATA = {
         "name": "环境感应器(CO2)",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_SC_CA",
-        "_generation": 2,
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -8229,8 +3724,6 @@ _RAW_DEVICE_DATA = {
         "name": "人体存在感应器",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_P_RM",
-        "_generation": 2,
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -8268,8 +3761,6 @@ _RAW_DEVICE_DATA = {
         "name": "云防门窗感应器（DEFED window/Door)",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_DF_GG",
-        "_generation": 2,
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -8325,8 +3816,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "云防动态感应器（DEFED Motion)",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_DF_MM",
-        "_generation": 2,
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -8375,8 +3864,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "云防室内警铃(DEFED Indoor Siren)",
         "category": "siren",
         "manufacturer": "lifesmart",
-        "model": "SL_DF_SR",
-        "_generation": 2,
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -8442,8 +3929,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "云防遥控器（DEFED Key Fob)",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_DF_BB",
-        "_generation": 2,
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -8493,8 +3978,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "噪音感应器（Noise Sensor)",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_SC_CN",
-        "_generation": 2,
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -8560,8 +4043,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "空气净化器",
         "category": "fan",
         "manufacturer": "lifesmart",
-        "model": "OD_MFRESH_M8088",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -8646,8 +4127,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "思锁智能门锁",
         "category": "lock",
         "manufacturer": "lifesmart",
-        "model": "SL_LK_LS",
-        "_generation": 2,
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -8854,8 +4333,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "盖特曼智能门锁",
         "category": "lock",
         "manufacturer": "lifesmart",
-        "model": "SL_LK_GTM",
-        "_generation": 2,
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -9038,8 +4515,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "Aqara智能门锁",
         "category": "lock",
         "manufacturer": "lifesmart",
-        "model": "SL_LK_AG",
-        "_generation": 2,
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -9222,8 +4697,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "思哥智能门锁",
         "category": "lock",
         "manufacturer": "lifesmart",
-        "model": "SL_LK_SG",
-        "_generation": 2,
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -9406,8 +4879,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "Yale智能门锁",
         "category": "lock",
         "manufacturer": "lifesmart",
-        "model": "SL_LK_YL",
-        "_generation": 2,
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -9590,8 +5061,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "SWIFTE门锁模块",
         "category": "lock",
         "manufacturer": "lifesmart",
-        "model": "SL_LK_SWIFTE",
-        "_generation": 2,
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -9774,8 +5243,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "九万里门锁",
         "category": "lock",
         "manufacturer": "lifesmart",
-        "model": "OD_JIUWANLI_LOCK1",
-        "_generation": 2,
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -9958,8 +5425,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "必达门锁模块",
         "category": "lock",
         "manufacturer": "lifesmart",
-        "model": "SL_P_BDLK",
-        "_generation": 2,
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -10143,8 +5608,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "C200门锁",
         "category": "lock",
         "manufacturer": "lifesmart",
-        "model": "SL_LK_TY",
-        "_generation": 2,
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -10327,8 +5790,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "智能门锁C210",
         "category": "lock",
         "manufacturer": "lifesmart",
-        "model": "SL_LK_DJ",
-        "_generation": 2,
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -10512,8 +5973,6 @@ _RAW_DEVICE_DATA = {
         "name": "智控器空调面板",
         "category": "climate",
         "manufacturer": "lifesmart",
-        "model": "V_AIR_P",
-        "_generation": 2,  # DEVICE_CENTRIC_CONFIG格式标识
         # 基础平台配置
         "platforms": {
             "climate": {
@@ -10643,8 +6102,6 @@ _RAW_DEVICE_DATA = {
         "name": "新风系统",
         "category": "climate",
         "manufacturer": "lifesmart",
-        "model": "SL_TR_ACIPM",
-        "_generation": 2,
         "climate_config": {
             "template": "fan_hvac",
             "hvac_modes": {
@@ -10756,8 +6213,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "地暖温控器",
         "category": "climate",
         "manufacturer": "lifesmart",
-        "model": "SL_CP_DN",
-        "_generation": 2,
         "climate_config": {
             "template": "floor_heating",
             "hvac_modes": {
@@ -10851,8 +6306,6 @@ _RAW_DEVICE_DATA = {
         "name": "风机盘管",
         "category": "climate",
         "manufacturer": "lifesmart",
-        "model": "SL_CP_AIR",
-        "_generation": 2,
         "climate_config": {
             "template": "fan_coil",
             "hvac_modes": {
@@ -10955,8 +6408,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "空调控制面板",
         "category": "climate",
         "manufacturer": "lifesmart",
-        "model": "SL_UACCB",
-        "_generation": 2,
         "platforms": {
             "climate": {
                 "io_configs": {
@@ -11033,8 +6484,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "温控阀门",
         "category": "climate",
         "manufacturer": "lifesmart",
-        "model": "SL_CP_VL",
-        "_generation": 2,
         "platforms": {
             "climate": {
                 "io_configs": {
@@ -11118,8 +6567,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "星玉地暖",
         "category": "climate",
         "manufacturer": "lifesmart",
-        "model": "SL_DN",
-        "_generation": 2,
         "platforms": {
             "climate": {
                 "io_configs": {
@@ -11207,13 +6654,11 @@ _RAW_DEVICE_DATA = {
         "official_name": "通用控制器",
         "category": "cover",
         "manufacturer": "lifesmart",
-        "model": "SL_P",
-        "_generation": 2,
         "dynamic": True,
         "cover_features": {
             "position_feedback": False,
             "optimistic_mode": True,
-            # 显式Gen2非定位窗帘控制配置
+            # 显式非定位窗帘控制配置
             "control_mapping": {"open": "P2", "close": "P3", "stop": "P4"},
             "control_modes": {
                 "free_mode": {
@@ -11473,13 +6918,11 @@ _RAW_DEVICE_DATA = {
         "official_name": "通用控制器（HA）",
         "category": "cover",
         "manufacturer": "lifesmart",
-        "model": "SL_JEMA",
-        "_generation": 2,
         "dynamic": True,
         "cover_features": {
             "position_feedback": False,
             "optimistic_mode": True,
-            # 显式Gen2非定位窗帘控制配置
+            # 显式非定位窗帘控制配置
             "control_mapping": {"open": "P2", "close": "P3", "stop": "P4"},
             "control_modes": {
                 "free_mode": {
@@ -11787,8 +7230,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "DLT电量计量器",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "V_DLT645_P",
-        "_generation": 2,
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -11819,8 +7260,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "X100人脸识别可视门锁",
         "category": "lock",
         "manufacturer": "lifesmart",
-        "model": "V_DUNJIA_P",
-        "_generation": 2,
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -11860,8 +7299,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "极速开关组",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "V_HG_L",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -11922,8 +7359,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "极速虚拟设备",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "V_HG_XX",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -11952,8 +7387,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "新风",
         "category": "climate",
         "manufacturer": "lifesmart",
-        "model": "V_SZJSXR_P",
-        "_generation": 2,
         "platforms": {
             "climate": {
                 "io_configs": {
@@ -12031,8 +7464,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "YORK温控器T8600",
         "category": "climate",
         "manufacturer": "lifesmart",
-        "model": "V_T8600_P",
-        "_generation": 2,
         "platforms": {
             "climate": {
                 "io_configs": {
@@ -12110,8 +7541,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "艾弗纳KV11新风控制器",
         "category": "climate",
         "manufacturer": "lifesmart",
-        "model": "V_FRESH_P",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -12176,8 +7605,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "工业传感器",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "V_IND_S",
-        "_generation": 2,
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -12196,8 +7623,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "485控制器",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "V_485_P",
-        "_generation": 2,
         "wildcard_support": True,
         "platforms": {
             "switch": {
@@ -12466,8 +7891,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "多功能报警器",
         "category": "light",
         "manufacturer": "lifesmart",
-        "model": "LSSSMINIV1",
-        "_generation": 2,
         "platforms": {
             "light": {
                 "io_configs": {
@@ -12533,8 +7956,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "云防KeyPad (DEFED KeyPad)",
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "SL_DF_KP",
-        "_generation": 2,
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -12647,8 +8068,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "车库门",
         "category": "cover",
         "manufacturer": "lifesmart",
-        "model": "SL_ETDOOR",
-        "_generation": 2,
         "platforms": {
             "light": {
                 "io_configs": {
@@ -12716,8 +8135,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "智能报警器(CoSS版)",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "SL_ALM",
-        "_generation": 2,
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -12774,8 +8191,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "超级面板PRO",
         "category": "switch",
         "manufacturer": "lifesmart",
-        "model": "SL_NATURE",
-        "_generation": 2,
         "climate_config": {
             "template": "nature_panel",
             "hvac_modes": {
@@ -12979,8 +8394,6 @@ _RAW_DEVICE_DATA = {
         "official_name": "星玉温控面板",
         "category": "climate",
         "manufacturer": "lifesmart",
-        "model": "SL_FCU",
-        "_generation": 2,  # DEVICE_CENTRIC_CONFIG格式标识
         # 基础平台配置
         "platforms": {
             "climate": {
@@ -13349,7 +8762,13 @@ VIRTUAL_TEST_DEVICE_SPEC: Dict[str, Any] = {
         },
     },
 }
-_RAW_DEVICE_DATA["VIRTUAL_TEST"] = VIRTUAL_TEST_DEVICE_SPEC
+
+# 原始规格：已拆章节在前、余量在后（都按规格章节顺序），末尾是测试条目。
+_RAW_DEVICE_DATA = {
+    **SECTION_DEVICES,
+    **_UNSPLIT_DEVICES,
+    "VIRTUAL_TEST": VIRTUAL_TEST_DEVICE_SPEC,
+}
 
 
 def _is_strict_production_device_id(device_id: str) -> bool:
@@ -13393,8 +8812,8 @@ def get_device_count() -> int:
     return len(DEVICE_SPECS_DATA)
 
 
-# [GEN2 配置说明]
-# 面向设备的 Gen2 规格自带平台命令映射。
+# [共享映射表说明]
+# 设备规格自带平台命令映射。
 # 以下常量仅保留为显式共享映射表，供仍需按键直接访问的测试和聚焦 helper 使用。
 #
 # 显式非定位窗帘命令表：

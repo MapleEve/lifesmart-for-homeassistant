@@ -1,11 +1,10 @@
 """
-ExtendedStaticConfigPreprocessor - Gen2-only DEVICE_CENTRIC_CONFIG预处理器
+ExtendedStaticConfigPreprocessor - 设备规格到静态配置的预处理器
 
 核心功能:
-- 仅接受显式 _generation=2 的DEVICE_CENTRIC_CONFIG设备规格
-- 拒绝LifeSmart旧格式/混合格式设备输入
+- 把设备规格转成 StaticDeviceResolver 直接解析的静态配置
+- 版本项按差异覆盖合并到根级共有 IO
 - 处理嵌入的climate_config/bitmask_config/cover_config/fan_config
-- 统一输出格式供StaticDeviceResolver直接解析
 """
 
 import ast
@@ -13,77 +12,48 @@ import logging
 import re
 from typing import Dict, Any
 
+from .specs.command_types import CMD_TYPE_OFF, CMD_TYPE_ON
+
 _LOGGER = logging.getLogger(__name__)
 
-# Explicit non-production/test-only records embedded in device_specs.py.
-# Keep this allowlist narrow: real uppercase production entries still flow into
-# _validate_gen2_device_entry() and must declare _generation=2.
+# VIRTUAL_TEST 是显式测试条目，不进静态配置。
 _EXPLICIT_TEST_ONLY_NON_DEVICE_ENTRIES = frozenset({"VIRTUAL_TEST"})
 
 
-class DeviceCentricConfigProcessor:
-    """DEVICE_CENTRIC_CONFIG格式处理器"""
+class DeviceSpecProcessor:
+    """设备规格处理器"""
 
     def __init__(self):
         """初始化处理器"""
         self.processing_stats = {
-            "device_centric_configs": 0,
             "climate_configs": 0,
             "bitmask_configs": 0,
             "cover_configs": 0,
             "fan_configs": 0,
         }
 
-    def is_device_centric_format(self, device_config: Dict[str, Any]) -> bool:
-        """
-        检测是否为DEVICE_CENTRIC_CONFIG格式
-
-        Args:
-            device_config: 设备配置
-
-        Returns:
-            是否为新格式
-        """
-        # 安全检查：确保device_config不为None且为字典类型
-        if not device_config or not isinstance(device_config, dict):
-            return False
-
-        new_format_indicators = [
-            "category",
-            "climate_config",
-            "bitmask_config",
-            "cover_config",
-            "fan_config",
-            "_generation",
-        ]
-        return any(key in device_config for key in new_format_indicators)
-
-    def process_device_centric_config(
+    def process_device_spec(
         self, device_type: str, raw_config: Dict[str, Any]
     ) -> Dict[str, Any]:
         """
-        处理DEVICE_CENTRIC_CONFIG格式的设备配置
+        处理单个设备规格
 
         Args:
             device_type: 设备类型
-            raw_config: 原始配置
+            raw_config: 设备规格
 
         Returns:
             处理后的静态配置
         """
         static_config = {
-            "name": raw_config.get("name", device_type),
-            "_features": self._extract_features_from_new_format(
-                device_type, raw_config
-            ),
-            "platforms": self._process_platforms_from_new_format(raw_config),
+            "name": raw_config["name"],
+            "_features": self._extract_features(device_type, raw_config),
+            "platforms": self._process_platforms(raw_config["platforms"]),
         }
 
-        # 保留当前 Gen2 嵌入式平台级元数据，供从解析后
+        # 复制规格中声明的平台级元数据，供从解析后
         # DeviceConfig.source_mapping 初始化的运行时实体使用。
-        # 仅复制 Gen2 设备规格中显式声明的字段到静态解析输出。
         for metadata_key in (
-            "_generation",
             "climate_config",
             "cover_features",
             "lock_features",
@@ -91,47 +61,41 @@ class DeviceCentricConfigProcessor:
             if metadata_key in raw_config:
                 static_config[metadata_key] = raw_config[metadata_key]
 
-        if raw_config.get("versioned") or "version_modes" in raw_config:
-            static_config["_version_configs"] = (
-                self._process_version_modes_from_new_format(
-                    raw_config.get("version_modes", {})
-                )
+        if "version_modes" in raw_config:
+            static_config["_version_configs"] = self._process_version_modes(
+                device_type, static_config["platforms"], raw_config["version_modes"]
             )
 
         if raw_config.get("dynamic"):
-            static_config["_mode_configs"] = (
-                self._process_dynamic_modes_from_new_format(raw_config)
-            )
+            static_config["_mode_configs"] = self._process_dynamic_modes(raw_config)
 
         # 处理特殊配置嵌入
         self._process_embedded_configs(device_type, raw_config, static_config)
 
-        self.processing_stats["device_centric_configs"] += 1
         return static_config
 
-    def _extract_features_from_new_format(
+    def _extract_features(
         self, device_type: str, raw_config: Dict[str, Any]
     ) -> Dict[str, Any]:
         """
-        从DEVICE_CENTRIC_CONFIG格式提取设备特性
+        从设备规格提取设备特性
 
         Args:
             device_type: 设备类型
-            raw_config: 原始配置
+            raw_config: 设备规格
 
         Returns:
             设备特性字典
         """
         features = {
             "is_dynamic": bool(raw_config.get("dynamic")),
-            "is_versioned": bool(
-                raw_config.get("versioned") or raw_config.get("version_modes")
-            ),
-            "category": raw_config.get("category"),
-            "generation": raw_config.get("_generation", 2),  # 新格式标识
+            "is_versioned": "version_modes" in raw_config,
+            "category": raw_config["category"],
             "manufacturer": raw_config.get("manufacturer", "lifesmart"),
-            "model": raw_config.get("model", device_type),
+            "model": device_type,
         }
+        if "version_modes" in raw_config:
+            features["version_required"] = raw_config["version_required"]
 
         # 从capabilities字段提取能力
         if "capabilities" in raw_config:
@@ -191,66 +155,43 @@ class DeviceCentricConfigProcessor:
 
         return features
 
-    def _process_platforms_from_new_format(
-        self, raw_config: Dict[str, Any]
+    @staticmethod
+    def _process_platforms(platforms: Dict[str, Any]) -> Dict[str, Any]:
+        """把规格的 platforms 展开为平台到 io_configs 的映射。"""
+        return {
+            platform_type: platform_config["io_configs"]
+            for platform_type, platform_config in platforms.items()
+        }
+
+    def _process_version_modes(
+        self,
+        device_type: str,
+        base_platforms: Dict[str, Any],
+        version_modes: Dict[str, Any],
     ) -> Dict[str, Any]:
-        """
-        从新格式中处理平台配置
+        """按差异覆盖合并各版本的静态配置。
 
-        Args:
-            raw_config: 原始配置
-
-        Returns:
-            平台配置字典
-        """
-        platforms = {}
-
-        if "platforms" in raw_config:
-            for platform_type, platform_config in raw_config["platforms"].items():
-                if not isinstance(platform_config, dict):
-                    raise ValueError(
-                        f"Gen2 platform config for {platform_type} must be a dict"
-                    )
-                if "io_configs" not in platform_config:
-                    raise ValueError(
-                        f"Gen2 platform config for {platform_type} requires io_configs"
-                    )
-                io_configs = platform_config["io_configs"]
-                if not isinstance(io_configs, dict):
-                    raise ValueError(
-                        f"Gen2 io_configs for {platform_type} must be a dict"
-                    )
-                platforms[platform_type] = io_configs
-
-        self._ensure_switch_processor_configs(platforms)
-        return platforms
-
-    def _process_version_modes_from_new_format(
-        self, version_modes: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """Process DEVICE_CENTRIC version_modes as strict static descriptors.
-
-        版本项声明了 model 时一并带入，供解析器选中该版本时作为设备型号；
-        未声明则不写该键。
+        每个版本的 platforms 以根级共有 IO 为基础，版本项 platforms 中声明的
+        IO 整体新增或替换同名 IO；被替换的 IO 留在原位，新增的平台与 IO 接在
+        末尾。版本 model 推导为 ``<devtype>_<Vn>``。
         """
         processed_versions = {}
-        if not isinstance(version_modes, dict):
-            return processed_versions
-
         for version, version_config in version_modes.items():
-            if not isinstance(version_config, dict):
-                continue
-            processed_versions[version] = {
-                "name": version_config.get("name", str(version)),
-                "platforms": self._process_platforms_from_new_format(version_config),
+            platforms = {
+                platform_type: dict(io_configs)
+                for platform_type, io_configs in base_platforms.items()
             }
-            if "model" in version_config:
-                processed_versions[version]["model"] = version_config["model"]
+            overrides = self._process_platforms(version_config.get("platforms", {}))
+            for platform_type, io_configs in overrides.items():
+                platforms.setdefault(platform_type, {}).update(io_configs)
+            processed_versions[version] = {
+                "name": version_config["name"],
+                "platforms": platforms,
+                "model": f"{device_type}_{version}",
+            }
         return processed_versions
 
-    def _process_dynamic_modes_from_new_format(
-        self, raw_config: Dict[str, Any]
-    ) -> Dict[str, Any]:
+    def _process_dynamic_modes(self, raw_config: Dict[str, Any]) -> Dict[str, Any]:
         """Process current dynamic mode records into strict static mode descriptors."""
         mode_configs = {}
         for mode_name in ["switch_mode", "climate_mode"]:
@@ -384,8 +325,8 @@ class DeviceCentricConfigProcessor:
                     "conversion": "type_bit_0",
                     "processor_type": "type_bit_0_switch",
                     "commands": {
-                        "on": {"type": 0x81, "val": 1},
-                        "off": {"type": 0x80, "val": 0},
+                        "on": {"type": CMD_TYPE_ON, "val": 1},
+                        "off": {"type": CMD_TYPE_OFF, "val": 0},
                     },
                 }
                 for io_key in mode_config["io"]
@@ -404,7 +345,7 @@ class DeviceCentricConfigProcessor:
 
     @staticmethod
     def _ensure_switch_processor_configs(platforms: Dict[str, Any]) -> None:
-        """Ensure native Gen2 switch IO configs declare their data processor."""
+        """Ensure switch IO configs declare their data processor."""
         switch_configs = platforms.get("switch")
         if not isinstance(switch_configs, dict):
             return
@@ -660,116 +601,56 @@ class DeviceCentricConfigProcessor:
 
 
 class ExtendedStaticConfigPreprocessor:
-    """面向 DEVICE_CENTRIC_CONFIG 记录的 Gen2-only 静态配置预处理器。"""
+    """把设备规格转成 resolver 使用的静态配置。"""
 
     def __init__(self, raw_device_data: Dict[str, Any]):
         """
-        初始化严格 Gen2 预处理器。
+        初始化预处理器。
 
         Args:
-            raw_device_data: 原始设备规格。设备记录必须是显式 Gen2 记录；
-                显式非设备条目会被忽略。
+            raw_device_data: 原始设备规格；显式非设备条目会被忽略。
         """
         self.raw_data = raw_device_data
         self.static_configs = {}
         self.preprocessing_stats = {
             "total_devices": 0,
-            "device_centric_devices": 0,
             "dynamic_devices": 0,
             "versioned_devices": 0,
             "ignored_non_device_entries": 0,
         }
-        self.device_centric_processor = DeviceCentricConfigProcessor()
+        self.spec_processor = DeviceSpecProcessor()
 
     def generate_static_configs(self) -> Dict[str, Any]:
-        """生成严格 Gen2 静态配置；拒绝 Gen2 之前或混合格式的设备输入。"""
-        _LOGGER.info("开始生成Gen2-only静态配置")
+        """生成全部设备的静态配置。"""
+        _LOGGER.info("开始生成静态配置")
 
         for device_type, raw_config in self.raw_data.items():
-            if self._is_explicit_non_device_entry(device_type, raw_config):
+            if self._is_explicit_non_device_entry(device_type):
                 self.preprocessing_stats["ignored_non_device_entries"] += 1
                 continue
 
-            self._validate_gen2_device_entry(device_type, raw_config)
-            static_config = self.device_centric_processor.process_device_centric_config(
+            static_config = self.spec_processor.process_device_spec(
                 device_type, raw_config
             )
             self.static_configs[device_type] = static_config
 
             self.preprocessing_stats["total_devices"] += 1
-            self.preprocessing_stats["device_centric_devices"] += 1
-            if static_config.get("_features", {}).get("is_dynamic"):
+            if static_config["_features"]["is_dynamic"]:
                 self.preprocessing_stats["dynamic_devices"] += 1
-            if static_config.get("_features", {}).get("is_versioned"):
+            if static_config["_features"]["is_versioned"]:
                 self.preprocessing_stats["versioned_devices"] += 1
 
-        self._validate_all_configs()
-        self.preprocessing_stats.update(
-            self.device_centric_processor.get_processing_stats()
-        )
-        _LOGGER.info("Gen2-only静态配置生成完成: %s", self.preprocessing_stats)
+        self.preprocessing_stats.update(self.spec_processor.get_processing_stats())
+        _LOGGER.info("静态配置生成完成: %s", self.preprocessing_stats)
         return self.static_configs
 
     @staticmethod
-    def _is_explicit_non_device_entry(device_type: str, raw_config: Any) -> bool:
-        """仅当条目被显式标记为非设备规格时返回 True。"""
-        if not isinstance(device_type, str):
-            return True
-        if device_type in _EXPLICIT_TEST_ONLY_NON_DEVICE_ENTRIES:
-            return True
-        if device_type.startswith("_"):
-            return True
-        if not device_type.isupper():
-            return True
-        return False
-
-    def _validate_gen2_device_entry(
-        self, device_type: str, raw_config: Any
-    ) -> Dict[str, Any]:
-        if not isinstance(raw_config, dict):
-            raise ValueError(
-                f"{device_type}: Gen2 device config must be a dict; "
-                f"got {type(raw_config).__name__}"
-            )
-        if raw_config.get("_generation") != 2:
-            raise ValueError(
-                f"{device_type}: pre-Gen2/non-Gen2 config rejected; "
-                "explicit _generation=2 is required"
-            )
-        if not self.device_centric_processor.is_device_centric_format(raw_config):
-            raise ValueError(
-                f"{device_type}: pre-Gen2 config shape rejected; "
-                "DEVICE_CENTRIC_CONFIG Gen2 shape is required"
-            )
-        return raw_config
-
-    def _validate_all_configs(self):
-        """Validate all generated Gen2 configs fail-hard."""
-        validation_errors = []
-
-        for device_type, config in self.static_configs.items():
-            required_fields = ["name", "_features", "platforms"]
-            for field in required_fields:
-                if field not in config:
-                    validation_errors.append(f"{device_type}: 缺少必需字段 '{field}'")
-
-            features = config.get("_features", {})
-            if features.get("generation") != 2:
-                validation_errors.append(
-                    f"{device_type}: 非Gen2配置 generation={features.get('generation')}"
-                )
-
-            if features.get("has_climate_config") and "_climate_config" not in config:
-                validation_errors.append(f"{device_type}: 缺少climate_config配置")
-
-            if features.get("has_bitmask_config") and "_bitmask_config" not in config:
-                validation_errors.append(f"{device_type}: 缺少bitmask_config配置")
-
-        if validation_errors:
-            raise ValueError(
-                "Gen2 static config validation failed: " + "; ".join(validation_errors)
-            )
-        _LOGGER.info("所有Gen2配置验证通过")
+    def _is_explicit_non_device_entry(device_type: str) -> bool:
+        """VIRTUAL_TEST 与非全大写的条目不是设备规格。"""
+        return (
+            device_type in _EXPLICIT_TEST_ONLY_NON_DEVICE_ENTRIES
+            or not device_type.isupper()
+        )
 
     def get_preprocessing_stats(self) -> Dict[str, Any]:
         """获取预处理统计信息"""

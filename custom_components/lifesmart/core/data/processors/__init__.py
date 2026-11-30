@@ -22,7 +22,6 @@ from .data_processors import (
 from .feature_extraction import (
     FeatureExtractionError,
     get_generation2_features,
-    has_generation2_features,
 )
 from .io_processors import process_io_data
 from .logic_processors import (
@@ -50,5 +49,4 @@ __all__ = [
     "get_evtlo_subdevices",
     "FeatureExtractionError",
     "get_generation2_features",
-    "has_generation2_features",
 ]

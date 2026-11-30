@@ -1,0 +1,15 @@
+"""按规格章节拆分的设备规格。
+
+``SECTIONS`` 按规格章节顺序列出已拆出的章节模块，每个模块导出 ``DEVICES``；
+``SECTION_DEVICES`` 按同一顺序合并各章节的 ``DEVICES``，由 ``device_specs``
+汇总入口使用。
+"""
+
+from typing import Any, Final
+
+from . import section_2_1_1, section_2_1_2, section_2_2_1
+
+SECTIONS: Final = (section_2_1_1, section_2_1_2, section_2_2_1)
+SECTION_DEVICES: Final[dict[str, dict[str, Any]]] = {
+    devtype: spec for section in SECTIONS for devtype, spec in section.DEVICES.items()
+}

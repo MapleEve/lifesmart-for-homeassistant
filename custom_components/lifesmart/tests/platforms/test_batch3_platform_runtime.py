@@ -156,7 +156,6 @@ class TestBatch3ClimateRuntime:
         _fake_gen2_resolver(
             monkeypatch,
             {
-                "_generation": 2,
                 "climate_config": {
                     "hvac_modes": {
                         "modes": {
@@ -202,14 +201,13 @@ class TestBatch3ClimateRuntime:
     ):
         from custom_components.lifesmart.climate import LifeSmartClimate
 
-        _fake_gen2_resolver(monkeypatch, {"_generation": 1})
+        _fake_gen2_resolver(monkeypatch, {"name": "NO_CLIMATE_CONFIG"})
         with pytest.raises(ValueError, match="Missing Gen2 climate configuration"):
             LifeSmartClimate(_device("NO_CLIMATE_CONFIG"), MagicMock(), "entry")
 
         _fake_gen2_resolver(
             monkeypatch,
             {
-                "_generation": 2,
                 "climate_config": {
                     "hvac_modes": {"modes": {"1": "heat"}},
                 },
@@ -226,7 +224,6 @@ class TestBatch3ClimateRuntime:
         _fake_gen2_resolver(
             monkeypatch,
             {
-                "_generation": 2,
                 "climate_config": {
                     "hvac_modes": {"modes": {"1": "heat", "2": "auto"}},
                     "temperature": {"range": [5, 35]},
