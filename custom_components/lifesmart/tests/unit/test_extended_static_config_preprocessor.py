@@ -1,28 +1,26 @@
-"""Gen2-only ExtendedStaticConfigPreprocessor unit tests."""
+"""ExtendedStaticConfigPreprocessor unit tests."""
 
 from typing import Any, Dict
 
 import pytest
 
 from custom_components.lifesmart.core.config.extended_static_config_preprocessor import (
-    DeviceCentricConfigProcessor,
+    DeviceSpecProcessor,
     ExtendedStaticConfigPreprocessor,
 )
 
 
 class TestExtendedStaticConfigPreprocessor:
-    """Strict Gen2 preprocessor tests."""
+    """Preprocessor tests."""
 
     @pytest.fixture
     def sample_gen2_device_data(self) -> Dict[str, Any]:
-        """PURE UNIT/SYNTHETIC legacy input schema fixture，不作为 release-positive。"""
+        """PURE UNIT/SYNTHETIC input fixture，不作为 release-positive。"""
         return {
             "TEST_SWITCH": {
                 "name": "测试开关",
                 "category": "switch",
-                "_generation": 2,
                 "manufacturer": "lifesmart",
-                "model": "TEST_SWITCH",
                 "platforms": {
                     "switch": {
                         "io_configs": {
@@ -38,9 +36,7 @@ class TestExtendedStaticConfigPreprocessor:
             "TEST_DYNAMIC": {
                 "name": "测试动态设备",
                 "category": "climate",
-                "_generation": 2,
                 "manufacturer": "lifesmart",
-                "model": "TEST_DYNAMIC",
                 "dynamic": True,
                 "platforms": {},
                 "switch_mode": {
@@ -61,11 +57,9 @@ class TestExtendedStaticConfigPreprocessor:
             "TEST_VERSIONED": {
                 "name": "测试版本设备",
                 "category": "switch",
-                "_generation": 2,
                 "manufacturer": "lifesmart",
-                "model": "TEST_VERSIONED",
-                "versioned": True,
                 "platforms": {},
+                "version_required": True,
                 "version_modes": {
                     "V1": {
                         "name": "测试版本设备 V1",
@@ -105,9 +99,6 @@ class TestExtendedStaticConfigPreprocessor:
         configs = preprocessor.generate_static_configs()
 
         assert set(configs) == {"TEST_SWITCH", "TEST_DYNAMIC", "TEST_VERSIONED"}
-        assert all(
-            config["_features"]["generation"] == 2 for config in configs.values()
-        )
         assert configs["TEST_SWITCH"]["platforms"]["switch"]["P1"]["rw"] == "RW"
 
     def test_generate_static_configs_ignores_explicit_non_device_entries(
@@ -137,9 +128,7 @@ class TestExtendedStaticConfigPreprocessor:
             "REAL_DEVICE": {
                 "name": "真实设备",
                 "category": "switch",
-                "_generation": 2,
                 "manufacturer": "lifesmart",
-                "model": "REAL_DEVICE",
                 "platforms": {},
             },
         }
@@ -151,60 +140,6 @@ class TestExtendedStaticConfigPreprocessor:
         assert set(configs) == {"REAL_DEVICE"}
         assert stats["ignored_non_device_entries"] == 1
         assert stats["total_devices"] == 1
-
-    def test_other_uppercase_legacy_shape_still_fails_hard(self):
-        data = {
-            "VIRTUAL_TEST_CLONE": {
-                "name": "虚拟测试设备复制品",
-                "sensor": {
-                    "TEST": {
-                        "description": "hs",
-                        "data_type": "generic",
-                    }
-                },
-            }
-        }
-
-        with pytest.raises(ValueError, match="pre-Gen2/non-Gen2 config rejected"):
-            ExtendedStaticConfigPreprocessor(data).generate_static_configs()
-
-    def test_legacy_shape_fails_hard(self):
-        legacy_data = {
-            "SL_OL": {
-                "name": "单路开关",
-                "switch": {
-                    "P1": {
-                        "description": "开关控制",
-                        "rw": "RW",
-                        "data_type": "binary_switch",
-                    }
-                },
-            }
-        }
-
-        with pytest.raises(ValueError, match="pre-Gen2/non-Gen2 config rejected"):
-            ExtendedStaticConfigPreprocessor(legacy_data).generate_static_configs()
-
-    def test_generation_one_fails_hard(self):
-        gen1_data = {
-            "TEST_GEN1": {
-                "name": "旧设备",
-                "category": "switch",
-                "_generation": 1,
-                "platforms": {},
-            }
-        }
-
-        with pytest.raises(ValueError, match="explicit _generation=2 is required"):
-            ExtendedStaticConfigPreprocessor(gen1_data).generate_static_configs()
-
-    def test_non_dict_device_entry_fails_hard(self):
-        with pytest.raises(ValueError, match="Gen2 device config must be a dict"):
-            ExtendedStaticConfigPreprocessor({"TEST_BAD": []}).generate_static_configs()
-
-    def test_uppercase_none_device_entry_fails_hard(self):
-        with pytest.raises(ValueError, match="Gen2 device config must be a dict"):
-            ExtendedStaticConfigPreprocessor({"TEST_NONE": None}).generate_static_configs()
 
     def test_dynamic_modes_use_gen2_processor(self, preprocessor):
         configs = preprocessor.generate_static_configs()
@@ -229,14 +164,74 @@ class TestExtendedStaticConfigPreprocessor:
         assert "TEST_VERSIONED_V1" not in configs
         assert set(configs["TEST_VERSIONED"]["_version_configs"]) == {"V1"}
 
+    def test_version_modes_merge_overrides_onto_root_platforms(self):
+        """PURE UNIT/SYNTHETIC 输入：版本差异覆盖的合并规则（plan-a1 §3.1）。
+
+        被替换的 IO 留在原位，新增 IO 接在平台末尾，新增平台接在基础平台之后；
+        版本 model 推导为 ``<devtype>_<Vn>``；一个版本的覆盖不改根级与其他版本。
+        """
+        data = {
+            "TEST_MERGE": {
+                "name": "测试合并设备",
+                "category": "switch",
+                "platforms": {
+                    "switch": {"io_configs": {"L1": {"rw": "RW"}, "L2": {"rw": "RW"}}},
+                    "sensor": {"io_configs": {"T": {"rw": "R"}}},
+                },
+                "version_required": False,
+                "version_modes": {
+                    "V1": {
+                        "name": "测试合并设备 V1",
+                        "platforms": {
+                            "switch": {
+                                "io_configs": {
+                                    "L1": {"rw": "R"},
+                                    "L3": {"rw": "RW"},
+                                }
+                            },
+                            "light": {"io_configs": {"P1": {"rw": "RW"}}},
+                        },
+                    },
+                    "V2": {"name": "测试合并设备 V2"},
+                },
+            }
+        }
+
+        config = ExtendedStaticConfigPreprocessor(data).generate_static_configs()[
+            "TEST_MERGE"
+        ]
+        v1 = config["_version_configs"]["V1"]
+        v2 = config["_version_configs"]["V2"]
+
+        assert list(v1["platforms"]) == ["switch", "sensor", "light"]
+        assert list(v1["platforms"]["switch"].items()) == [
+            ("L1", {"rw": "R"}),
+            ("L2", {"rw": "RW"}),
+            ("L3", {"rw": "RW"}),
+        ]
+        assert list(v1["platforms"]["sensor"].items()) == [("T", {"rw": "R"})]
+        assert list(v1["platforms"]["light"].items()) == [("P1", {"rw": "RW"})]
+        assert v1["model"] == "TEST_MERGE_V1"
+
+        expected_root = [
+            ("switch", [("L1", {"rw": "RW"}), ("L2", {"rw": "RW"})]),
+            ("sensor", [("T", {"rw": "R"})]),
+        ]
+        for platforms in (config["platforms"], v2["platforms"]):
+            assert [
+                (platform, list(io_configs.items()))
+                for platform, io_configs in platforms.items()
+            ] == expected_root
+        assert v2["model"] == "TEST_MERGE_V2"
+
     def test_no_legacy_processing_methods_remain(self, preprocessor):
         assert not hasattr(preprocessor, "_process_legacy_device")
         assert not hasattr(preprocessor, "_extract_legacy_features")
         assert not hasattr(preprocessor, "_process_legacy_dynamic_modes")
         assert not hasattr(preprocessor, "_get_virtual_subdevice_type")
 
-    def test_device_centric_condition_parser_supports_list_condition(self):
-        processor = DeviceCentricConfigProcessor()
+    def test_spec_processor_condition_parser_supports_list_condition(self):
+        processor = DeviceSpecProcessor()
         condition = processor._extract_static_condition(
             {"condition": "P5&0xFF in [3,6]"}
         )

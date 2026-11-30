@@ -1,0 +1,15 @@
+"""LifeSmart 命令类型数值。
+
+数据层不依赖 Home Assistant，这里是命令类型数值的副本；正式定义在
+``core/const.py``，自检测试断言两处同名同值。
+"""
+
+CMD_TYPE_ON = 0x81
+CMD_TYPE_OFF = 0x80
+CMD_TYPE_PRESS = 0x89
+CMD_TYPE_SET_VAL = 0xCF
+CMD_TYPE_SET_TEMP_DECIMAL = 0x88
+CMD_TYPE_SET_CONFIG = 0xCE
+CMD_TYPE_SET_INDICATOR_BRIGHTNESS = 0xDF
+CMD_TYPE_SET_RAW_OFF = 0xFE
+CMD_TYPE_SET_RAW_ON = 0xFF

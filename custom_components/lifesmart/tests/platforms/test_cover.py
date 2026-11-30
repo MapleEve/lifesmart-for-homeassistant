@@ -100,7 +100,7 @@ def patch_cover_resolution_result_unwrap(monkeypatch):
 
         result = resolver.resolve_device_config(device)
         raw_mapping = result.source_mapping if result and result.success else None
-        if isinstance(raw_mapping, dict) and raw_mapping.get("_generation") == 2:
+        if isinstance(raw_mapping, dict):
             cover_features = raw_mapping.get("cover_features", {})
             if cover_features:
                 enhanced_config["cover_features"] = cover_features

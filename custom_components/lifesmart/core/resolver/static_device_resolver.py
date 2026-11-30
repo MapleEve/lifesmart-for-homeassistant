@@ -164,11 +164,11 @@ class StaticDeviceResolver:
         self._stats["cache_hits"] += 1
 
         # 检查是否为多模式设备
-        features = config.get("_features", {})
-        if features.get("is_versioned"):
+        features = config["_features"]
+        if features["is_versioned"]:
             return self._resolve_versioned_device_static(config, device, device_type)
 
-        if features.get("is_dynamic"):
+        if features["is_dynamic"]:
             return self._resolve_dynamic_device_static(config, device_data, device_type)
 
         # 直接返回静态配置
@@ -176,8 +176,8 @@ class StaticDeviceResolver:
         return ResolutionResult.success_result(
             DeviceConfig(
                 device_type=device_type,
-                name=config.get("name", device_type),
-                platforms=config.get("platforms", {}),
+                name=config["name"],
+                platforms=config["platforms"],
                 features=features,
                 source_mapping=config,
             )
@@ -197,8 +197,8 @@ class StaticDeviceResolver:
         Returns:
             解析结果
         """
-        mode_configs = config.get("_mode_configs", {})
-        features = config.get("_features", {})
+        mode_configs = config["_mode_configs"]
+        features = config["_features"]
         # 通过静态条件匹配确定模式
         matched_mode = self._find_matching_mode(mode_configs, device_data)
 
@@ -210,8 +210,8 @@ class StaticDeviceResolver:
             return ResolutionResult.success_result(
                 DeviceConfig(
                     device_type=device_type,
-                    name=config.get("name", device_type),
-                    platforms=mode_config.get("platforms", {}),
+                    name=config["name"],
+                    platforms=mode_config["platforms"],
                     features=features,
                     device_mode=matched_mode,
                     source_mapping=config,
@@ -227,21 +227,16 @@ class StaticDeviceResolver:
     ) -> ResolutionResult:
         """根据显式版本证据解析多版本设备。
 
-        根级 platforms 非空的版本化设备（基础码自身即为一个可用配置），
-        没有版本证据或证据版本未在 version_modes 声明时解析到根级（基础码）配置；
-        根级 platforms 为空的版本化设备在这两种情况下保持严格报错。
-        选中版本时，版本项声明的 model 优先于根级 model。
+        静态配置 ``_features["version_required"]`` 为假时，没有版本证据或证据版本
+        未在 version_modes 声明时解析到根级（基础码）配置，其 platforms 为根级
+        （基础码）platforms；为真时这两种情况严格报错。选中版本时，platforms 是 preprocessor
+        按差异覆盖合并后的结果，model 由 preprocessor 推导为 ``<devtype>_<Vn>``。
         """
-        version_configs = config.get("_version_configs", {})
-        if not version_configs:
-            return ResolutionResult.error_result(
-                f"No version configurations found for versioned device {device_type}"
-            )
-
-        root_platforms = config.get("platforms") or {}
+        version_configs = config["_version_configs"]
+        version_required = config["_features"]["version_required"]
         device_version = self._extract_version_from_device(device, device_type)
         if not device_version:
-            if root_platforms:
+            if not version_required:
                 return self._resolve_versioned_root_static(config, device_type)
             return ResolutionResult.error_result(
                 f"Missing explicit version evidence for versioned device {device_type}"
@@ -255,7 +250,7 @@ class StaticDeviceResolver:
                 break
 
         if selected_key is None:
-            if root_platforms:
+            if not version_required:
                 return self._resolve_versioned_root_static(config, device_type)
             return ResolutionResult.error_result(
                 f"No strict configuration found for {device_type} "
@@ -264,17 +259,17 @@ class StaticDeviceResolver:
 
         self._stats["successful_resolutions"] += 1
         selected_config = version_configs[selected_key]
-        selected_features = dict(config.get("_features", {}))
+        selected_features = dict(config["_features"])
         selected_features["resolved_version"] = str(selected_key).upper()
         return ResolutionResult.success_result(
             DeviceConfig(
                 device_type=device_type,
-                name=selected_config.get("name", config.get("name", device_type)),
-                platforms=selected_config.get("platforms", {}),
+                name=selected_config["name"],
+                platforms=selected_config["platforms"],
                 features=selected_features,
                 device_mode=str(selected_key).upper(),
                 source_mapping=config,
-                model=selected_config.get("model"),
+                model=selected_config["model"],
             )
         )
 
@@ -286,9 +281,9 @@ class StaticDeviceResolver:
         return ResolutionResult.success_result(
             DeviceConfig(
                 device_type=device_type,
-                name=config.get("name", device_type),
-                platforms=config.get("platforms", {}),
-                features=config.get("_features", {}),
+                name=config["name"],
+                platforms=config["platforms"],
+                features=config["_features"],
                 source_mapping=config,
             )
         )
@@ -328,7 +323,7 @@ class StaticDeviceResolver:
             匹配的模式名称或None
         """
         for mode_name, mode_config in mode_configs.items():
-            condition = mode_config.get("condition", {})
+            condition = mode_config["condition"]
             if self._check_static_condition(condition, device_data):
                 return mode_name
         return None
@@ -423,7 +418,7 @@ class StaticDeviceResolver:
     def get_platform_config(
         self, device: Dict[str, Any], platform_type: str
     ) -> Optional[Dict[str, Any]]:
-        """解析设备并返回原生 Gen2 平台映射。"""
+        """解析设备并返回平台映射。"""
         result = self.resolve_device_config(device)
         if result.status == ResolutionStatus.ERROR or result.device_config is None:
             return None
@@ -433,7 +428,7 @@ class StaticDeviceResolver:
     def get_io_config(
         self, device: Dict[str, Any], platform_type: str, io_key: str
     ) -> Optional[Dict[str, Any]]:
-        """解析设备并返回原生 Gen2 IO 映射。"""
+        """解析设备并返回 IO 映射。"""
         platform_config = self.get_platform_config(device, platform_type)
         if not isinstance(platform_config, dict):
             return None
@@ -447,7 +442,7 @@ class StaticDeviceResolver:
         return bool(self.get_platform_config(device, platform_type))
 
     def get_supported_platforms(self, device: Dict[str, Any]) -> List[str]:
-        """从原生 Gen2 解析结果中返回平台名称。"""
+        """从解析结果中返回平台名称。"""
         result = self.resolve_device_config(device)
         if result.status == ResolutionStatus.ERROR or result.device_config is None:
             return []

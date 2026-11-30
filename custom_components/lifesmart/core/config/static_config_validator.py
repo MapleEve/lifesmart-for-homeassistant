@@ -42,7 +42,7 @@ class StaticConfigValidator:
     def __init__(self):
         self.validation_rules = {
             "required_fields": ["name", "_features", "platforms"],
-            # Current Gen2 static configs always declare dynamic/versioned flags;
+            # Preprocessed static configs always declare dynamic/versioned flags;
             # feature flags such as has_positioning exist only when the source
             # spec actually has that capability and must not be treated as a
             # universal schema requirement.
@@ -252,13 +252,6 @@ class StaticConfigValidator:
         for feature in self.validation_rules["required_features"]:
             if feature not in features:
                 warnings.append(f"{device_type}: 缺少特性标记 '{feature}'")
-
-        # Current Gen2 preprocessor emits an explicit generation marker in the
-        # feature block; fail hard if a non-Gen2 static config reaches this
-        # validator instead of letting the resolver start with mixed schemas.
-        generation = features.get("generation")
-        if generation is not None and generation != 2:
-            errors.append(f"{device_type}: 非Gen2配置 generation={generation}")
 
         # 逻辑一致性检查
         if features.get("is_dynamic") and not features.get("default_mode"):

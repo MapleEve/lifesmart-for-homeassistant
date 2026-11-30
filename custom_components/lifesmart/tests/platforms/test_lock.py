@@ -10,7 +10,7 @@ LifeSmart 门锁 (Lock) 平台测试套件。
 
 现状:
   extended_static_config_preprocessor.py 把 "lock_features" 与
-  "_generation" / "climate_config" / "cover_features" 一同复制进静态配置，
+  "climate_config" / "cover_features" 一同复制进静态配置，
   get_generation2_features(device, "lock") 可从 source_mapping 取得
   lock_features；提取失败时 lock.py 的 _get_lock_features 返回 None。
   SL_LK_LS 的 IO 依据仓库规格 md 2.8.1（全部 IO 为 R，没有下发命令）。
@@ -36,7 +36,6 @@ from custom_components.lifesmart.core.const import (
 from custom_components.lifesmart.core.data.processors.feature_extraction import (
     FeatureExtractionError,
     get_generation2_features,
-    has_generation2_features,
 )
 from custom_components.lifesmart.core.resolver import (
     get_device_resolver,
@@ -169,9 +168,6 @@ class TestLockSetup:
         device = mock_lock_devices_only[0]
 
         # SL_LK_LS 的 lock_features 已可通过 Gen2 特性提取接口取得
-        assert has_generation2_features(
-            device, "lock"
-        ), "SL_LK_LS 应具备 Gen2 lock_features"
         assert (
             lock_platform._get_lock_features(device) is not None
         ), "_get_lock_features 应返回 SL_LK_LS 的 lock_features"
@@ -420,7 +416,6 @@ class TestLockGen2Features:
     ):
         """lock_features 可通过 get_generation2_features 提取。"""
         device = mock_lock_devices_only[0]
-        assert has_generation2_features(device, "lock")
 
         lf = get_generation2_features(device, "lock")
         assert lf is not None

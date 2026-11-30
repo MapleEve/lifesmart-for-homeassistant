@@ -757,7 +757,6 @@ class TestClimateEntityErrorHandling:
             def resolve_device_config(self, _device):
                 return SimpleNamespace(
                     source_mapping={
-                        "_generation": 2,
                         "climate_config": {
                             "hvac_modes": {"modes": {"1": "heat"}},
                             "temperature": {"range": [5, 35]},

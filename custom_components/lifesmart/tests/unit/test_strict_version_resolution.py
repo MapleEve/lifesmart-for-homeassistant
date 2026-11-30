@@ -13,10 +13,19 @@ from custom_components.lifesmart.core.resolver.static_device_resolver import (
 STATIC_CONFIGS = {
     "SL_STRICT": {
         "name": "Strict version test device",
-        "_features": {"is_versioned": True},
+        "_features": {"is_versioned": True, "version_required": True},
+        "platforms": {},
         "_version_configs": {
-            "V1": {"name": "Strict V1", "platforms": {"switch": {"P1": {}}}},
-            "V2": {"name": "Strict V2", "platforms": {"light": {"L1": {}}}},
+            "V1": {
+                "name": "Strict V1",
+                "platforms": {"switch": {"P1": {}}},
+                "model": "SL_STRICT_V1",
+            },
+            "V2": {
+                "name": "Strict V2",
+                "platforms": {"light": {"L1": {}}},
+                "model": "SL_STRICT_V2",
+            },
         },
     }
 }

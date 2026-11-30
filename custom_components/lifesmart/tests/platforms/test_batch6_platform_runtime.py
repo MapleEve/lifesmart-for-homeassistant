@@ -67,7 +67,6 @@ class TestBatch6ClimateRuntimeBranches:
         climate._attr_name = "Batch6 Climate"
 
         source_mapping = {
-            "_generation": 2,
             "climate_config": {
                 "hvac_modes": {"modes": {"1": "auto", "2": "cool", "3": "heat"}},
                 "fan_modes": {
@@ -228,7 +227,6 @@ class TestBatch6CoverRuntimeBranches:
         result = SimpleNamespace(
             success=True,
             source_mapping={
-                "_generation": 2,
                 "cover_features": {
                     "control_mapping": {"stop": "P3"},
                     "position_feedback": True,
@@ -237,7 +235,6 @@ class TestBatch6CoverRuntimeBranches:
             },
             device_config=SimpleNamespace(
                 source_mapping={
-                    "_generation": 2,
                     "cover_features": {
                         "control_mapping": {"stop": "P3"},
                         "position_feedback": True,

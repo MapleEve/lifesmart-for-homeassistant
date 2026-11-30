@@ -1645,13 +1645,14 @@ class TestSwitchIFVersions2_2_1:
             assert config.platforms == base_config.platforms, version
 
     def test_g3d_dm1_strict_behaviour_and_version_model(self):
-        """G3d SL_SW_DM1（根级 platforms 为空）保持严格：无版本证据 → 错误以
+        """G3d SL_SW_DM1（"version_required": True）保持严格：无版本证据 → 错误以
         「Missing explicit version evidence」开头；SL_SW_DM1_V3 → 错误含
         「No strict configuration found」；V1/V2 解析到对应版本，model 为
         「SL_SW_DM1_V1」「SL_SW_DM1_V2」。
 
-        严格行为〔推论〕I14 只放宽有根级 platforms 的设备；model〔PM〕Q3「通用生效」，
-        值〔配置〕device_specs.py SL_SW_DM1 version_modes 已声明值。
+        严格行为由 SL_SW_DM1 的 "version_required": True 决定（PM r4 裁决 3D，
+        plan-a1 §3.1）；model〔PM〕Q3「通用生效」，
+        值由 preprocessor 推导为 `<devtype>_<Vn>`（PM「版本模式改差异覆盖」，plan-a1 §3.1）。
         resolver 只读 devtype 与 fullCls，此处用最小输入（同 test_strict_version_resolution.py）。
         """
         resolver = get_device_resolver()
@@ -1676,16 +1677,21 @@ class TestSwitchIFVersions2_2_1:
 
     @pytest.mark.parametrize("devtype", VERSIONED_CODES)
     def test_g3e_version_platforms_equal_root(self, devtype: str):
-        """G3e DEVICE_SPECS 中三码每个版本的 platforms 与根级 platforms 深相等。
+        """G3e DEVICE_SPECS 中三码按差异覆盖书写：没有 versioned 标志，
+        version_required 为假（基础码可单独解析），每个版本项只有 name（差异为空，
+        即每个版本解析后的 platforms 等于根级）。
 
-        〔推论〕ADR-0004（IO 同表）、I10「整份复制」。
+        〔PM〕「版本模式改差异覆盖」；〔推论〕ADR-0004（IO 同表）。
         """
         spec = DEVICE_SPECS_DATA[devtype]
 
-        assert spec.get("versioned") is True
+        assert "versioned" not in spec
+        assert spec["version_required"] is False
         assert set(spec["version_modes"]) == set(VERSIONS)
         for version in VERSIONS:
-            assert spec["version_modes"][version]["platforms"] == spec["platforms"]
+            assert spec["version_modes"][version] == {
+                "name": SPEC_VERSION_NAMES[devtype][version]
+            }
 
     @pytest.mark.parametrize("devtype", VERSIONED_CODES)
     def test_g3f_versioned_device_registration(self, devtype: str):

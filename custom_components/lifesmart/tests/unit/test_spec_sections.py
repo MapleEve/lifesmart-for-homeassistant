@@ -1,0 +1,982 @@
+"""规格章节模块的配置自检。
+
+只遍历 ``core/config/specs`` 中 ``SECTIONS`` 列出的已拆章节；尚未拆出的余量
+不在自检范围内，各章节批迁入时随之进入。
+
+每项检查写成一个只对传入数据断言的函数：正例对已拆章节的全部条目参数化到
+(型号, 根级或 Vn, 平台, IO)，反例用 ``copy.deepcopy`` 造坏一份数据，断言检查
+函数报错，防止检查本身写成恒真。
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+import types
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
+
+import pytest
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.components.cover import CoverDeviceClass
+from homeassistant.components.event import EventDeviceClass
+from homeassistant.components.number import (
+    DEVICE_CLASS_UNITS as NUMBER_DEVICE_CLASS_UNITS,
+    NumberDeviceClass,
+)
+from homeassistant.components.sensor import (
+    DEVICE_CLASS_STATE_CLASSES,
+    DEVICE_CLASS_UNITS as SENSOR_DEVICE_CLASS_UNITS,
+    SensorDeviceClass,
+    SensorStateClass,
+)
+from homeassistant.components.sensor.const import NON_NUMERIC_DEVICE_CLASSES
+from homeassistant.components.switch import SwitchDeviceClass
+from homeassistant.const import EntityCategory
+
+from custom_components.lifesmart.core import const
+from custom_components.lifesmart.core.config import device_specs, specs
+from custom_components.lifesmart.core.config.extended_static_config_preprocessor import (
+    ExtendedStaticConfigPreprocessor,
+)
+from custom_components.lifesmart.core.config.specs import command_types
+from custom_components.lifesmart.core.data.processors import get_processor_registry
+from custom_components.lifesmart.core.resolver import (
+    StaticDeviceResolver,
+    get_device_resolver,
+)
+
+Spec = dict[str, Any]
+
+# 根级键的封闭集合与各键的消费方（extended_static_config_preprocessor.py）：
+# name :49、platforms :51、version_modes :64、category :93、
+# manufacturer :94（随 A3 移出）、version_required :98。
+_ROOT_KEYS = frozenset(
+    {
+        "name",
+        "category",
+        "manufacturer",
+        "platforms",
+        "version_modes",
+        "version_required",
+    }
+)
+_REQUIRED_ROOT_KEYS = frozenset({"name", "category", "platforms"})
+_VERSION_ITEM_KEYS = frozenset({"name", "platforms"})
+_VERSION_KEY = re.compile(r"V\d+")
+_SECTION_MODULE = re.compile(r"section_(\d+(?:_\d+){1,2})")
+
+# 灯 IO 上的状态处理器字段（core/data/processors/io_processors.py:331、:348、
+# :357、:371 按这些字段到处理器注册表取处理器）。
+_LIGHT_PROCESSOR_KEYS = (
+    "switch_processor",
+    "brightness_processor",
+    "color_processor",
+    "temp_processor",
+)
+_STATE_RULE_KEYS = frozenset({"state_processor_type", "on", "off"})
+_CMD_TYPE_VALUES = frozenset(
+    value for name, value in vars(const).items() if name.startswith("CMD_TYPE_")
+)
+
+_DEVICE_CLASSES: dict[str, frozenset[str]] = {
+    "binary_sensor": frozenset(BinarySensorDeviceClass),
+    "cover": frozenset(CoverDeviceClass),
+    "event": frozenset(EventDeviceClass),
+    "switch": frozenset(SwitchDeviceClass),
+    "sensor": frozenset(SensorDeviceClass),
+    "number": frozenset(NumberDeviceClass),
+}
+_DEVICE_CLASS_UNITS = {
+    "sensor": SENSOR_DEVICE_CLASS_UNITS,
+    "number": NUMBER_DEVICE_CLASS_UNITS,
+}
+
+SECTION_DEVICES: Mapping[str, Spec] = specs.SECTION_DEVICES
+VERSIONED_DEVTYPES = [
+    devtype for devtype, spec in SECTION_DEVICES.items() if "version_modes" in spec
+]
+
+
+# ============================================================================
+# === 规格格式规则 ===
+# ============================================================================
+
+
+def _merged_platforms(spec: Spec, version: str) -> dict[str, dict[str, Any]]:
+    """按差异覆盖规则算出某版本解析后的 platforms（平台到 io_configs）。
+
+    基础为根级共有 IO；版本项 platforms 中的 IO 整体新增或替换同名 IO，
+    被替换的 IO 留在原位，新增的平台与 IO 接在末尾。
+    """
+    merged = {
+        platform: dict(platform_config["io_configs"])
+        for platform, platform_config in spec["platforms"].items()
+    }
+    overrides = spec["version_modes"][version].get("platforms", {})
+    for platform, platform_config in overrides.items():
+        merged.setdefault(platform, {}).update(platform_config["io_configs"])
+    return merged
+
+
+def _root_platforms(spec: Spec) -> dict[str, dict[str, Any]]:
+    return {
+        platform: platform_config["io_configs"]
+        for platform, platform_config in spec["platforms"].items()
+    }
+
+
+def _ordered(platforms: Mapping[str, Mapping[str, Any]]) -> list[Any]:
+    """平台与 IO 的顺序决定实体创建顺序，比较时连同顺序一起比较。"""
+    return [(platform, list(ios.items())) for platform, ios in platforms.items()]
+
+
+def _scoped_platforms(spec: Spec) -> list[tuple[str, dict[str, Any]]]:
+    """根级与每个写了 platforms 的版本项，各自的规格 platforms。"""
+    scopes = [("root", spec["platforms"])]
+    for version, item in spec.get("version_modes", {}).items():
+        if "platforms" in item:
+            scopes.append((version, item["platforms"]))
+    return scopes
+
+
+# ============================================================================
+# === 检查函数 ===
+# ============================================================================
+
+
+def _section_number(module: types.ModuleType) -> tuple[int, ...]:
+    match = _SECTION_MODULE.fullmatch(module.__name__.rpartition(".")[2])
+    assert match, f"{module.__name__} 不是 section_<x>_<y>[_<z>] 命名"
+    return tuple(int(part) for part in match.group(1).split("_"))
+
+
+def check_section_order(sections: Sequence[types.ModuleType]) -> None:
+    """1. 模块按节号（int 元组）严格升序，docstring 第一行以点分节号加空格开头。"""
+    numbers = [_section_number(module) for module in sections]
+    assert all(
+        earlier < later for earlier, later in zip(numbers, numbers[1:])
+    ), f"章节模块未按节号升序：{numbers}"
+    for module, number in zip(sections, numbers):
+        dotted = ".".join(str(part) for part in number)
+        first_line = module.__doc__.splitlines()[0]
+        assert first_line.startswith(
+            f"{dotted} "
+        ), f"{module.__name__} docstring 第一行应以「{dotted} 」开头：{first_line!r}"
+
+
+def check_sections_disjoint(
+    section_devices: Sequence[Mapping[str, Spec]],
+    unsplit_devices: Mapping[str, Spec],
+    merged_devices: Mapping[str, Spec],
+) -> None:
+    """2. 各节 DEVICES 两两不相交、与余量不相交，合并结果长度等于各节之和。"""
+    seen: set[str] = set()
+    for devices in section_devices:
+        repeated = seen & set(devices)
+        assert not repeated, f"型号在多个章节中出现：{sorted(repeated)}"
+        in_unsplit = set(devices) & set(unsplit_devices)
+        assert not in_unsplit, f"型号同时在章节与余量中：{sorted(in_unsplit)}"
+        seen |= set(devices)
+    assert len(merged_devices) == sum(len(devices) for devices in section_devices)
+
+
+def check_root(spec: Spec) -> None:
+    """3. 根级键：必填键、封闭键集合、version_required 与 version_modes 同在。"""
+    keys = set(spec)
+    assert keys <= _ROOT_KEYS, f"根级出现未登记的键：{sorted(keys - _ROOT_KEYS)}"
+    assert (
+        _REQUIRED_ROOT_KEYS <= keys
+    ), f"根级缺键：{sorted(_REQUIRED_ROOT_KEYS - keys)}"
+    assert isinstance(spec["name"], str) and spec["name"], "name 须为非空 str"
+    assert isinstance(spec["category"], str), "category 须为 str"
+    assert isinstance(spec["platforms"], dict), "platforms 须为 dict"
+    assert ("version_required" in spec) == (
+        "version_modes" in spec
+    ), "version_required 当且仅当存在 version_modes 时出现"
+    if "version_modes" not in spec:
+        return
+    assert isinstance(spec["version_required"], bool), "version_required 须为 bool"
+    if spec["version_required"]:
+        for version in spec["version_modes"]:
+            assert _merged_platforms(
+                spec, version
+            ), f"{version} 合并后的 platforms 为空"
+    else:
+        assert spec["platforms"], "基础码可单独解析时根级 platforms 不能为空"
+
+
+def check_platform(platform_config: Any) -> None:
+    """4. 平台值为 {"io_configs": 非空 dict}。"""
+    assert isinstance(platform_config, dict) and set(platform_config) == {
+        "io_configs"
+    }, f"平台值只允许 io_configs 一个键：{platform_config!r}"
+    io_configs = platform_config["io_configs"]
+    assert isinstance(io_configs, dict) and io_configs, "io_configs 须为非空 dict"
+
+
+def check_processor_references(io_config: Spec) -> None:
+    """5. IO 引用的处理器都已在处理器注册表注册。"""
+    assert "processor_type" in io_config, "IO 缺 processor_type"
+    referenced = [io_config["processor_type"]]
+    referenced += [io_config[key] for key in _LIGHT_PROCESSOR_KEYS if key in io_config]
+    if "set_command_by_state" in io_config:
+        referenced.append(io_config["set_command_by_state"]["state_processor_type"])
+    registry = get_processor_registry()
+    for processor_type in referenced:
+        assert (
+            registry.get_processor(processor_type) is not None
+        ), f"处理器未注册：{processor_type!r}"
+
+
+def check_commands(io_config: Spec) -> None:
+    """6. 命令类型取自 core/const.py 的 CMD_TYPE_*，set_command_by_state 指向本 IO 命令。"""
+    commands = io_config.get("commands", {})
+    for command_name, command in commands.items():
+        command_type = command["type"]
+        assert (
+            type(command_type) is int and command_type in _CMD_TYPE_VALUES
+        ), f"命令 {command_name} 的 type 不是 CMD_TYPE_* 取值：{command_type!r}"
+        if "val" in command:
+            assert (
+                type(command["val"]) is int
+            ), f"命令 {command_name} 的 val 须为 int：{command['val']!r}"
+    if "set_command_by_state" in io_config:
+        state_rule = io_config["set_command_by_state"]
+        assert (
+            set(state_rule) == _STATE_RULE_KEYS
+        ), f"set_command_by_state 键集合须为 {sorted(_STATE_RULE_KEYS)}：{state_rule!r}"
+        for state in ("on", "off"):
+            assert (
+                state_rule[state] in commands
+            ), f"set_command_by_state.{state} 指向不存在的命令：{state_rule[state]!r}"
+
+
+def _check_free_unit(io_config: Spec) -> None:
+    """HA 单位表未约束时，单位若出现须为非空 str。"""
+    if "unit_of_measurement" in io_config:
+        unit = io_config["unit_of_measurement"]
+        assert isinstance(unit, str) and unit, f"单位须为非空 str：{unit!r}"
+
+
+def _check_device_class_unit(platform: str, device_class: str, io_config: Spec) -> None:
+    """单位按 HA 单位表核对；表外的非数值 sensor 类不带单位，其余表外类按无约束单位核。"""
+    units = _DEVICE_CLASS_UNITS[platform]
+    if device_class in units:
+        unit = io_config.get("unit_of_measurement")
+        assert (
+            unit in units[device_class]
+        ), f"device_class {device_class!r} 不接受单位 {unit!r}"
+    elif platform == "sensor" and device_class in NON_NUMERIC_DEVICE_CLASSES:
+        assert (
+            "unit_of_measurement" not in io_config
+        ), f"非数值 device_class {device_class!r} 不带单位"
+    else:
+        _check_free_unit(io_config)
+
+
+def check_entity_attributes(platform: str, io_config: Spec) -> None:
+    """7. device_class、单位、state_class、entity_category 是 HA 认可的取值。"""
+    if "device_class" in io_config:
+        device_class = io_config["device_class"]
+        assert (
+            platform in _DEVICE_CLASSES
+        ), f"{platform} 平台在本检查中没有登记 HA device_class 枚举"
+        assert (
+            device_class in _DEVICE_CLASSES[platform]
+        ), f"{platform} 平台没有 device_class {device_class!r}"
+        if platform in _DEVICE_CLASS_UNITS:
+            _check_device_class_unit(platform, device_class, io_config)
+        else:
+            _check_free_unit(io_config)
+    else:
+        _check_free_unit(io_config)
+    if platform == "sensor" and "state_class" in io_config:
+        state_class = io_config["state_class"]
+        assert state_class in frozenset(
+            SensorStateClass
+        ), f"没有 state_class {state_class!r}"
+        if "device_class" in io_config:
+            device_class = io_config["device_class"]
+            assert (
+                state_class in DEVICE_CLASS_STATE_CLASSES[device_class]
+            ), f"device_class {device_class!r} 不接受 state_class {state_class!r}"
+    if "entity_category" in io_config:
+        assert io_config["entity_category"] in frozenset(
+            EntityCategory
+        ), f"没有 entity_category {io_config['entity_category']!r}"
+
+
+def check_version_modes(spec: Spec) -> None:
+    """8. version_modes 非空，键为 Vn，版本项只有 name 与可选的 platforms。"""
+    version_modes = spec["version_modes"]
+    assert isinstance(version_modes, dict) and version_modes, "version_modes 为空"
+    for version, item in version_modes.items():
+        assert _VERSION_KEY.fullmatch(version), f"版本键须为 V<数字>：{version!r}"
+        extra_keys = set(item) - _VERSION_ITEM_KEYS
+        assert not extra_keys, f"{version} 出现未登记的键：{sorted(extra_keys)}"
+        assert (
+            isinstance(item.get("name"), str) and item["name"]
+        ), f"{version} 的 name 须为非空 str"
+
+
+def check_no_copied_io(spec: Spec) -> None:
+    """9. 版本项只写差异：不得重复基础 IO；version_required 为真时各版本共有的 IO
+    必须提到根级。
+
+    version_required 为假时根级 platforms 就是基础码的解析结果，各版本都新增的
+    IO 留在版本项（编排层裁决 2026-11-30，plan-a1 §7.4 第 9 项）。
+    """
+    base = spec["platforms"]
+    declared: list[dict[tuple[str, str], Any]] = []
+    for version, item in spec["version_modes"].items():
+        version_ios: dict[tuple[str, str], Any] = {}
+        for platform, platform_config in item.get("platforms", {}).items():
+            base_ios = base[platform]["io_configs"] if platform in base else {}
+            for io_key, io_config in platform_config["io_configs"].items():
+                assert (
+                    base_ios.get(io_key) != io_config
+                ), f"{version} 的 {platform}.{io_key} 与根级同名 IO 完全相等"
+                version_ios[(platform, io_key)] = io_config
+        declared.append(version_ios)
+
+    if not spec["version_required"]:
+        return
+    common = set.intersection(*(set(version_ios) for version_ios in declared))
+    for platform, io_key in common:
+        if platform in base and io_key in base[platform]["io_configs"]:
+            continue
+        values = [version_ios[(platform, io_key)] for version_ios in declared]
+        assert any(
+            value != values[0] for value in values[1:]
+        ), f"{platform}.{io_key} 在每个版本项都相同，应提到根级 platforms"
+
+
+def check_version_resolution(
+    resolver: StaticDeviceResolver, devtype: str, spec: Spec
+) -> None:
+    """10. 每个版本按 fullCls 解析；基础码按 version_required 回退或严格报错。"""
+    for version, item in spec["version_modes"].items():
+        result = resolver.resolve_device_config(
+            {"devtype": devtype, "fullCls": f"{devtype}_{version}"}
+        )
+        assert result.success, result.error_message
+        config = result.device_config
+        assert config.device_mode == version
+        assert config.model == f"{devtype}_{version}"
+        assert config.name == item["name"]
+        assert _ordered(config.platforms) == _ordered(_merged_platforms(spec, version))
+
+    no_evidence = resolver.resolve_device_config({"devtype": devtype})
+    undeclared = resolver.resolve_device_config(
+        {"devtype": devtype, "fullCls": f"{devtype}_V99"}
+    )
+    if spec["version_required"]:
+        # static_device_resolver.py:241-243、:255-258 的严格报错。
+        assert not no_evidence.success
+        assert no_evidence.error_message.startswith("Missing explicit version evidence")
+        assert not undeclared.success
+        assert "No strict configuration found" in undeclared.error_message
+        return
+    for result in (no_evidence, undeclared):
+        assert result.success, result.error_message
+        assert result.device_config.device_mode is None
+        assert _ordered(result.device_config.platforms) == _ordered(
+            _root_platforms(spec)
+        )
+
+
+def check_command_type_copies(copies: Mapping[str, Any]) -> None:
+    """11. 数据层 CMD_TYPE 副本与 core/const.py 同名同值。"""
+    assert copies, "没有 CMD_TYPE 副本"
+    for name, value in copies.items():
+        assert name in vars(const), f"core/const.py 没有 {name}"
+        assert vars(const)[name] == value, f"{name} 与 core/const.py 的值不同"
+
+
+# ============================================================================
+# === 参数表 ===
+# ============================================================================
+
+PLATFORM_CASES = [
+    pytest.param(platform_config, id=f"{devtype}-{scope}-{platform}")
+    for devtype, spec in SECTION_DEVICES.items()
+    for scope, platforms in _scoped_platforms(spec)
+    for platform, platform_config in platforms.items()
+]
+IO_CASES = [
+    pytest.param(platform, io_config, id=f"{devtype}-{scope}-{platform}-{io_key}")
+    for devtype, spec in SECTION_DEVICES.items()
+    for scope, platforms in _scoped_platforms(spec)
+    for platform, platform_config in platforms.items()
+    for io_key, io_config in platform_config["io_configs"].items()
+]
+COMMAND_TYPE_COPIES = {
+    name: value
+    for name, value in vars(command_types).items()
+    if name.startswith("CMD_TYPE_")
+}
+
+
+def _io(devtype: str, platform: str, io_key: str) -> Spec:
+    """取一份已拆章节中的 IO 副本，供反例改坏。"""
+    return copy.deepcopy(
+        SECTION_DEVICES[devtype]["platforms"][platform]["io_configs"][io_key]
+    )
+
+
+_MISSING = object()
+
+
+def _corrupt_io(
+    devtype: str, platform: str, io_key: str, field_path: tuple[str, ...], value: Any
+) -> Spec:
+    """IO 副本中按 field_path 写入 value；value 为 _MISSING 时删除该字段。"""
+    io_config = _io(devtype, platform, io_key)
+    target = io_config
+    for key in field_path[:-1]:
+        target = target[key]
+    if value is _MISSING:
+        del target[field_path[-1]]
+    else:
+        target[field_path[-1]] = value
+    return io_config
+
+
+def _spec(devtype: str) -> Spec:
+    return copy.deepcopy(SECTION_DEVICES[devtype])
+
+
+def _resolver_for(devtype: str, spec: Spec) -> StaticDeviceResolver:
+    static_configs = ExtendedStaticConfigPreprocessor(
+        {devtype: spec}
+    ).generate_static_configs()
+    return StaticDeviceResolver(static_configs)
+
+
+# ============================================================================
+# === 1. 章节顺序 ===
+# ============================================================================
+
+
+def test_sections_are_in_section_number_order() -> None:
+    check_section_order(specs.SECTIONS)
+
+
+def test_section_order_compares_numbers_as_int_tuples() -> None:
+    sections = [
+        types.ModuleType("specs.section_2_2", "2.2 开关系列"),
+        types.ModuleType("specs.section_2_2_1", "2.2.1 甲"),
+        types.ModuleType("specs.section_2_2_2", "2.2.2 乙"),
+        types.ModuleType("specs.section_2_2_10", "2.2.10 丙"),
+    ]
+    check_section_order(sections)
+
+
+@pytest.mark.parametrize(
+    "sections",
+    [
+        pytest.param(
+            [
+                types.ModuleType("specs.section_2_2_10", "2.2.10 丙"),
+                types.ModuleType("specs.section_2_2_2", "2.2.2 乙"),
+            ],
+            id="two-digit-number-before-one-digit",
+        ),
+        pytest.param(
+            [types.ModuleType("specs.section_2_1_1", "2.1.2 计量插座系列")],
+            id="docstring-number-mismatch",
+        ),
+        pytest.param(
+            [types.ModuleType("specs.outlets", "2.1.1 传统插座系列")],
+            id="module-name-without-section-number",
+        ),
+    ],
+)
+def test_section_order_check_rejects(sections: list[types.ModuleType]) -> None:
+    with pytest.raises(AssertionError):
+        check_section_order(sections)
+
+
+# ============================================================================
+# === 2. 章节不相交 ===
+# ============================================================================
+
+
+def test_sections_are_disjoint() -> None:
+    check_sections_disjoint(
+        [section.DEVICES for section in specs.SECTIONS],
+        device_specs._UNSPLIT_DEVICES,
+        specs.SECTION_DEVICES,
+    )
+
+
+@pytest.mark.parametrize(
+    ("section_devices", "unsplit_devices", "merged_devices"),
+    [
+        pytest.param(
+            [{"SL_OL": {}}, {"SL_OL": {}}], {}, {"SL_OL": {}}, id="same-devtype-in-two"
+        ),
+        pytest.param(
+            [{"SL_OL": {}}], {"SL_OL": {}}, {"SL_OL": {}}, id="devtype-also-unsplit"
+        ),
+        pytest.param([{"SL_OL": {}}], {}, {}, id="merged-length-mismatch"),
+    ],
+)
+def test_sections_disjoint_check_rejects(
+    section_devices: list[dict[str, Spec]],
+    unsplit_devices: dict[str, Spec],
+    merged_devices: dict[str, Spec],
+) -> None:
+    with pytest.raises(AssertionError):
+        check_sections_disjoint(section_devices, unsplit_devices, merged_devices)
+
+
+# ============================================================================
+# === 3. 根级键 ===
+# ============================================================================
+
+
+@pytest.mark.parametrize("devtype", list(SECTION_DEVICES))
+def test_root_keys(devtype: str) -> None:
+    check_root(SECTION_DEVICES[devtype])
+
+
+def _drop_version_required(spec: Spec) -> None:
+    del spec["version_required"]
+
+
+def _add_version_required(spec: Spec) -> None:
+    spec["version_required"] = False
+
+
+def _empty_root_platforms(spec: Spec) -> None:
+    spec["platforms"] = {}
+
+
+def _require_version_with_empty_versions(spec: Spec) -> None:
+    spec["version_required"] = True
+    spec["platforms"] = {}
+
+
+def _non_bool_version_required(spec: Spec) -> None:
+    spec["version_required"] = 0
+
+
+def _add_root_model(spec: Spec) -> None:
+    spec["model"] = "SL_OL"
+
+
+def _drop_category(spec: Spec) -> None:
+    del spec["category"]
+
+
+@pytest.mark.parametrize(
+    ("devtype", "corrupt"),
+    [
+        pytest.param(
+            "SL_SW_IF3", _drop_version_required, id="missing-version-required"
+        ),
+        pytest.param("SL_OL", _add_version_required, id="version-required-unversioned"),
+        pytest.param("SL_SW_IF3", _empty_root_platforms, id="resolvable-base-empty"),
+        pytest.param(
+            "SL_SW_IF3",
+            _require_version_with_empty_versions,
+            id="required-version-without-io",
+        ),
+        pytest.param("SL_SW_IF3", _non_bool_version_required, id="non-bool-flag"),
+        pytest.param("SL_OL", _add_root_model, id="root-model"),
+        pytest.param("SL_OL", _drop_category, id="missing-category"),
+    ],
+)
+def test_root_check_rejects(devtype: str, corrupt: Callable[[Spec], None]) -> None:
+    spec = _spec(devtype)
+    corrupt(spec)
+    with pytest.raises(AssertionError):
+        check_root(spec)
+
+
+# ============================================================================
+# === 4. 平台值 ===
+# ============================================================================
+
+
+@pytest.mark.parametrize("platform_config", PLATFORM_CASES)
+def test_platform_value(platform_config: Spec) -> None:
+    check_platform(platform_config)
+
+
+@pytest.mark.parametrize(
+    "platform_config",
+    [
+        pytest.param({"io_configs": {}}, id="empty-io-configs"),
+        pytest.param({}, id="missing-io-configs"),
+        pytest.param(
+            {"io_configs": {"O": {}}, "supported": True}, id="extra-platform-key"
+        ),
+    ],
+)
+def test_platform_check_rejects(platform_config: Spec) -> None:
+    with pytest.raises(AssertionError):
+        check_platform(platform_config)
+
+
+# ============================================================================
+# === 5. 处理器引用 ===
+# ============================================================================
+
+
+@pytest.mark.parametrize(("platform", "io_config"), IO_CASES)
+def test_processor_references(platform: str, io_config: Spec) -> None:
+    check_processor_references(io_config)
+
+
+@pytest.mark.parametrize(
+    "io_config",
+    [
+        pytest.param(
+            _corrupt_io("SL_OL", "switch", "O", ("processor_type",), "no_such"),
+            id="unregistered-processor-type",
+        ),
+        pytest.param(
+            _corrupt_io("SL_OL", "switch", "O", ("processor_type",), _MISSING),
+            id="missing-processor-type",
+        ),
+        pytest.param(
+            _corrupt_io("SL_SW_IF3", "light", "dark1", ("color_processor",), "no_such"),
+            id="unregistered-light-processor",
+        ),
+        pytest.param(
+            _corrupt_io(
+                "SL_OE_3C",
+                "number",
+                "P4",
+                ("set_command_by_state", "state_processor_type"),
+                "no_such",
+            ),
+            id="unregistered-state-processor",
+        ),
+    ],
+)
+def test_processor_reference_check_rejects(io_config: Spec) -> None:
+    with pytest.raises(AssertionError):
+        check_processor_references(io_config)
+
+
+# ============================================================================
+# === 6. 命令 ===
+# ============================================================================
+
+
+@pytest.mark.parametrize(("platform", "io_config"), IO_CASES)
+def test_commands(platform: str, io_config: Spec) -> None:
+    check_commands(io_config)
+
+
+@pytest.mark.parametrize(
+    "io_config",
+    [
+        pytest.param(
+            _corrupt_io(
+                "SL_OL", "switch", "O", ("commands", "on", "type"), "CMD_TYPE_ON"
+            ),
+            id="type-as-name-string",
+        ),
+        pytest.param(
+            _corrupt_io("SL_OL", "switch", "O", ("commands", "on", "type"), 0x01),
+            id="type-not-a-cmd-type",
+        ),
+        pytest.param(
+            _corrupt_io("SL_OL", "switch", "O", ("commands", "on", "val"), True),
+            id="bool-val",
+        ),
+        pytest.param(
+            _corrupt_io(
+                "SL_OE_3C",
+                "number",
+                "P4",
+                ("set_command_by_state", "fallback"),
+                "enable_and_set",
+            ),
+            id="extra-state-rule-key",
+        ),
+        pytest.param(
+            _corrupt_io(
+                "SL_OE_3C", "number", "P4", ("set_command_by_state", "on"), "set_value"
+            ),
+            id="state-rule-unknown-command",
+        ),
+    ],
+)
+def test_commands_check_rejects(io_config: Spec) -> None:
+    with pytest.raises(AssertionError):
+        check_commands(io_config)
+
+
+# ============================================================================
+# === 7. HA 实体属性 ===
+# ============================================================================
+
+
+@pytest.mark.parametrize(("platform", "io_config"), IO_CASES)
+def test_entity_attributes(platform: str, io_config: Spec) -> None:
+    check_entity_attributes(platform, io_config)
+
+
+@pytest.mark.parametrize(
+    ("platform", "io_config"),
+    [
+        pytest.param(
+            "switch",
+            _corrupt_io("SL_OL", "switch", "O", ("device_class",), "socket"),
+            id="unknown-switch-device-class",
+        ),
+        pytest.param(
+            "light",
+            _corrupt_io("SL_SW_IF3", "light", "dark1", ("device_class",), "outlet"),
+            id="device-class-on-light",
+        ),
+        pytest.param(
+            "sensor",
+            _corrupt_io("SL_OE_3C", "sensor", "P3", ("unit_of_measurement",), "kWh"),
+            id="sensor-unit-not-for-device-class",
+        ),
+        pytest.param(
+            "number",
+            _corrupt_io("SL_OE_3C", "number", "P4", ("unit_of_measurement",), "kWh"),
+            id="number-unit-not-for-device-class",
+        ),
+        pytest.param(
+            "sensor",
+            _corrupt_io("SL_OE_3C", "sensor", "P4", ("unit_of_measurement",), ""),
+            id="empty-unit-without-device-class",
+        ),
+        pytest.param(
+            "sensor",
+            _corrupt_io("SL_OE_3C", "sensor", "P2", ("state_class",), "measurement"),
+            id="state-class-not-for-device-class",
+        ),
+        pytest.param(
+            "sensor",
+            _corrupt_io("SL_OE_3C", "sensor", "P4", ("state_class",), "sometimes"),
+            id="unknown-state-class",
+        ),
+        pytest.param(
+            "switch",
+            _corrupt_io("SL_OL", "switch", "O", ("entity_category",), "settings"),
+            id="unknown-entity-category",
+        ),
+        pytest.param(
+            "sensor",
+            _corrupt_io("SL_OE_3C", "sensor", "P4", ("device_class",), "enum"),
+            id="unit-on-non-numeric-sensor",
+        ),
+        pytest.param(
+            "switch",
+            _corrupt_io("SL_OL", "switch", "O", ("unit_of_measurement",), ""),
+            id="empty-unit-with-device-class",
+        ),
+    ],
+)
+def test_entity_attributes_check_rejects(platform: str, io_config: Spec) -> None:
+    with pytest.raises(AssertionError):
+        check_entity_attributes(platform, io_config)
+
+
+def test_entity_attributes_check_rejects_unknown_binary_sensor_device_class() -> None:
+    io_config = _corrupt_io("SL_OL", "switch", "O", ("device_class",), "socket")
+    with pytest.raises(AssertionError, match="binary_sensor 平台没有 device_class"):
+        check_entity_attributes("binary_sensor", io_config)
+
+
+@pytest.mark.parametrize(
+    ("platform", "device_class"),
+    [
+        pytest.param("binary_sensor", "door", id="binary-sensor"),
+        pytest.param("cover", "curtain", id="cover"),
+        pytest.param("event", "button", id="event"),
+    ],
+)
+def test_entity_attributes_allow_registered_platform_device_class(
+    platform: str, device_class: str
+) -> None:
+    io_config = _corrupt_io("SL_OL", "switch", "O", ("device_class",), device_class)
+    check_entity_attributes(platform, io_config)
+
+
+def test_entity_attributes_allow_non_numeric_sensor_without_unit() -> None:
+    io_config = _corrupt_io(
+        "SL_OE_3C", "sensor", "P4", ("unit_of_measurement",), _MISSING
+    )
+    io_config["device_class"] = "enum"
+    check_entity_attributes("sensor", io_config)
+
+
+# ============================================================================
+# === 8. version_modes ===
+# ============================================================================
+
+
+@pytest.mark.parametrize("devtype", VERSIONED_DEVTYPES)
+def test_version_modes(devtype: str) -> None:
+    check_version_modes(SECTION_DEVICES[devtype])
+
+
+def _empty_version_modes(spec: Spec) -> None:
+    spec["version_modes"] = {}
+
+
+def _lowercase_version_key(spec: Spec) -> None:
+    spec["version_modes"]["v9"] = {"name": "小写版本键"}
+
+
+def _version_item_model(spec: Spec) -> None:
+    spec["version_modes"]["V2"]["model"] = "SL_SW_IF3_V2"
+
+
+def _empty_version_name(spec: Spec) -> None:
+    spec["version_modes"]["V2"]["name"] = ""
+
+
+def _missing_version_name(spec: Spec) -> None:
+    del spec["version_modes"]["V2"]["name"]
+
+
+@pytest.mark.parametrize(
+    "corrupt",
+    [
+        pytest.param(_empty_version_modes, id="empty"),
+        pytest.param(_lowercase_version_key, id="lowercase-key"),
+        pytest.param(_version_item_model, id="version-item-model"),
+        pytest.param(_empty_version_name, id="empty-name"),
+        pytest.param(_missing_version_name, id="missing-name"),
+    ],
+)
+def test_version_modes_check_rejects(corrupt: Callable[[Spec], None]) -> None:
+    spec = _spec("SL_SW_IF3")
+    corrupt(spec)
+    with pytest.raises(AssertionError):
+        check_version_modes(spec)
+
+
+# ============================================================================
+# === 9. 整份拷贝回流 ===
+# ============================================================================
+
+
+@pytest.mark.parametrize("devtype", VERSIONED_DEVTYPES)
+def test_version_items_only_hold_differences(devtype: str) -> None:
+    check_no_copied_io(SECTION_DEVICES[devtype])
+
+
+def test_copied_io_check_allows_differing_version_io() -> None:
+    spec = _spec("SL_SW_IF3")
+    spec["version_required"] = True
+    for index, version in enumerate(spec["version_modes"]):
+        io_config = _io("SL_SW_IF3", "light", "dark1")
+        io_config["description"] = f"variant {index}"
+        spec["version_modes"][version]["platforms"] = {
+            "light": {"io_configs": {"extra": io_config}}
+        }
+    check_no_copied_io(spec)
+
+
+def test_copied_io_check_allows_resolvable_base_single_version_io() -> None:
+    """version_required 为假、只声明一个版本且该版本新增 IO 时通过。"""
+    spec = _spec("SL_SW_IF3")
+    assert spec["version_required"] is False
+    spec["version_modes"] = {
+        "V2": {
+            "name": spec["version_modes"]["V2"]["name"],
+            "platforms": {
+                "light": {"io_configs": {"extra": _io("SL_SW_IF3", "light", "dark1")}}
+            },
+        }
+    }
+    check_no_copied_io(spec)
+
+
+def _override_with_root_copy(spec: Spec) -> None:
+    spec["version_modes"]["V2"]["platforms"] = {
+        "switch": {
+            "io_configs": {
+                "L1": copy.deepcopy(spec["platforms"]["switch"]["io_configs"]["L1"])
+            }
+        }
+    }
+
+
+def _common_io_in_every_version(spec: Spec) -> None:
+    for item in spec["version_modes"].values():
+        item["platforms"] = copy.deepcopy(spec["platforms"])
+    spec["platforms"] = {}
+    spec["version_required"] = True
+
+
+@pytest.mark.parametrize(
+    "corrupt",
+    [
+        pytest.param(_override_with_root_copy, id="override-equals-base-io"),
+        pytest.param(_common_io_in_every_version, id="common-io-not-in-root"),
+    ],
+)
+def test_copied_io_check_rejects(corrupt: Callable[[Spec], None]) -> None:
+    spec = _spec("SL_SW_IF3")
+    corrupt(spec)
+    with pytest.raises(AssertionError):
+        check_no_copied_io(spec)
+
+
+# ============================================================================
+# === 10. 版本解析 ===
+# ============================================================================
+
+
+@pytest.mark.parametrize("devtype", VERSIONED_DEVTYPES)
+def test_version_resolution(devtype: str) -> None:
+    check_version_resolution(get_device_resolver(), devtype, SECTION_DEVICES[devtype])
+
+
+def test_version_resolution_check_rejects_required_version() -> None:
+    spec = _spec("SL_SW_IF3")
+    spec["version_required"] = True
+    resolver = _resolver_for("SL_SW_IF3", spec)
+
+    assert not resolver.resolve_device_config({"devtype": "SL_SW_IF3"}).success
+    with pytest.raises(AssertionError):
+        check_version_resolution(resolver, "SL_SW_IF3", SECTION_DEVICES["SL_SW_IF3"])
+
+
+def test_version_resolution_check_rejects_unexpected_platforms() -> None:
+    spec = _spec("SL_SW_IF3")
+    io_config = _io("SL_SW_IF3", "switch", "L1")
+    io_config["description"] = "overridden"
+    spec["version_modes"]["V2"]["platforms"] = {
+        "switch": {"io_configs": {"L1": io_config}}
+    }
+    resolver = _resolver_for("SL_SW_IF3", spec)
+
+    with pytest.raises(AssertionError):
+        check_version_resolution(resolver, "SL_SW_IF3", SECTION_DEVICES["SL_SW_IF3"])
+
+
+# ============================================================================
+# === 11. CMD_TYPE 副本 ===
+# ============================================================================
+
+
+def test_command_type_copies_match_const() -> None:
+    check_command_type_copies(COMMAND_TYPE_COPIES)
+
+
+@pytest.mark.parametrize(
+    "copies",
+    [
+        pytest.param({**COMMAND_TYPE_COPIES, "CMD_TYPE_ON": 0x80}, id="value-differs"),
+        pytest.param({"CMD_TYPE_NO_SUCH": 0x81}, id="name-not-in-const"),
+        pytest.param({}, id="no-copies"),
+    ],
+)
+def test_command_type_copy_check_rejects(copies: dict[str, Any]) -> None:
+    with pytest.raises(AssertionError):
+        check_command_type_copies(copies)

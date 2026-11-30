@@ -374,8 +374,6 @@ def test_production_resolver_excludes_raw_test_and_appendix_examples_but_test_re
         "name": VIRTUAL_TEST_DEVICE_SPEC["name"],
         "category": "sensor",
         "manufacturer": "lifesmart",
-        "model": "VIRTUAL_TEST",
-        "_generation": 2,
         "platforms": {
             "sensor": {
                 "io_configs": VIRTUAL_TEST_DEVICE_SPEC["sensor"],
