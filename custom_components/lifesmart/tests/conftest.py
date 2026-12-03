@@ -24,7 +24,7 @@ from .utils.constants import (
     TEST_CONFIG_ENTRY,
     TEST_EXCLUSION_CONFIG,
 )
-from .utils.helpers import create_mock_hub
+from .utils.helpers import create_mock_hub, patched_hub_setup
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -393,14 +393,7 @@ def mock_hub_class():
     （设置、卸载、重载）被正确调用。
     """
     with patch("custom_components.lifesmart.LifeSmartHub", autospec=True) as mock_class:
-        # 获取实例的 mock，以便我们可以配置和断言它的方法
-        instance = mock_class.return_value
-        instance.async_setup = AsyncMock(return_value=True)
-        instance.async_unload = AsyncMock()
-        instance.get_devices = MagicMock()
-        instance.get_client = MagicMock()
-        instance.get_exclude_config = MagicMock(return_value=(set(), set()))
-        instance.data_update_handler = AsyncMock()
+        mock_class.return_value = create_mock_hub([], MagicMock())
         yield mock_class
 
 
@@ -439,7 +432,7 @@ def auto_prevent_thread_creation(request):
         with (
             patch(
                 # 防止创建真实的定时器任务（线程残留的根源）
-                "homeassistant.helpers.event.async_track_time_interval",
+                "custom_components.lifesmart.core.hub.async_track_time_interval",
                 return_value=MagicMock(),
             ),
             patch(
@@ -466,18 +459,7 @@ def mock_hub_for_testing():
     - 这个是显式使用，那个是自动应用
     """
     with (
-        patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ) as mock_hub_setup,
-        patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-            return_value=[],
-        ) as mock_get_devices,
-        patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-            return_value=MagicMock(),
-        ) as mock_get_client,
+        patched_hub_setup() as (mock_hub_setup, mock_get_devices, mock_get_client),
         patch(
             "custom_components.lifesmart.core.hub.LifeSmartHub.async_unload",
             return_value=True,
@@ -532,7 +514,6 @@ async def _setup_integration_platform_generic(
 
     # 使用工厂函数创建mock hub实例
     hub_instance = create_mock_hub(devices_list, mock_client)
-    hub_instance.get_exclude_config.return_value = (set(), set())
 
     # Configure mock_hub_class to return our hub_instance
     mock_hub_class.return_value = hub_instance

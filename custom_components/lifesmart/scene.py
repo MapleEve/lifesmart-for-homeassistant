@@ -23,7 +23,6 @@ import logging
 from typing import Any
 
 from homeassistant.components.scene import Scene
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
@@ -45,6 +44,7 @@ from .core.const import (
 )
 from .core.entity import LifeSmartEntity
 from .core.helpers import generate_unique_id
+from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_scene_subdevices
 from .core.platform.platform_detection import safe_get
 
@@ -53,13 +53,13 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """
     从配置条目设置 LifeSmart 场景设备。
     """
-    hub = hass.data[DOMAIN][config_entry.entry_id]["hub"]
+    hub = config_entry.runtime_data
     exclude_devices, exclude_hubs = hub.get_exclude_config()
 
     scenes = []
@@ -342,7 +342,9 @@ class LifeSmartScene(LifeSmartEntity, Scene):
         处理周期性的全数据刷新。
         """
         try:
-            devices = self.hass.data[DOMAIN][self._entry_id]["devices"]
+            devices = self.hass.config_entries.async_get_known_entry(
+                self._entry_id
+            ).runtime_data.get_devices()
             current_device = next(
                 (
                     d

@@ -18,14 +18,12 @@ import logging
 from typing import Any
 
 from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .core.const import (
-    DOMAIN,
     HUB_ID_KEY,
     DEVICE_ID_KEY,
     DEVICE_NAME_KEY,
@@ -43,6 +41,7 @@ from .core.error_handling import (
 from .core.helpers import (
     generate_unique_id,
 )
+from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import (
     get_device_platform_mapping,
 )
@@ -54,7 +53,7 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """从配置条目设置 LifeSmart 开关实体。
@@ -75,7 +74,7 @@ async def async_setup_entry(
     4. 为每个开关子设备创建 LifeSmartSwitch 实体
     5. 批量添加所有开关实体到 Home Assistant
     """
-    hub = hass.data[DOMAIN][config_entry.entry_id]["hub"]
+    hub = config_entry.runtime_data
     exclude_devices, exclude_hubs = hub.get_exclude_config()
 
     switches = []
@@ -354,9 +353,10 @@ class LifeSmartSwitch(LifeSmartEntity, SwitchEntity):
         - 定期状态校验
         - 设备离线恢复后的状态更新
         """
-        # 读 hub 当前设备表：hub 刷新时整表替换 self.devices，
-        # hass.data 中装载时保存的 "devices" 列表不会随之更新。
-        devices = self.hass.data[DOMAIN][self._entry_id]["hub"].get_devices()
+        # 经 config entry 的 runtime_data 取 hub，读 hub 当前设备表
+        devices = self.hass.config_entries.async_get_known_entry(
+            self._entry_id
+        ).runtime_data.get_devices()
         current_device = next(
             (
                 d

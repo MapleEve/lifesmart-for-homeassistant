@@ -25,7 +25,6 @@ from dataclasses import asdict, is_dataclass
 from typing import Any
 
 from homeassistant.components.lock import LockEntity, LockEntityFeature
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -55,6 +54,7 @@ from .core.data.processors.feature_extraction import (
 )
 from .core.entity import LifeSmartEntity
 from .core.helpers import generate_unique_id
+from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_device_platform_mapping
 from .core.resolver import get_device_resolver
 
@@ -131,13 +131,13 @@ def _get_battery_io(device: dict[str, Any]) -> tuple[str, dict[str, Any]] | None
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """
     从配置条目设置 LifeSmart 门锁设备。
     """
-    hub = hass.data[DOMAIN][config_entry.entry_id]["hub"]
+    hub = config_entry.runtime_data
     exclude_devices, exclude_hubs = hub.get_exclude_config()
 
     locks = []

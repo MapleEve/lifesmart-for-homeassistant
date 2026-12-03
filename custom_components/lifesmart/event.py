@@ -14,7 +14,6 @@ import logging
 from typing import Any
 
 from homeassistant.components.event import EventEntity, EventDeviceClass
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
@@ -36,6 +35,7 @@ from .core.const import (
 from .core.data.processors import process_io_data
 from .core.entity import LifeSmartEntity
 from .core.helpers import generate_unique_id
+from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_device_platform_mapping
 from .core.resolver import get_device_resolver
 
@@ -44,7 +44,7 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """
@@ -52,7 +52,7 @@ async def async_setup_entry(
 
     从配置条目初始化事件实体，根据设备类型自动检测支持的事件类型。
     """
-    hub = hass.data[DOMAIN][config_entry.entry_id]["hub"]
+    hub = config_entry.runtime_data
     exclude_devices, exclude_hubs = hub.get_exclude_config()
 
     events = []
@@ -303,7 +303,9 @@ class LifeSmartEvent(LifeSmartEntity, EventEntity):
         """
         处理全局刷新：只按 hub 当前设备表更新可用性，不触发事件。
         """
-        hub = self.hass.data[DOMAIN][self._entry_id]["hub"]
+        hub = self.hass.config_entries.async_get_known_entry(
+            self._entry_id
+        ).runtime_data
         current_device = next(
             (
                 device

@@ -17,13 +17,13 @@ from custom_components.lifesmart.core.const import (
     DEVICE_ID_KEY,
     DEVICE_NAME_KEY,
     DEVICE_TYPE_KEY,
-    DOMAIN,
     HUB_ID_KEY,
 )
 from custom_components.lifesmart.core.command_dispatch import (
     get_io_command,
     get_io_command_with_value,
 )
+from ..utils.helpers import attach_hub, create_mock_hub, set_hub_devices
 
 
 def _device(devtype="BATCH12_DEV", me="dev1", data=None, name="Batch12 Device"):
@@ -87,21 +87,16 @@ class TestBatch12ValveRuntime:
     ):
         from custom_components.lifesmart.valve import async_setup_entry
 
-        hub = SimpleNamespace(
-            get_exclude_config=MagicMock(return_value=(set(), set())),
-            get_devices=MagicMock(
-                return_value=[
-                    _device(
-                        devtype="SL_CP_AIR",
-                        data={"P1": {"val": 1}, "P2": {"type": CMD_TYPE_ON}},
-                    )
-                ]
-            ),
-            get_client=MagicMock(
-                return_value=SimpleNamespace(async_send_single_command=AsyncMock())
-            ),
+        hub = create_mock_hub(
+            [
+                _device(
+                    devtype="SL_CP_AIR",
+                    data={"P1": {"val": 1}, "P2": {"type": CMD_TYPE_ON}},
+                )
+            ],
+            SimpleNamespace(async_send_single_command=AsyncMock()),
         )
-        hass.data.setdefault(DOMAIN, {})[mock_config_entry.entry_id] = {"hub": hub}
+        attach_hub(hass, hub, mock_config_entry)
         add_entities = MagicMock()
 
         await async_setup_entry(hass, mock_config_entry, add_entities)
@@ -143,25 +138,23 @@ class TestBatch12ValveRuntime:
         valve_device = _device(
             data={"P1": {"type": CMD_TYPE_OFF, "val": 10, "name": "Valve"}}
         )
-        hub = SimpleNamespace(
-            get_exclude_config=MagicMock(return_value=({"excluded"}, {"excluded_hub"})),
-            get_devices=MagicMock(
-                return_value=[
-                    valve_device,
-                    _device(me="excluded", data={"P1": {"val": 1}}),
-                    _device(me="excluded_hub", data={"P1": {"val": 1}})
-                    | {HUB_ID_KEY: "excluded_hub"},
-                    {
-                        HUB_ID_KEY: "hub1",
-                        DEVICE_ID_KEY: "missing_type",
-                        DEVICE_DATA_KEY: {},
-                    },
-                    _device(me="no_data", data={}),
-                ]
-            ),
-            get_client=MagicMock(return_value=client),
+        hub = create_mock_hub(
+            [
+                valve_device,
+                _device(me="excluded", data={"P1": {"val": 1}}),
+                _device(me="excluded_hub", data={"P1": {"val": 1}})
+                | {HUB_ID_KEY: "excluded_hub"},
+                {
+                    HUB_ID_KEY: "hub1",
+                    DEVICE_ID_KEY: "missing_type",
+                    DEVICE_DATA_KEY: {},
+                },
+                _device(me="no_data", data={}),
+            ],
+            client,
         )
-        hass.data.setdefault(DOMAIN, {})[mock_config_entry.entry_id] = {"hub": hub}
+        hub.get_exclude_config.return_value = ({"excluded"}, {"excluded_hub"})
+        attach_hub(hass, hub, mock_config_entry)
         add_entities = MagicMock()
 
         await async_setup_entry(hass, mock_config_entry, add_entities)
@@ -207,16 +200,17 @@ class TestBatch12ValveRuntime:
         await valve._handle_update({"P1": {"val": "bad"}})
         valve.async_write_ha_state.assert_not_called()
 
-        hass.data[DOMAIN][valve._entry_id] = {
-            "devices": [_device(data={"P1": {"type": CMD_TYPE_OFF, "val": 0}})]
-        }
+        set_hub_devices(
+            mock_config_entry,
+            [_device(data={"P1": {"type": CMD_TYPE_OFF, "val": 0}})],
+        )
         await valve._handle_global_refresh()
         assert valve.available is True
         assert valve.is_closed is True
         assert valve.current_valve_position == 0
 
         valve._attr_available = True
-        hass.data[DOMAIN][valve._entry_id] = {"devices": []}
+        set_hub_devices(mock_config_entry, [])
         await valve._handle_global_refresh()
         assert valve.available is False
 
@@ -270,26 +264,21 @@ class TestBatch12SirenRuntime:
         """SL_DF_SR.P1 creates siren; a non-siren device without block does not."""
         from custom_components.lifesmart.siren import async_setup_entry
 
-        hub = SimpleNamespace(
-            get_exclude_config=MagicMock(return_value=(set(), set())),
-            get_devices=MagicMock(
-                return_value=[
-                    _device(
-                        devtype="SL_DF_SR",
-                        data={"P1": {"type": CMD_TYPE_ON}, "SR": {"type": CMD_TYPE_ON}},
-                    ),
-                    _device(
-                        devtype="SL_CP_AIR",
-                        me="not_siren",
-                        data={"P1": {"val": 1}, "P2": {"type": CMD_TYPE_ON}},
-                    ),
-                ]
-            ),
-            get_client=MagicMock(
-                return_value=SimpleNamespace(async_send_single_command=AsyncMock())
-            ),
+        hub = create_mock_hub(
+            [
+                _device(
+                    devtype="SL_DF_SR",
+                    data={"P1": {"type": CMD_TYPE_ON}, "SR": {"type": CMD_TYPE_ON}},
+                ),
+                _device(
+                    devtype="SL_CP_AIR",
+                    me="not_siren",
+                    data={"P1": {"val": 1}, "P2": {"type": CMD_TYPE_ON}},
+                ),
+            ],
+            SimpleNamespace(async_send_single_command=AsyncMock()),
         )
-        hass.data.setdefault(DOMAIN, {})[mock_config_entry.entry_id] = {"hub": hub}
+        attach_hub(hass, hub, mock_config_entry)
         add_entities = MagicMock()
 
         await async_setup_entry(hass, mock_config_entry, add_entities)
@@ -328,21 +317,19 @@ class TestBatch12SirenRuntime:
         siren_device = _device(
             data={"P1": {"type": CMD_TYPE_ON, "val": 2, "name": "Alarm"}}
         )
-        hub = SimpleNamespace(
-            get_exclude_config=MagicMock(return_value=(set(), {"excluded_hub"})),
-            get_devices=MagicMock(
-                return_value=[
-                    siren_device,
-                    _device(me="excluded_hub", data={"P1": {"val": 1}})
-                    | {HUB_ID_KEY: "excluded_hub"},
-                    _device(me="no_type", data={"P1": {"val": 1}})
-                    | {DEVICE_TYPE_KEY: None},
-                    _device(me="no_data", data={}),
-                ]
-            ),
-            get_client=MagicMock(return_value=client),
+        hub = create_mock_hub(
+            [
+                siren_device,
+                _device(me="excluded_hub", data={"P1": {"val": 1}})
+                | {HUB_ID_KEY: "excluded_hub"},
+                _device(me="no_type", data={"P1": {"val": 1}})
+                | {DEVICE_TYPE_KEY: None},
+                _device(me="no_data", data={}),
+            ],
+            client,
         )
-        hass.data.setdefault(DOMAIN, {})[mock_config_entry.entry_id] = {"hub": hub}
+        hub.get_exclude_config.return_value = (set(), {"excluded_hub"})
+        attach_hub(hass, hub, mock_config_entry)
         add_entities = MagicMock()
 
         await async_setup_entry(hass, mock_config_entry, add_entities)
@@ -389,15 +376,16 @@ class TestBatch12SirenRuntime:
         assert siren.volume_level == 1
         siren.async_write_ha_state.assert_called_once()
 
-        hass.data[DOMAIN][siren._entry_id] = {
-            "devices": [_device(data={"P1": {"type": CMD_TYPE_OFF, "val": 3}})]
-        }
+        set_hub_devices(
+            mock_config_entry,
+            [_device(data={"P1": {"type": CMD_TYPE_OFF, "val": 3}})],
+        )
         await siren._handle_global_refresh()
         assert siren.is_on is False
         assert siren.volume_level == 3
 
         siren._attr_available = True
-        hass.data[DOMAIN][siren._entry_id] = {"devices": [_device(data={})]}
+        set_hub_devices(mock_config_entry, [_device(data={})])
         await siren._handle_global_refresh()
         assert siren.available is False
 
@@ -447,29 +435,26 @@ class TestBatch12AirQualityRuntime:
         monkeypatch.setattr(
             aq_module, "get_air_quality_subdevices", lambda device: ["P1", "P2"]
         )
-        hub = SimpleNamespace(
-            get_exclude_config=MagicMock(return_value=(set(), set())),
-            get_devices=MagicMock(
-                return_value=[
-                    _device(
-                        devtype="SL_AIR",
-                        data={
-                            "P1": {
-                                "name": "AQI",
-                                "val": 80,
-                                "pm25": 12,
-                                "pm10": 20,
-                                "co2": 500,
-                                "voc": 0.2,
-                            }
-                        },
-                    ),
-                    _device(me="no_data", data={}),
-                ]
-            ),
-            get_client=MagicMock(return_value=MagicMock()),
+        hub = create_mock_hub(
+            [
+                _device(
+                    devtype="SL_AIR",
+                    data={
+                        "P1": {
+                            "name": "AQI",
+                            "val": 80,
+                            "pm25": 12,
+                            "pm10": 20,
+                            "co2": 500,
+                            "voc": 0.2,
+                        }
+                    },
+                ),
+                _device(me="no_data", data={}),
+            ],
+            MagicMock(),
         )
-        hass.data.setdefault(DOMAIN, {})[mock_config_entry.entry_id] = {"hub": hub}
+        attach_hub(hass, hub, mock_config_entry)
         add_entities = MagicMock()
 
         await async_setup_entry(hass, mock_config_entry, add_entities)
@@ -490,15 +475,16 @@ class TestBatch12AirQualityRuntime:
         assert air._attr_air_quality == "poor"
         air.async_write_ha_state.assert_called_once()
 
-        hass.data[DOMAIN][air._entry_id] = {
-            "devices": [_device(devtype="SL_AIR", data={"P1": {"val": 250}})]
-        }
+        set_hub_devices(
+            mock_config_entry,
+            [_device(devtype="SL_AIR", data={"P1": {"val": 250}})],
+        )
         await air._handle_global_refresh()
         assert air._attr_air_quality_index == 250
         assert air._attr_air_quality == "very_poor"
 
         air._attr_available = True
-        hass.data[DOMAIN][air._entry_id] = {"devices": []}
+        set_hub_devices(mock_config_entry, [])
         await air._handle_global_refresh()
         assert air.available is False
 
@@ -563,22 +549,20 @@ class TestBatch12EventRuntime:
         # PURE UNIT/SYNTHETIC resolver 元数据仅用于 event setup 分支隔离；
         # release-positive 必须走真实 DEVICE_SPECS_DATA/production resolver。
         monkeypatch.setattr(event_module, "get_device_resolver", lambda: resolver)
-        hub = SimpleNamespace(
-            get_exclude_config=MagicMock(return_value=({"excluded"}, set())),
-            get_client=MagicMock(return_value=MagicMock()),
-            get_devices=MagicMock(
-                return_value=[
-                    _device(devtype="SL_SW_B", data={"P1": {"val": 1}}),
-                    _device(me="excluded", data={"P1": {"val": 1}}),
-                    {
-                        HUB_ID_KEY: "hub1",
-                        DEVICE_ID_KEY: "missing_type",
-                        DEVICE_DATA_KEY: {},
-                    },
-                ]
-            ),
+        hub = create_mock_hub(
+            [
+                _device(devtype="SL_SW_B", data={"P1": {"val": 1}}),
+                _device(me="excluded", data={"P1": {"val": 1}}),
+                {
+                    HUB_ID_KEY: "hub1",
+                    DEVICE_ID_KEY: "missing_type",
+                    DEVICE_DATA_KEY: {},
+                },
+            ],
+            MagicMock(),
         )
-        hass.data.setdefault(DOMAIN, {})[mock_config_entry.entry_id] = {"hub": hub}
+        hub.get_exclude_config.return_value = ({"excluded"}, set())
+        attach_hub(hass, hub, mock_config_entry)
         add_entities = MagicMock()
 
         await async_setup_entry(hass, mock_config_entry, add_entities)
@@ -588,7 +572,9 @@ class TestBatch12EventRuntime:
         assert created[0][1] == "P1"
         assert created[0][4] == mock_config_entry.entry_id
 
-    def test_event_properties_trigger_value_map_and_signal_paths(self, caplog):
+    async def test_event_properties_trigger_value_map_and_signal_paths(
+        self, hass, caplog
+    ):
         import custom_components.lifesmart.event as event_module
         from custom_components.lifesmart.core.resolver import get_device_resolver
         from custom_components.lifesmart.event import LifeSmartEvent
@@ -672,14 +658,13 @@ class TestBatch12EventRuntime:
         event._handle_update({"B": {"type": 129, "val": 1}})
         assert event._trigger_event.call_count == 5
 
-        # 全局刷新只按 hub 当前设备表更新可用性，不触发事件；
-        # 不读装载时存入的 devices 列表。
-        stale_device = {**device, DEVICE_DATA_KEY: dict(device[DEVICE_DATA_KEY])}
+        # 全局刷新只按 hub 当前设备表（每次调用 hub.get_devices() 的返回值）更新
+        # 可用性，不触发事件。hub_devices 是构造实体所用 device 的副本，下面就地
+        # 修改它；实体若读构造时的 device 而不是 hub 当前表，可用性断言会失败。
         hub_devices = [{**device, DEVICE_DATA_KEY: dict(device[DEVICE_DATA_KEY])}]
-        hub = SimpleNamespace(get_devices=MagicMock(side_effect=lambda: hub_devices))
-        event.hass = SimpleNamespace(
-            data={DOMAIN: {"entry1": {"hub": hub, "devices": [stale_device]}}}
-        )
+        hub = create_mock_hub(hub_devices, MagicMock())
+        attach_hub(hass, hub, entry_id="entry1")
+        event.hass = hass
         event.async_write_ha_state.reset_mock()
 
         event._handle_global_refresh()
@@ -693,6 +678,7 @@ class TestBatch12EventRuntime:
         hub_devices.clear()
         event._handle_global_refresh()
         assert event.available is False
+        assert hub.get_devices.call_count == 4
         assert event.async_write_ha_state.call_count == 4
         assert event._trigger_event.call_count == 5
 

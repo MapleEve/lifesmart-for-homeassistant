@@ -14,6 +14,8 @@ from custom_components.lifesmart.core.config.static_config_validator import (
 from custom_components.lifesmart.core.const import SUPPORTED_PLATFORMS
 from custom_components.lifesmart.core.platform import platform_detection as pd
 
+from ..utils.helpers import create_mock_hub
+
 
 def _platform_ios(platform_data):
     if isinstance(platform_data, dict) and isinstance(
@@ -119,13 +121,9 @@ async def test_platform_detection_output_is_io_key_list_and_event_consumer_uses_
     assert mapping == {"event": ["P1"]}
 
     client = MagicMock()
-    hub = SimpleNamespace(
-        get_exclude_config=MagicMock(return_value=(set(), set())),
-        get_client=MagicMock(return_value=client),
-        get_devices=MagicMock(return_value=[device]),
-    )
-    hass = SimpleNamespace(data={"lifesmart": {"entry1": {"hub": hub}}})
-    config_entry = SimpleNamespace(entry_id="entry1")
+    hub = create_mock_hub([device], client)
+    hass = SimpleNamespace()
+    config_entry = SimpleNamespace(entry_id="entry1", runtime_data=hub)
     add_entities = MagicMock()
 
     await event_module.async_setup_entry(hass, config_entry, add_entities)

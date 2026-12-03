@@ -74,7 +74,6 @@ from homeassistant.components.light import (
     LightEntity,
     LightEntityFeature,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
@@ -109,6 +108,7 @@ from .core.error_handling import (
 from .core.helpers import (
     generate_unique_id,
 )
+from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import (
     get_light_subdevices,
     safe_get,
@@ -301,7 +301,7 @@ def _require_light_io_config(device: dict, io_key: str | None) -> dict[str, Any]
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """
@@ -312,7 +312,7 @@ async def async_setup_entry(
 
     设备发现与创建流程:
     ┌─ 1. Hub连接获取 ─────────────────────────────────────┐
-    │   ├── 从hass.data获取已初始化的LifeSmart hub对象      │
+    │   ├── 经config entry的runtime_data取LifeSmart hub对象 │
     │   └── 获取设备/hub排除配置，支持用户自定义过滤         │
     └────────────────────────────────────────────────────┘
     ┌─ 2. 设备遍历与过滤 ───────────────────────────────────┐
@@ -370,7 +370,7 @@ async def async_setup_entry(
     Raises:
         设备/IO 解析异常会在本函数内记录并跳过；实体注册阶段异常仍按 HA 流程传播
     """
-    hub = hass.data[DOMAIN][config_entry.entry_id]["hub"]
+    hub = config_entry.runtime_data
     exclude_devices, exclude_hubs = hub.get_exclude_config()
 
     lights = []
@@ -920,7 +920,7 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin, AB
         🔄 工作原理:
 
         1️⃣ 数据源获取:
-        ├── 从hass.data中获取最新的设备列表
+        ├── 经config entry的runtime_data取hub，读hub当前设备表
         ├── 这些数据来自定期的API轮询结果
         └── 包含所有设备的完整状态信息
 
@@ -944,7 +944,7 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin, AB
         🛡️ 异常处理:
 
         设备查找失败:
-        ├── KeyError: hass.data中缺少期望的数据结构
+        ├── KeyError: 设备数据缺少 agt/me 字段
         ├── StopIteration: 设备列表中找不到当前设备
         ├── 处理策略: 记录警告日志，不影响设备基本功能
         └── 恢复机制: 等待下次刷新或WebSocket更新
@@ -979,7 +979,9 @@ class LifeSmartBaseLight(LifeSmartEntity, LightEntity, OptimisticUpdateMixin, AB
         └── 状态更新后必须调用async_write_ha_state()
         """
         try:
-            devices = self.hass.data[DOMAIN][self._entry_id]["hub"].get_devices()
+            devices = self.hass.config_entries.async_get_known_entry(
+                self._entry_id
+            ).runtime_data.get_devices()
             current_device = next(
                 (
                     d

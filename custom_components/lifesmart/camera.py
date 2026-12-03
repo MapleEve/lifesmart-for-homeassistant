@@ -31,7 +31,6 @@ from typing import Any
 import aiohttp
 
 from homeassistant.components.camera import Camera, SUPPORT_STREAM
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -44,6 +43,7 @@ from .core.const import (
     DEVICE_NAME_KEY,
 )
 from .core.helpers import generate_unique_id
+from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_camera_subdevices
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,7 +51,7 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """
@@ -74,7 +74,7 @@ async def async_setup_entry(
         4. 为每个摄像头子设备创建对应实体
         5. 批量添加到 Home Assistant
     """
-    hub = hass.data[DOMAIN][config_entry.entry_id]["hub"]
+    hub = config_entry.runtime_data
     exclude_devices, exclude_hubs = hub.get_exclude_config()
 
     cameras = []

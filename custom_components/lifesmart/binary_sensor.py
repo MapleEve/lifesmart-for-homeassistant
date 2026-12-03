@@ -32,7 +32,6 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
@@ -56,6 +55,7 @@ from .core.error_handling import DeviceMappingNotFoundError
 from .core.helpers import (
     generate_unique_id,
 )
+from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import (
     get_device_platform_mapping,
     get_binary_sensor_io_config,
@@ -68,7 +68,7 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """
@@ -90,7 +90,7 @@ async def async_setup_entry(
         - 支持bitmask虚拟子设备生成
         - 支持瞬时按钮设备的自动复位机制
     """
-    hub = hass.data[DOMAIN][config_entry.entry_id]["hub"]
+    hub = config_entry.runtime_data
     exclude_devices, exclude_hubs = hub.get_exclude_config()
 
     binary_sensors = []
@@ -451,11 +451,11 @@ class LifeSmartBinarySensor(LifeSmartEntity, BinarySensorEntity):
         """
         处理定期全量数据刷新事件。
 
-        定期从Home Assistant数据存储中获取最新的设备状态，确保实体状态
+        定期从 hub 当前设备表获取最新的设备状态，确保实体状态
         与实际设备状态保持同步。主要用于网络中断恢复和数据一致性保障。
 
         执行流程:
-            1. 从hass.data获取当前配置条目的所有设备数据
+            1. 经 config entry 的 runtime_data 取 hub，读 hub 当前设备表
             2. 根据网关ID和设备ID定位当前设备
             3. 提取对应子设备键的最新状态数据
             4. 更新实体状态并写入Home Assistant
@@ -471,8 +471,10 @@ class LifeSmartBinarySensor(LifeSmartEntity, BinarySensorEntity):
             - 仅在数据发生实际变化时更新HA状态
         """
         try:
-            # 从hass.data获取最新设备列表
-            devices = self.hass.data[DOMAIN][self._entry_id]["devices"]
+            # 经 config entry 的 runtime_data 取 hub，读 hub 当前设备表
+            devices = self.hass.config_entries.async_get_known_entry(
+                self._entry_id
+            ).runtime_data.get_devices()
 
             # 查找当前设备
             current_device = next(

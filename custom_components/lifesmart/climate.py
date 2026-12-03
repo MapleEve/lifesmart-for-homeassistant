@@ -86,7 +86,6 @@ from homeassistant.components.climate import (
     FAN_LOW,
     FAN_MEDIUM,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -122,6 +121,7 @@ from .core.entity import LifeSmartEntity
 from .core.helpers import (
     generate_unique_id,
 )
+from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import (
     get_device_platform_mapping,
     safe_get,
@@ -172,7 +172,7 @@ def _temperature_from_v_or_val_div_10(data: dict, io_key: str) -> float | None:
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """
@@ -184,7 +184,7 @@ async def async_setup_entry(
     📋 处理流程详解:
 
     1. **集成环境初始化**
-       - 从 hass.data 中获取已配置的 LifeSmart 集成实例
+       - 经 config entry 的 runtime_data 取 hub，读 hub 当前设备表
        - 加载用户配置的设备排除列表（防止不需要的设备干扰）
        - 初始化设备管理器和网络客户端
 
@@ -227,7 +227,7 @@ async def async_setup_entry(
         AttributeError: 当 hub 对象缺少必要方法时
         ConnectionError: 当无法连接到 LifeSmart 网关时
     """
-    hub = hass.data[DOMAIN][config_entry.entry_id]["hub"]
+    hub = config_entry.runtime_data
     exclude_devices, exclude_hubs = hub.get_exclude_config()
 
     climates = []
@@ -420,7 +420,9 @@ class LifeSmartBaseClimate(LifeSmartEntity, ClimateEntity, ABC):
         这确保了即使错过了 WebSocket 推送，状态也能最终保持一致。
         """
         try:
-            devices = self.hass.data[DOMAIN][self._entry_id]["devices"]
+            devices = self.hass.config_entries.async_get_known_entry(
+                self._entry_id
+            ).runtime_data.get_devices()
             current_device = next(
                 (
                     d

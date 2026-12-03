@@ -12,7 +12,9 @@ import aiohttp
 import pytest
 from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_TYPE, CONF_USERNAME
+from homeassistant.core import callback
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lifesmart.core.concurrency_manager import ConcurrencyManager
@@ -38,6 +40,7 @@ from custom_components.lifesmart.core.const import (
     SUBDEVICE_INDEX_KEY,
 )
 from custom_components.lifesmart.core.exceptions import LifeSmartAPIError, LifeSmartAuthError
+from custom_components.lifesmart.core.helpers import generate_unique_id
 from custom_components.lifesmart.core.hub import LifeSmartHub, LifeSmartStateManager
 
 
@@ -274,7 +277,7 @@ class FakeWebSocket:
         return self._messages.pop(0)
 
 
-def make_manager(hass, cloud_entry, *, options=None):
+def make_manager(hass, cloud_entry, *, options=None, push_callback=None):
     if options:
         hass.config_entries.async_update_entry(cloud_entry, options=options)
     client = MagicMock()
@@ -288,6 +291,7 @@ def make_manager(hass, cloud_entry, *, options=None):
         client=client,
         ws_url="wss://example.invalid/ws",
         refresh_callback=AsyncMock(),
+        push_callback=push_callback or AsyncMock(),
         concurrency_manager=ConcurrencyManager(),
         retry_interval=1,
         max_retries=3,
@@ -329,6 +333,7 @@ async def test_state_manager_auth_success_rejection_and_disconnect_refresh(
 @pytest.mark.asyncio
 async def test_state_manager_message_consumer_process_text_and_retry(monkeypatch, hass, cloud_entry):
     cloud_entry.add_to_hass(hass)
+    push_callback = AsyncMock()
     manager, _client = make_manager(
         hass,
         cloud_entry,
@@ -337,14 +342,13 @@ async def test_state_manager_message_consumer_process_text_and_retry(monkeypatch
             CONF_WS_HEARTBEAT_INTERVAL: 17,
             CONF_WS_MAX_RECONNECT_ATTEMPTS: 4,
         },
+        push_callback=push_callback,
     )
-    hub = SimpleNamespace(data_update_handler=AsyncMock())
-    hass.data.setdefault(DOMAIN, {})[cloud_entry.entry_id] = {"hub": hub}
 
     await manager._process_text_message('{"type":"io","msg":{"val":1}}')
     await manager._process_text_message('{broken json')
     await manager._process_text_message('{"type":"notice"}')
-    hub.data_update_handler.assert_awaited_once_with({"type": "io", "msg": {"val": 1}})
+    push_callback.assert_awaited_once_with({"type": "io", "msg": {"val": 1}})
 
     manager._ws = FakeWebSocket(SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data="{}"))
     manager._ws.queue_messages(
@@ -352,7 +356,7 @@ async def test_state_manager_message_consumer_process_text_and_retry(monkeypatch
         SimpleNamespace(type=aiohttp.WSMsgType.ERROR, data="closed"),
     )
     await manager._message_consumer()
-    assert hub.data_update_handler.await_count == 2
+    assert push_callback.await_count == 2
 
     sleeps = []
 
@@ -485,6 +489,64 @@ async def test_hub_async_setup_registers_background_tasks_and_stats(hass, cloud_
     assert hub.get_network_stats()["ws"] == "ok"
     assert hub.get_network_stats()["connection_type"] == "cloud"
     assert hub.get_concurrency_stats()["active_operations"] == 0
+
+
+@pytest.mark.asyncio
+async def test_hub_state_manager_forwards_io_push_to_hub_data_update_handler(
+    hass, cloud_entry
+):
+    """hub 建的 StateManager 收到 io 消息后交给 hub.data_update_handler，并派发设备更新。"""
+    cloud_entry.add_to_hass(hass)
+    hub = LifeSmartHub(hass, cloud_entry)
+    hub.client = MagicMock()
+    hub.client.get_wss_url.return_value = "wss://example.invalid/ws"
+    io_msg = {
+        DEVICE_TYPE_KEY: "SL_SW_IF3",
+        HUB_ID_KEY: "hub1",
+        DEVICE_ID_KEY: "device1",
+        SUBDEVICE_INDEX_KEY: "P1",
+        "type": 129,
+        "val": 1,
+    }
+    received = []
+
+    @callback
+    def _on_device_update(data):
+        received.append(data)
+
+    unsub = async_dispatcher_connect(
+        hass,
+        f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_"
+        f"{generate_unique_id('SL_SW_IF3', 'hub1', 'device1', 'P1')}",
+        _on_device_update,
+    )
+
+    # conftest 的 autouse 夹具 auto_prevent_thread_creation 把
+    # core.hub.LifeSmartStateManager 换成了替身；这里换回真实类，只把 start()
+    # 换掉以免建立 WebSocket 连接。
+    with (
+        patch(
+            "custom_components.lifesmart.core.hub.LifeSmartStateManager",
+            LifeSmartStateManager,
+        ),
+        patch.object(LifeSmartStateManager, "start") as start,
+        patch(
+            "custom_components.lifesmart.core.hub.async_track_time_interval",
+            return_value=MagicMock(),
+        ),
+    ):
+        await hub._async_setup_background_tasks(None)
+
+    start.assert_called_once()
+    manager = hub._state_manager
+    assert isinstance(manager, LifeSmartStateManager)
+    assert manager.push_callback == hub.data_update_handler
+
+    await manager._process_text_message(json.dumps({"type": "io", "msg": io_msg}))
+    await hass.async_block_till_done()
+    unsub()
+
+    assert received == [io_msg]
 
 
 @pytest.mark.asyncio
@@ -657,9 +719,10 @@ async def test_state_manager_start_token_handler_and_connection_error_branches(
 
 
 @pytest.mark.asyncio
-async def test_state_manager_misc_error_edges(monkeypatch, hass, cloud_entry):
+async def test_state_manager_misc_error_edges(monkeypatch, hass, cloud_entry, caplog):
     cloud_entry.add_to_hass(hass)
-    manager, _client = make_manager(hass, cloud_entry)
+    failing_push = AsyncMock(side_effect=RuntimeError("push failed"))
+    manager, _client = make_manager(hass, cloud_entry, push_callback=failing_push)
     manager._ws = FakeWebSocket(SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data="{}"))
     manager._ws.queue_messages(SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data='{"type":"io"}'))
     with patch(
@@ -669,7 +732,10 @@ async def test_state_manager_misc_error_edges(monkeypatch, hass, cloud_entry):
         with pytest.raises(RuntimeError, match="consumer"):
             await manager._message_consumer()
 
+    # io 消息转交时回调抛错：_process_text_message 记 error 日志、不向外抛出
     await manager._process_text_message('{"type":"io","msg":{"v":3}}')
+    failing_push.assert_awaited_once_with({"type": "io", "msg": {"v": 3}})
+    assert "处理 WebSocket 消息时发生错误: push failed" in caplog.text
 
     manager._retry_count = 99
     await manager._schedule_retry()

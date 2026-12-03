@@ -16,11 +16,10 @@ import logging
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from .core.const import (
-    DOMAIN,
     DEVICE_ID_KEY,
     DEVICE_TYPE_KEY,
     DEVICE_NAME_KEY,
@@ -30,6 +29,7 @@ from .core.const import (
     HUB_ID_KEY,
     MANUFACTURER,
 )
+from .core.hub import LifeSmartConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -51,7 +51,7 @@ TO_REDACT = {
 
 
 async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, config_entry: ConfigEntry
+    hass: HomeAssistant, config_entry: LifeSmartConfigEntry
 ) -> dict[str, Any]:
     """返回配置条目的诊断信息。
 
@@ -63,11 +63,10 @@ async def async_get_config_entry_diagnostics(
         诊断数据字典，已脱敏处理
     """
     # 获取Hub数据
-    if DOMAIN not in hass.data or config_entry.entry_id not in hass.data[DOMAIN]:
+    if config_entry.state is not ConfigEntryState.LOADED:
         return {"error": "集成数据不存在"}
 
-    hub_data = hass.data[DOMAIN][config_entry.entry_id]
-    hub = hub_data.get("hub")
+    hub = config_entry.runtime_data
 
     if not hub:
         return {"error": "Hub实例不存在"}
@@ -205,7 +204,7 @@ async def async_get_config_entry_diagnostics(
 
 
 async def async_get_device_diagnostics(
-    hass: HomeAssistant, config_entry: ConfigEntry, device: Any
+    hass: HomeAssistant, config_entry: LifeSmartConfigEntry, device: Any
 ) -> dict[str, Any]:
     """返回设备级别的诊断信息。
 
@@ -218,11 +217,10 @@ async def async_get_device_diagnostics(
         设备诊断数据字典，已脱敏处理
     """
     # 获取Hub数据以匹配设备
-    if DOMAIN not in hass.data or config_entry.entry_id not in hass.data[DOMAIN]:
+    if config_entry.state is not ConfigEntryState.LOADED:
         return {"error": "集成数据不存在"}
 
-    hub_data = hass.data[DOMAIN][config_entry.entry_id]
-    hub = hub_data.get("hub")
+    hub = config_entry.runtime_data
 
     if not hub:
         return {"error": "Hub实例不存在"}

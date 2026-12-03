@@ -38,7 +38,6 @@ from custom_components.lifesmart.core.const import (
     CMD_TYPE_OFF,
     CMD_TYPE_ON,
     DEVICE_ID_KEY,
-    DOMAIN,
     HUB_ID_KEY,
     LIFESMART_SIGNAL_UPDATE_ENTITY,
 )
@@ -54,6 +53,7 @@ from custom_components.lifesmart.light import (
 
 from ..utils.typed_factories import create_gen2_devices
 from ..utils.helpers import (
+    get_attached_hub,
     get_entity_unique_id,
 )
 
@@ -1096,8 +1096,7 @@ class TestLightCoverageEnhancement:
 
         entity_id = "light.white_light_bulb"
         initial_state = _state(hass, entity_id).state
-        entry_id = list(hass.data[DOMAIN].keys())[0]
-        hass.data[DOMAIN][entry_id]["hub"].get_devices.return_value = []
+        get_attached_hub(setup_integration_light_only).get_devices.return_value = []
 
         async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
         await hass.async_block_till_done()

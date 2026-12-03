@@ -867,9 +867,6 @@ class TestLifeSmartStateManager:
             refresh_callback=AsyncMock(),
         )
 
-        # 设置hub数据以供消息处理使用
-        hass.data[DOMAIN] = {mock_config_entry.entry_id: {"hub": AsyncMock()}}
-
         # 消费循环应该在遇到错误消息时中断，不应该抛出异常
         await manager._message_consumer()
 
@@ -896,10 +893,6 @@ class TestLifeSmartStateManager:
             ws_url="wss://test.com/ws",
             refresh_callback=AsyncMock(),
         )
-
-        # 设置模拟hub
-        mock_hub = AsyncMock()
-        hass.data[DOMAIN] = {mock_config_entry.entry_id: {"hub": mock_hub}}
 
         # 测试有效的io消息
         valid_message = '{"type": "io", "msg": {"test": "data"}}'

@@ -12,7 +12,7 @@
 - 设备取自测试工厂（经 setup_integration_outlets_2_1 装载 9 个型号各一台）；
 - 状态解析覆盖三条路径：初始装载、逐实体信号 f"{SIGNAL}_{unique_id}"、全局刷新；
 - 全局刷新一律模拟 hub 整表替换：hub.get_devices 返回深拷贝后改目标 IO 的新列表，
-  hass.data 中装载时保存的 "devices" 列表保持旧对象不动（对应 core/hub.py 中
+  装载时交给 hub 的设备列表（夹具对象）保持不动（对应 core/hub.py 中
   self.devices = new_devices 的整表替换）；
 - 下发断言 mock_client.async_send_single_command 的 (agt, me, idx, type, val) 等于字面值。
 """
@@ -51,6 +51,8 @@ from custom_components.lifesmart.core.const import (
     LIFESMART_SIGNAL_UPDATE_ENTITY,
 )
 from custom_components.lifesmart.core.helpers import generate_unique_id
+
+from ..utils.helpers import get_attached_hub
 
 # 规格基线 2.1.1 的 O 口与 2.1.2 的 P1 口（开关），共 9 个 IO。
 OUTLET_SWITCH_IOS = [
@@ -145,18 +147,17 @@ async def _push_entity_update(
 async def _global_refresh_with_replaced_table(
     hass: HomeAssistant,
     entry: ConfigEntry,
+    loaded_devices: list[dict[str, Any]],
     mutate: Callable[[list[dict[str, Any]]], None],
 ) -> list[dict[str, Any]]:
     """
     模拟 hub 整表替换后发全局刷新信号。
 
     对应 core/hub.py 两处 ``self.devices = new_devices`` 之后的全局刷新：
-    hub 当前表换成新列表（深拷贝后由 mutate 修改目标 IO），hass.data 中
-    装载时保存的 "devices" 列表保持旧对象不动。返回旧列表供断言。
+    hub 当前表换成新列表（深拷贝后由 mutate 修改目标 IO），装载时交给 hub 的
+    设备列表（夹具对象 loaded_devices）保持不动。返回该列表供断言。
     """
-    domain_data = hass.data[DOMAIN][entry.entry_id]
-    hub = domain_data["hub"]
-    loaded_devices = domain_data["devices"]
+    hub = get_attached_hub(entry)
 
     new_devices = copy.deepcopy(hub.get_devices())
     mutate(new_devices)
@@ -292,11 +293,12 @@ class TestOutletSwitchIO:
         loaded_devices = await _global_refresh_with_replaced_table(
             hass,
             setup_integration_outlets_2_1,
+            mock_outlet_devices_2_1,
             _set_io(devtype, sub_key, {"type": 0x80, "val": 0}),
         )
 
         assert hass.states.get(entity_id).state == STATE_OFF
-        # 装载时保存的旧表未变：状态只可能来自 hub 当前表。
+        # 装载时交给 hub 的设备列表（夹具对象）未变：状态只可能来自 hub 当前表。
         assert _find_device(loaded_devices, devtype)["data"][sub_key]["type"] == 0x81
 
     @pytest.mark.parametrize(
@@ -541,13 +543,14 @@ class TestMeterEnergyPowerSensorIO:
         loaded_devices = await _global_refresh_with_replaced_table(
             hass,
             setup_integration_outlets_2_1,
+            mock_outlet_devices_2_1,
             _set_io(devtype, sub_key, {"type": 3, "val": SPEC_FLOAT_EXAMPLE_VAL}),
         )
 
         assert _float_state(hass, entity_id) == pytest.approx(
             SPEC_FLOAT_EXAMPLE_VALUE, abs=SPEC_FLOAT_EXAMPLE_TOLERANCE
         )
-        # 装载时保存的旧表未变：状态只可能来自 hub 当前表。
+        # 装载时交给 hub 的设备列表（夹具对象）未变：状态只可能来自 hub 当前表。
         assert (
             _find_device(loaded_devices, devtype)["data"][sub_key]["v"]
             == spec["initial"]
@@ -628,11 +631,12 @@ class TestMeterPowerThresholdNumber:
         loaded_devices = await _global_refresh_with_replaced_table(
             hass,
             setup_integration_outlets_2_1,
+            mock_outlet_devices_2_1,
             _set_io(devtype, "P4", {"type": 0x80, "val": 2500}),
         )
 
         assert _float_state(hass, entity_id) == 2500
-        # 装载时保存的旧表未变：状态只可能来自 hub 当前表。
+        # 装载时交给 hub 的设备列表（夹具对象）未变：状态只可能来自 hub 当前表。
         assert _find_device(loaded_devices, devtype)["data"]["P4"]["val"] == 3000
 
     @pytest.mark.parametrize(
@@ -778,7 +782,7 @@ class TestMeterPowerThresholdNumber:
             entity, "async_write_ha_state", wraps=entity.async_write_ha_state
         ) as write_spy:
             await _global_refresh_with_replaced_table(
-                hass, setup_integration_outlets_2_1, _drop_p4
+                hass, setup_integration_outlets_2_1, mock_outlet_devices_2_1, _drop_p4
             )
 
         write_spy.assert_not_called()
@@ -811,7 +815,10 @@ class TestMeterPowerThresholdNumber:
             entity, "async_write_ha_state", wraps=entity.async_write_ha_state
         ) as write_spy:
             await _global_refresh_with_replaced_table(
-                hass, setup_integration_outlets_2_1, _drop_device
+                hass,
+                setup_integration_outlets_2_1,
+                mock_outlet_devices_2_1,
+                _drop_device,
             )
 
         write_spy.assert_not_called()

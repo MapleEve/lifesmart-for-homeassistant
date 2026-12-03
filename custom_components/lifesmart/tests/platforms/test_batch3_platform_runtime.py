@@ -15,12 +15,12 @@ from custom_components.lifesmart.core.const import (
     DEVICE_NAME_KEY,
     DEVICE_TYPE_KEY,
     HUB_ID_KEY,
-    DOMAIN,
 )
 from custom_components.lifesmart.core.command_dispatch import (
     get_io_command,
     get_io_command_with_value,
 )
+from ..utils.helpers import attach_hub, create_mock_hub, set_hub_devices
 
 
 def _device(
@@ -252,19 +252,24 @@ class TestBatch3ClimateRuntime:
         assert climate.hvac_mode == before
         climate.async_write_ha_state.assert_not_called()
 
-        hass.data.setdefault(DOMAIN, {})["entry"] = {
-            "devices": [
-                _device(
-                    "SL_CP_DN",
-                    me="floor1",
-                    data={
-                        "P1": {"type": CMD_TYPE_ON, "val": (1 << 31) | 1},
-                        "P4": {"v": 19.5},
-                        "P3": {"v": 22.0},
-                    },
-                )
-            ]
-        }
+        attach_hub(
+            hass,
+            create_mock_hub(
+                [
+                    _device(
+                        "SL_CP_DN",
+                        me="floor1",
+                        data={
+                            "P1": {"type": CMD_TYPE_ON, "val": (1 << 31) | 1},
+                            "P4": {"v": 19.5},
+                            "P3": {"v": 22.0},
+                        },
+                    )
+                ],
+                MagicMock(),
+            ),
+            entry_id="entry",
+        )
         climate._handle_global_refresh()
         assert climate.hvac_mode == HVACMode.AUTO
         assert climate.current_temperature == 19.5
@@ -550,7 +555,8 @@ class TestBatch3LightRuntime:
         assert light.is_on is True
         assert light._raw_device[DEVICE_DATA_KEY][light_io]["type"] == CMD_TYPE_ON
 
-        hub = MagicMock()
+        hub = create_mock_hub([], MagicMock())
+        entry = attach_hub(hass, hub, entry_id="entry")
         hub.get_devices.return_value = [
             _device(
                 "SL_SW_IF3",
@@ -558,11 +564,23 @@ class TestBatch3LightRuntime:
                 data={light_io: {"type": CMD_TYPE_OFF, "val": 0}},
             )
         ]
-        hass.data.setdefault(DOMAIN, {})["entry"] = {"hub": hub}
         light._handle_global_refresh()
         assert light.is_on is False
 
-        hass.data[DOMAIN]["entry"] = {}
+        set_hub_devices(
+            entry,
+            [
+                {
+                    k: v
+                    for k, v in _device(
+                        "SL_SW_IF3",
+                        me="sw1",
+                        data={light_io: {"type": CMD_TYPE_OFF, "val": 0}},
+                    ).items()
+                    if k != HUB_ID_KEY
+                }
+            ],
+        )
         light._handle_global_refresh()
 
 

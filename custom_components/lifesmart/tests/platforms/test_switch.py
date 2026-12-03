@@ -49,6 +49,7 @@ from ..utils.typed_factories import (
     create_nature_switch_panel,
 )
 from ..utils.helpers import (
+    attach_hub,
     get_entity_unique_id,
     create_mock_hub,
     assert_platform_entity_count_matches_devices,
@@ -181,12 +182,7 @@ class TestSwitchSetup:
             {"excluded_hub"},  # exclude_hubs
         )
 
-        hass.data[DOMAIN] = {
-            entry_with_exclusions.entry_id: {
-                "hub": mock_hub,
-                "devices": mock_lifesmart_devices,
-            }
-        }
+        attach_hub(hass, mock_hub, entry_with_exclusions)
 
         # 3. 调用被测试的函数
         # async_add_entities is a synchronous function, not a coroutine.

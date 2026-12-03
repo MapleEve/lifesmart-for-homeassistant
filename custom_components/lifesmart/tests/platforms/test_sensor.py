@@ -29,6 +29,7 @@ from custom_components.lifesmart.sensor import LifeSmartSensor
 from ..utils.constants import TEST_HUB_IDS
 from ..utils.helpers import (
     create_mock_hub,
+    get_attached_hub,
     filter_devices_by_hub,
     get_hub_id,
     group_devices_by_hub,
@@ -331,12 +332,9 @@ class TestSensorEntity:
         entity_id = "sensor.living_room_env_t"
         assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
 
-        domain_data = hass.data[lifesmart_const.DOMAIN][
-            setup_integration_sensor_only.entry_id
-        ]
         # 模拟 hub 刷新整表替换（core/hub.py:450、:605 的 self.devices = new_devices）：
-        # 全局刷新读 hub 当前设备表，装载时保存的 domain_data["devices"] 保持不动。
-        hub = domain_data["hub"]
+        # 全局刷新读 hub 当前设备表，装载时交给 hub 的设备列表（夹具对象）保持不动。
+        hub = get_attached_hub(setup_integration_sensor_only)
         hub.get_devices.return_value = [
             device for device in hub.get_devices() if device.get("me") != "SL_SC_THL"
         ]
@@ -452,9 +450,7 @@ class TestSensorEntity:
         entity_id = "sensor.living_room_env_h"
         # 模拟 hub 刷新整表替换（core/hub.py:450、:605 的 self.devices = new_devices）：
         # 新表是 hub 当前表的深拷贝，旧表中的设备数据不被就地修改。
-        hub = hass.data[lifesmart_const.DOMAIN][setup_integration_sensor_only.entry_id][
-            "hub"
-        ]
+        hub = get_attached_hub(setup_integration_sensor_only)
         new_devices = copy.deepcopy(hub.get_devices())
         env_device = next(
             device for device in new_devices if device["me"] == "SL_SC_THL"
