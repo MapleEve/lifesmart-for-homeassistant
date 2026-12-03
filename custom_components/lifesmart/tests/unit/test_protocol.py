@@ -20,7 +20,6 @@ import pytest
 from custom_components.lifesmart.core.client.protocol import (
     LifeSmartProtocol,
     LifeSmartPacketFactory,
-    LSTimestamp,
     LSEncoder,
 )
 from custom_components.lifesmart.tests.utils.constants import PROTOCOL_TEST_VALUES
@@ -172,19 +171,18 @@ class TestProtocolSpecialTypes:
     """测试协议中的特殊数据类型处理。"""
 
     def test_timestamp_type_encoding_decoding(self, protocol: LifeSmartProtocol):
-        """测试时间戳类型的编码和解码。"""
+        """0x06 时间值：类型码后紧跟单个 ZigZag varint，解码为 int。"""
         timestamp_value = PROTOCOL_TEST_VALUES["test_timestamp"]
 
-        # 手动构建时间戳数据
-        encoded_bytes = b"\x06\x01" + protocol._encode_varint(timestamp_value << 1)
+        # 手动构建 0x06 数据：类型码 + 单个 ZigZag varint（正数的 ZigZag 即左移 1 位）
+        encoded_bytes = b"\x06" + protocol._encode_varint(timestamp_value << 1)
         stream = BytesIO(encoded_bytes)
         data_type = stream.read(1)[0]
         decoded_timestamp = protocol._parse_value(stream, data_type)
 
-        assert isinstance(
-            decoded_timestamp, LSTimestamp
-        ), "解码结果应该是LSTimestamp类型"
-        assert decoded_timestamp.value == timestamp_value, "时间戳值应该正确"
+        assert isinstance(decoded_timestamp, int), "0x06 应解码为 int"
+        assert decoded_timestamp == timestamp_value, "时间戳值应该正确"
+        assert stream.tell() == len(encoded_bytes), "0x06 只应消耗一个 varint"
 
         # 测试标准化后的编解码
         normalized_packet = protocol._normalize_structure(
@@ -196,6 +194,32 @@ class TestProtocolSpecialTypes:
         assert decoded_packet == [
             {"timestamp": timestamp_value}
         ], "时间戳应该被正确标准化"
+
+    def test_timestamp_real_bytes_decoding(
+        self, protocol: LifeSmartProtocol, local_protocol_frames
+    ):
+        """真实帧中的 0x06 值按单个 ZigZag varint 解码，恰好消耗该 varint。"""
+        raw = bytes.fromhex("a2dcb4d5b368")
+        assert b"\x06" + raw in local_protocol_frames.single_field_response
+
+        stream = BytesIO(raw)
+        decoded = protocol._parse_value(stream, 0x06)
+
+        # 旧读法先读 1 字节 index，同一字节串会得到 14012820782（1970 年）
+        assert decoded == 1793641060113, "0x06 值应按单个 ZigZag varint 解码"
+        assert stream.tell() == len(raw), "0x06 只应消耗一个 varint"
+
+    def test_timestamp_negative_zigzag_decoding(self, protocol: LifeSmartProtocol):
+        """0x06 的负值按 64 位 ZigZag 还原（编码器没有 0x06 输出路径，手工构造字节）。"""
+        value = -1793641060113
+        raw = protocol._encode_varint((value << 1) ^ (value >> 63))
+        assert raw == bytes.fromhex("a1dcb4d5b368")
+
+        stream = BytesIO(raw)
+        decoded = protocol._parse_value(stream, 0x06)
+
+        assert decoded == value, "负值应按 ZigZag 还原"
+        assert stream.tell() == len(raw), "0x06 只应消耗一个 varint"
 
     def test_enum_key_normalization(self, protocol: LifeSmartProtocol):
         """测试带enum前缀的键的标准化处理。"""
@@ -228,7 +252,7 @@ class TestProtocolSpecialTypes:
     def test_enum_numeric_id_packing(self, protocol: LifeSmartProtocol):
         """数字 enum id（如 "enum:91"）必须打包为 0x13 + 单字节 int。
 
-        get-config 使用 act="enum:91"，嵌套字段使用 "enum:14"/"enum:98" 等数字 id。
+        get-config 使用 act="enum:91"，嵌套字段使用 "enum:98"/"enum:106" 等数字 id。
         这些 id 不在 REVERSE_KEY_MAPPING 中，若按字符串 "enum:91" 编码，
         本地网关会以 ENADF1 拒绝，本地模式无法完成设备加载。
         """
@@ -305,19 +329,6 @@ class TestProtocolSpecialTypes:
     def test_ls_encoder_custom_types(self):
         """测试自定义JSON编码器对特殊类型的处理。"""
         encoder = LSEncoder()
-
-        # 测试LSTimestamp编码
-        timestamp = LSTimestamp(
-            index=1,
-            value=PROTOCOL_TEST_VALUES["test_timestamp"],
-            raw_data=b"\x01\x02\x03",
-        )
-        timestamp_json = encoder.encode({"ts": timestamp})
-        decoded_timestamp = json.loads(timestamp_json)
-
-        assert (
-            decoded_timestamp["ts"] == PROTOCOL_TEST_VALUES["test_timestamp"]
-        ), "LSTimestamp应该被编码为数值"
 
         # 测试普通类型保持不变
         normal_data = {"string": "test", "number": 42, "boolean": True, "null": None}
@@ -503,8 +514,8 @@ class TestProtocolErrorHandling:
 
     def test_incomplete_timestamp_data(self, protocol: LifeSmartProtocol):
         """测试时间戳数据不完整的情况。"""
-        # 模拟时间戳数据不完整
-        incomplete_timestamp_data = b"\x01"
+        # 模拟时间戳数据不完整：0x81 最高位为 1，表示 varint 还有后续字节
+        incomplete_timestamp_data = b"\x81"
 
         with pytest.raises(EOFError):
             protocol._parse_value(
@@ -657,8 +668,8 @@ class TestPacketFactoryConstruction:
         _, decoded_data = protocol.decode(packet)
 
         args = decoded_data[1]["args"]
-        assert "cron_name" in args, "应该包含cron_name字段"
-        assert args["cron_name"] == "AI_IR_ir_device", "cron_name应该按规则生成"
+        assert "id" in args, "应该包含id字段"
+        assert args["id"] == "AI_IR_ir_device", "id应该按规则生成"
         assert args["opt"] == ir_options, "选项应该正确传递"
 
     def test_set_scene_packet_special_fields(
@@ -670,8 +681,8 @@ class TestPacketFactoryConstruction:
         _, decoded_data = protocol.decode(packet)
 
         args = decoded_data[1]["args"]
-        assert "cron_name" in args, "应该包含cron_name字段"
-        assert args["cron_name"] == scene_name, "cron_name应该等于场景名称"
+        assert "id" in args, "应该包含id字段"
+        assert args["id"] == scene_name, "id应该等于场景名称"
 
         # 验证使用RunA动作
         assert decoded_data[1]["act"] == "RunA", "应该使用RunA动作"
@@ -841,3 +852,377 @@ class TestProtocolPerformanceAndLimits:
         _, decoded_final = protocol.decode(encoded_final)
 
         assert decoded_final == final_test, "垃圾回收后协议应该仍然正常工作"
+
+
+# ==================== 真实帧解码测试类 ====================
+
+
+class TestLocalProtocolRealFrames:
+    """用已脱敏的真实网关帧验证解码结果（期望值即本解码器对这些帧的输出）。"""
+
+    def test_decode_get_config_response(
+        self, protocol: LifeSmartProtocol, local_protocol_frames
+    ):
+        """get-config 回包整帧解码：0x06 时间值为毫秒级 int，其余结构保持解码器现有形状。"""
+        agt = local_protocol_frames.agt
+        remaining, decoded = protocol.decode(local_protocol_frames.get_config_response)
+
+        assert remaining == b"", "整帧应被完整消费"
+        assert decoded[0] == {"sn": 10, "dict": 0}
+        ret = decoded[1]["ret"]
+        assert list(ret) == [1]
+        node = ret[1]
+        assert node["eps_i"] == {1: "0021", 2: "0001", 3: "61a9"}
+        assert node["_m"] == {"id": f"{agt}/me/ep"}
+
+        eps = node["eps"]
+        assert set(eps) == {"0021", "61a9", "0001"}
+        assert [eps[d]["name"] for d in ("0021", "61a9", "0001")] == [
+            "0021",
+            "家门",
+            "IR",
+        ]
+        assert [eps[d]["cls"] for d in ("0021", "61a9", "0001")] == [
+            "V_IND_S",
+            "SL_LK_YL_V1",
+            "SL_P_IR_V2",
+        ]
+        for devid in ("0021", "61a9", "0001"):
+            assert eps[devid]["_chd"]["m"]["ioSpec"]["P"] == {1: 0, 2: "io", "slv": 1}
+
+        # 0x06 时间值。旧读法（先读 1 字节 index）对同一帧给出的值：
+        # 61a9 heart 14033315946、P1.valts 14012820782、HISLK.valts 14032871515
+        assert eps["0021"]["_chd"]["s"]["heart"] == 1677653605716
+        assert eps["61a9"]["_chd"]["s"]["heart"] == 1796264441148
+        assert eps["0001"]["_chd"]["s"]["heart"] == 1796264091563
+
+        io = eps["61a9"]["_chd"]["m"]["_chd"]
+        assert io["HISLK"]["valts"] == 1796207553971
+        assert io["HISLK"]["valtag"] == 1796207553
+        assert io["HISLK"]["ts"] == 1796207553971
+        assert io["EVTLO"]["valts"] == 1796207575599
+        assert io["EVTLO"]["valtag"] == 1796207553
+        assert io["EVTLO"]["ts"] == 1796207575599
+        assert io["P1"]["valts"] == 1793641060113
+        assert io["P1"]["ts"] == 1794484803470
+        assert io["P2"]["valts"] == 1685966263067
+        assert io["P2"]["ts"] == 1794484803470
+        assert io["BAT"]["val"] == 45
+        assert io["BAT"]["valts"] == 1795333242887
+        assert io["BAT"]["ts"] == 1796264441148
+        assert io["ALM"]["valts"] == 0
+        assert io["ALM"]["ts"] == 0
+
+    def test_decode_login_response(
+        self, protocol: LifeSmartProtocol, local_protocol_frames
+    ):
+        """登录回包整帧解码。"""
+        agt = local_protocol_frames.agt
+        remaining, decoded = protocol.decode(local_protocol_frames.login_response)
+
+        assert remaining == b""
+        assert decoded == [
+            {"_sel": 1, "sn": 1, "dict": 0},
+            {
+                "ret": {
+                    1: "10001",
+                    2: "0" * 32,
+                    3: {"rgn": "", "nick": "admin"},
+                    4: {
+                        "base": {1: agt, 2: 0},
+                        "agt": {1: f"{agt}/me", 2: 0},
+                    },
+                }
+            },
+        ]
+
+    def test_decode_schg_push(self, protocol: LifeSmartProtocol, local_protocol_frames):
+        """_schg 推送整帧解码，其中的 0x06 时间值为 int。"""
+        agt = local_protocol_frames.agt
+        remaining, decoded = protocol.decode(local_protocol_frames.schg_push)
+
+        assert remaining == b""
+        assert decoded == [
+            {"from": "mga", "to": "*", "noti": "datachg"},
+            {
+                "label": "|||",
+                "_schg": {
+                    f"{agt}/me/ep/61a9/s": {
+                        "del": {},
+                        "chg": {"lastRSSI": 127, "heart": 1796268028869},
+                    },
+                    f"{agt}/me/ep/61a9/m/BAT": {
+                        "del": {},
+                        "chg": {"ts": 1796268028869},
+                    },
+                },
+                "_sadd": {},
+                "_sdel": {},
+            },
+        ]
+
+    def test_decode_single_field_response(
+        self, protocol: LifeSmartProtocol, local_protocol_frames
+    ):
+        """单字段回包整帧解码。"""
+        remaining, decoded = protocol.decode(
+            local_protocol_frames.single_field_response
+        )
+
+        assert remaining == b""
+        assert decoded == [
+            {"sn": 10, "dict": 0},
+            {"ret": {1: {"valts": 1793641060113}}},
+        ]
+
+
+# ==================== 出站字节金样测试类 ====================
+
+# 以下金样由改动 KEY_MAPPING 之前的工厂生成（node_agt=f"{AGT}/me"，node=AGT），
+# 键名修正只改写法、不改字节，逐包比对锁定出站字节。
+_OUTBOUND_GOLDEN = [
+    pytest.param(
+        "build_epset_packet",
+        ("61a9", "P1", 129, 1),
+        (
+            "474c303000000000005b0311045f73656c040213030313020414031304120513"
+            "290402137911016d1316110436316139132f11025031134e048202130a111c4c"
+            "534147545f544553545f504c414345484f4c4445522f6d652f65701309110672"
+            "6653657441"
+        ),
+        id="build_epset_packet",
+    ),
+    pytest.param(
+        "build_multi_epset_packet",
+        (
+            "0021",
+            [
+                {"idx": "L1", "type": 129, "val": 1},
+                {"idx": "L2", "type": 128, "val": 0},
+            ],
+        ),
+        (
+            "474c30300000000000760311045f73656c040213030313020414031304120313"
+            "29120204001203134e04820213290402132f11024c3104021203134e04800213"
+            "290400132f11024c32137911016d1316110430303231130a111c4c534147545f"
+            "544553545f504c414345484f4c4445522f6d652f657013091106726653657441"
+        ),
+        id="build_multi_epset_packet",
+    ),
+    pytest.param(
+        "build_change_icon_packet",
+        ("0021", "icon_test"),
+        (
+            "474c303000000000004e0311045f73656c040213030313020414031304120113"
+            "59110969636f6e5f74657374130a11244c534147545f544553545f504c414345"
+            "484f4c4445522f6d652f6d652f65702f303032311309135c"
+        ),
+        id="build_change_icon_packet",
+    ),
+    pytest.param(
+        "build_add_scene_packet",
+        ("scene_test", "cmdlist_test"),
+        (
+            "474c303000000000008b0311045f73656c040213030313020414031304120411"
+            "07636d646c697374110c636d646c6973745f7465737411015f11077472696767"
+            "657213101301130d110a7363656e655f74657374130a11354c534147545f5445"
+            "53545f504c414345484f4c4445522f6d654c534147545f544553545f504c4143"
+            "45484f4c4445522f6d652f61691309110441646441"
+        ),
+        id="build_add_scene_packet",
+    ),
+    pytest.param(
+        "build_delete_scene_packet",
+        ("scene_test",),
+        (
+            "474c303000000000006f0311045f73656c040213030313020414031304120211"
+            "07636d646c6973741301130d110a7363656e655f74657374130a11354c534147"
+            "545f544553545f504c414345484f4c4445522f6d654c534147545f544553545f"
+            "504c414345484f4c4445522f6d652f61691309110444656c41"
+        ),
+        id="build_delete_scene_packet",
+    ),
+    pytest.param(
+        "build_ir_control_packet",
+        ("0001", {"keys": "power", "delay": 300}),
+        (
+            "474c30300000000000690311045f73656c040213030313020414031304120211"
+            "036f7074120211046b6579731105706f776572110564656c617904d804130d11"
+            "0a41495f49525f30303031130a111c4c534147545f544553545f504c41434548"
+            "4f4c4445522f6d652f61691309110452756e41"
+        ),
+        id="build_ir_control_packet",
+    ),
+    pytest.param(
+        "build_set_scene_packet",
+        ("scene_test",),
+        (
+            "474c303000000000004b0311045f73656c040213030313020414031304120113"
+            "0d110a7363656e655f74657374130a111c4c534147545f544553545f504c4143"
+            "45484f4c4445522f6d652f61691309110452756e41"
+        ),
+        id="build_set_scene_packet",
+    ),
+    pytest.param(
+        "build_send_code_packet",
+        ("0001", [1, 2, 3]),
+        (
+            "474c30300000000000840311045f73656c040213030313020414031304120511"
+            "076374726c636d64110873656e64636f6465137911016d1103636d6411046374"
+            "726c13161104303030311105706172616d1202134e0402110464617461110543"
+            "2a010203130a111c4c534147545f544553545f504c414345484f4c4445522f6d"
+            "652f6570130911066570436d6441"
+        ),
+        id="build_send_code_packet",
+    ),
+    pytest.param(
+        "build_ir_raw_control_packet",
+        ("0001", '{"key": "power", "cnt": 1}'),
+        (
+            "474c30300000000000700311045f73656c040213030313020414031304120411"
+            "04646174611202132f1105706f7765721103636e740402131611043030303113"
+            "2f11033139331103636d640400130a111c4c534147545f544553545f504c4143"
+            "45484f4c4445522f6d652f657013091109726653657456617241"
+        ),
+        id="build_ir_raw_control_packet",
+    ),
+    pytest.param(
+        "build_set_eeprom_packet",
+        ("61a9", "P1", 1),
+        (
+            "474c30300000000000610311045f73656c040213030313020414031304120513"
+            "4e04fe03137911016d1316110436316139132f1102503113290402130a111c4c"
+            "534147545f544553545f504c414345484f4c4445522f6d652f65701309110c72"
+            "66536574454550726f6d41"
+        ),
+        id="build_set_eeprom_packet",
+    ),
+    pytest.param(
+        "build_add_timer_packet",
+        ("61a9", "8 * *", "P1"),
+        (
+            "474c30300000000000ae0311045f73656c040213030313020414031304120211"
+            "07636d646c697374113a534348444546287b70617573653d66616c73653b7d2c"
+            "27302038202a202a202a272c5345542c696f2c272f65702f36316139272c7b50"
+            "317d293b130d110f7379735f7363685f363161395f434c130a11354c53414754"
+            "5f544553545f504c414345484f4c4445522f6d654c534147545f544553545f50"
+            "4c414345484f4c4445522f6d652f61691309110453657441"
+        ),
+        id="build_add_timer_packet",
+    ),
+    pytest.param(
+        "build_login_packet",
+        ("test_uid", "test_pwd"),
+        (
+            "474c30300000000000b50311045f73656c04021102736e040213030303130412"
+            "061103636964112436443536383939422d383244412d343033442d383239312d"
+            "3530423537454530354442411104637665721108312e302e3438703111037569"
+            "641108746573745f75696411046e69636b110561646d696e1105636e616d6511"
+            "094c696665536d61727411037077641108746573745f707764130a111941334d"
+            "414141426141456b42527a51304d7a63304f412f6163130911054c6f67696e"
+        ),
+        id="build_login_packet",
+    ),
+    pytest.param(
+        "build_login_as_camera_packet",
+        ("test_uid", "test_pwd"),
+        (
+            "474c30300000000001200311045f73656c04021102736e040213030303130412"
+            "061103636964112441393033303646392d424133422d343838412d393532452d"
+            "32464646373932443835353311037569641108746573745f7569641103707764"
+            "1108746573745f70776411047663686e040411086c73695f6175746812051104"
+            "6c73696411166170707461626c653a2030783031313365393530383011066c73"
+            "69645f7411164139494141454a444d7a51774d444a474d7a497951671102746b"
+            "1120613538326364306232656131646635616438653137363734323164313135"
+            "6233110361696404a29c01131504ac84c80f110663616d657261111b41394941"
+            "41454a444d7a51774d444a474d7a497951673a30303031130a11066d73762f61"
+            "63130911054c6f67696e"
+        ),
+        id="build_login_as_camera_packet",
+    ),
+    pytest.param(
+        "build_login_by_token_packet",
+        ("test_token",),
+        (
+            "474c303000000000007e0311045f73656c04021102736e040213030303130412"
+            "051104637665721108312e302e323870341103756964110474657374135a1116"
+            "41334d414141426141456b42527a51304d7a63304f4111037077641104746573"
+            "741105746f6b656e110a746573745f746f6b656e130a11066d73762f73741309"
+            "11064c6f67696e41"
+        ),
+        id="build_login_by_token_packet",
+    ),
+]
+
+_GET_CONFIG_GOLDEN = (
+    "474c30300000000000a302130303130204140313041203130e12011362121213"
+    "5a03137203132a03130e120311016d040211017303136a040213590313270313"
+    "380311015f11036570731106505f466c697003110570747a6d72031353031326"
+    "0311076465765479706503132e03136c0311047266696303131003137103130c"
+    "1201130d03136a0402130a111c4c534147545f544553545f504c414345484f4c"
+    "4445522f6d652f65701309135b"
+)
+
+
+class TestOutboundPacketBytes:
+    """锁定工厂构建的出站包字节。"""
+
+    def test_get_config_matches_real_request_frame(self, local_protocol_frames):
+        """get-config 请求与真实网关接受过的请求帧逐字节相同。"""
+        agt = local_protocol_frames.agt
+        packet = LifeSmartPacketFactory("", agt).build_get_config_packet(agt)
+
+        assert packet == local_protocol_frames.get_config_request
+
+    def test_get_config_matches_golden(self, local_protocol_frames):
+        """get-config 请求与金样逐字节相同。"""
+        agt = local_protocol_frames.agt
+        factory = LifeSmartPacketFactory(f"{agt}/me", agt)
+
+        assert factory.build_get_config_packet(agt) == bytes.fromhex(_GET_CONFIG_GOLDEN)
+
+    @pytest.mark.parametrize(("method_name", "args", "golden_hex"), _OUTBOUND_GOLDEN)
+    def test_factory_packet_matches_golden(
+        self, local_protocol_frames, method_name: str, args: tuple, golden_hex: str
+    ):
+        """各工厂方法（含登录类 3 个包）的出站字节与金样逐字节相同。"""
+        agt = local_protocol_frames.agt
+        factory = LifeSmartPacketFactory(f"{agt}/me", agt)
+
+        packet = getattr(factory, method_name)(*args)
+
+        assert packet == bytes.fromhex(golden_hex)
+
+
+class TestKeyMapping:
+    """KEY_MAPPING 的不变量与键名编码。"""
+
+    def test_key_mapping_values_unique(self):
+        """名称互不相同，REVERSE_KEY_MAPPING 不依赖书写顺序。"""
+        mapping = LifeSmartProtocol.KEY_MAPPING
+
+        assert len(set(mapping.values())) == len(mapping)
+        assert LifeSmartProtocol.REVERSE_KEY_MAPPING == {
+            name: key for key, name in mapping.items()
+        }
+
+    def test_key_mapping_entries(self):
+        """修正后的条目。"""
+        mapping = LifeSmartProtocol.KEY_MAPPING
+
+        assert mapping[2] == "sn"
+        assert mapping[12] == "_m"
+        assert mapping[13] == "id"
+        assert mapping[14] == "_chd"
+        assert mapping[121] == "valtag"
+        assert mapping[122] == "valts"
+        assert 7 not in mapping
+        assert 106 not in mapping
+
+    def test_key_names_pack_to_enum_ids(self, protocol: LifeSmartProtocol):
+        """键名按 KEY_MAPPING 编成 0x13 + id；未登记的 106 以数字 enum 写出。"""
+        assert protocol._pack_value("_chd", True) == b"\x13\x0e"
+        assert protocol._pack_value("enum:106") == b"\x13\x6a"
+        assert protocol._pack_value("id", True) == b"\x13\x0d"
+        assert protocol._pack_value("_m", True) == b"\x13\x0c"
+        assert protocol._pack_value("sn", True) == b"\x13\x02"
