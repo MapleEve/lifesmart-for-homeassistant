@@ -16,7 +16,11 @@ import pytest
 from aiohttp import RequestInfo
 from multidict import CIMultiDict, CIMultiDictProxy
 from homeassistant.components.button import ButtonDeviceClass
-from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH, CONN_CLASS_LOCAL_PUSH
+from homeassistant.config_entries import (
+    CONN_CLASS_CLOUD_PUSH,
+    CONN_CLASS_LOCAL_PUSH,
+    ConfigEntryState,
+)
 from homeassistant.const import CONF_REGION, CONF_TYPE
 from homeassistant.exceptions import ConfigEntryNotReady
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -50,6 +54,8 @@ from custom_components.lifesmart.core.exceptions import (
     LifeSmartAuthError,
 )
 from custom_components.lifesmart.core.hub import LifeSmartHub, LifeSmartStateManager
+
+from ..utils.helpers import create_mock_hub
 
 
 @pytest.fixture
@@ -277,19 +283,17 @@ async def test_options_flow_remote_success_and_api_error_paths(hass, cloud_entry
 @pytest.mark.asyncio
 async def test_init_setup_not_ready_cleanup_and_unload_error_edges(hass, cloud_entry):
     cloud_entry.add_to_hass(hass)
-    hass.data.setdefault(DOMAIN, {})[cloud_entry.entry_id] = {"stale": True}
     with patch("custom_components.lifesmart.LifeSmartHub") as hub_cls:
         hub_cls.return_value.async_setup = AsyncMock(
             side_effect=ConfigEntryNotReady("retry")
         )
         with pytest.raises(ConfigEntryNotReady):
             await async_setup_entry(hass, cloud_entry)
-    assert cloud_entry.entry_id not in hass.data[DOMAIN]
+    assert not hasattr(cloud_entry, "runtime_data")
 
-    hass.data[DOMAIN][cloud_entry.entry_id] = {
-        "hub": SimpleNamespace(async_unload=AsyncMock(side_effect=RuntimeError("hub"))),
-        "update_listener": MagicMock(side_effect=RuntimeError("listener")),
-    }
+    cloud_entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
+    cloud_entry.runtime_data = create_mock_hub([], MagicMock())
+    cloud_entry.runtime_data.async_unload.side_effect = RuntimeError("hub")
     hass.services.async_register(DOMAIN, "send_ir_keys", lambda call: None)
     with patch.object(
         hass.config_entries,
@@ -297,7 +301,7 @@ async def test_init_setup_not_ready_cleanup_and_unload_error_edges(hass, cloud_e
         AsyncMock(return_value=True),
     ):
         assert await async_unload_entry(hass, cloud_entry) is False
-    assert DOMAIN not in hass.data
+    assert not hass.services.has_service(DOMAIN, "send_ir_keys")
 
     with patch.object(
         hass.config_entries,
@@ -465,6 +469,7 @@ async def test_state_manager_connection_handler_error_matrix_and_stop_tasks(
         client,
         "wss://example.invalid/ws",
         AsyncMock(),
+        AsyncMock(),
         ConcurrencyManager(),
         max_retries=3,
     )
@@ -554,6 +559,7 @@ async def test_state_manager_token_handler_no_expiry_valid_and_generic_error(
         cloud_entry,
         client,
         "wss://example.invalid/ws",
+        AsyncMock(),
         AsyncMock(),
         ConcurrencyManager(),
     )

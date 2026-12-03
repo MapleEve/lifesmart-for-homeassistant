@@ -10,14 +10,13 @@ from homeassistant.core import HomeAssistant
 from custom_components.lifesmart.core.command_dispatch import (
     get_io_command_with_value,
 )
-from custom_components.lifesmart.core.const import DOMAIN
 from custom_components.lifesmart.core.config.device_specs import DEVICE_SPECS_DATA
 from custom_components.lifesmart.number import (
     LifeSmartNumber,
     _get_number_mapping,
     async_setup_entry,
 )
-from custom_components.lifesmart.tests.utils.helpers import create_mock_hub
+from custom_components.lifesmart.tests.utils.helpers import attach_hub, create_mock_hub
 
 
 def _device_config(source_mapping):
@@ -29,17 +28,6 @@ def _resolution(source_mapping):
         success=True,
         device_config=_device_config(source_mapping),
         error_message=None,
-    )
-
-
-def _hass_with_hub_devices(devices):
-    """hass stub whose hub returns the given current device table."""
-    return SimpleNamespace(
-        data={
-            DOMAIN: {
-                "entry": {"hub": SimpleNamespace(get_devices=lambda: list(devices))}
-            }
-        }
     )
 
 
@@ -70,7 +58,7 @@ async def test_number_setup_consumes_gen2_platform_io_configs(
     )
     hub = create_mock_hub([device], mock_client)
     hub.get_exclude_config.return_value = (set(), set())
-    hass.data[DOMAIN] = {mock_config_entry.entry_id: {"hub": hub}}
+    attach_hub(hass, hub, mock_config_entry)
 
     async_add_entities = MagicMock()
     await async_setup_entry(hass, mock_config_entry, async_add_entities)
@@ -234,7 +222,7 @@ def test_number_conversion_modes_and_invalid_device_values_are_deterministic():
     assert direct._convert_from_device_value("not-a-number") is None
 
 
-def test_number_update_processes_io_data_and_writes_ha_state(monkeypatch):
+async def test_number_update_processes_io_data_and_writes_ha_state(hass, monkeypatch):
     """Global refresh should process IO payload before storing native value."""
     device = _number_device({"P3": {"val": 26}})
     entity = LifeSmartNumber(
@@ -253,7 +241,10 @@ def test_number_update_processes_io_data_and_writes_ha_state(monkeypatch):
     )
     writes = []
     monkeypatch.setattr(entity, "async_write_ha_state", lambda: writes.append(True))
-    entity.hass = _hass_with_hub_devices([device])
+    hub = create_mock_hub([], MagicMock())
+    attach_hub(hass, hub, entry_id="entry")
+    hub.get_devices.return_value = [device]
+    entity.hass = hass
 
     entity._handle_global_refresh()
 
@@ -261,7 +252,7 @@ def test_number_update_processes_io_data_and_writes_ha_state(monkeypatch):
     assert writes == [True]
 
 
-def test_number_update_ignores_missing_io_data(monkeypatch):
+async def test_number_update_ignores_missing_io_data(hass, monkeypatch):
     """Missing IO payload should not force unavailable or write stale HA state."""
     device = _number_device({})
     entity = LifeSmartNumber(
@@ -273,7 +264,10 @@ def test_number_update_ignores_missing_io_data(monkeypatch):
     )
     writes = []
     monkeypatch.setattr(entity, "async_write_ha_state", lambda: writes.append(True))
-    entity.hass = _hass_with_hub_devices([device])
+    hub = create_mock_hub([], MagicMock())
+    attach_hub(hass, hub, entry_id="entry")
+    hub.get_devices.return_value = [device]
+    entity.hass = hass
 
     entity._handle_global_refresh()
 

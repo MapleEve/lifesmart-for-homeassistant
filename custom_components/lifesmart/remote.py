@@ -10,22 +10,23 @@ import logging
 from typing import Any
 
 from homeassistant.components.remote import RemoteEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .core.client_base import LifeSmartClientBase
 from .core.const import DOMAIN
+from .core.hub import LifeSmartConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """设置遥控器实体。"""
-    hub_data = hass.data[DOMAIN][config_entry.entry_id]
+    hub = config_entry.runtime_data
 
     # 获取配置的遥控器列表
     remotes_config = config_entry.options.get("remotes", {})
@@ -33,7 +34,8 @@ async def async_setup_entry(
     entities = []
     for remote_id, remote_config in remotes_config.items():
         entity = LifeSmartRemoteEntity(
-            hub_data=hub_data,
+            client=hub.get_client(),
+            entry_id=config_entry.entry_id,
             remote_id=remote_id,
             remote_config=remote_config,
         )
@@ -52,25 +54,26 @@ class LifeSmartRemoteEntity(RemoteEntity):
 
     def __init__(
         self,
-        hub_data: dict,
+        client: LifeSmartClientBase,
+        entry_id: str,
         remote_id: str,
         remote_config: dict,
     ) -> None:
         """初始化遥控器实体。
 
         Args:
-            hub_data: 集成的hub数据
+            client: 集成当前使用的客户端实例
+            entry_id: 所属配置条目 ID
             remote_id: 遥控器唯一标识
             remote_config: 遥控器配置信息
         """
-        self._hub_data = hub_data
-        self._client = hub_data["client"]
+        self._client = client
         self._remote_id = remote_id
         self._config = remote_config
 
         # 实体属性
         self._attr_name = remote_config.get("name", f"遥控器 {remote_id}")
-        self._attr_unique_id = f"{hub_data['entry_id']}_remote_{remote_id}"
+        self._attr_unique_id = f"{entry_id}_remote_{remote_id}"
 
         # 遥控器配置
         self._hub_id = remote_config.get("hub_id")

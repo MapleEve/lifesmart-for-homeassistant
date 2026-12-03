@@ -23,10 +23,9 @@ from custom_components.lifesmart.core.const import (
     DEVICE_NAME_KEY,
     DEVICE_TYPE_KEY,
     HUB_ID_KEY,
-    DOMAIN,
 )
 
-from ..utils.helpers import get_hub_id
+from ..utils.helpers import attach_hub, create_mock_hub, get_hub_id
 from ..utils.typed_factories import create_power_meter_plug
 
 
@@ -332,23 +331,30 @@ class TestBatch6CoverRuntimeBranches:
             }
         )
         assert cover.is_closing is True
-        hass.data.setdefault(DOMAIN, {})["entry"] = {
-            "devices": [
-                _device(
-                    data={
-                        "P1": {"type": CMD_TYPE_OFF, "val": 0},
-                        "P2": {"type": CMD_TYPE_OFF, "val": 0},
-                    }
-                )
-            ]
-        }
+        attach_hub(
+            hass,
+            create_mock_hub(
+                [
+                    _device(
+                        data={
+                            "P1": {"type": CMD_TYPE_OFF, "val": 0},
+                            "P2": {"type": CMD_TYPE_OFF, "val": 0},
+                        }
+                    )
+                ],
+                MagicMock(),
+            ),
+            entry_id="entry",
+        )
         cover._handle_global_refresh()
         assert cover.is_closed is True
 
 
 class TestBatch6NumberAndSwitchRuntimeBranches:
     @pytest.mark.asyncio
-    async def test_number_mapping_conversion_commands_updates_and_device_info(self):
+    async def test_number_mapping_conversion_commands_updates_and_device_info(
+        self, hass
+    ):
         """PURE UNIT/SYNTHETIC guard plus entity runtime branches; production config used for release-positive command metadata."""
         from custom_components.lifesmart.core.config.device_specs import (
             DEVICE_SPECS_DATA,
@@ -413,17 +419,10 @@ class TestBatch6NumberAndSwitchRuntimeBranches:
             "scale": 10,
             "processor_type": "direct_value",
         }
-        number.hass = SimpleNamespace(
-            data={
-                DOMAIN: {
-                    "entry": {
-                        "hub": SimpleNamespace(
-                            get_devices=MagicMock(return_value=[number_device])
-                        )
-                    }
-                }
-            }
-        )
+        number_hub = create_mock_hub([], MagicMock())
+        attach_hub(hass, number_hub, entry_id="entry")
+        number_hub.get_devices.return_value = [number_device]
+        number.hass = hass
         number._handle_global_refresh()
         assert number.native_value == 5
         number.async_write_ha_state.assert_called_once()
@@ -486,37 +485,27 @@ class TestBatch6NumberAndSwitchRuntimeBranches:
         )
         assert switch.is_on is False
 
-        # 全局刷新读 hub 当前设备表（hub.get_devices()），不读装载时的 "devices"。
-        hass.data.setdefault(DOMAIN, {})["entry"] = {
-            "hub": SimpleNamespace(
-                get_devices=MagicMock(
-                    return_value=[
-                        _device(
-                            "SL_P_SW",
-                            me="SL_P_SW",
-                            data={"P1": {"type": CMD_TYPE_ON, "val": 1}},
-                        )
-                    ]
-                )
+        # 全局刷新读 hub 当前设备表（hub.get_devices()），不读装载时交给 hub 的设备列表。
+        hub = create_mock_hub([], MagicMock())
+        attach_hub(hass, hub, entry_id="entry")
+        hub.get_devices.return_value = [
+            _device(
+                "SL_P_SW",
+                me="SL_P_SW",
+                data={"P1": {"type": CMD_TYPE_ON, "val": 1}},
             )
-        }
+        ]
         await switch._handle_global_refresh()
         assert switch.is_on is True
 
         switch._attr_is_on = False
-        hass.data[DOMAIN]["entry"] = {
-            "hub": SimpleNamespace(
-                get_devices=MagicMock(
-                    return_value=[
-                        _device(
-                            "OTHER_SWITCH",
-                            me="other",
-                            data={"P1": {"type": CMD_TYPE_ON, "val": 1}},
-                        )
-                    ]
-                )
+        hub.get_devices.return_value = [
+            _device(
+                "OTHER_SWITCH",
+                me="other",
+                data={"P1": {"type": CMD_TYPE_ON, "val": 1}},
             )
-        }
+        ]
         await switch._handle_global_refresh()
         assert switch.is_on is False
 

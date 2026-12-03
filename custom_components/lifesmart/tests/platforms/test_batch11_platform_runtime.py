@@ -5,7 +5,7 @@ unsupported paths without real Home Assistant live runtime or network calls.
 """
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
@@ -14,6 +14,7 @@ from homeassistant.components.fan import FanEntityFeature
 from homeassistant.components.lock import LockEntityFeature
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.exceptions import HomeAssistantError
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lifesmart.core.const import (
     CMD_TYPE_ON,
@@ -25,6 +26,8 @@ from custom_components.lifesmart.core.const import (
     DOMAIN,
     HUB_ID_KEY,
 )
+from ..utils.helpers import attach_hub, create_mock_hub, set_hub_devices
+from ..utils.typed_factories import create_virtual_test_devices
 
 
 def _device(devtype="BATCH11_DEV", me="dev1", data=None, name="Batch11 Device"):
@@ -103,13 +106,11 @@ class TestBatch11SensorRuntime:
 
         # Global refresh updates value and availability from the hub's current
         # device table (hub.get_devices()), not the "devices" list saved at setup.
-        hass.data.setdefault(DOMAIN, {})["entry"] = {
-            "hub": SimpleNamespace(
-                get_devices=MagicMock(
-                    return_value=[_device(data={"P1": {"val": 199, "name": "Temp"}})]
-                )
-            )
-        }
+        hub = create_mock_hub([], MagicMock())
+        attach_hub(hass, hub, entry_id="entry")
+        hub.get_devices.return_value = [
+            _device(data={"P1": {"val": 199, "name": "Temp"}})
+        ]
         sensor.async_write_ha_state.reset_mock()
         await sensor._handle_global_refresh()
         assert sensor.native_value == 19.9
@@ -151,18 +152,14 @@ class TestBatch11SensorRuntime:
         )
         sensor._attr_available = True
 
-        hass.data.setdefault(DOMAIN, {})["entry"] = {
-            "hub": SimpleNamespace(get_devices=MagicMock(return_value=[]))
-        }
+        hub = create_mock_hub([], MagicMock())
+        attach_hub(hass, hub, entry_id="entry")
+        hub.get_devices.return_value = []
         await sensor._handle_global_refresh()
         assert sensor.available is False
 
         sensor._attr_available = True
-        hass.data[DOMAIN]["entry"] = {
-            "hub": SimpleNamespace(
-                get_devices=MagicMock(return_value=[_device(data={})])
-            )
-        }
+        hub.get_devices.return_value = [_device(data={})]
         await sensor._handle_global_refresh()
         assert sensor.available is False
 
@@ -442,8 +439,11 @@ class TestBatch11ButtonFanLockRuntime:
         await fan._handle_update({"msg": {"P1": {"val": 2}}})
         assert fan.async_write_ha_state.call_count in {0, 1}
 
-        hass.data.setdefault(DOMAIN, {})
-        hass.data[DOMAIN]["entry"] = {"devices": [_device(data={"P1": {"val": 0}})]}
+        attach_hub(
+            hass,
+            create_mock_hub([_device(data={"P1": {"val": 0}})], MagicMock()),
+            entry_id="entry",
+        )
         await fan._handle_global_refresh()
         assert fan._attr_is_on is False
         assert fan.percentage == 0
@@ -457,9 +457,7 @@ class TestBatch11ButtonFanLockRuntime:
         from custom_components.lifesmart.lock import LifeSmartLock, _get_lock_items
 
         client = SimpleNamespace(async_send_single_command=AsyncMock())
-        hub = SimpleNamespace(
-            async_send_command=AsyncMock(), get_client=MagicMock(return_value=client)
-        )
+        hub = create_mock_hub([], client)
         device = _device(
             "SL_LK_LS",
             data={"EVTLO": {"val": 1}, "BAT": {"val": 88}, "UMD": {"val": 2}},
@@ -514,7 +512,7 @@ class TestBatch11ButtonFanLockRuntime:
         ):
             await lock.async_unlock()
         await lock.async_open()
-        hub.async_send_command.assert_not_awaited()
+        assert [c for c in hub.mock_calls if c != call.get_client()] == []
         client.async_send_single_command.assert_not_awaited()
 
         def fake_process(config, data):
@@ -614,7 +612,8 @@ class TestBatch11ButtonFanLockRuntime:
         )
         remote = _entity_ready(
             LifeSmartRemoteEntity(
-                {"client": remote_client, "entry_id": "entry"},
+                remote_client,
+                "entry",
                 "tv_fail",
                 {
                     "hub_id": "hub1",
@@ -630,10 +629,7 @@ class TestBatch11ButtonFanLockRuntime:
             await remote.async_send_command(["POWER"])
 
         lock_client = SimpleNamespace(async_send_single_command=AsyncMock())
-        lock_hub = SimpleNamespace(
-            get_client=MagicMock(return_value=lock_client),
-            async_send_command=AsyncMock(),
-        )
+        lock_hub = create_mock_hub([], lock_client)
         lock = _entity_ready(
             LifeSmartLock(
                 _device(
@@ -651,7 +647,7 @@ class TestBatch11ButtonFanLockRuntime:
         ):
             await lock.async_lock()
         lock_client.async_send_single_command.assert_not_awaited()
-        lock_hub.async_send_command.assert_not_awaited()
+        assert [c for c in lock_hub.mock_calls if c != call.get_client()] == []
 
 
 class TestBatch11RemoteSceneRuntime:
@@ -674,10 +670,10 @@ class TestBatch11RemoteSceneRuntime:
             async_send_ir_key=AsyncMock(),
             async_ir_control=AsyncMock(),
         )
-        hub_data = {"client": client, "entry_id": "entry"}
         remote = _entity_ready(
             LifeSmartRemoteEntity(
-                hub_data,
+                client,
+                "entry",
                 "tv1",
                 {
                     "name": "TV Remote",
@@ -715,7 +711,8 @@ class TestBatch11RemoteSceneRuntime:
 
         ac = _entity_ready(
             LifeSmartRemoteEntity(
-                hub_data,
+                client,
+                "entry",
                 "ac1",
                 {
                     "hub_id": "hub1",
@@ -736,7 +733,8 @@ class TestBatch11RemoteSceneRuntime:
         assert client.async_ir_control.await_args.args[0] == "acdev"
         assert client.async_ir_control.await_args.args[1]["temp"] == 26
 
-        config_entry = SimpleNamespace(
+        config_entry = MockConfigEntry(
+            domain=DOMAIN,
             entry_id="entry",
             options={
                 "remotes": {
@@ -749,7 +747,7 @@ class TestBatch11RemoteSceneRuntime:
                 }
             },
         )
-        hass.data.setdefault(DOMAIN, {})["entry"] = hub_data
+        attach_hub(hass, create_mock_hub([], client), config_entry)
         added = []
         await async_setup_entry(
             hass, config_entry, lambda entities, update=False: added.extend(entities)
@@ -800,14 +798,34 @@ class TestBatch11RemoteSceneRuntime:
         assert scene.extra_state_attributes["scene_name"] == "Night"
         assert scene.async_write_ha_state.call_count >= 1
 
-        hass.data.setdefault(DOMAIN, {})["entry"] = {
-            "devices": [_device(data={"P1": {"val": 9, "name": "Away"}})]
-        }
+        entry = attach_hub(
+            hass,
+            create_mock_hub(
+                [_device(data={"P1": {"val": 9, "name": "Away"}})], MagicMock()
+            ),
+            entry_id="entry",
+        )
         await scene._handle_global_refresh()
         assert scene.extra_state_attributes["scene_id"] == 9
         assert scene.extra_state_attributes["scene_name"] == "Away"
 
-        hass.data[DOMAIN]["entry"] = {"devices": []}
+        set_hub_devices(entry, [])
         scene._attr_available = True
         await scene._handle_global_refresh()
         assert scene.available is False
+
+    @pytest.mark.asyncio
+    async def test_scene_setup_entry_reads_hub_from_runtime_data(self, hass):
+        """scene 平台 setup 从 config_entry.runtime_data 取 hub 并读取其设备表。"""
+        from custom_components.lifesmart.scene import async_setup_entry
+
+        hub = create_mock_hub(create_virtual_test_devices(), MagicMock())
+        config_entry = attach_hub(hass, hub, entry_id="scene_entry")
+        add_entities = MagicMock()
+
+        await async_setup_entry(hass, config_entry, add_entities)
+
+        hub.get_exclude_config.assert_called_once_with()
+        hub.get_devices.assert_called_once_with()
+        # 夹具中的 SL_SCENE 设备没有 IO 数据，不产生场景实体
+        add_entities.assert_not_called()

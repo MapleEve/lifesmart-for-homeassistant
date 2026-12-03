@@ -41,6 +41,7 @@ from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
     LifeSmartAuthError,
 )
+from custom_components.lifesmart.core.hub import LifeSmartHub
 from ..utils.typed_factories import (
     create_gen2_devices,
     create_mock_failed_oapi_client,
@@ -52,6 +53,7 @@ from ..utils.helpers import (
     validate_device_data,
     group_devices_by_hub,
     get_all_hub_ids,
+    patched_hub_setup,
 )
 
 
@@ -115,36 +117,28 @@ class TestIntegrationLifecycle:
 
         mock_config_entry.add_to_hass(hass)
 
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ) as mock_hub_setup:
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=mock_lifesmart_devices,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    result = await hass.config_entries.async_setup(
-                        mock_config_entry.entry_id
-                    )
-                    await hass.async_block_till_done()
+        with patched_hub_setup(mock_lifesmart_devices, mock_client) as (
+            mock_hub_setup,
+            _,
+            _,
+        ):
+            result = await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
 
-                    assert result is True, "云端模式设置应该成功"
-                    assert (
-                        mock_config_entry.state == ConfigEntryState.LOADED
-                    ), "配置条目状态应该为已加载"
-                    mock_hub_setup.assert_called_once()
+            assert result is True, "云端模式设置应该成功"
+            assert (
+                mock_config_entry.state == ConfigEntryState.LOADED
+            ), "配置条目状态应该为已加载"
+            mock_hub_setup.assert_called_once()
 
-        # 验证数据结构
-        entry_data = hass.data[DOMAIN][mock_config_entry.entry_id]
-        assert "hub" in entry_data, "条目数据中应包含hub"
-        assert entry_data["client"] == mock_client, "条目数据中的客户端应该正确"
+        # 验证运行期数据：runtime_data 是为本条目、本 hass 构造的 hub
+        assert isinstance(
+            mock_config_entry.runtime_data, LifeSmartHub
+        ), "runtime_data 应为 hub 实例"
         assert (
-            entry_data["devices"] == mock_lifesmart_devices
-        ), "条目数据中的设备应该正确"
+            mock_config_entry.runtime_data.config_entry is mock_config_entry
+        ), "hub 应绑定本配置条目"
+        assert mock_config_entry.runtime_data.hass is hass, "hub 应绑定当前 hass"
 
     @pytest.mark.asyncio
     async def test_local_mode_setup_success(
@@ -158,34 +152,28 @@ class TestIntegrationLifecycle:
         mock_local_config_entry.add_to_hass(hass)
         mock_devices = []
 
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ) as mock_hub_setup:
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=mock_devices,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    result = await hass.config_entries.async_setup(
-                        mock_local_config_entry.entry_id
-                    )
-                    await hass.async_block_till_done()
+        with patched_hub_setup(mock_devices, mock_client) as (mock_hub_setup, _, _):
+            result = await hass.config_entries.async_setup(
+                mock_local_config_entry.entry_id
+            )
+            await hass.async_block_till_done()
 
-                    assert result is True, "本地模式设置应该成功"
-                    assert (
-                        mock_local_config_entry.state == ConfigEntryState.LOADED
-                    ), "本地模式配置条目状态应该为已加载"
-                    mock_hub_setup.assert_called_once()
+            assert result is True, "本地模式设置应该成功"
+            assert (
+                mock_local_config_entry.state == ConfigEntryState.LOADED
+            ), "本地模式配置条目状态应该为已加载"
+            mock_hub_setup.assert_called_once()
 
-        # 验证本地模式数据
-        entry_data = hass.data[DOMAIN][mock_local_config_entry.entry_id]
-        assert "hub" in entry_data, "本地模式条目数据中应包含hub"
-        assert entry_data["client"] == mock_client, "本地模式条目数据中的客户端应该正确"
-        assert entry_data["devices"] == mock_devices, "本地模式设备列表应该正确"
+        # 验证本地模式运行期数据
+        assert isinstance(
+            mock_local_config_entry.runtime_data, LifeSmartHub
+        ), "本地模式 runtime_data 应为 hub 实例"
+        assert (
+            mock_local_config_entry.runtime_data.config_entry is mock_local_config_entry
+        ), "本地模式 hub 应绑定本配置条目"
+        assert (
+            mock_local_config_entry.runtime_data.hass is hass
+        ), "本地模式 hub 应绑定当前 hass"
 
     @pytest.mark.asyncio
     async def test_setup_creates_all_platforms(
@@ -200,32 +188,17 @@ class TestIntegrationLifecycle:
         mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ):
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=mock_lifesmart_devices,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    with patch.object(
-                        hass.config_entries, "async_forward_entry_setups"
-                    ) as mock_forward:
-                        await hass.config_entries.async_setup(
-                            mock_config_entry.entry_id
-                        )
-                        await hass.async_block_till_done()
+        with patched_hub_setup(mock_lifesmart_devices, mock_client):
+            with patch.object(
+                hass.config_entries, "async_forward_entry_setups"
+            ) as mock_forward:
+                await hass.config_entries.async_setup(mock_config_entry.entry_id)
+                await hass.async_block_till_done()
 
-                        # 验证所有平台被转发设置
-                        mock_forward.assert_called_once()
-                        call_args = mock_forward.call_args[0]
-                        assert (
-                            call_args[0] == mock_config_entry
-                        ), "应该传递正确的配置条目"
+                # 验证所有平台被转发设置
+                mock_forward.assert_called_once()
+                call_args = mock_forward.call_args[0]
+                assert call_args[0] == mock_config_entry, "应该传递正确的配置条目"
 
     @pytest.mark.asyncio
     async def test_setup_failure_scenarios(
@@ -248,9 +221,8 @@ class TestIntegrationLifecycle:
 
         mock_config_entry.add_to_hass(hass)
 
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            side_effect=ConfigEntryNotReady("Mock setup failure"),
+        with patched_hub_setup(
+            setup_side_effect=ConfigEntryNotReady("Mock setup failure")
         ):
             # async_setup should handle ConfigEntryNotReady internally
             result = await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -273,20 +245,12 @@ class TestIntegrationLifecycle:
         mock_config_entry.add_to_hass(hass)
 
         # 先设置集成
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ):
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=mock_lifesmart_devices,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-                    await hass.async_block_till_done()
+        with patched_hub_setup(mock_lifesmart_devices, mock_client):
+            await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
+        assert (
+            len(mock_config_entry.update_listeners) == 1
+        ), "setup 应注册一个更新监听器"
 
         # 测试卸载
         with patch(
@@ -308,9 +272,10 @@ class TestIntegrationLifecycle:
                 mock_unload_platforms.assert_called_once()
 
         # 验证数据清理
-        assert mock_config_entry.entry_id not in hass.data.get(
-            DOMAIN, {}
-        ), "卸载后应该清理hass.data中的条目数据"
+        assert not hasattr(
+            mock_config_entry, "runtime_data"
+        ), "卸载后应该删除条目的runtime_data"
+        assert len(mock_config_entry.update_listeners) == 0, "卸载后更新监听器应被移除"
 
     @pytest.mark.asyncio
     async def test_reload_entry(
@@ -326,28 +291,14 @@ class TestIntegrationLifecycle:
         mock_config_entry.add_to_hass(hass)
 
         # 设置集成
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ):
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=mock_lifesmart_devices,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-                    await hass.async_block_till_done()
+        with patched_hub_setup(mock_lifesmart_devices, mock_client):
+            await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
 
         # 重新加载
         with (
             patch("custom_components.lifesmart.core.hub.LifeSmartHub.async_unload"),
-            patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-                return_value=True,
-            ),
+            patched_hub_setup(),
         ):
             result = await hass.config_entries.async_reload(mock_config_entry.entry_id)
             await hass.async_block_till_done()
@@ -386,10 +337,7 @@ class TestErrorHandlingAndRecovery:
         """测试设置过程中的各种错误处理。"""
         mock_config_entry.add_to_hass(hass)
 
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            side_effect=exception_type,
-        ):
+        with patched_hub_setup(setup_side_effect=exception_type):
             result = await hass.config_entries.async_setup(mock_config_entry.entry_id)
             await hass.async_block_till_done()
 
@@ -417,20 +365,9 @@ class TestErrorHandlingAndRecovery:
         mock_config_entry.add_to_hass(hass)
 
         # 先设置集成
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ):
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=mock_lifesmart_devices,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-                    await hass.async_block_till_done()
+        with patched_hub_setup(mock_lifesmart_devices, mock_client):
+            await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
 
         # 测试卸载时的错误
         with patch(
@@ -514,16 +451,15 @@ class TestErrorHandlingAndRecovery:
         """客户端连接失败必须阻止setup，不允许先加载后运行时降级失败。"""
         mock_config_entry.add_to_hass(hass)
 
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            side_effect=ConfigEntryNotReady("Connection failed"),
+        with patched_hub_setup(
+            setup_side_effect=ConfigEntryNotReady("Connection failed")
         ):
             result = await hass.config_entries.async_setup(mock_config_entry.entry_id)
             await hass.async_block_till_done()
 
         assert result is False, "客户端连接失败时setup必须失败并等待重试"
         assert mock_config_entry.state == ConfigEntryState.SETUP_RETRY
-        assert mock_config_entry.entry_id not in hass.data.get(DOMAIN, {})
+        assert not hasattr(mock_config_entry, "runtime_data")
 
     @pytest.mark.asyncio
     async def test_authentication_failure_recovery(
@@ -535,16 +471,13 @@ class TestErrorHandlingAndRecovery:
         """认证失败必须阻止setup，不允许失败客户端先加载后运行时恢复。"""
         mock_config_entry.add_to_hass(hass)
 
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            side_effect=LifeSmartAuthError("认证失败"),
-        ):
+        with patched_hub_setup(setup_side_effect=LifeSmartAuthError("认证失败")):
             result = await hass.config_entries.async_setup(mock_config_entry.entry_id)
             await hass.async_block_till_done()
 
         assert result is False, "认证失败时setup必须失败，不能加载失败客户端"
         assert mock_config_entry.state == ConfigEntryState.SETUP_ERROR
-        assert mock_config_entry.entry_id not in hass.data.get(DOMAIN, {})
+        assert not hasattr(mock_config_entry, "runtime_data")
 
     @pytest.mark.asyncio
     async def test_device_retrieval_failure_handling(
@@ -568,26 +501,20 @@ class TestErrorHandlingAndRecovery:
             await failed_client.async_get_all_devices()
             return True
 
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            side_effect=mock_setup_with_device_failure,
+        with patched_hub_setup(
+            client=failed_client,
+            setup_side_effect=mock_setup_with_device_failure,
         ):
-            with patch(
-                "custom_components.lifesmart.LifeSmartHub.get_client",
-                return_value=failed_client,
-            ):
-                # Device retrieval failure should be handled by HA framework
-                result = await hass.config_entries.async_setup(
-                    mock_config_entry.entry_id
-                )
-                # Setup should fail when device retrieval fails
-                assert result is False, "Setup should fail when device retrieval fails"
+            # Device retrieval failure should be handled by HA framework
+            result = await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            # Setup should fail when device retrieval fails
+            assert result is False, "Setup should fail when device retrieval fails"
 
-                # Config entry should be in SETUP_ERROR or SETUP_RETRY state
-                assert mock_config_entry.state in [
-                    ConfigEntryState.SETUP_ERROR,
-                    ConfigEntryState.SETUP_RETRY,
-                ], "Config entry should be in error or retry state"
+            # Config entry should be in SETUP_ERROR or SETUP_RETRY state
+            assert mock_config_entry.state in [
+                ConfigEntryState.SETUP_ERROR,
+                ConfigEntryState.SETUP_RETRY,
+            ], "Config entry should be in error or retry state"
 
 
 # ==================== 平台加载测试类 ====================
@@ -609,46 +536,31 @@ class TestPlatformLoading:
         mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ):
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=mock_lifesmart_devices,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    with patch.object(
-                        hass.config_entries,
-                        "async_forward_entry_setups",
-                        return_value=True,
-                    ) as mock_forward:
-                        result = await hass.config_entries.async_setup(
-                            mock_config_entry.entry_id
-                        )
-                        await hass.async_block_till_done()
+        with patched_hub_setup(mock_lifesmart_devices, mock_client):
+            with patch.object(
+                hass.config_entries,
+                "async_forward_entry_setups",
+                return_value=True,
+            ) as mock_forward:
+                result = await hass.config_entries.async_setup(
+                    mock_config_entry.entry_id
+                )
+                await hass.async_block_till_done()
 
-                        assert result is True, "平台转发设置应该成功"
-                        mock_forward.assert_called_once()
+                assert result is True, "平台转发设置应该成功"
+                mock_forward.assert_called_once()
 
-                        # 验证只转发当前 Gen2 设备实际需要的平台，避免导入无设备平台
-                        called_args = mock_forward.call_args[0]
-                        assert (
-                            called_args[0] == mock_config_entry
-                        ), "应该传递正确的配置条目"
-                        platforms = called_args[1]
+                # 验证只转发当前 Gen2 设备实际需要的平台，避免导入无设备平台
+                called_args = mock_forward.call_args[0]
+                assert called_args[0] == mock_config_entry, "应该传递正确的配置条目"
+                platforms = called_args[1]
 
-                        from custom_components.lifesmart import _get_active_platforms
+                from custom_components.lifesmart import _get_active_platforms
 
-                        expected_platforms = _get_active_platforms(
-                            mock_lifesmart_devices
-                        )
-                        assert set(platforms) == set(
-                            expected_platforms
-                        ), "应该只转发当前设备需要的平台"
+                expected_platforms = _get_active_platforms(mock_lifesmart_devices)
+                assert set(platforms) == set(
+                    expected_platforms
+                ), "应该只转发当前设备需要的平台"
 
     @pytest.mark.asyncio
     async def test_platform_forward_setup_failure(
@@ -663,32 +575,24 @@ class TestPlatformLoading:
         mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ):
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=mock_lifesmart_devices,
+        with patched_hub_setup(mock_lifesmart_devices, mock_client):
+            with patch.object(
+                hass.config_entries,
+                "async_forward_entry_setups",
+                side_effect=Exception("平台设置失败"),
             ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    with patch.object(
-                        hass.config_entries,
-                        "async_forward_entry_setups",
-                        side_effect=Exception("平台设置失败"),
-                    ):
-                        result = await hass.config_entries.async_setup(
-                            mock_config_entry.entry_id
-                        )
-                        await hass.async_block_till_done()
+                result = await hass.config_entries.async_setup(
+                    mock_config_entry.entry_id
+                )
+                await hass.async_block_till_done()
 
-                        assert result is False, "平台设置失败时整体设置应该失败"
-                        assert (
-                            mock_config_entry.state == ConfigEntryState.SETUP_ERROR
-                        ), "平台设置失败应该导致设置错误状态"
+                assert result is False, "平台设置失败时整体设置应该失败"
+                assert (
+                    mock_config_entry.state == ConfigEntryState.SETUP_ERROR
+                ), "平台设置失败应该导致设置错误状态"
+                assert (
+                    len(mock_config_entry.update_listeners) == 0
+                ), "setup 失败后更新监听器应被移除"
 
     @pytest.mark.asyncio
     async def test_platform_unload_success(
@@ -704,20 +608,9 @@ class TestPlatformLoading:
         mock_config_entry.add_to_hass(hass)
 
         # 先设置
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ):
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=mock_lifesmart_devices,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-                    await hass.async_block_till_done()
+        with patched_hub_setup(mock_lifesmart_devices, mock_client):
+            await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
 
         # 测试卸载
         with patch("custom_components.lifesmart.LifeSmartHub.async_unload"):
@@ -766,20 +659,9 @@ class TestServiceRegistration:
         mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ):
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=mock_lifesmart_devices,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-                    await hass.async_block_till_done()
+        with patched_hub_setup(mock_lifesmart_devices, mock_client):
+            await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
 
         # 验证服务是否注册
         assert hass.services.has_service(
@@ -800,20 +682,9 @@ class TestServiceRegistration:
         mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ):
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=mock_lifesmart_devices,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-                    await hass.async_block_till_done()
+        with patched_hub_setup(mock_lifesmart_devices, mock_client):
+            await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
 
         # 模拟服务调用
         mock_client.async_set_scene = AsyncMock()
@@ -841,20 +712,9 @@ class TestServiceRegistration:
         mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ):
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=mock_lifesmart_devices,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-                    await hass.async_block_till_done()
+        with patched_hub_setup(mock_lifesmart_devices, mock_client):
+            await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
 
         # 模拟红外服务调用
         mock_client.async_send_ir_key = AsyncMock()
@@ -888,20 +748,9 @@ class TestServiceRegistration:
         mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
 
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ):
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=mock_lifesmart_devices,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-                    await hass.async_block_till_done()
+        with patched_hub_setup(mock_lifesmart_devices, mock_client):
+            await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
 
         # 测试缺少二选一参数的服务调用必须向 HA 调用方暴露明确错误，
         # 不能 try/except pass 吞掉任意异常。
@@ -939,20 +788,9 @@ class TestServiceRegistration:
         mock_config_entry.add_to_hass(hass)
 
         # 设置集成
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ):
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=mock_lifesmart_devices,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-                    await hass.async_block_till_done()
+        with patched_hub_setup(mock_lifesmart_devices, mock_client):
+            await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
 
         # 验证服务已注册
         assert hass.services.has_service(DOMAIN, "trigger_scene"), "服务应该已注册"
@@ -969,6 +807,87 @@ class TestServiceRegistration:
         assert not hass.services.has_service(
             DOMAIN, "trigger_scene"
         ), "卸载后服务应该被取消注册"
+
+    @pytest.mark.asyncio
+    async def test_services_kept_when_other_entry_still_loaded(
+        self,
+        hass: HomeAssistant,
+        mock_client: MagicMock,
+        mock_hub_for_testing,
+    ):
+        """测试服务只在最后一个已加载条目卸载时注销。
+
+        先卸载第一个条目：另一条目仍已加载，服务保留。
+        再卸载第二个条目：第一个条目仍在 hass 中但未加载，服务注销。
+        """
+        # 使用工厂函数创建设备
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
+        entries = []
+        for i in range(2):
+            entry = MockConfigEntry(
+                domain=DOMAIN,
+                data={
+                    CONF_TYPE: CONN_CLASS_CLOUD_PUSH,
+                    "appkey": f"key_{i}",
+                    "apptoken": f"token_{i}",
+                    "usertoken": f"usertoken_{i}",
+                    "userid": f"user_{i}",
+                    "region": "cn2",
+                },
+                entry_id=f"service_entry_{i}",
+                title=f"Service Test {i}",
+            )
+            entries.append(entry)
+
+        # 两个条目依次设置为已加载。首个条目 setup 时 HA 先加载 lifesmart 组件，
+        # 并 setup 当时已加入 hass 的全部本域条目；所以每个条目到自己 setup 前才加入 hass
+        services = ("send_ir_keys", "send_ackeys", "trigger_scene", "press_switch")
+        results = []
+        with patched_hub_setup(mock_lifesmart_devices, mock_client):
+            for entry in entries:
+                entry.add_to_hass(hass)
+                results.append(await hass.config_entries.async_setup(entry.entry_id))
+                await hass.async_block_till_done()
+
+        assert all(results), "两个条目都应该设置成功"
+
+        # 卸载第一个条目：另一个条目仍已加载
+        with patch("custom_components.lifesmart.LifeSmartHub.async_unload"):
+            with patch.object(
+                hass.config_entries, "async_unload_platforms", return_value=True
+            ):
+                unload_first = await hass.config_entries.async_unload(
+                    entries[0].entry_id
+                )
+                await hass.async_block_till_done()
+
+        assert unload_first is True, "第一个条目应该卸载成功"
+        assert entries[0].state == ConfigEntryState.NOT_LOADED, "第一个条目应该已卸载"
+        assert entries[1].state == ConfigEntryState.LOADED, "另一个条目应该仍为已加载"
+        for service in services:
+            assert hass.services.has_service(
+                DOMAIN, service
+            ), f"仍有已加载条目时服务 {service} 应该保留"
+
+        # 卸载第二个条目：第一个条目仍在 hass 中但未加载，不算已加载实例
+        with patch("custom_components.lifesmart.LifeSmartHub.async_unload"):
+            with patch.object(
+                hass.config_entries, "async_unload_platforms", return_value=True
+            ):
+                unload_second = await hass.config_entries.async_unload(
+                    entries[1].entry_id
+                )
+                await hass.async_block_till_done()
+
+        assert unload_second is True, "第二个条目应该卸载成功"
+        assert entries[0] in hass.config_entries.async_entries(
+            DOMAIN
+        ), "第一个条目应该仍在 hass 中"
+        assert entries[0].state == ConfigEntryState.NOT_LOADED, "第一个条目应该未加载"
+        for service in services:
+            assert not hass.services.has_service(
+                DOMAIN, service
+            ), f"最后一个已加载条目卸载后服务 {service} 应该注销"
 
 
 # ==================== 配置条目生命周期测试类 ====================
@@ -1011,25 +930,14 @@ class TestConfigEntryLifecycle:
         )
         cloud_entry.add_to_hass(hass)
 
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ):
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=cloud_devices,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    result1 = await hass.config_entries.async_setup(
-                        cloud_entry.entry_id
-                    )
-                    await hass.async_block_till_done()
+        with patched_hub_setup(cloud_devices, mock_client):
+            result1 = await hass.config_entries.async_setup(cloud_entry.entry_id)
+            await hass.async_block_till_done()
 
         assert result1 is True, "云端配置条目应该设置成功"
-        assert cloud_entry.entry_id in hass.data[DOMAIN], "云端条目数据应该存在"
+        assert isinstance(
+            cloud_entry.runtime_data, LifeSmartHub
+        ), "云端条目的runtime_data应为hub实例"
 
         # 测试第二个配置条目（本地）- 在新的hass环境中
         # 由于HomeAssistant测试环境的限制，同一个测试中不能设置多个相同域的配置条目
@@ -1079,27 +987,18 @@ class TestConfigEntryLifecycle:
             await asyncio.sleep(0.1)
             return True
 
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            side_effect=slow_setup,
+        with patched_hub_setup(
+            mock_lifesmart_devices, mock_client, setup_side_effect=slow_setup
         ):
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=mock_lifesmart_devices,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    setup_task = hass.async_create_task(
-                        hass.config_entries.async_setup(mock_config_entry.entry_id)
-                    )
-                    await asyncio.sleep(0.05)  # 给设置过程一些时间开始
+            setup_task = hass.async_create_task(
+                hass.config_entries.async_setup(mock_config_entry.entry_id)
+            )
+            await asyncio.sleep(0.05)  # 给设置过程一些时间开始
 
-                    # 设置过程中状态可能是 LOADING
-                    # 注意：状态可能已经变为 LOADED，这是正常的
-                    await setup_task
-                    await hass.async_block_till_done()
+            # 设置过程中状态可能是 LOADING
+            # 注意：状态可能已经变为 LOADED，这是正常的
+            await setup_task
+            await hass.async_block_till_done()
 
         # 最终状态
         assert (
@@ -1120,20 +1019,9 @@ class TestConfigEntryLifecycle:
         mock_config_entry.add_to_hass(hass)
 
         # 设置集成
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ):
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=mock_lifesmart_devices,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-                    await hass.async_block_till_done()
+        with patched_hub_setup(mock_lifesmart_devices, mock_client):
+            await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
 
         # 更新选项
         new_options = {"exclude_items": "device1,device2"}
@@ -1179,32 +1067,25 @@ class TestConcurrencyAndPerformance:
             entries.append(entry)
 
         # 并发设置
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ):
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=mock_lifesmart_devices,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    setup_tasks = [
-                        hass.config_entries.async_setup(entry.entry_id)
-                        for entry in entries
-                    ]
-                    results = await asyncio.gather(*setup_tasks)
-                    await hass.async_block_till_done()
+        with patched_hub_setup(mock_lifesmart_devices, mock_client):
+            setup_tasks = [
+                hass.config_entries.async_setup(entry.entry_id) for entry in entries
+            ]
+            results = await asyncio.gather(*setup_tasks)
+            await hass.async_block_till_done()
 
-                    # 验证所有设置都成功
-                    assert all(results), "所有并发设置都应该成功"
-                    for entry in entries:
-                        assert (
-                            entry.state == ConfigEntryState.LOADED
-                        ), f"条目 {entry.entry_id} 应该已加载"
-                        assert entry.entry_id in hass.data[DOMAIN], "条目数据应该存在"
+            # 验证所有设置都成功
+            assert all(results), "所有并发设置都应该成功"
+            for entry in entries:
+                assert (
+                    entry.state == ConfigEntryState.LOADED
+                ), f"条目 {entry.entry_id} 应该已加载"
+                assert isinstance(
+                    entry.runtime_data, LifeSmartHub
+                ), "条目的runtime_data应为hub实例"
+            assert len({id(entry.runtime_data) for entry in entries}) == len(
+                entries
+            ), "各条目的runtime_data应互不相同"
 
     @pytest.mark.asyncio
     async def test_setup_timeout_handling(
@@ -1223,24 +1104,15 @@ class TestConcurrencyAndPerformance:
             await asyncio.sleep(10)  # 模拟长时间设置
             return True
 
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            side_effect=timeout_setup,
+        with patched_hub_setup(
+            mock_lifesmart_devices, mock_client, setup_side_effect=timeout_setup
         ):
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=mock_lifesmart_devices,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    # 使用超时来防止测试永远等待
-                    with pytest.raises(asyncio.TimeoutError):
-                        await asyncio.wait_for(
-                            hass.config_entries.async_setup(mock_config_entry.entry_id),
-                            timeout=0.5,
-                        )
+            # 使用超时来防止测试永远等待
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(
+                    hass.config_entries.async_setup(mock_config_entry.entry_id),
+                    timeout=0.5,
+                )
 
     @pytest.mark.asyncio
     async def test_memory_cleanup_on_unload(
@@ -1256,27 +1128,19 @@ class TestConcurrencyAndPerformance:
         mock_config_entry.add_to_hass(hass)
 
         # 设置集成
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ):
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                return_value=mock_lifesmart_devices,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                    return_value=mock_client,
-                ):
-                    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-                    await hass.async_block_till_done()
+        with patched_hub_setup(mock_lifesmart_devices, mock_client):
+            await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
 
         # 验证数据存在
-        assert mock_config_entry.entry_id in hass.data[DOMAIN], "设置后数据应该存在"
-        entry_data = hass.data[DOMAIN][mock_config_entry.entry_id]
-        assert "hub" in entry_data, "应该包含hub数据"
-        assert "client" in entry_data, "应该包含client数据"
-        assert "devices" in entry_data, "应该包含devices数据"
+        assert hasattr(mock_config_entry, "runtime_data"), "设置后runtime_data应该存在"
+        assert isinstance(
+            mock_config_entry.runtime_data, LifeSmartHub
+        ), "runtime_data应为hub实例"
+        assert (
+            mock_config_entry.runtime_data.config_entry is mock_config_entry
+        ), "hub应绑定本配置条目"
+        assert mock_config_entry.runtime_data.hass is hass, "hub应绑定当前hass"
 
         # 卸载并验证清理
         with patch("custom_components.lifesmart.LifeSmartHub.async_unload"):
@@ -1284,12 +1148,9 @@ class TestConcurrencyAndPerformance:
             await hass.async_block_till_done()
 
         # 验证内存清理
-        assert mock_config_entry.entry_id not in hass.data.get(
-            DOMAIN, {}
-        ), "卸载后应该清理所有数据"
-        if DOMAIN in hass.data and not hass.data[DOMAIN]:
-            # 如果域数据为空，也应该被清理
-            pass  # 这是正常的清理行为
+        assert not hasattr(
+            mock_config_entry, "runtime_data"
+        ), "卸载后应该删除runtime_data"
 
     @pytest.mark.asyncio
     async def test_rapid_setup_unload_cycles(
@@ -1308,23 +1169,12 @@ class TestConcurrencyAndPerformance:
         # 执行多次设置-卸载循环
         for cycle in range(3):
             # 设置
-            with patch(
-                "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
-                return_value=True,
-            ):
-                with patch(
-                    "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
-                    return_value=mock_lifesmart_devices,
-                ):
-                    with patch(
-                        "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-                        return_value=mock_client,
-                    ):
-                        result = await hass.config_entries.async_setup(
-                            mock_config_entry.entry_id
-                        )
-                        await hass.async_block_till_done()
-                        assert result is True, f"循环 {cycle}: 设置应该成功"
+            with patched_hub_setup(mock_lifesmart_devices, mock_client):
+                result = await hass.config_entries.async_setup(
+                    mock_config_entry.entry_id
+                )
+                await hass.async_block_till_done()
+                assert result is True, f"循环 {cycle}: 设置应该成功"
 
             # 卸载
             with patch("custom_components.lifesmart.LifeSmartHub.async_unload"):

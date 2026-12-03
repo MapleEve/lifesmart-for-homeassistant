@@ -24,7 +24,6 @@ import logging
 from typing import Any
 
 from homeassistant.components.air_quality import AirQualityEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -51,6 +50,7 @@ from .core.const import (
 from .core.data.processors import process_io_data
 from .core.entity import LifeSmartEntity
 from .core.helpers import generate_unique_id
+from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_air_quality_subdevices
 from .core.platform.platform_detection import safe_get
 from .core.resolver import get_device_resolver
@@ -69,7 +69,7 @@ AQI_LEVEL_MAPPING = {
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """
@@ -90,7 +90,7 @@ async def async_setup_entry(
         - 会自动跳过排除列表中的设备
         - 只为存在实际数据的子设备创建实体
     """
-    hub = hass.data[DOMAIN][config_entry.entry_id]["hub"]
+    hub = config_entry.runtime_data
     exclude_devices, exclude_hubs = hub.get_exclude_config()
 
     air_quality_sensors = []
@@ -393,7 +393,9 @@ class LifeSmartAirQuality(LifeSmartEntity, AirQualityEntity):
         检查设备可用性并更新状态。
         """
         try:
-            devices = self.hass.data[DOMAIN][self._entry_id]["devices"]
+            devices = self.hass.config_entries.async_get_known_entry(
+                self._entry_id
+            ).runtime_data.get_devices()
             current_device = next(
                 (
                     d

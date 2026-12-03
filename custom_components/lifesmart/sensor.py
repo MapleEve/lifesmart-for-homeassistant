@@ -92,7 +92,6 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -100,7 +99,6 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .core.const import (
     # 核心常量
-    DOMAIN,
     HUB_ID_KEY,
     DEVICE_ID_KEY,
     DEVICE_NAME_KEY,
@@ -120,6 +118,7 @@ from .core.helpers import (
     generate_unique_id,
 )
 
+from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import (
     safe_get,
     expand_wildcard_ios,
@@ -200,7 +199,7 @@ def _get_enhanced_io_config(
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """
@@ -246,7 +245,7 @@ async def async_setup_entry(
         Gen2 设备规格中的配置。如果某个设备类型没有传感器配置，
         将不会为该设备创建任何传感器实体。
     """
-    hub = hass.data[DOMAIN][config_entry.entry_id]["hub"]
+    hub = config_entry.runtime_data
     exclude_devices, exclude_hubs = hub.get_exclude_config()
 
     # 翻译将由 Home Assistant 原生系统处理
@@ -1082,9 +1081,10 @@ class LifeSmartSensor(LifeSmartEntity, SensorEntity):
 
         检查设备和子设备的存在性，更新可用性状态。
         """
-        # 读 hub 当前设备表：hub 刷新时整表替换 self.devices，
-        # hass.data 中装载时保存的 "devices" 列表不会随之更新。
-        devices = self.hass.data[DOMAIN][self._entry_id]["hub"].get_devices()
+        # 经 config entry 的 runtime_data 取 hub，读 hub 当前设备表
+        devices = self.hass.config_entries.async_get_known_entry(
+            self._entry_id
+        ).runtime_data.get_devices()
         current_device = next(
             (
                 d

@@ -9,6 +9,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from homeassistant.config_entries import ConfigEntryState
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lifesmart.core.const import (
     CMD_TYPE_OFF,
@@ -24,6 +26,7 @@ from custom_components.lifesmart.core.const import (
     DOMAIN,
     HUB_ID_KEY,
 )
+from ..utils.helpers import attach_hub, create_mock_hub, set_hub_devices
 
 
 def _import_camera_module_or_skip():
@@ -88,13 +91,14 @@ class TestBatch14Camera:
             original_init(self, device, sub_key, hub)
 
         monkeypatch.setattr(LifeSmartCamera, "__init__", init_or_raise)
-        hub = SimpleNamespace(
-            available=True,
-            get_exclude_config=MagicMock(return_value=({"excluded"}, {"blocked"})),
-            get_devices=MagicMock(return_value=devices),
-            get_device_by_id=MagicMock(return_value=_device(data={"M": {"val": 0}})),
-        )
-        hass.data.setdefault(DOMAIN, {})[mock_config_entry.entry_id] = {"hub": hub}
+        hub = create_mock_hub(devices, MagicMock())
+        hub.get_exclude_config.return_value = ({"excluded"}, {"blocked"})
+        # camera.py:340 调用 hub.get_device_by_id，LifeSmartHub 没有这个方法；
+        # 生产缺陷留给 camera 章节批修，此处显式补上，只为驱动该更新路径。
+        hub.get_device_by_id = MagicMock(return_value=_device(data={"M": {"val": 0}}))
+        # camera.py:235 读 hub.available，LifeSmartHub 没有这个属性（同上）。
+        hub.available = True
+        attach_hub(hass, hub, mock_config_entry)
         add_entities = MagicMock()
 
         await async_setup_entry(hass, mock_config_entry, add_entities)
@@ -155,7 +159,12 @@ class TestBatch14Diagnostics:
         assert await async_get_config_entry_diagnostics(hass, mock_config_entry) == {
             "error": "集成数据不存在"
         }
-        hass.data.setdefault(DOMAIN, {})[mock_config_entry.entry_id] = {}
+        assert await async_get_device_diagnostics(hass, mock_config_entry, None) == {
+            "error": "集成数据不存在"
+        }
+        mock_config_entry.add_to_hass(hass)
+        mock_config_entry.runtime_data = None
+        mock_config_entry.mock_state(hass, ConfigEntryState.LOADED)
         assert await async_get_config_entry_diagnostics(hass, mock_config_entry) == {
             "error": "Hub实例不存在"
         }
@@ -165,14 +174,11 @@ class TestBatch14Diagnostics:
             _device(data={"P1": {"type": 1, "val": 20}, "RAW": "nonstandard"}),
             _device(me="dev2", hub="hub2", data={"P2": {"type": 2}}),
         ]
-        hub = SimpleNamespace(
-            get_devices=MagicMock(return_value=devices),
-            get_client=MagicMock(return_value=client),
-            get_exclude_config=MagicMock(return_value=({"devx"}, {"hubx"})),
-            get_concurrency_stats=MagicMock(return_value={"active": 1}),
-            _problematic_devices={"BROKEN": {"count": 2, "timestamp": "now"}},
-        )
-        hass.data[DOMAIN][mock_config_entry.entry_id] = {"hub": hub}
+        hub = create_mock_hub(devices, client)
+        hub.get_exclude_config.return_value = ({"devx"}, {"hubx"})
+        hub.get_concurrency_stats.return_value = {"active": 1}
+        hub._problematic_devices = {"BROKEN": {"count": 2, "timestamp": "now"}}
+        attach_hub(hass, hub, mock_config_entry)
 
         result = await async_get_config_entry_diagnostics(hass, mock_config_entry)
 
@@ -254,7 +260,8 @@ class TestBatch14Remote:
             async_ir_control=AsyncMock(),
         )
         entity = LifeSmartRemoteEntity(
-            {"client": client, "entry_id": "entry1"},
+            client,
+            "entry1",
             "remote1",
             {
                 "name": "Living Remote",
@@ -284,7 +291,8 @@ class TestBatch14Remote:
             async_send_ir_key=AsyncMock(),
             async_ir_control=AsyncMock(),
         )
-        entry = SimpleNamespace(
+        entry = MockConfigEntry(
+            domain=DOMAIN,
             entry_id=mock_config_entry.entry_id,
             options={
                 "remotes": {
@@ -300,15 +308,15 @@ class TestBatch14Remote:
                 }
             },
         )
-        hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
-            "client": client,
-            "entry_id": entry.entry_id,
-        }
+        attach_hub(hass, create_mock_hub([], client), entry)
         add_entities = MagicMock()
         await async_setup_entry(hass, entry, add_entities)
         add_entities.assert_called_once()
         assert len(add_entities.call_args[0][0]) == 2
         assert add_entities.call_args[0][1] is True
+        assert (
+            add_entities.call_args[0][0][0].unique_id == f"{entry.entry_id}_remote_r1"
+        )
 
         monkeypatch.setattr(
             remote_module.RemoteEntity, "async_added_to_hass", AsyncMock()
@@ -391,7 +399,8 @@ class TestBatch14Remote:
 
         client.get_ir_remote_feature_async.side_effect = RuntimeError("feature failed")
         fallback = LifeSmartRemoteEntity(
-            {"client": client, "entry_id": "entry1"},
+            client,
+            "entry1",
             "remote2",
             {"category": "dvd", "hub_id": "hub1", "device_id": "ir2"},
         )
@@ -409,7 +418,8 @@ class TestBatch14Remote:
             async_ir_control=AsyncMock(),
         )
         parser_failure = LifeSmartRemoteEntity(
-            {"client": parser_client, "entry_id": "entry1"},
+            parser_client,
+            "entry1",
             "remote3",
             {"category": "ac", "hub_id": "hub1", "device_id": "ir3"},
         )
@@ -576,21 +586,16 @@ class TestBatch14Fan:
     ):
         from custom_components.lifesmart.fan import async_setup_entry
 
-        hub = SimpleNamespace(
-            get_exclude_config=MagicMock(return_value=(set(), set())),
-            get_devices=MagicMock(
-                return_value=[
-                    _device(
-                        devtype="OD_MFRESH_M8088",
-                        data={"O": {"type": CMD_TYPE_ON}, "RM": {"val": 1}},
-                    )
-                ]
-            ),
-            get_client=MagicMock(
-                return_value=SimpleNamespace(async_send_single_command=AsyncMock())
-            ),
+        hub = create_mock_hub(
+            [
+                _device(
+                    devtype="OD_MFRESH_M8088",
+                    data={"O": {"type": CMD_TYPE_ON}, "RM": {"val": 1}},
+                )
+            ],
+            SimpleNamespace(async_send_single_command=AsyncMock()),
         )
-        hass.data.setdefault(DOMAIN, {})[mock_config_entry.entry_id] = {"hub": hub}
+        attach_hub(hass, hub, mock_config_entry)
         add_entities = MagicMock()
 
         await async_setup_entry(hass, mock_config_entry, add_entities)
@@ -661,12 +666,9 @@ class TestBatch14Fan:
             _device(me="excluded", data={"P1": {"type": CMD_TYPE_ON}}),
             _device(me="blocked", hub="blocked", data={"P1": {"type": CMD_TYPE_ON}}),
         ]
-        hub = SimpleNamespace(
-            get_exclude_config=MagicMock(return_value=({"excluded"}, {"blocked"})),
-            get_devices=MagicMock(return_value=devices),
-            get_client=MagicMock(return_value=client),
-        )
-        hass.data.setdefault(DOMAIN, {})[mock_config_entry.entry_id] = {"hub": hub}
+        hub = create_mock_hub(devices, client)
+        hub.get_exclude_config.return_value = ({"excluded"}, {"blocked"})
+        attach_hub(hass, hub, mock_config_entry)
         add_entities = MagicMock()
 
         await async_setup_entry(hass, mock_config_entry, add_entities)
@@ -724,25 +726,26 @@ class TestBatch14Fan:
         await fan._handle_update({})
         await fan._handle_update({"other": {"type": CMD_TYPE_OFF}})
 
-        hass.data[DOMAIN][fan._entry_id] = {
-            "devices": [
+        set_hub_devices(
+            mock_config_entry,
+            [
                 _device(
                     data={
                         "P1": {"type": CMD_TYPE_OFF, "speed": 1, "direction": "reverse"}
                     }
                 )
-            ]
-        }
+            ],
+        )
         await fan._handle_global_refresh()
         assert fan.is_on is False
         assert fan.current_direction == "reverse"
 
         fan._attr_available = True
-        hass.data[DOMAIN][fan._entry_id] = {"devices": []}
+        set_hub_devices(mock_config_entry, [])
         await fan._handle_global_refresh()
         assert fan.available is False
         fan._attr_available = True
-        hass.data[DOMAIN][fan._entry_id] = {"devices": [_device(data={})]}
+        set_hub_devices(mock_config_entry, [_device(data={})])
         await fan._handle_global_refresh()
         assert fan.available is False
 

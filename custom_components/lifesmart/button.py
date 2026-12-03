@@ -22,7 +22,6 @@ import logging
 from typing import Any
 
 from homeassistant.components.button import ButtonEntity, ButtonDeviceClass
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -43,6 +42,7 @@ from .core.const import (
 from .core.command_dispatch import async_send_io_command
 from .core.entity import LifeSmartEntity
 from .core.helpers import generate_unique_id
+from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_button_subdevices, safe_get
 
 _LOGGER = logging.getLogger(__name__)
@@ -84,7 +84,7 @@ def _get_enhanced_io_config(device: dict, sub_key: str) -> dict | None:
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """
@@ -101,7 +101,7 @@ async def async_setup_entry(
     Returns:
         无返回值，通过async_add_entities添加实体
     """
-    hub = hass.data[DOMAIN][config_entry.entry_id]["hub"]
+    hub = config_entry.runtime_data
     exclude_devices, exclude_hubs = hub.get_exclude_config()
 
     buttons = []

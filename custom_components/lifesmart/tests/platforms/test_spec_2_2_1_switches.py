@@ -16,7 +16,7 @@
   版本用例经 setup_integration_switches_2_2_1_versions 装载 SL_SW_IF3/IF2/IF1 的 12 台变体）；
 - 状态解析覆盖三条路径：初始装载、逐实体信号 f"{SIGNAL}_{unique_id}"、全局刷新；
 - 全局刷新一律模拟 hub 整表替换：hub.get_devices 返回深拷贝后改目标 IO 的新列表，
-  hass.data 中装载时保存的 "devices" 列表保持旧对象不动（对应 core/hub.py 中
+  装载时交给 hub 的设备列表（夹具对象）保持不动（对应 core/hub.py 中
   self.devices = new_devices 的整表替换）；
 - 状态与属性一律读 hass.states；HA 在关灯时把 color_mode、rgb_color、brightness、
   effect 置 None，所以关灯态只断言 state == "off"；
@@ -68,6 +68,7 @@ from custom_components.lifesmart.core.const import (
 from custom_components.lifesmart.core.helpers import generate_unique_id
 from custom_components.lifesmart.core.resolver import get_device_resolver
 
+from ..utils.helpers import get_attached_hub
 from ..utils.typed_factories import GEN2_DEVICE_FACTORIES
 
 # ============================================================================
@@ -269,18 +270,17 @@ async def _push_entity_update(
 async def _global_refresh_with_replaced_table(
     hass: HomeAssistant,
     entry: ConfigEntry,
+    loaded_devices: list[dict[str, Any]],
     mutate: Callable[[list[dict[str, Any]]], None],
 ) -> list[dict[str, Any]]:
     """
     模拟 hub 整表替换后发全局刷新信号。
 
     对应 core/hub.py 两处 ``self.devices = new_devices`` 之后的全局刷新：
-    hub 当前表换成新列表（深拷贝后由 mutate 修改目标 IO），hass.data 中
-    装载时保存的 "devices" 列表保持旧对象不动。返回旧列表供断言。
+    hub 当前表换成新列表（深拷贝后由 mutate 修改目标 IO），装载时交给 hub 的
+    设备列表（夹具对象 loaded_devices）保持不动。返回该列表供断言。
     """
-    domain_data = hass.data[DOMAIN][entry.entry_id]
-    hub = domain_data["hub"]
-    loaded_devices = domain_data["devices"]
+    hub = get_attached_hub(entry)
 
     new_devices = copy.deepcopy(hub.get_devices())
     mutate(new_devices)
@@ -428,6 +428,7 @@ class TestSwitchLIO:
         await _global_refresh_with_replaced_table(
             hass,
             setup_integration_switches_2_2_1,
+            mock_switch_devices_2_2_1,
             _set_io(devtype, sub_key, {"type": 0x81, "val": 1}),
         )
         assert _state(hass, entity_id).state == STATE_ON
@@ -435,10 +436,11 @@ class TestSwitchLIO:
         loaded_devices = await _global_refresh_with_replaced_table(
             hass,
             setup_integration_switches_2_2_1,
+            mock_switch_devices_2_2_1,
             _set_io(devtype, sub_key, {"type": 0x80, "val": 0}),
         )
         assert _state(hass, entity_id).state == STATE_OFF
-        # 装载时保存的旧表未变（仍为工厂值：L2 为 0x80，其余 0x81）：
+        # 装载时交给 hub 的设备列表（夹具对象）未变（仍为工厂值：L2 为 0x80，其余 0x81）：
         # 两次状态都只可能来自 hub 当前表。
         expected_loaded_type = TYPE_OFF if sub_key == "L2" else TYPE_ON
         assert (
@@ -637,6 +639,7 @@ class TestBrightnessIndicatorIO:
         await _global_refresh_with_replaced_table(
             hass,
             setup_integration_switches_2_2_1,
+            mock_switch_devices_2_2_1,
             _set_io(devtype, sub_key, {"type": 0x81, "val": 341}),
         )
         state = _state(hass, entity_id)
@@ -646,6 +649,7 @@ class TestBrightnessIndicatorIO:
         await _global_refresh_with_replaced_table(
             hass,
             setup_integration_switches_2_2_1,
+            mock_switch_devices_2_2_1,
             _set_io(devtype, sub_key, {"type": 0x80, "val": 0}),
         )
         assert _state(hass, entity_id).state == STATE_OFF
@@ -757,6 +761,7 @@ class TestBrightnessIndicatorIO:
         await _global_refresh_with_replaced_table(
             hass,
             setup_integration_switches_2_2_1,
+            mock_switch_devices_2_2_1,
             _set_io(devtype, sub_key, {"type": 0x81}),
         )
         assert _state(hass, entity_id).state == STATE_ON
@@ -1077,6 +1082,7 @@ class TestRGBIndicatorIO:
         await _global_refresh_with_replaced_table(
             hass,
             setup_integration_switches_2_2_1,
+            mock_switch_devices_2_2_1,
             _set_io(devtype, sub_key, {"type": 0x81, "val": 0x00FF0000}),
         )
         state = _state(hass, entity_id)
@@ -1086,6 +1092,7 @@ class TestRGBIndicatorIO:
         await _global_refresh_with_replaced_table(
             hass,
             setup_integration_switches_2_2_1,
+            mock_switch_devices_2_2_1,
             _set_io(devtype, sub_key, {"type": 0x80, "val": 0x00FF0000}),
         )
         assert _state(hass, entity_id).state == STATE_OFF
@@ -1302,6 +1309,7 @@ class TestRGBIndicatorIO:
         await _global_refresh_with_replaced_table(
             hass,
             setup_integration_switches_2_2_1,
+            mock_switch_devices_2_2_1,
             _set_io(devtype, sub_key, {"type": 0x81}),
         )
         assert _state(hass, entity_id).state == STATE_ON

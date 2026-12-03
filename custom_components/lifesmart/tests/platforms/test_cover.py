@@ -39,14 +39,16 @@ from custom_components.lifesmart.core.const import (
     CMD_TYPE_OFF,
     CMD_TYPE_ON,
     DEVICE_TYPE_KEY,
-    DOMAIN,
+    HUB_ID_KEY,
     LIFESMART_SIGNAL_UPDATE_ENTITY,
 )
 from ..utils.typed_factories import create_gen2_devices
 from ..utils.helpers import (
+    attach_hub,
     find_test_device,
     get_entity_unique_id,
     create_mock_hub,
+    set_hub_devices,
 )
 
 
@@ -608,9 +610,14 @@ class TestBatch3CoverRuntimeBranches:
         cover.hass = hass
         cover.entity_id = "cover.garage_door_p1"
         monkeypatch.setattr(cover, "async_write_ha_state", lambda: None)
-        hass.data.setdefault(DOMAIN, {})["entry"] = {
-            "devices": [self._device({"P1": {"type": CMD_TYPE_ON, "val": 0x80 | 55}})]
-        }
+        entry = attach_hub(
+            hass,
+            create_mock_hub(
+                [self._device({"P1": {"type": CMD_TYPE_ON, "val": 0x80 | 55}})],
+                MagicMock(),
+            ),
+            entry_id="entry",
+        )
 
         cover._handle_update({"type": CMD_TYPE_ON, "val": 0x80 | 25})
         assert cover.current_cover_position == 25
@@ -620,5 +627,16 @@ class TestBatch3CoverRuntimeBranches:
         assert cover.current_cover_position == 55
         assert cover.is_closing is True
 
-        hass.data[DOMAIN]["entry"] = {}
+        set_hub_devices(
+            entry,
+            [
+                {
+                    k: v
+                    for k, v in self._device(
+                        {"P1": {"type": CMD_TYPE_ON, "val": 0x80 | 55}}
+                    ).items()
+                    if k != HUB_ID_KEY
+                }
+            ],
+        )
         cover._handle_global_refresh()

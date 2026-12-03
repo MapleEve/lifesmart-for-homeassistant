@@ -43,13 +43,12 @@
 
 import logging
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
-from .core.const import DOMAIN, SUPPORTED_PLATFORMS, UPDATE_LISTENER
+from .core.const import DOMAIN, SUPPORTED_PLATFORMS
 from .core.helpers import get_supported_platforms
-from .core.hub import LifeSmartHub
+from .core.hub import LifeSmartConfigEntry, LifeSmartHub
 from .services import LifeSmartServiceManager
 
 # 日志记录器 - 使用模块名作为日志标识符，便于调试和监控
@@ -70,7 +69,9 @@ def _get_active_platforms(devices: list[dict]) -> list:
     )
 
 
-async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
+async def async_setup_entry(
+    hass: HomeAssistant, config_entry: LifeSmartConfigEntry
+) -> bool:
     """异步设置LifeSmart集成 - 集成生命周期的核心入口点
 
     本函数是Home Assistant调用的标准入口点，负责完整的集成初始化流程。
@@ -79,7 +80,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
     设置流程详解:
     =============
     1. **域数据初始化**
-       - 确保hass.data[DOMAIN]字典存在
+       - 运行期对象存于config_entry.runtime_data
        - 为多实例配置提供隔离的数据空间
 
     2. **Hub创建与初始化**
@@ -88,10 +89,10 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
        - Hub负责管理TCP/OpenAPI客户端的生命周期
 
     3. **数据存储结构**
-       - hub: 中央协调器实例，提供设备管理和数据同步
-       - devices: 设备字典缓存，key为device_id，value为设备实例
-       - client: 客户端实例（TCP或OpenAPI），处理与LifeSmart云端的通信
-       - update_listener: 配置变更监听器的清理函数
+       - config_entry.runtime_data: 中央协调器Hub实例，设备表与客户端经其
+         get_devices()/get_client()读取
+       - update listener: 经config_entry.async_on_unload注册，卸载成功或
+         setup失败时由HA移除
 
     4. **平台转发机制**
        - 并发初始化所有支持的设备平台（sensor, light, climate等）
@@ -135,11 +136,6 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
     - 用户手动重新加载集成时调用
     - 配置更新触发重新加载时调用
     """
-    # 初始化域数据结构 - 确保集成有独立的数据命名空间
-    # 使用setdefault避免覆盖现有数据，支持多实例配置
-    # hass.data[DOMAIN]将存储所有LifeSmart集成实例的数据
-    hass.data.setdefault(DOMAIN, {})
-
     try:
         # 1. 创建和初始化中央协调器Hub
         # Hub是整个集成的核心，负责：
@@ -153,18 +149,14 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
         # 这个过程可能涉及网络请求，因此必须异步执行
         await hub.async_setup()
 
-        # 2. 构建集成数据结构并存储到Home Assistant数据存储
-        # 使用config_entry.entry_id作为key，支持同一用户的多个LifeSmart账户
+        # 2. hub存入config_entry.runtime_data，更新监听器交由async_on_unload管理
         devices = hub.get_devices()
         active_platforms = _get_active_platforms(devices)
 
-        hass.data[DOMAIN][config_entry.entry_id] = {
-            "hub": hub,  # 中央协调器实例，提供设备管理和数据访问接口
-            "devices": devices,  # 设备字典缓存，格式：{device_id: device_info}
-            "client": hub.get_client(),  # 活跃客户端实例（TCP/OpenAPI）
-            # 配置更新监听器：当用户修改集成选项时自动重新加载
-            UPDATE_LISTENER: config_entry.add_update_listener(_async_update_listener),
-        }
+        config_entry.runtime_data = hub
+        config_entry.async_on_unload(
+            config_entry.add_update_listener(_async_update_listener)
+        )
 
         # 3. 平台转发 - 并发初始化所有支持的设备平台
         # SUPPORTED_PLATFORMS包含：sensor, light, climate, cover, switch, fan等
@@ -200,9 +192,6 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
         # 可重试错误：网络问题、服务暂时不可用等
         # Home Assistant将在稍后自动重试
         _LOGGER.warning("LifeSmart integration setup not ready, will retry: %s", str(e))
-        # 清理已创建的数据，确保重试时的清洁状态
-        if config_entry.entry_id in hass.data.get(DOMAIN, {}):
-            hass.data[DOMAIN].pop(config_entry.entry_id)
         raise
 
     except Exception as e:
@@ -213,13 +202,12 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             str(e),
             exc_info=True,
         )
-        # 清理已创建的数据，防止不一致状态
-        if config_entry.entry_id in hass.data.get(DOMAIN, {}):
-            hass.data[DOMAIN].pop(config_entry.entry_id)
         raise
 
 
-async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
+async def async_unload_entry(
+    hass: HomeAssistant, config_entry: LifeSmartConfigEntry
+) -> bool:
     """异步卸载LifeSmart集成 - 资源清理和生命周期管理的关键入口
 
     本函数是Home Assistant集成卸载的标准入口点，负责完整的资源清理流程。
@@ -239,13 +227,12 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
        - 释放网络连接池资源
 
     3. **监听器清理**
-       - 移除配置更新监听器，防止内存引用循环
+       - 配置更新监听器经config_entry.async_on_unload注册，卸载成功后由HA移除
        - 取消所有未完成的异步回调
 
-    4. **数据存储清理**
-       - 清理hass.data[DOMAIN]中的集成数据
-       - 如果是最后一个实例，清理整个域数据
-       - 注销所有LifeSmart专用服务
+    4. **运行期数据清理**
+       - config_entry.runtime_data（hub）在卸载成功后由HA删除
+       - 如果是最后一个已加载实例，注销所有LifeSmart专用服务
 
     5. **服务清理机制**
        - 检查是否为最后一个配置实例
@@ -258,7 +245,7 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
     错误处理策略:
     =============
     - 平台卸载失败时返回False，并避免声明卸载成功
-    - Hub或监听器清理失败时返回False，确保失败状态可观测
+    - Hub清理失败时返回False，确保失败状态可观测
     - 数据与服务清理仍尽力执行，避免泄漏，但不会把真实错误伪装成成功
 
     性能考虑:
@@ -302,8 +289,8 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
     ✓ 事件监听器取消注册
     ✓ 内存缓存清空
     ✓ 服务注销（如果是最后实例）
-    ✓ 配置监听器移除
-    ✓ 数据存储清理
+    ✓ 配置监听器移除（HA经async_on_unload执行）
+    ✓ runtime_data清理（HA执行）
     """
     # 获取配置条目标识符，用于定位要清理的数据
     entry_id = config_entry.entry_id
@@ -331,64 +318,35 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
                 "Platforms unloaded successfully, proceeding with resource cleanup"
             )
 
-            # 获取该配置实例的数据存储
-            # hub_data包含：hub实例、设备缓存、客户端、监听器等
-            hub_data = hass.data[DOMAIN].get(entry_id, {})
-
             # 2.1 Hub核心资源清理
             # Hub是资源管理的核心，必须正确清理以避免：
             # - TCP连接保持打开导致的资源泄漏
             # - WebSocket连接占用端口
             # - 未完成的异步任务继续运行
             # - 定时器继续触发回调
-            if "hub" in hub_data:
-                try:
-                    _LOGGER.debug("Cleaning up Hub resources")
-                    await hub_data["hub"].async_unload()
-                    _LOGGER.debug("Hub cleanup completed successfully")
-                except Exception as e:
-                    cleanup_ok = False
-                    # Hub清理失败必须体现在卸载结果中，不能伪装为成功。
-                    # 继续执行后续清理只是为了避免资源泄漏。
-                    _LOGGER.error(
-                        "Error occurred while unloading Hub for entry %s: %s",
-                        entry_id,
-                        e,
-                        exc_info=True,
-                    )
-
-            # 2.2 配置监听器清理
-            # 移除配置更新监听器，防止：
-            # - 内存引用循环导致无法垃圾回收
-            # - 已卸载的集成仍接收配置更新事件
-            # - 监听器回调访问已释放的资源
-            if UPDATE_LISTENER in hub_data:
-                try:
-                    _LOGGER.debug("Removing configuration update listener")
-                    hub_data[UPDATE_LISTENER]()
-                except Exception as e:
-                    cleanup_ok = False
-                    _LOGGER.error(
-                        "Error removing update listener for entry %s: %s", entry_id, e
-                    )
-
-            # 2.3 数据存储清理
-            # 从 hass.data中移除该配置实例的所有数据
-            # 这包括设备缓存、客户端引用、状态数据等
-            _LOGGER.debug("Cleaning up data storage for entry %s", entry_id)
-            hass.data[DOMAIN].pop(entry_id)
+            try:
+                _LOGGER.debug("Cleaning up Hub resources")
+                await config_entry.runtime_data.async_unload()
+                _LOGGER.debug("Hub cleanup completed successfully")
+            except Exception as e:
+                cleanup_ok = False
+                # Hub清理失败必须体现在卸载结果中，不能伪装为成功。
+                # 继续执行后续清理只是为了避免资源泄漏。
+                _LOGGER.error(
+                    "Error occurred while unloading Hub for entry %s: %s",
+                    entry_id,
+                    e,
+                    exc_info=True,
+                )
 
             # 第三阶段：全局资源清理（仅当最后一个实例时）
             # ==========================================
             # 检查是否还有其他 LifeSmart 配置实例
             # 如果这是最后一个实例，需要清理全局资源
-            if not hass.data[DOMAIN]:
+            if not hass.config_entries.async_loaded_entries(DOMAIN):
                 _LOGGER.info(
                     "Last LifeSmart instance unloading, cleaning up global resources"
                 )
-
-                # 清理整个域数据存储
-                hass.data.pop(DOMAIN)
 
                 # 注销所有 LifeSmart 专用服务
                 # 这些服务在没有活跃实例时应该被移除
@@ -443,7 +401,7 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
 
 
 async def _async_update_listener(
-    hass: HomeAssistant, config_entry: ConfigEntry
+    hass: HomeAssistant, config_entry: LifeSmartConfigEntry
 ) -> None:
     """异步配置更新监听器 - 处理用户配置变更的响应机制
 
@@ -522,8 +480,8 @@ async def _async_update_listener(
 
     监听器生命周期:
     =============
-    - 在async_setup_entry中注册
-    - 在async_unload_entry中移除
+    - 在async_setup_entry中注册并交给config_entry.async_on_unload
+    - 卸载成功或setup失败时由HA移除
     - 与配置条目生命周期绑定
     - 支持多个监听器并发执行
 

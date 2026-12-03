@@ -8,12 +8,17 @@
 4. 其他测试相关的辅助工具
 """
 
-from unittest.mock import AsyncMock, MagicMock
+from contextlib import contextmanager
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers.entity_registry import async_get as async_get_entity_registry
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.lifesmart.core.const import DEVICE_ID_KEY
+from custom_components.lifesmart.core.const import DEVICE_ID_KEY, DOMAIN
+from custom_components.lifesmart.core.hub import LifeSmartHub
 from .constants import (
+    TEST_CONFIG_ENTRY,
     TEST_HUB_IDS,
     SPECIALIZED_TEST_DEVICE_IDS,
     TEST_ERROR_MESSAGES,
@@ -429,22 +434,106 @@ def filter_devices_by_hub(devices_list, hub_index):
 
 def create_mock_hub(devices_list, mock_client):
     """
-    创建标准的Mock Hub对象，消除重复的Mock创建逻辑。
+    创建按 LifeSmartHub autospec 的 hub 实例替身。
+
+    读取或调用 LifeSmartHub 上不存在的名字会立即 AttributeError；
+    协程方法（async_setup、async_unload、data_update_handler）自动为 AsyncMock。
 
     参数:
         devices_list: 设备列表
         mock_client: 模拟的客户端对象
 
     返回:
-        MagicMock: 配置好的Mock Hub对象
+        配置好的 hub 实例替身
     """
-    mock_hub = MagicMock()
-    mock_hub.async_setup = AsyncMock(return_value=True)
+    mock_hub = create_autospec(LifeSmartHub, instance=True)
+    mock_hub.async_setup.return_value = True
+    mock_hub.async_unload.return_value = None
     mock_hub.get_devices.return_value = devices_list
     mock_hub.get_client.return_value = mock_client
     mock_hub.get_exclude_config.return_value = (set(), set())
-    mock_hub.async_unload = AsyncMock(return_value=None)
     return mock_hub
+
+
+def _register_entry(hass, entry, entry_id):
+    """把 entry 注册进 hass；未给 entry 时按 entry_id 复用或新建。"""
+    if entry is None:
+        registered = hass.config_entries.async_get_entry(entry_id)
+        if registered is not None:
+            return registered
+        entry = MockConfigEntry(domain=DOMAIN, entry_id=entry_id)
+        entry.add_to_hass(hass)
+        return entry
+    registered = hass.config_entries.async_get_entry(entry.entry_id)
+    if registered is None:
+        entry.add_to_hass(hass)
+    elif registered is not entry:
+        raise AssertionError(
+            f"entry_id {entry.entry_id} 已注册为另一个 config entry 对象"
+        )
+    return entry
+
+
+def attach_hub(hass, hub, entry=None, *, entry_id=TEST_CONFIG_ENTRY["mock_entry_id"]):
+    """
+    把 hub 替身挂到 config entry 上，供直接调用平台 setup 或直接构造实体的测试使用。
+
+    参数:
+        hass: Home Assistant 实例
+        hub: hub 替身（通常来自 create_mock_hub）
+        entry: 要挂载的 config entry；不给时按 entry_id 复用或新建
+        entry_id: 未给 entry 时使用的 entry_id
+
+    返回:
+        MockConfigEntry: 挂载了 hub 的 config entry
+    """
+    entry = _register_entry(hass, entry, entry_id)
+    entry.runtime_data = hub
+    entry.mock_state(hass, ConfigEntryState.LOADED)
+    return entry
+
+
+def get_attached_hub(entry):
+    """返回挂在 config entry 上的 hub。"""
+    return entry.runtime_data
+
+
+def set_hub_devices(entry, devices):
+    """把 hub 当前设备表替换为 devices。"""
+    get_attached_hub(entry).get_devices.return_value = devices
+
+
+@contextmanager
+def patched_hub_setup(devices=None, client=None, *, setup_side_effect=None):
+    """
+    补丁 LifeSmartHub 的 async_setup、get_devices、get_client 三个类方法。
+
+    用于经 hass.config_entries.async_setup 走真实 __init__ 的集成测试。
+    给 setup_side_effect 时把它作为 async_setup 的 side_effect，否则 async_setup 返回 True。
+
+    交出:
+        (async_setup 补丁, get_devices 补丁, get_client 补丁)
+    """
+    setup_kwargs = (
+        {"return_value": True}
+        if setup_side_effect is None
+        else {"side_effect": setup_side_effect}
+    )
+    with (
+        patch(
+            "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
+            **setup_kwargs,
+        ) as setup,
+        patch(
+            "custom_components.lifesmart.core.hub.LifeSmartHub.get_devices",
+            return_value=devices if devices is not None else [],
+        ) as get_devices,
+        patch(
+            "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
+            return_value=client if client is not None else MagicMock(),
+        ) as get_client,
+    ):
+        yield setup, get_devices, get_client
 
 
 def create_mock_state_manager():

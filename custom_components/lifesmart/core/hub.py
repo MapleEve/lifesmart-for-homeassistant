@@ -86,8 +86,9 @@ import asyncio
 import json
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
-from typing import Optional, Callable, Dict, Any
+from typing import Optional, Dict, Any
 
 import aiohttp
 from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH, ConfigEntry
@@ -429,6 +430,7 @@ class LifeSmartHub:
                 client=self.client,
                 ws_url=self.client.get_wss_url(),
                 refresh_callback=self._async_periodic_refresh,
+                push_callback=self.data_update_handler,
                 concurrency_manager=self._concurrency_manager,  # 传递并发控制管理器
             )
 
@@ -727,6 +729,9 @@ class LifeSmartHub:
         return stats
 
 
+type LifeSmartConfigEntry = ConfigEntry[LifeSmartHub]
+
+
 class LifeSmartStateManager:
     """LifeSmart WebSocket 状态管理器。
 
@@ -743,6 +748,7 @@ class LifeSmartStateManager:
         client: LifeSmartOpenAPIClient,
         ws_url: str,
         refresh_callback: Callable[[], None],
+        push_callback: Callable[[dict], Awaitable[None]],
         concurrency_manager: ConcurrencyManager,
         retry_interval: int = 10,
         max_retries: int = 60,
@@ -755,6 +761,7 @@ class LifeSmartStateManager:
             client: OAPI 客户端实例
             ws_url: WebSocket 连接地址
             refresh_callback: 全量刷新回调函数
+            push_callback: 实时推送（io 消息）回调函数
             concurrency_manager: 并发控制管理器
             retry_interval: 初始重试间隔（秒）- 现在会根据网络质量动态调整
             max_retries: 最大重试次数 - 现在会根据网络质量动态调整
@@ -764,6 +771,7 @@ class LifeSmartStateManager:
         self.client = client
         self.ws_url = ws_url
         self.refresh_callback = refresh_callback
+        self.push_callback = push_callback
         self.retry_interval = retry_interval
         self.max_retries = max_retries
         self._concurrency_manager = concurrency_manager
@@ -1004,9 +1012,7 @@ class LifeSmartStateManager:
             _LOGGER.debug("收到 WebSocket 消息: %s", raw_data)
             data = json.loads(raw_data)
             if data.get("type") == "io":
-                # 通过 hass.data 获取 hub 实例
-                hub = self.hass.data[DOMAIN][self.config_entry.entry_id]["hub"]
-                await hub.data_update_handler(data)
+                await self.push_callback(data)
         except json.JSONDecodeError:
             _LOGGER.warning("无法解析收到的 WebSocket 消息: %s", raw_data[:200])
         except Exception as e:

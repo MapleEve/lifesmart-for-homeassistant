@@ -27,7 +27,6 @@ from homeassistant.components.fan import (
     FanEntity,
     FanEntityFeature,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
@@ -60,6 +59,7 @@ from .core.error_handling import (
     log_subdevice_unavailable,
 )
 from .core.helpers import generate_unique_id
+from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_fan_subdevices, safe_get
 
 _LOGGER = logging.getLogger(__name__)
@@ -100,7 +100,7 @@ def _get_enhanced_io_config(device: dict, sub_key: str) -> dict | None:
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """
@@ -111,7 +111,7 @@ async def async_setup_entry(
         config_entry: 集成配置条目
         async_add_entities: 实体添加回调函数
     """
-    hub = hass.data[DOMAIN][config_entry.entry_id]["hub"]
+    hub = config_entry.runtime_data
     exclude_devices, exclude_hubs = hub.get_exclude_config()
 
     fans = []
@@ -553,7 +553,9 @@ class LifeSmartFan(LifeSmartEntity, FanEntity):
         """
         处理周期性的全数据刷新。
         """
-        devices = self.hass.data[DOMAIN][self._entry_id]["devices"]
+        devices = self.hass.config_entries.async_get_known_entry(
+            self._entry_id
+        ).runtime_data.get_devices()
         current_device = next(
             (
                 d

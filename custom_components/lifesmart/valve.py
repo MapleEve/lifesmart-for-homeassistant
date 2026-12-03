@@ -28,7 +28,6 @@ import logging
 from typing import Any
 
 from homeassistant.components.valve import ValveEntity, ValveEntityFeature
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
@@ -52,6 +51,7 @@ from .core.command_dispatch import (
 from .core.data.processors import process_io_data
 from .core.entity import LifeSmartEntity
 from .core.helpers import generate_unique_id
+from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_valve_subdevices
 from .core.platform.platform_detection import safe_get
 from .core.resolver import get_device_resolver
@@ -61,7 +61,7 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """
@@ -84,7 +84,7 @@ async def async_setup_entry(
         4. 为每个阀门子设备创建对应实体
         5. 批量添加到 Home Assistant
     """
-    hub = hass.data[DOMAIN][config_entry.entry_id]["hub"]
+    hub = config_entry.runtime_data
     exclude_devices, exclude_hubs = hub.get_exclude_config()
 
     valves = []
@@ -708,7 +708,9 @@ class LifeSmartValve(LifeSmartEntity, ValveEntity):
             实体崩溃或系统不稳定。
         """
         try:
-            devices = self.hass.data[DOMAIN][self._entry_id]["devices"]
+            devices = self.hass.config_entries.async_get_known_entry(
+                self._entry_id
+            ).runtime_data.get_devices()
             current_device = next(
                 (
                     d

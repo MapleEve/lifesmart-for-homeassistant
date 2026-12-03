@@ -23,7 +23,6 @@ import logging
 from typing import Any
 
 from homeassistant.components.number import NumberEntity, NumberDeviceClass, NumberMode
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -31,7 +30,6 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .core.const import (
     # 核心常量
-    DOMAIN,
     HUB_ID_KEY,
     DEVICE_ID_KEY,
     DEVICE_TYPE_KEY,
@@ -48,6 +46,7 @@ from .core.data.processors import process_io_data
 from .core.entity import LifeSmartEntity
 from .core.error_handling import log_device_unavailable
 from .core.helpers import generate_unique_id
+from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_device_platform_mapping
 from .core.resolver import get_device_resolver
 
@@ -81,13 +80,13 @@ def _get_number_platform_config(device: dict[str, Any]) -> dict[str, Any]:
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """
     从配置条目设置 LifeSmart 数值控制器。
     """
-    hub = hass.data[DOMAIN][config_entry.entry_id]["hub"]
+    hub = config_entry.runtime_data
     exclude_devices, exclude_hubs = hub.get_exclude_config()
 
     numbers = []
@@ -503,7 +502,9 @@ class LifeSmartNumber(LifeSmartEntity, NumberEntity):
         找不到当前设备时记录日志、不写状态；本 IO 口缺失时不写状态、
         不改可用性；否则更新设备数据与数值并写状态。
         """
-        hub = self.hass.data[DOMAIN][self._entry_id]["hub"]
+        hub = self.hass.config_entries.async_get_known_entry(
+            self._entry_id
+        ).runtime_data
         current_device = next(
             (
                 device

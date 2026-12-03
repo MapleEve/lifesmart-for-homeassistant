@@ -105,7 +105,6 @@ from homeassistant.components.cover import (
     CoverEntity,
     CoverEntityFeature,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
@@ -126,6 +125,7 @@ from .core.entity import LifeSmartEntity
 from .core.helpers import (
     generate_unique_id,
 )
+from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import (
     get_cover_subdevices,
     safe_get,
@@ -192,7 +192,7 @@ def _get_enhanced_io_config(device: dict, sub_key: str) -> dict | None:
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """
@@ -205,7 +205,7 @@ async def async_setup_entry(
     📊 处理流程详解:
 
     1. **集成环境初始化**
-       - 从 hass.data 中获取已配置的 LifeSmart 集成实例
+       - 经 config entry 的 runtime_data 取 hub，读 hub 当前设备表
        - 加载用户自定义的设备排除配置
        - 初始化网络客户端和设备管理器
 
@@ -273,7 +273,7 @@ async def async_setup_entry(
         ConnectionError: 当无法连接到 LifeSmart 网关时
         ValueError: 当设备配置数据格式错误时
     """
-    hub = hass.data[DOMAIN][config_entry.entry_id]["hub"]
+    hub = config_entry.runtime_data
     exclude_devices, exclude_hubs = hub.get_exclude_config()
 
     covers = []
@@ -512,7 +512,9 @@ class LifeSmartBaseCover(LifeSmartEntity, CoverEntity, ABC):
     def _handle_global_refresh(self) -> None:
         """处理来自 API 轮询的全局设备列表刷新。"""
         try:
-            devices = self.hass.data[DOMAIN][self._entry_id]["devices"]
+            devices = self.hass.config_entries.async_get_known_entry(
+                self._entry_id
+            ).runtime_data.get_devices()
             current_device = next(
                 (
                     d

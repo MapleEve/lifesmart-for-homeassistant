@@ -18,6 +18,7 @@ from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lifesmart.core.const import (
     DEVICE_DATA_KEY,
@@ -31,8 +32,12 @@ from custom_components.lifesmart.core.const import (
 from custom_components.lifesmart.core.helpers import generate_unique_id
 from ..utils.typed_factories import create_gen2_devices
 from ..utils.helpers import (
+    attach_hub,
+    create_mock_hub,
     find_test_device,
+    get_attached_hub,
     get_hub_id,
+    set_hub_devices,
 )
 
 
@@ -309,16 +314,13 @@ class TestBinarySensorSetup:
         )
 
         # 创建模拟的 hub 和 config_entry
-        mock_hub = MagicMock()
-        mock_hub.get_devices.return_value = mock_lifesmart_devices
+        mock_hub = create_mock_hub(mock_lifesmart_devices, MagicMock())
         mock_hub.get_exclude_config.return_value = ({"SL_SC_G"}, set())  # 排除门传感器
-        mock_hub.get_client.return_value = MagicMock()
 
-        mock_config_entry = MagicMock()
-        mock_config_entry.entry_id = "test_entry"
+        mock_config_entry = MockConfigEntry(domain=DOMAIN, entry_id="test_entry")
 
-        # 设置 hass.data
-        hass.data[DOMAIN] = {"test_entry": {"hub": mock_hub}}
+        # 把 hub 挂到 config entry 上
+        attach_hub(hass, mock_hub, mock_config_entry)
 
         entities_added = []
 
@@ -345,18 +347,15 @@ class TestBinarySensorSetup:
             ["SL_SC_G", "SL_SC_MHW", "SL_SC_WA", "SL_LK_LS"]
         )
 
-        mock_hub = MagicMock()
-        mock_hub.get_devices.return_value = mock_lifesmart_devices
+        mock_hub = create_mock_hub(mock_lifesmart_devices, MagicMock())
         mock_hub.get_exclude_config.return_value = (
             set(),
             {"mocked_agt"},
         )  # 排除整个 hub
-        mock_hub.get_client.return_value = MagicMock()
 
-        mock_config_entry = MagicMock()
-        mock_config_entry.entry_id = "test_entry"
+        mock_config_entry = MockConfigEntry(domain=DOMAIN, entry_id="test_entry")
 
-        hass.data[DOMAIN] = {"test_entry": {"hub": mock_hub}}
+        attach_hub(hass, mock_hub, mock_config_entry)
 
         entities_added = []
 
@@ -705,12 +704,10 @@ class TestUpdateHandling:
         initial_state = hass.states.get(entity_id)
         assert initial_state.state == STATE_ON, "初始状态应该是 ON"
 
-        # 修改 hass.data 中的设备数据
-        devices = hass.data[DOMAIN][setup_integration_binary_sensor_only.entry_id][
-            "devices"
-        ]
+        # 修改 hub 设备表中的设备数据
+        devices = get_attached_hub(setup_integration_binary_sensor_only).get_devices()
         test_door_devices = [d for d in devices if d.get("devtype") == "SL_SC_G"]
-        assert len(test_door_devices) > 0, "hass.data中应该有门传感器设备"
+        assert len(test_door_devices) > 0, "hub 设备表中应该有门传感器设备"
         test_door_device = test_door_devices[0]
         test_door_device[DEVICE_DATA_KEY]["G"] = {"val": 1, "type": 0}  # 门关闭
 
@@ -762,7 +759,7 @@ class TestUpdateHandling:
     ):
         """测试全局刷新时设备不存在的情况。"""
         # 清空设备列表模拟设备丢失
-        hass.data[DOMAIN][setup_integration_binary_sensor_only.entry_id]["devices"] = []
+        set_hub_devices(setup_integration_binary_sensor_only, [])
 
         # 发送全局刷新信号
         async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
