@@ -1089,6 +1089,19 @@ async def setup_integration_typed_devices_only(
     assert mock_config_entry.state == ConfigEntryState.NOT_LOADED
 
 
+# ============================================================================
+# === 本地协议真实帧 fixture ===
+# ============================================================================
+
+
+@pytest.fixture
+def local_protocol_frames():
+    """提供已脱敏的本地协议真实帧（登录回包、get-config 请求与回包、推送等）及 AGT 占位。"""
+    from .utils.local_protocol_frames import LOCAL_PROTOCOL_FRAMES
+
+    return LOCAL_PROTOCOL_FRAMES
+
+
 # 全局标志，确保banner只显示一次
 _BANNER_SHOWN = False
 

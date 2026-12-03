@@ -1496,3 +1496,81 @@ class TestPerformanceAndConcurrency:
             await asyncio.wait_for(connect_task, timeout=1.0)
         except asyncio.CancelledError:
             pass
+
+
+# ==================== 真实帧端到端测试类 ====================
+
+
+class TestRealFrameEndToEnd:
+    """用已脱敏的真实网关帧走登录、设备加载与推送处理。"""
+
+    @pytest.mark.asyncio
+    async def test_check_login_with_real_login_response(
+        self, mock_connection, local_protocol_frames
+    ):
+        """真实登录回包下 check_login 返回 True。"""
+        reader, writer, mock_open = mock_connection
+        client = LifeSmartTCPClient("host", 1234, "user", "pass")
+
+        reader.feed_data(local_protocol_frames.login_response)
+
+        assert await client.check_login() is True
+
+    @pytest.mark.asyncio
+    async def test_login_load_and_push_with_real_frames(
+        self, mock_connection, local_protocol_frames
+    ):
+        """依次喂入真实登录回包、get-config 回包与 _schg 推送。"""
+        reader, writer, mock_open = mock_connection
+        agt = local_protocol_frames.agt
+        client = LifeSmartTCPClient("host", 1234, "user", "pass")
+        callback = AsyncMock()
+
+        connect_task = asyncio.create_task(client.async_connect(callback))
+        reader.feed_data(local_protocol_frames.login_response)
+        await asyncio.sleep(0.1)
+
+        assert client.node == agt, "node 应取自登录回包的 base"
+        assert client.node_agt == f"{agt}/me", "node_agt 应取自登录回包的 agt"
+
+        reader.feed_data(local_protocol_frames.get_config_response)
+        devices = await client.async_get_all_devices(timeout=1)
+
+        assert len(devices) == 3, "应加载 3 台设备"
+        assert set(client.devices) == {"0021", "0001", "61a9"}
+        lock = client.devices["61a9"]
+        assert lock["devtype"] == "SL_LK_YL"
+        assert lock["name"] == "家门"
+        assert lock["data"]["HISLK"]["valts"] == 1796207553971, "0x06 时间值应为 int"
+
+        reader.feed_data(local_protocol_frames.schg_push)
+        await asyncio.sleep(0.1)
+
+        # /s 路径不匹配推送路径正则，只有 /m/BAT 触发回调
+        callback.assert_called_once_with(
+            {
+                "type": "io",
+                "msg": {
+                    "me": "61a9",
+                    "idx": "BAT",
+                    "agt": f"{agt}/me",
+                    "devtype": "SL_LK_YL",
+                    "icon": "",
+                    "val": 45,
+                    "valts": 1795333242887,
+                    "valtag": "",
+                    "type": 78,
+                    "cgy": "io",
+                    "logts": 0,
+                    "name": "家门 BAT",
+                    "ts": 1796268028869,
+                },
+            }
+        )
+        assert lock["data"]["BAT"]["ts"] == 1796268028869, "推送值应写回设备缓存"
+
+        client.disconnect()
+        try:
+            await asyncio.wait_for(connect_task, timeout=1.0)
+        except asyncio.CancelledError:
+            pass

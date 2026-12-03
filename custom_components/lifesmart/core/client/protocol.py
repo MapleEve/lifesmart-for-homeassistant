@@ -10,7 +10,6 @@ import json
 import logging
 import struct
 from collections import OrderedDict
-from dataclasses import dataclass
 from io import BytesIO
 from typing import Any
 
@@ -23,37 +22,11 @@ from ..const import (
 _LOGGER = logging.getLogger(__name__)
 
 
-@dataclass
-class LSTimestamp:
-    """用于表示 LifeSmart 协议中时间戳对象的数据类。"""
-
-    index: int
-    value: int
-    raw_data: bytes
-
-    def as_dict(self) -> dict:
-        """将其转换为字典格式，用于结构化序列化。"""
-        return {
-            "type": "timestamp",
-            "index": self.index,
-            "value": self.value,
-            "raw": self.raw_data,
-        }
-
-    def __str__(self) -> str:
-        return f"<LSTimestamp {self.value}>"
-
-    def __repr__(self) -> str:
-        return self.__str__()
-
-
 class LSEncoder(json.JSONEncoder):
     """自定义的 JSON 编码器，用于处理 LifeSmart 特殊数据类型。"""
 
     def default(self, obj):
         """重写默认编码方法。"""
-        if isinstance(obj, LSTimestamp):
-            return obj.value
         return list(obj) if isinstance(obj, bytes) else super().default(obj)
 
 
@@ -64,15 +37,17 @@ class LifeSmartProtocol:
     编码为二进制数据包，以及将二进制数据包解码回 Python 字典。
     """
 
+    # 名称未知的 id 不登记；出站需要时以 "enum:<数字>" 写出（如 get-config 的 106）
     KEY_MAPPING = {
-        2: "timestamp",
+        2: "sn",
         3: "req",
         4: "args",
-        7: "valtag",
         9: "act",
         10: "node",
         11: "ret",
-        13: "cron_name",
+        12: "_m",
+        13: "id",
+        14: "_chd",
         16: "name",
         21: "ts",
         22: "devid",
@@ -88,7 +63,6 @@ class LifeSmartProtocol:
         89: "icon",
         90: "uuid",
         92: "act_change",
-        106: "_chd",
         113: "agtid",
         119: "tmzone",
         120: "rf_pair",
@@ -234,11 +208,9 @@ class LifeSmartProtocol:
                     raise EOFError("Float 数据不完整")
                 return struct.unpack(">d", raw)[0]
 
-            elif data_type == 0x06:  # 时间戳类型处理
-                index = stream.read(1)[0]
+            elif data_type == 0x06:  # 时间值：单个 ZigZag varint，无 index 字节
                 zz = self._decode_varint(stream)
-                value = (zz >> 1) ^ -(zz & 1)
-                return LSTimestamp(index=index, value=value, raw_data=b"")
+                return (zz >> 1) ^ -(zz & 1)  # 反 ZigZag
 
             elif data_type == 0x11:  # String or Bytes
                 length = self._decode_varint(stream)
@@ -361,8 +333,7 @@ class LifeSmartProtocol:
     def _normalize_structure(self, data):
         """递归地将数据结构规范化：
         1. 将 OrderedDict 转换为标准 dict。
-        2. 将 LSTimestamp 对象转换为其整数值。
-        3. 确保所有字典键都是可哈希的，并移除 'enum:' 前缀。
+        2. 确保所有字典键都是可哈希的，并移除 'enum:' 前缀。
         """
         if isinstance(data, (dict, OrderedDict)):
             normalized_dict = {}
@@ -376,8 +347,6 @@ class LifeSmartProtocol:
             return normalized_dict
         if isinstance(data, list):
             return [self._normalize_structure(item) for item in data]
-        if isinstance(data, LSTimestamp):
-            return data.value
         return data[5:] if isinstance(data, str) and data.startswith("enum:") else data
 
 
@@ -398,7 +367,7 @@ class LifeSmartPacketFactory:
     ) -> bytes:
         """构建一个标准的控制指令包。"""
         packet_data = [
-            {"_sel": self._sel, "req": False, "timestamp": 10},
+            {"_sel": self._sel, "req": False, "sn": 10},
             {"args": args, "node": f"{self.node_agt}{node_suffix}", "act": act},
         ]
         return self._proto.encode(packet_data)
@@ -406,7 +375,8 @@ class LifeSmartPacketFactory:
     def build_login_packet(self, uid: str, pwd: str) -> bytes:
         """构建登录指令包。"""
         login_data = [
-            {"_sel": 1, "sn": 1, "req": False},
+            # bytes 键不经 KEY_MAPPING 枚举化，sn 按字符串发出，保持登录包字节不变
+            {"_sel": 1, b"sn": 1, "req": False},
             {
                 "args": {
                     "cid": "6D56899B-82DA-403D-8291-50B57EE05DBA",
@@ -425,7 +395,8 @@ class LifeSmartPacketFactory:
     def build_login_as_camera_packet(self, uid: str, pwd: str) -> bytes:
         """构建作为摄像头登录的指令包。"""
         login_data = [
-            {"_sel": 1, "sn": 1, "req": False},
+            # bytes 键不经 KEY_MAPPING 枚举化，sn 按字符串发出，保持登录包字节不变
+            {"_sel": 1, b"sn": 1, "req": False},
             {
                 "args": {
                     "cid": "A90306F9-BA3B-488A-952E-2FFF792D8553",
@@ -450,7 +421,8 @@ class LifeSmartPacketFactory:
     def build_login_by_token_packet(self, token: str) -> bytes:
         """构建使用令牌登录的指令包。"""
         login_data = [
-            {"_sel": 1, "sn": 1, "req": False},
+            # bytes 键不经 KEY_MAPPING 枚举化，sn 按字符串发出，保持登录包字节不变
+            {"_sel": 1, b"sn": 1, "req": False},
             {
                 "args": {
                     "cver": "1.0.28p4",
@@ -468,15 +440,15 @@ class LifeSmartPacketFactory:
     def build_get_config_packet(self, node: str) -> bytes:
         """构建获取所有设备配置的指令包。"""
         config_data = [
-            {"req": False, "timestamp": 10},
+            {"req": False, "sn": 10},
             {
                 "args": {
-                    "enum:14": {
+                    "_chd": {
                         "enum:98": {
                             "uuid": False,
                             "enum:114": False,
                             "ver": False,
-                            "enum:14": {"m": 1, "s": False, "_chd": 1},
+                            "_chd": {"m": 1, "s": False, "enum:106": 1},
                             "icon": False,
                             "cls": False,
                             "enum:56": False,
@@ -493,8 +465,8 @@ class LifeSmartPacketFactory:
                             "agtid": False,
                         }
                     },
-                    "enum:12": {"enum:13": False},
-                    "_chd": 1,
+                    "_m": {"id": False},
+                    "enum:106": 1,
                 },
                 "node": f"{node}/me/ep",
                 "act": "enum:91",
@@ -539,23 +511,23 @@ class LifeSmartPacketFactory:
             "cmdlist": cmdlist,
             "_": "trigger",
             "name": "enum:1",
-            "enum:13": scene_name,
+            "id": scene_name,
         }
         return self._build_packet(args, act="AddA", node_suffix=f"{self.node}/me/ai")
 
     def build_delete_scene_packet(self, scene_name: str) -> bytes:
         """构建删除场景（AI）的指令包。"""
-        args = {"cmdlist": "enum:1", "enum:13": scene_name}
+        args = {"cmdlist": "enum:1", "id": scene_name}
         return self._build_packet(args, act="DelA", node_suffix=f"{self.node}/me/ai")
 
     def build_ir_control_packet(self, devid: str, opt: dict) -> bytes:
         """构建红外控制（运行AI场景）的指令包。"""
-        args = {"opt": opt, "cron_name": f"AI_IR_{devid}"}
+        args = {"opt": opt, "id": f"AI_IR_{devid}"}
         return self._build_packet(args, act="RunA", node_suffix="/ai")
 
     def build_set_scene_packet(self, scene_name: str) -> bytes:
         """构建运行场景（通过RunA执行AI场景）的指令包。"""
-        args = {"cron_name": scene_name}
+        args = {"id": scene_name}
         return self._build_packet(args, act="RunA", node_suffix="/ai")
 
     def build_send_code_packet(self, devid: str, data: list | bytes) -> bytes:
@@ -594,6 +566,6 @@ class LifeSmartPacketFactory:
                 f"SCHDEF({{pause=false;}},'0 {croninfo} *',"
                 f"SET,io,'/ep/{devid}',{{{key}}});"
             ),
-            "enum:13": f"sys_sch_{devid}_CL",
+            "id": f"sys_sch_{devid}_CL",
         }
         return self._build_packet(args, act="SetA", node_suffix=f"{self.node}/me/ai")
