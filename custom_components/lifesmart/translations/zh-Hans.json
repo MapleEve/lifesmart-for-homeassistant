@@ -110,6 +110,10 @@
       "name": "发送红外按键",
       "description": "向远程设备发送指定的红外按键。",
       "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 配置项（集成实例）。"
+        },
         "me": {
           "name": "设备 ID",
           "description": "红外发射器所属设备的 'me' 标识符。"
@@ -140,6 +144,10 @@
       "name": "发送空调按键",
       "description": "向空调设备发送红外按键指令。",
       "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 配置项（集成实例）。"
+        },
         "me": {
           "name": "设备 ID",
           "description": "红外发射器所属设备的 'me' 标识符。"
@@ -190,6 +198,10 @@
       "name": "触发场景",
       "description": "激活一个 LifeSmart 场景。",
       "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 配置项（集成实例）。"
+        },
         "agt": {
           "name": "中枢 ID",
           "description": "定义了该场景的中枢的 'agt' 标识符。"
@@ -204,10 +216,6 @@
       "name": "点动开关",
       "description": "对一个开关实体执行点动操作（按下后在指定时间后自动关闭）。",
       "fields": {
-        "entity_id": {
-          "name": "实体 ID",
-          "description": "要执行点动操作的开关实体的 entity_id。"
-        },
         "duration": {
           "name": "持续时间",
           "description": "点动持续时间（毫秒）。默认为1000毫秒（1秒）。"
@@ -594,6 +602,26 @@
       "method_call": "此API方法不可用，请检查集成更新。",
       "resource_location": "未找到请求的资源，请验证配置中的ID。",
       "default": "请查看日志获取详细错误信息或联系开发者。"
+    }
+  },
+  "exceptions": {
+    "config_entry_not_found": {
+      "message": "未找到配置项 {config_entry_id}。"
+    },
+    "config_entry_wrong_domain": {
+      "message": "配置项 {entry_title} 不属于 LifeSmart 集成。"
+    },
+    "config_entry_not_loaded": {
+      "message": "配置项 {entry_title} 未加载。"
+    },
+    "api_error": {
+      "message": "LifeSmart 接口错误：{error}"
+    },
+    "communication_error": {
+      "message": "与 LifeSmart 通信失败：{error}"
+    },
+    "command_failed": {
+      "message": "LifeSmart 命令执行失败，返回码 {code}。"
     }
   }
 }

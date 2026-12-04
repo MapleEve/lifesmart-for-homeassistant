@@ -294,14 +294,12 @@ async def test_init_setup_not_ready_cleanup_and_unload_error_edges(hass, cloud_e
     cloud_entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
     cloud_entry.runtime_data = create_mock_hub([], MagicMock())
     cloud_entry.runtime_data.async_unload.side_effect = RuntimeError("hub")
-    hass.services.async_register(DOMAIN, "send_ir_keys", lambda call: None)
     with patch.object(
         hass.config_entries,
         "async_unload_platforms",
         AsyncMock(return_value=True),
     ):
         assert await async_unload_entry(hass, cloud_entry) is False
-    assert not hass.services.has_service(DOMAIN, "send_ir_keys")
 
     with patch.object(
         hass.config_entries,

@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from homeassistant.config_entries import ConfigEntryState
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lifesmart.core.const import (
@@ -161,12 +160,6 @@ class TestBatch14Diagnostics:
         }
         assert await async_get_device_diagnostics(hass, mock_config_entry, None) == {
             "error": "集成数据不存在"
-        }
-        mock_config_entry.add_to_hass(hass)
-        mock_config_entry.runtime_data = None
-        mock_config_entry.mock_state(hass, ConfigEntryState.LOADED)
-        assert await async_get_config_entry_diagnostics(hass, mock_config_entry) == {
-            "error": "Hub实例不存在"
         }
 
         client = SimpleNamespace(is_connected=MagicMock(return_value=True))
