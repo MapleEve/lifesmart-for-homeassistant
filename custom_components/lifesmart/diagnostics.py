@@ -68,9 +68,6 @@ async def async_get_config_entry_diagnostics(
 
     hub = config_entry.runtime_data
 
-    if not hub:
-        return {"error": "Hub实例不存在"}
-
     # 收集基础配置信息
     diagnostics_data = {
         "config_entry": {
@@ -221,9 +218,6 @@ async def async_get_device_diagnostics(
         return {"error": "集成数据不存在"}
 
     hub = config_entry.runtime_data
-
-    if not hub:
-        return {"error": "Hub实例不存在"}
 
     # 从HA设备注册表设备构建诊断信息
     device_diagnostics = {

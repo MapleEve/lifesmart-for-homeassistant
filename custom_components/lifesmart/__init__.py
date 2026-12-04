@@ -13,7 +13,7 @@
 1. **生命周期管理**: 处理集成的完整生命周期，包括设置、运行时管理和清理
 2. **资源协调**: 统一管理Hub、客户端、设备数据等核心资源
 3. **平台转发**: 自动化地将配置转发到所有支持的设备平台
-4. **服务注册**: 集中管理LifeSmart特定的Home Assistant服务
+4. **服务注册**: 服务在 `async_setup` 注册
 5. **异常处理**: 提供完整的错误恢复和清理机制
 
 模块依赖关系:
@@ -22,7 +22,7 @@
 │   ├── hub.py           # 🏢 中央协调器 - 管理设备连接和数据流
 │   ├── client_base.py   # 🔌 客户端抽象层 - TCP/OpenAPI双协议支持
 │   └── const.py         # 📋 常量定义 - 域名、平台、消息类型等
-├── services.py          # 🛠️  服务管理器 - 注册LifeSmart专用服务
+├── services.py          # 🛠️  服务在 async_setup 注册
 └── [platform].py       # 📱 平台实现 - sensor, light, climate等
 
 技术特性:
@@ -45,15 +45,26 @@ import logging
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 
 from .core.const import DOMAIN, SUPPORTED_PLATFORMS
 from .core.helpers import get_supported_platforms
 from .core.hub import LifeSmartConfigEntry, LifeSmartHub
-from .services import LifeSmartServiceManager
+from .services import async_setup_services
 
 # 日志记录器 - 使用模块名作为日志标识符，便于调试和监控
 # 日志级别遵循Home Assistant标准：DEBUG < INFO < WARNING < ERROR
 _LOGGER = logging.getLogger(__name__)
+
+# 只支持经 UI 创建的 config entry，不接受 YAML 配置。
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """集成加载时注册服务，服务与 config entry 是否加载无关。"""
+    async_setup_services(hass)
+    return True
 
 
 def _get_active_platforms(devices: list[dict]) -> list:
@@ -98,10 +109,6 @@ async def async_setup_entry(
        - 并发初始化所有支持的设备平台（sensor, light, climate等）
        - 每个平台会从Hub获取相关设备并创建对应的Home Assistant实体
        - 使用async_forward_entry_setups确保高效的并发设置
-
-    5. **服务注册**
-       - 注册LifeSmart特定的Home Assistant服务
-       - 包括红外控制、空调控制、场景触发、开关控制等高级功能
 
     错误处理策略:
     =============
@@ -170,15 +177,6 @@ async def async_setup_entry(
                 config_entry, active_platforms
             )
 
-        # 4. 注册LifeSmart专用服务
-        # 服务包括：
-        # - send_ir_keys: 红外遥控器按键发送
-        # - send_ackeys: 空调专用按键控制
-        # - trigger_scene: 触发LifeSmart场景
-        # - press_switch: 虚拟按键操作
-        service_manager = LifeSmartServiceManager(hass, hub.get_client())
-        service_manager.register_services()
-
         # 记录成功初始化的关键信息，便于调试和监控
         _LOGGER.info(
             "LifeSmart integration setup completed for entry %s with %d devices",
@@ -232,27 +230,17 @@ async def async_unload_entry(
 
     4. **运行期数据清理**
        - config_entry.runtime_data（hub）在卸载成功后由HA删除
-       - 如果是最后一个已加载实例，注销所有LifeSmart专用服务
-
-    5. **服务清理机制**
-       - 检查是否为最后一个配置实例
-       - 如果是，注销所有LifeSmart域服务：
-         * send_ir_keys: 红外遥控服务
-         * send_ackeys: 空调控制服务
-         * trigger_scene: 场景触发服务
-         * press_switch: 虚拟按键服务
 
     错误处理策略:
     =============
     - 平台卸载失败时返回False，并避免声明卸载成功
     - Hub清理失败时返回False，确保失败状态可观测
-    - 数据与服务清理仍尽力执行，避免泄漏，但不会把真实错误伪装成成功
+    - 数据清理仍尽力执行，避免泄漏，但不会把真实错误伪装成成功
 
     性能考虑:
     =========
     - 平台卸载采用并发模式，减少卸载时间
     - Hub清理使用异步模式，避免阻塞事件循环
-    - 服务注销采用检查-删除模式，避免重复操作
 
     线程安全:
     ========
@@ -288,7 +276,6 @@ async def async_unload_entry(
     ✓ 设备实体从注册表移除
     ✓ 事件监听器取消注册
     ✓ 内存缓存清空
-    ✓ 服务注销（如果是最后实例）
     ✓ 配置监听器移除（HA经async_on_unload执行）
     ✓ runtime_data清理（HA执行）
     """
@@ -339,40 +326,6 @@ async def async_unload_entry(
                     exc_info=True,
                 )
 
-            # 第三阶段：全局资源清理（仅当最后一个实例时）
-            # ==========================================
-            # 检查是否还有其他 LifeSmart 配置实例
-            # 如果这是最后一个实例，需要清理全局资源
-            if not hass.config_entries.async_loaded_entries(DOMAIN):
-                _LOGGER.info(
-                    "Last LifeSmart instance unloading, cleaning up global resources"
-                )
-
-                # 注销所有 LifeSmart 专用服务
-                # 这些服务在没有活跃实例时应该被移除
-                # 未来可以在这里添加服务清理任务
-
-                # 红外遥控服务清理
-                if hass.services.has_service(DOMAIN, "send_ir_keys"):
-                    _LOGGER.debug("Removing send_ir_keys service")
-                    hass.services.async_remove(DOMAIN, "send_ir_keys")
-
-                # 空调控制服务清理
-                if hass.services.has_service(DOMAIN, "send_ackeys"):
-                    _LOGGER.debug("Removing send_ackeys service")
-                    hass.services.async_remove(DOMAIN, "send_ackeys")
-
-                # 场景触发服务清理
-                if hass.services.has_service(DOMAIN, "trigger_scene"):
-                    _LOGGER.debug("Removing trigger_scene service")
-                    hass.services.async_remove(DOMAIN, "trigger_scene")
-
-                # 虚拟按键服务清理
-                if hass.services.has_service(DOMAIN, "press_switch"):
-                    _LOGGER.debug("Removing press_switch service")
-                    hass.services.async_remove(DOMAIN, "press_switch")
-
-                _LOGGER.info("Global LifeSmart services cleanup completed")
         else:
             # 平台卸载失败的处理
             # 即使平台卸载失败，我们仍然尝试清理可以清理的资源

@@ -31,7 +31,10 @@ from .core.const import (
     SUBDEVICE_INDEX_KEY,
     LIFESMART_SIGNAL_UPDATE_ENTITY,
 )
-from .core.command_dispatch import async_send_io_command
+from .core.command_dispatch import (
+    async_send_io_command,
+    async_send_io_command_with_value,
+)
 from .core.entity import LifeSmartEntity
 from .core.error_handling import (
     handle_device_control,
@@ -433,3 +436,17 @@ class LifeSmartSwitch(LifeSmartEntity, SwitchEntity):
         if result == 0:
             self._attr_is_on = False
             self.async_write_ha_state()
+
+    async def async_press(self, duration: int) -> None:
+        """点动开关：按下后约 duration 毫秒自动关闭（press_switch 实体动作）。
+
+        与 turn_on 同一下发路径，命令值为 max(1, round(duration / 100))。
+        """
+        await async_send_io_command_with_value(
+            self._client,
+            self._raw_device,
+            "switch",
+            self._sub_key,
+            "press",
+            max(1, round(duration / 100)),
+        )

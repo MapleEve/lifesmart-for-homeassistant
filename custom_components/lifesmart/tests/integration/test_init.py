@@ -17,12 +17,14 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import voluptuous as vol
 from homeassistant.config_entries import (
     ConfigEntryState,
     CONN_CLASS_CLOUD_PUSH,
     CONN_CLASS_LOCAL_PUSH,
 )
 from homeassistant.const import (
+    ATTR_CONFIG_ENTRY_ID,
     CONF_HOST,
     CONF_PASSWORD,
     CONF_PORT,
@@ -30,7 +32,7 @@ from homeassistant.const import (
     CONF_USERNAME,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
+from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lifesmart.core.const import (
@@ -686,16 +688,17 @@ class TestServiceRegistration:
             await hass.config_entries.async_setup(mock_config_entry.entry_id)
             await hass.async_block_till_done()
 
-        # 模拟服务调用
-        mock_client.async_set_scene = AsyncMock()
-        service_data = {
-            "agt": "test_hub",
-            "name": "test_scene",
-        }
+            # 服务调用时才取 hub 客户端，须在补丁块内调用
+            mock_client.async_set_scene = AsyncMock(return_value=0)
+            service_data = {
+                ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id,
+                "agt": "test_hub",
+                "name": "test_scene",
+            }
 
-        await hass.services.async_call(
-            DOMAIN, "trigger_scene", service_data, blocking=True
-        )
+            await hass.services.async_call(
+                DOMAIN, "trigger_scene", service_data, blocking=True
+            )
 
         mock_client.async_set_scene.assert_called_once_with("test_hub", "test_scene")
 
@@ -716,20 +719,21 @@ class TestServiceRegistration:
             await hass.config_entries.async_setup(mock_config_entry.entry_id)
             await hass.async_block_till_done()
 
-        # 模拟红外服务调用
-        mock_client.async_send_ir_key = AsyncMock()
-        service_data = {
-            "agt": "test_hub",
-            "ai": "ir_device",
-            "me": "remote_id",
-            "category": "tv",
-            "brand": "samsung",
-            "keys": "power",
-        }
+            # 服务调用时才取 hub 客户端，须在补丁块内调用
+            mock_client.async_send_ir_key = AsyncMock(return_value=0)
+            service_data = {
+                ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id,
+                "agt": "test_hub",
+                "ai": "ir_device",
+                "me": "remote_id",
+                "category": "tv",
+                "brand": "samsung",
+                "keys": "power",
+            }
 
-        await hass.services.async_call(
-            DOMAIN, "send_ir_keys", service_data, blocking=True
-        )
+            await hass.services.async_call(
+                DOMAIN, "send_ir_keys", service_data, blocking=True
+            )
 
         mock_client.async_send_ir_key.assert_called_once_with(
             "test_hub", "remote_id", "tv", "samsung", "power", "ir_device", ""
@@ -752,9 +756,9 @@ class TestServiceRegistration:
             await hass.config_entries.async_setup(mock_config_entry.entry_id)
             await hass.async_block_till_done()
 
-        # 测试缺少二选一参数的服务调用必须向 HA 调用方暴露明确错误，
-        # 不能 try/except pass 吞掉任意异常。
+        # 缺少二选一参数的服务调用由 schema 拒绝，向 HA 调用方暴露明确错误。
         service_data = {
+            ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id,
             "agt": "test_hub",
             "me": "ir_device",
             "category": "tv",
@@ -762,9 +766,7 @@ class TestServiceRegistration:
             "keys": "power",
             # 缺少 ai/idx 二选一参数
         }
-        with pytest.raises(
-            HomeAssistantError, match="'ai' 和 'idx' 参数必须提供其中一个"
-        ):
+        with pytest.raises(vol.Invalid, match="one of ai, idx must be non-empty"):
             await hass.services.async_call(
                 DOMAIN,
                 "send_ir_keys",
@@ -775,14 +777,14 @@ class TestServiceRegistration:
         mock_client.async_send_ir_key.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_service_unregistration_on_unload(
+    async def test_services_kept_after_unload(
         self,
         hass: HomeAssistant,
         mock_config_entry: MockConfigEntry,
         mock_client: MagicMock,
         mock_hub_for_testing,
     ):
-        """测试卸载时服务取消注册。"""
+        """卸载唯一条目后服务仍在，调用报条目未加载。"""
         # 使用工厂函数创建设备
         mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         mock_config_entry.add_to_hass(hass)
@@ -803,10 +805,30 @@ class TestServiceRegistration:
                 await hass.config_entries.async_unload(mock_config_entry.entry_id)
                 await hass.async_block_till_done()
 
-        # 验证服务已取消注册
-        assert not hass.services.has_service(
-            DOMAIN, "trigger_scene"
-        ), "卸载后服务应该被取消注册"
+        # 服务在 async_setup 注册，卸载条目后仍在
+        for service in ("send_ir_keys", "send_ackeys", "trigger_scene", "press_switch"):
+            assert hass.services.has_service(
+                DOMAIN, service
+            ), f"卸载后服务 {service} 应保留"
+
+        mock_client.async_set_scene = AsyncMock(return_value=0)
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await hass.services.async_call(
+                DOMAIN,
+                "trigger_scene",
+                {
+                    ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id,
+                    "agt": "test_hub",
+                    "name": "test_scene",
+                },
+                blocking=True,
+            )
+        assert exc_info.value.translation_domain == DOMAIN
+        assert exc_info.value.translation_key == "config_entry_not_loaded"
+        assert exc_info.value.translation_placeholders == {
+            "entry_title": mock_config_entry.title
+        }
+        mock_client.async_set_scene.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_services_kept_when_other_entry_still_loaded(
@@ -815,10 +837,10 @@ class TestServiceRegistration:
         mock_client: MagicMock,
         mock_hub_for_testing,
     ):
-        """测试服务只在最后一个已加载条目卸载时注销。
+        """测试条目卸载不影响服务。
 
         先卸载第一个条目：另一条目仍已加载，服务保留。
-        再卸载第二个条目：第一个条目仍在 hass 中但未加载，服务注销。
+        再卸载第二个条目：已无已加载条目，服务仍保留（服务在 async_setup 注册）。
         """
         # 使用工厂函数创建设备
         mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
@@ -869,7 +891,7 @@ class TestServiceRegistration:
                 DOMAIN, service
             ), f"仍有已加载条目时服务 {service} 应该保留"
 
-        # 卸载第二个条目：第一个条目仍在 hass 中但未加载，不算已加载实例
+        # 卸载第二个条目：第一个条目仍在 hass 中但未加载，已无已加载条目
         with patch("custom_components.lifesmart.LifeSmartHub.async_unload"):
             with patch.object(
                 hass.config_entries, "async_unload_platforms", return_value=True
@@ -885,9 +907,58 @@ class TestServiceRegistration:
         ), "第一个条目应该仍在 hass 中"
         assert entries[0].state == ConfigEntryState.NOT_LOADED, "第一个条目应该未加载"
         for service in services:
-            assert not hass.services.has_service(
+            assert hass.services.has_service(
                 DOMAIN, service
-            ), f"最后一个已加载条目卸载后服务 {service} 应该注销"
+            ), f"最后一个已加载条目卸载后服务 {service} 应该保留"
+
+    @pytest.mark.asyncio
+    async def test_service_call_uses_new_client_after_reload(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+        mock_hub_for_testing,
+    ):
+        """reload 后服务调用落到新 hub 的客户端，不再用 reload 前的客户端。"""
+        mock_lifesmart_devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
+        old_client, new_client = MagicMock(), MagicMock()
+        for client in (old_client, new_client):
+            client.async_set_scene = AsyncMock(return_value=0)
+        service_data = {
+            ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id,
+            "agt": "test_hub",
+            "name": "test_scene",
+        }
+        mock_config_entry.add_to_hass(hass)
+
+        with patched_hub_setup(mock_lifesmart_devices, old_client):
+            assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
+            old_hub = mock_config_entry.runtime_data
+            await hass.services.async_call(
+                DOMAIN, "trigger_scene", service_data, blocking=True
+            )
+        old_client.async_set_scene.assert_called_once_with("test_hub", "test_scene")
+
+        with (
+            patched_hub_setup(mock_lifesmart_devices, new_client),
+            patch("custom_components.lifesmart.LifeSmartHub.async_unload"),
+        ):
+            assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
+            assert mock_config_entry.state == ConfigEntryState.LOADED
+            assert mock_config_entry.runtime_data is not old_hub
+            # 按 hub 实例返回客户端：若服务仍解析到 reload 前的 hub，会再次调用 old_client
+            with patch.object(
+                LifeSmartHub,
+                "get_client",
+                new=lambda hub: old_client if hub is old_hub else new_client,
+            ):
+                await hass.services.async_call(
+                    DOMAIN, "trigger_scene", service_data, blocking=True
+                )
+
+        new_client.async_set_scene.assert_called_once_with("test_hub", "test_scene")
+        old_client.async_set_scene.assert_called_once()
 
 
 # ==================== 配置条目生命周期测试类 ====================
