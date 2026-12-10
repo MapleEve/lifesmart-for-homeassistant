@@ -60,7 +60,7 @@ Review the common problems and solutions below before creating an issue report.
 **Symptoms:** Device status in HA doesn't match actual device state
 
 **Solutions:**
-1. **Check WebSocket connection:** In diagnostics data, verify `client_status.connected: true`
+1. **Check connection status:** For local entries, verify `client_status.connected: true` in diagnostics data; for cloud entries this value is `null` and cannot be used to judge the WebSocket connection state
 2. **Manual refresh:** Use "Reload Integration" in HA
 3. **Device exclusion:** Check if device is in exclusion list (integration options)
 4. **Gateway communication:** Verify device communicates properly with gateway
@@ -94,11 +94,11 @@ Review the common problems and solutions below before creating an issue report.
 **Symptoms:** Home Assistant consuming excessive memory
 
 **Diagnostics Check:**
-- Look for `problematic_devices` in diagnostics data
-- High device counts with errors
+- Check `hub_info.device_count` in diagnostics data for the total number of managed devices
+- For device errors, check the Home Assistant logs; diagnostics data does not record per-device errors
 
 **Solutions:**
-1. **Clean problematic devices:** Remove or fix devices causing errors
+1. **Fix devices reporting errors:** Find LifeSmart device errors in the Home Assistant logs, then remove or fix those devices
 2. **Device limit:** Consider reducing total device count
 3. **Integration restart:** Restart Home Assistant to clear memory leaks
 
@@ -114,30 +114,24 @@ Key fields to check in your diagnostics file:
 {
   "hub_info": {
     "device_count": 150,        // Total managed devices
-    "hub_count": 2,            // Number of LifeSmart gateways
-    "connected": true          // Connection status
+    "hub_count": 2             // Number of LifeSmart gateways
   },
   "client_status": {
     "client_type": "LifeSmartOpenAPIClient",  // Connection type
-    "connected": true                         // Current connection state
+    "connected": null                         // null for cloud entries
   },
   "concurrency_stats": {
     "active_operations": 2,    // Current operations
     "queue_size": 0           // Pending operations
-  },
-  "problematic_devices": {     // Devices with issues
-    "SL_SW_DM1": {
-      "count": 5,             // Error count
-      "last_seen": "2024-08-10 10:30:15"
-    }
   }
 }
 ```
 
+`client_status.connected` is `null` for cloud (`LifeSmartOpenAPIClient`) entries; for local entries it reads the client's connection state.
+
 ### Performance Monitoring
 - **Normal operation:** `active_operations` < 10, `queue_size` < 5
 - **Performance issues:** High queue sizes, many active operations
-- **Problem devices:** Any entries in `problematic_devices` indicate devices needing attention
 
 ---
 

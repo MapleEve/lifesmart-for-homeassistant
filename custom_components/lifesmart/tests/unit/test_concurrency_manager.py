@@ -24,19 +24,8 @@ async def test_safe_wrappers_return_values_track_stats_and_clear_active_operatio
         assert manager._held_locks[asyncio.current_task()] == "config_update"
         return value * 2
 
-    async def device_update(value):
-        return value + 10
-
     async def message_process(value):
         return value.upper()
-
-    async def sync_func():
-        assert manager._held_locks[asyncio.current_task()] == "device_sync"
-        return "synced"
-
-    async def recovery_func():
-        assert manager._held_locks[asyncio.current_task()] == "recovery"
-        return "recovered"
 
     async def conn_func():
         assert manager._held_locks[asyncio.current_task()] == "connection"
@@ -45,10 +34,7 @@ async def test_safe_wrappers_return_values_track_stats_and_clear_active_operatio
     assert await manager.safe_token_refresh(refresh, "token", suffix="ok") == "token-ok"
     assert await manager.safe_config_update(update, 1) == 2
     assert await manager.safe_config_update(update_async, 3) == 6
-    assert await manager.safe_device_update(device_update, 5) == 15
     assert await manager.safe_message_processing(message_process, "abc") == "ABC"
-    assert await manager.safe_device_sync(sync_func) == "synced"
-    assert await manager.safe_recovery_operation(recovery_func) == "recovered"
     assert await manager.safe_connection_operation(conn_func) == "connected"
 
     stats = manager.get_concurrency_stats()
@@ -70,16 +56,7 @@ async def test_safe_wrappers_raise_and_cleanup_active_state():
         await manager.safe_token_refresh(broken)
 
     with pytest.raises(ValueError, match="boom"):
-        await manager.safe_device_update(broken)
-
-    with pytest.raises(ValueError, match="boom"):
         await manager.safe_message_processing(broken)
-
-    with pytest.raises(ValueError, match="boom"):
-        await manager.safe_device_sync(broken)
-
-    with pytest.raises(ValueError, match="boom"):
-        await manager.safe_recovery_operation(broken)
 
     with pytest.raises(ValueError, match="boom"):
         await manager.safe_connection_operation(broken)

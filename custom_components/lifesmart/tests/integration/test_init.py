@@ -1625,3 +1625,102 @@ class TestEntryLifecycleContracts:
         (connect_task,) = connect_tasks
         assert connect_task.done()
         assert connect_task.cancelled()
+
+    @pytest.mark.asyncio
+    async def test_local_push_boundary_dispatches_normalized_fields(
+        self, hass: HomeAssistant, mock_local_config_entry: MockConfigEntry
+    ):
+        """8888 推送边界：非 dict 的 msg 不分发；agt/me 为 None 以空串分发；整数 idx 按 str 分发。"""
+        devices = create_gen2_devices(["SL_OL"])
+        device = devices[0]
+        devtype = device[DEVICE_TYPE_KEY]
+        agt = device[HUB_ID_KEY]
+        me = device[DEVICE_ID_KEY]
+        connect_tasks = []
+        client = _local_tcp_client(devices, connect_tasks)
+        mock_local_config_entry.add_to_hass(hass)
+
+        with patch(
+            "custom_components.lifesmart.core.hub.LifeSmartTCPClient",
+            return_value=client,
+        ):
+            assert await hass.config_entries.async_setup(
+                mock_local_config_entry.entry_id
+            )
+        assert mock_local_config_entry.state is ConfigEntryState.LOADED
+
+        packets = {
+            "agt_none": (
+                {
+                    DEVICE_TYPE_KEY: devtype,
+                    HUB_ID_KEY: None,
+                    DEVICE_ID_KEY: me,
+                    SUBDEVICE_INDEX_KEY: "O",
+                },
+                generate_unique_id(devtype, "", me, "O"),
+            ),
+            "me_none": (
+                {
+                    DEVICE_TYPE_KEY: devtype,
+                    HUB_ID_KEY: agt,
+                    DEVICE_ID_KEY: None,
+                    SUBDEVICE_INDEX_KEY: "O",
+                },
+                generate_unique_id(devtype, agt, "", "O"),
+            ),
+            "idx_int": (
+                {
+                    DEVICE_TYPE_KEY: devtype,
+                    HUB_ID_KEY: agt,
+                    DEVICE_ID_KEY: me,
+                    SUBDEVICE_INDEX_KEY: 1,
+                },
+                generate_unique_id(devtype, agt, me, "1"),
+            ),
+            # 最后一个包在改前改后都会分发，收到它即表示之前的包都已处理完。
+            "sentinel": (
+                {
+                    DEVICE_TYPE_KEY: devtype,
+                    HUB_ID_KEY: agt,
+                    DEVICE_ID_KEY: me,
+                    SUBDEVICE_INDEX_KEY: "O",
+                },
+                generate_unique_id(devtype, agt, me, "O"),
+            ),
+        }
+        received = {name: [] for name in packets}
+        sentinel_delivered = asyncio.Event()
+        unsubs = []
+        for name, (_msg, unique_id) in packets.items():
+
+            @callback
+            def on_update(data, name=name):
+                received[name].append(data)
+                if name == "sentinel":
+                    sentinel_delivered.set()
+
+            unsubs.append(
+                async_dispatcher_connect(
+                    hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", on_update
+                )
+            )
+
+        callback_fn = mock_local_config_entry.runtime_data._local_update_callback
+        try:
+            with patch(
+                "custom_components.lifesmart.core.hub.async_dispatcher_send"
+            ) as mock_dispatcher:
+                await callback_fn({"reload": True})
+                await callback_fn({"msg": "text"})
+                mock_dispatcher.assert_not_called()
+            for msg, _unique_id in packets.values():
+                await callback_fn({"msg": msg})
+            async with asyncio.timeout(5):
+                await sentinel_delivered.wait()
+        finally:
+            for unsub in unsubs:
+                unsub()
+
+        assert received == {name: [msg] for name, (msg, _uid) in packets.items()}
+
+        assert await hass.config_entries.async_unload(mock_local_config_entry.entry_id)

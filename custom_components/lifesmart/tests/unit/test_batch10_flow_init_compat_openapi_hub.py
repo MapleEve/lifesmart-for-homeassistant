@@ -47,12 +47,14 @@ from custom_components.lifesmart.core.const import (
     DEVICE_ID_KEY,
     DOMAIN,
     HUB_ID_KEY,
+    LIFESMART_SIGNAL_UPDATE_ENTITY,
 )
 from custom_components.lifesmart.core.concurrency_manager import ConcurrencyManager
 from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
     LifeSmartAuthError,
 )
+from custom_components.lifesmart.core.helpers import generate_unique_id
 from custom_components.lifesmart.core.hub import LifeSmartHub, LifeSmartStateManager
 
 from ..utils.helpers import create_mock_hub
@@ -404,34 +406,19 @@ async def test_hub_local_setup_and_data_error_paths(hass, cloud_entry):
 
     cloud_entry.add_to_hass(hass)
     hub = LifeSmartHub(hass, cloud_entry)
-    tasks = []
-
-    def capture_task(coro):
-        tasks.append(coro)
-        coro.close()
-        return MagicMock()
+    msg = {DEVICE_ID_KEY: "dev", HUB_ID_KEY: "hub"}
 
     with patch(
-        "custom_components.lifesmart.core.hub.asyncio.create_task", capture_task
-    ):
+        "custom_components.lifesmart.core.hub.async_dispatcher_send"
+    ) as dispatch:
         await hub.data_update_handler({})
-        await hub.data_update_handler(
-            {"msg": {DEVICE_ID_KEY: "dev", HUB_ID_KEY: "hub"}}
-        )
-    assert len(tasks) == 0
+        dispatch.assert_not_called()
+        await hub.data_update_handler({"msg": msg})
 
-    def key_error_filter(*_args):
-        raise KeyError("missing")
-
-    with (
-        patch.object(hub, "_should_filter_device", side_effect=key_error_filter),
-        patch("custom_components.lifesmart.core.hub.asyncio.create_task", capture_task),
-    ):
-        await hub.data_update_handler({"msg": {"devtype": "TYPE"}})
-    assert tasks
-
-    hub._problematic_devices = None
-    await hub._mark_device_problematic("TYPE")
+    unique_id = generate_unique_id("unknown", "hub", "dev", "")
+    dispatch.assert_called_once_with(
+        hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", msg
+    )
 
 
 class _FakeWs:

@@ -60,7 +60,7 @@
 **症状：** HA中的设备状态与实际设备状态不匹配
 
 **解决方案：**
-1. **检查WebSocket连接：** 在诊断数据中验证 `client_status.connected: true`
+1. **检查连接状态：** 本地条目在诊断数据中验证 `client_status.connected: true`；云端条目该值为 `null`，不能用来判断 WebSocket 连接状态
 2. **手动刷新：** 在HA中使用"重新加载集成"
 3. **设备排除：** 检查设备是否在排除列表中（集成选项）
 4. **网关通信：** 验证设备与网关通信正常
@@ -94,11 +94,11 @@
 **症状：** Home Assistant占用过多内存
 
 **诊断检查：**
-- 查看诊断数据中的 `problematic_devices`
-- 设备数量多且出现错误
+- 查看诊断数据中的 `hub_info.device_count`，了解管理的设备总数
+- 设备错误请查看 Home Assistant 日志；诊断数据不记录单个设备的错误
 
 **解决方案：**
-1. **清理问题设备：** 移除或修复导致错误的设备
+1. **修复报错设备：** 在 Home Assistant 日志中找到 LifeSmart 设备的错误，再移除或修复这些设备
 2. **设备限制：** 考虑减少总设备数量
 3. **集成重启：** 重启Home Assistant以清理内存泄漏
 
@@ -114,30 +114,24 @@
 {
   "hub_info": {
     "device_count": 150,        // 管理的设备总数
-    "hub_count": 2,            // LifeSmart网关数量
-    "connected": true          // 连接状态
+    "hub_count": 2             // LifeSmart网关数量
   },
   "client_status": {
     "client_type": "LifeSmartOpenAPIClient",  // 连接类型
-    "connected": true                         // 当前连接状态
+    "connected": null                         // 云端条目为 null
   },
   "concurrency_stats": {
     "active_operations": 2,    // 当前操作数
     "queue_size": 0           // 待处理操作数
-  },
-  "problematic_devices": {     // 有问题的设备
-    "SL_SW_DM1": {
-      "count": 5,             // 错误计数
-      "last_seen": "2024-08-10 10:30:15"
-    }
   }
 }
 ```
 
+云端（`LifeSmartOpenAPIClient`）条目的 `client_status.connected` 为 `null`；本地条目读取客户端的连接状态。
+
 ### 性能监控
 - **正常运行：** `active_operations` < 10, `queue_size` < 5
 - **性能问题：** 队列大小高，活动操作多
-- **问题设备：** `problematic_devices` 中的任何条目表示需要注意的设备
 
 ---
 

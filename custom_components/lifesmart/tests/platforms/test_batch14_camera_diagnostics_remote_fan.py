@@ -6,11 +6,23 @@ HTTP/client, resolver, and dispatcher boundaries. No live network is used.
 
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, create_autospec
 
 import pytest
+from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH, CONN_CLASS_LOCAL_PUSH
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_PORT,
+    CONF_TYPE,
+    CONF_USERNAME,
+)
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.lifesmart.core.client import (
+    LifeSmartOpenAPIClient,
+    LifeSmartTCPClient,
+)
 from custom_components.lifesmart.core.const import (
     CMD_TYPE_OFF,
     CMD_TYPE_ON,
@@ -26,6 +38,7 @@ from custom_components.lifesmart.core.const import (
     HUB_ID_KEY,
 )
 from ..utils.helpers import attach_hub, create_mock_hub, set_hub_devices
+from ..utils.typed_factories import create_mock_config_data, create_mock_oapi_client
 
 
 def _import_camera_module_or_skip():
@@ -162,7 +175,7 @@ class TestBatch14Diagnostics:
             "error": "集成数据不存在"
         }
 
-        client = SimpleNamespace(is_connected=MagicMock(return_value=True))
+        client = SimpleNamespace(is_connected=True)
         devices = [
             _device(data={"P1": {"type": 1, "val": 20}, "RAW": "nonstandard"}),
             _device(me="dev2", hub="hub2", data={"P2": {"type": 2}}),
@@ -170,23 +183,21 @@ class TestBatch14Diagnostics:
         hub = create_mock_hub(devices, client)
         hub.get_exclude_config.return_value = ({"devx"}, {"hubx"})
         hub.get_concurrency_stats.return_value = {"active": 1}
-        hub._problematic_devices = {"BROKEN": {"count": 2, "timestamp": "now"}}
+        hub.connection_type = CONN_CLASS_CLOUD_PUSH
         attach_hub(hass, hub, mock_config_entry)
 
         result = await async_get_config_entry_diagnostics(hass, mock_config_entry)
 
-        assert result["collection_success"] is True
         assert result["hub_info"]["device_count"] == 2
         assert result["hub_info"]["hub_count"] == 2
         assert result["client_status"]["client_type"] == "SimpleNamespace"
-        assert result["client_status"]["connected"] is True
+        assert result["client_status"]["connected"] is None
         assert result["exclude_config"] == {
             "excluded_device_count": 1,
             "excluded_hub_count": 1,
         }
         assert result["concurrency_stats"] == {"active": 1}
         assert result["hubs"] == [{"hub_id": "hub1"}, {"hub_id": "hub2"}]
-        assert result["problematic_devices"]["BROKEN"]["count"] == 2
         assert result["devices"][0]["data_keys"] == ["P1", "RAW"]
 
         class Device:
@@ -223,22 +234,58 @@ class TestBatch14Diagnostics:
         assert _summarize_io_data({}) == {"summary": "无IO数据"}
         assert _summarize_io_data(None) == {"summary": "无IO数据"}
 
-        client.is_connected.side_effect = RuntimeError("connection probe failed")
-        hub.get_exclude_config.side_effect = RuntimeError("exclude failed")
-        hub.get_concurrency_stats.side_effect = RuntimeError("stats failed")
-        error_result = await async_get_config_entry_diagnostics(hass, mock_config_entry)
-        assert "connection_check_error" in error_result["client_status"]
-        assert error_result["exclude_config"] == {"error": "exclude failed"}
-        assert error_result["concurrency_stats"] == {"error": "stats failed"}
-
-        hub.get_devices.side_effect = RuntimeError("collection failed")
-        collected = await async_get_config_entry_diagnostics(hass, mock_config_entry)
-        assert collected["collection_success"] is False
-        assert collected["collection_error"]["error_type"] == "RuntimeError"
-        device_error = await async_get_device_diagnostics(
-            hass, mock_config_entry, Device()
+    @pytest.mark.asyncio
+    async def test_local_entry_connected_reads_client_property(self, hass):
+        """本地 entry：connected 读客户端的 is_connected 属性，True、False 都如实反映。"""
+        from custom_components.lifesmart.diagnostics import (
+            async_get_config_entry_diagnostics,
         )
-        assert device_error["collection_error"]["error_message"] == "collection failed"
+
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={
+                CONF_TYPE: CONN_CLASS_LOCAL_PUSH,
+                CONF_HOST: "192.0.2.20",
+                CONF_PORT: 8888,
+                CONF_USERNAME: "admin",
+                CONF_PASSWORD: "pass",
+            },
+            entry_id="batch14_local_diag",
+        )
+        client = create_autospec(LifeSmartTCPClient, instance=True)
+        hub = create_mock_hub([_device()], client)
+        hub.connection_type = CONN_CLASS_LOCAL_PUSH
+        attach_hub(hass, hub, entry)
+
+        type(client).is_connected = PropertyMock(return_value=True)
+        result = await async_get_config_entry_diagnostics(hass, entry)
+        assert result["client_status"]["connected"] is True
+        assert "connection_check_error" not in result["client_status"]
+
+        type(client).is_connected = PropertyMock(return_value=False)
+        result = await async_get_config_entry_diagnostics(hass, entry)
+        assert result["client_status"]["connected"] is False
+        assert "connection_check_error" not in result["client_status"]
+
+    @pytest.mark.asyncio
+    async def test_cloud_entry_without_conn_type_reports_connected_none(self, hass):
+        """经 UI 创建的云端 entry 不存 CONF_TYPE：诊断正常返回，connected 为 None。"""
+        from custom_components.lifesmart.diagnostics import (
+            async_get_config_entry_diagnostics,
+        )
+
+        data = create_mock_config_data()
+        del data[CONF_TYPE]
+        entry = MockConfigEntry(domain=DOMAIN, data=data, entry_id="batch14_cloud_diag")
+        client = create_mock_oapi_client(spec=LifeSmartOpenAPIClient)
+        hub = create_mock_hub([_device()], client)
+        hub.connection_type = CONN_CLASS_CLOUD_PUSH
+        attach_hub(hass, hub, entry)
+
+        result = await async_get_config_entry_diagnostics(hass, entry)
+
+        assert result["client_status"]["connected"] is None
+        assert result["hub_info"]["type"] == "unknown"
 
 
 class TestBatch14Remote:

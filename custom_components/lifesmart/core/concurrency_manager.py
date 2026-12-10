@@ -35,12 +35,9 @@ class ConcurrencyManager:
         """初始化并发控制管理器。"""
         # 核心锁机制
         self._token_refresh_lock = asyncio.Lock()
-        self._device_update_semaphore = asyncio.Semaphore(10)
         self._connection_lock = asyncio.Lock()
         self._message_processing_lock = asyncio.Lock()
         self._config_update_lock = asyncio.Lock()
-        self._device_sync_lock = asyncio.Lock()
-        self._recovery_lock = asyncio.Lock()
 
         # 消息处理队列和限流
         self._message_queue: asyncio.Queue = asyncio.Queue(maxsize=1000)
@@ -59,8 +56,6 @@ class ConcurrencyManager:
             "config_update": 2,
             "connection": 3,
             "message_processing": 4,
-            "device_sync": 5,
-            "recovery": 6,
         }
         self._held_locks: Dict[asyncio.Task, str] = {}
 
@@ -146,33 +141,6 @@ class ConcurrencyManager:
                 self._held_locks.pop(current_task, None)
             self._active_operations.discard(operation_id)
 
-    async def safe_device_update(self, update_func: Callable, *args, **kwargs) -> Any:
-        """限流的设备更新操作。
-
-        Args:
-            update_func: 更新函数
-            *args: 位置参数
-            **kwargs: 关键字参数
-
-        Returns:
-            更新函数的返回值
-
-        Raises:
-            Exception: 更新过程中的异常
-        """
-        operation_id = f"device_update_{id(update_func)}"
-
-        try:
-            self._active_operations.add(operation_id)
-            async with self._device_update_semaphore:
-                _LOGGER.debug("获取设备更新信号量: %s", operation_id)
-                return await update_func(*args, **kwargs)
-        except Exception as e:
-            _LOGGER.error("设备更新操作异常: %s", e)
-            raise
-        finally:
-            self._active_operations.discard(operation_id)
-
     async def safe_message_processing(
         self, process_func: Callable, *args, **kwargs
     ) -> Any:
@@ -200,76 +168,6 @@ class ConcurrencyManager:
             _LOGGER.error("消息处理操作异常: %s", e)
             raise
         finally:
-            self._active_operations.discard(operation_id)
-
-    async def safe_device_sync(self, sync_func: Callable, *args, **kwargs) -> Any:
-        """线程安全的设备同步操作。
-
-        Args:
-            sync_func: 同步函数
-            *args: 位置参数
-            **kwargs: 关键字参数
-
-        Returns:
-            同步函数的返回值
-
-        Raises:
-            Exception: 同步过程中的异常
-        """
-        operation_id = f"device_sync_{id(sync_func)}"
-
-        try:
-            self._active_operations.add(operation_id)
-            async with self._device_sync_lock:
-                current_task = asyncio.current_task()
-                if current_task:
-                    self._held_locks[current_task] = "device_sync"
-                _LOGGER.debug("获取设备同步锁: %s", operation_id)
-
-                return await sync_func(*args, **kwargs)
-        except Exception as e:
-            _LOGGER.error("设备同步操作异常: %s", e)
-            raise
-        finally:
-            current_task = asyncio.current_task()
-            if current_task:
-                self._held_locks.pop(current_task, None)
-            self._active_operations.discard(operation_id)
-
-    async def safe_recovery_operation(
-        self, recovery_func: Callable, *args, **kwargs
-    ) -> Any:
-        """线程安全的故障恢复操作。
-
-        Args:
-            recovery_func: 恢复函数
-            *args: 位置参数
-            **kwargs: 关键字参数
-
-        Returns:
-            恢复函数的返回值
-
-        Raises:
-            Exception: 恢复过程中的异常
-        """
-        operation_id = f"recovery_{id(recovery_func)}"
-
-        try:
-            self._active_operations.add(operation_id)
-            async with self._recovery_lock:
-                current_task = asyncio.current_task()
-                if current_task:
-                    self._held_locks[current_task] = "recovery"
-                _LOGGER.debug("获取故障恢复锁: %s", operation_id)
-
-                return await recovery_func(*args, **kwargs)
-        except Exception as e:
-            _LOGGER.error("故障恢复操作异常: %s", e)
-            raise
-        finally:
-            current_task = asyncio.current_task()
-            if current_task:
-                self._held_locks.pop(current_task, None)
             self._active_operations.discard(operation_id)
 
     async def safe_connection_operation(

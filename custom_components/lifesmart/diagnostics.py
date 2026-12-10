@@ -1,22 +1,11 @@
-"""LifeSmart 诊断数据收集器。
-
-此模块实现Home Assistant标准的诊断功能，
-收集集成状态、配置信息和设备数据用于故障排查。
-
-修复版本：
-- 使用正确的Hub架构方法
-- 使用字典访问模式处理设备数据
-- 添加错误处理和数据验证
-- 保持安全的数据脱敏
-"""
+"""LifeSmart 诊断：收集 entry 配置、hub 设备表与客户端状态，脱敏后返回。"""
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH, ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from .core.const import (
@@ -30,8 +19,6 @@ from .core.const import (
     MANUFACTURER,
 )
 from .core.hub import LifeSmartConfigEntry
-
-_LOGGER = logging.getLogger(__name__)
 
 # 需要脱敏的敏感字段
 TO_REDACT = {
@@ -68,7 +55,11 @@ async def async_get_config_entry_diagnostics(
 
     hub = config_entry.runtime_data
 
-    # 收集基础配置信息
+    devices = hub.get_devices()
+    # 统计Hub信息
+    hubs = {device[HUB_ID_KEY] for device in devices if HUB_ID_KEY in device}
+    exclude_devices, exclude_hubs = hub.get_exclude_config()
+
     diagnostics_data = {
         "config_entry": {
             "title": config_entry.title,
@@ -82,8 +73,8 @@ async def async_get_config_entry_diagnostics(
         },
         "hub_info": {
             "type": config_entry.data.get("type", "unknown"),
-            "device_count": 0,
-            "hub_count": 0,
+            "device_count": len(devices),
+            "hub_count": len(hubs),
             "manufacturer": MANUFACTURER,
         },
         "client_status": {
@@ -91,111 +82,48 @@ async def async_get_config_entry_diagnostics(
             "connected": False,
         },
         "devices": [],
-        "hubs": [],
-        "exclude_config": {},
-        "concurrency_stats": {},
+        "hubs": [
+            async_redact_data({"hub_id": hub_id}, TO_REDACT) for hub_id in sorted(hubs)
+        ],
+        "exclude_config": {
+            "excluded_device_count": len(exclude_devices),
+            "excluded_hub_count": len(exclude_hubs),
+        },
+        "concurrency_stats": hub.get_concurrency_stats(),
     }
 
-    try:
-        # 收集Hub状态信息 - 使用正确的Hub方法
-        devices = hub.get_devices()
-        diagnostics_data["hub_info"]["device_count"] = len(devices)
+    # 收集设备信息（限制前15个设备避免数据过大）
+    device_sample = devices[:15] if len(devices) > 15 else devices
 
-        # 收集设备信息（限制前15个设备避免数据过大）
-        device_sample = devices[:15] if len(devices) > 15 else devices
-
-        # 统计Hub信息
-        hubs = set()
-        for device in devices:
-            if HUB_ID_KEY in device:
-                hubs.add(device[HUB_ID_KEY])
-        diagnostics_data["hub_info"]["hub_count"] = len(hubs)
-
-        for device in device_sample:
-            try:
-                # 使用字典访问模式，符合实际架构
-                device_info = {
-                    "device_id": device.get(DEVICE_ID_KEY, "unknown"),
-                    "device_type": device.get(DEVICE_TYPE_KEY, "unknown"),
-                    "device_name": device.get(DEVICE_NAME_KEY, "unknown"),
-                    "hub_id": device.get(HUB_ID_KEY, "unknown"),
-                    "full_class": device.get(DEVICE_FULLCLS_KEY, "unknown"),
-                    "version": device.get(DEVICE_VERSION_KEY, "unknown"),
-                    "data_keys": (
-                        list(device.get(DEVICE_DATA_KEY, {}).keys())
-                        if device.get(DEVICE_DATA_KEY)
-                        else []
-                    ),
-                    "data_count": len(device.get(DEVICE_DATA_KEY, {})),
-                }
-                diagnostics_data["devices"].append(
-                    async_redact_data(device_info, TO_REDACT)
-                )
-            except Exception as e:
-                _LOGGER.warning("收集设备诊断信息时跳过异常设备: %s", e)
-                diagnostics_data["devices"].append(
-                    {"error": f"设备数据异常: {type(e).__name__}"}
-                )
-
-        # 收集客户端状态 - 使用正确的Hub方法
-        client = hub.get_client()
-        if client:
-            diagnostics_data["client_status"] = {
-                "client_type": type(client).__name__,
-                "connected": hasattr(client, "is_connected")
-                and callable(getattr(client, "is_connected", None)),
-            }
-
-            # 安全检查连接状态
-            if hasattr(client, "is_connected"):
-                try:
-                    diagnostics_data["client_status"][
-                        "connected"
-                    ] = client.is_connected()
-                except Exception as e:
-                    diagnostics_data["client_status"]["connection_check_error"] = str(e)
-
-        # 收集排除配置信息
-        try:
-            exclude_devices, exclude_hubs = hub.get_exclude_config()
-            diagnostics_data["exclude_config"] = {
-                "excluded_device_count": len(exclude_devices),
-                "excluded_hub_count": len(exclude_hubs),
-            }
-        except Exception as e:
-            diagnostics_data["exclude_config"] = {"error": str(e)}
-
-        # 收集并发控制统计
-        try:
-            diagnostics_data["concurrency_stats"] = hub.get_concurrency_stats()
-        except Exception as e:
-            diagnostics_data["concurrency_stats"] = {"error": str(e)}
-
-        # 收集Hub列表信息
-        diagnostics_data["hubs"] = [
-            async_redact_data({"hub_id": hub_id}, TO_REDACT) for hub_id in sorted(hubs)
-        ]
-
-        # 收集问题设备信息（如果存在）
-        if hasattr(hub, "_problematic_devices"):
-            diagnostics_data["problematic_devices"] = {
-                device_type: {
-                    "count": info.get("count", 0),
-                    "last_seen": str(info.get("timestamp", "unknown")),
-                }
-                for device_type, info in hub._problematic_devices.items()
-            }
-
-    except Exception as e:
-        # 如果收集过程出错，至少返回基本信息和错误
-        _LOGGER.error("收集诊断数据时发生异常: %s", e, exc_info=True)
-        diagnostics_data["collection_error"] = {
-            "error_type": type(e).__name__,
-            "error_message": str(e),
+    for device in device_sample:
+        device_info = {
+            "device_id": device.get(DEVICE_ID_KEY, "unknown"),
+            "device_type": device.get(DEVICE_TYPE_KEY, "unknown"),
+            "device_name": device.get(DEVICE_NAME_KEY, "unknown"),
+            "hub_id": device.get(HUB_ID_KEY, "unknown"),
+            "full_class": device.get(DEVICE_FULLCLS_KEY, "unknown"),
+            "version": device.get(DEVICE_VERSION_KEY, "unknown"),
+            "data_keys": (
+                list(device.get(DEVICE_DATA_KEY, {}).keys())
+                if device.get(DEVICE_DATA_KEY)
+                else []
+            ),
+            "data_count": len(device.get(DEVICE_DATA_KEY, {})),
         }
-        diagnostics_data["collection_success"] = False
-    else:
-        diagnostics_data["collection_success"] = True
+        diagnostics_data["devices"].append(async_redact_data(device_info, TO_REDACT))
+
+    # 收集客户端状态
+    client = hub.get_client()
+    if client:
+        # 本地客户端的 is_connected 是属性；云端客户端没有连接状态，记为 None
+        diagnostics_data["client_status"] = {
+            "client_type": type(client).__name__,
+            "connected": (
+                None
+                if hub.connection_type == CONN_CLASS_CLOUD_PUSH
+                else client.is_connected
+            ),
+        }
 
     return async_redact_data(diagnostics_data, TO_REDACT)
 
@@ -237,44 +165,36 @@ async def async_get_device_diagnostics(
         "collection_success": False,
     }
 
-    try:
-        # 尝试从Hub的设备列表中找到对应的原始设备数据
-        devices = hub.get_devices()
-        matched_device = None
+    # 尝试从Hub的设备列表中找到对应的原始设备数据
+    devices = hub.get_devices()
+    matched_device = None
 
-        # 通过设备标识符匹配
-        for lifesmart_device in devices:
-            device_id = lifesmart_device.get(DEVICE_ID_KEY)
-            if device_id and any(
-                str(device_id) in identifier_tuple
-                for identifier_tuple in (device.identifiers or [])
-            ):
-                matched_device = lifesmart_device
-                break
+    # 通过设备标识符匹配
+    for lifesmart_device in devices:
+        device_id = lifesmart_device.get(DEVICE_ID_KEY)
+        if device_id and any(
+            str(device_id) in identifier_tuple
+            for identifier_tuple in (device.identifiers or [])
+        ):
+            matched_device = lifesmart_device
+            break
 
-        if matched_device:
-            # 收集原始设备数据（安全访问）
-            device_diagnostics["raw_device_data"] = {
-                "device_id": matched_device.get(DEVICE_ID_KEY, "unknown"),
-                "device_type": matched_device.get(DEVICE_TYPE_KEY, "unknown"),
-                "device_name": matched_device.get(DEVICE_NAME_KEY, "unknown"),
-                "hub_id": matched_device.get(HUB_ID_KEY, "unknown"),
-                "full_class": matched_device.get(DEVICE_FULLCLS_KEY, "unknown"),
-                "version": matched_device.get(DEVICE_VERSION_KEY, "unknown"),
-                "io_data_summary": _summarize_io_data(
-                    matched_device.get(DEVICE_DATA_KEY, {})
-                ),
-            }
-            device_diagnostics["collection_success"] = True
-        else:
-            device_diagnostics["raw_device_data"] = "未找到对应的LifeSmart设备数据"
-
-    except Exception as e:
-        _LOGGER.error("收集设备诊断数据时发生异常: %s", e, exc_info=True)
-        device_diagnostics["collection_error"] = {
-            "error_type": type(e).__name__,
-            "error_message": str(e),
+    if matched_device:
+        # 收集原始设备数据
+        device_diagnostics["raw_device_data"] = {
+            "device_id": matched_device.get(DEVICE_ID_KEY, "unknown"),
+            "device_type": matched_device.get(DEVICE_TYPE_KEY, "unknown"),
+            "device_name": matched_device.get(DEVICE_NAME_KEY, "unknown"),
+            "hub_id": matched_device.get(HUB_ID_KEY, "unknown"),
+            "full_class": matched_device.get(DEVICE_FULLCLS_KEY, "unknown"),
+            "version": matched_device.get(DEVICE_VERSION_KEY, "unknown"),
+            "io_data_summary": _summarize_io_data(
+                matched_device.get(DEVICE_DATA_KEY, {})
+            ),
         }
+        device_diagnostics["collection_success"] = True
+    else:
+        device_diagnostics["raw_device_data"] = "未找到对应的LifeSmart设备数据"
 
     return async_redact_data(device_diagnostics, TO_REDACT)
 
