@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import voluptuous as vol
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import ATTR_CONFIG_ENTRY_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -28,7 +28,10 @@ from custom_components.lifesmart.core.const import (
     DOMAIN,
     HUB_ID_KEY,
 )
-from custom_components.lifesmart.core.exceptions import LifeSmartAPIError
+from custom_components.lifesmart.core.exceptions import (
+    LifeSmartAPIError,
+    LifeSmartAuthError,
+)
 from custom_components.lifesmart.core.helpers import generate_unique_id
 from ..utils.helpers import (
     attach_hub,
@@ -51,6 +54,9 @@ EXCEPTION_KEYS = {
     "api_error": ("error",),
     "communication_error": ("error",),
     "command_failed": ("code",),
+    "auth_failed": (),
+    "cannot_connect": ("error",),
+    "auth_error": ("error",),
 }
 TRANSLATIONS_DIR = Path(__file__).parents[2] / "translations"
 
@@ -154,6 +160,23 @@ def _attach_entry(hass, index, client, devices=None):
     return attach_hub(hass, create_mock_hub(devices, client), entry)
 
 
+def _attach_cloud_entry(hass, index, client):
+    """挂一个带云端 data 的已加载 entry（reauth 流程读 entry 数据）。"""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=create_mock_config_data(),
+        entry_id=f"services_cloud_entry_{index}",
+        title=f"Services Cloud {index}",
+    )
+    devices = filter_devices_by_hub(create_mock_lifesmart_devices(), index)
+    return attach_hub(hass, create_mock_hub(devices, client), entry)
+
+
+def _reauth_flows(hass, entry):
+    """返回 entry 上进行中的 reauth 流程。"""
+    return list(entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+
+
 class TestServiceRegistration:
     """服务注册。"""
 
@@ -179,7 +202,7 @@ class TestServiceRegistration:
 
     @pytest.mark.parametrize("filename", ["en.json", "zh-Hans.json"])
     def test_exception_translations_present(self, filename):
-        """服务用到的每个翻译键都在翻译文件 exceptions 段，消息含对应占位符。"""
+        """exceptions 段的键集合等于 EXCEPTION_KEYS（服务与 hub setup 用到的键），消息含对应占位符。"""
         exceptions = json.loads(
             (TRANSLATIONS_DIR / filename).read_text(encoding="utf-8")
         )["exceptions"]
@@ -516,6 +539,82 @@ class TestAgtServices:
         assert exc_info.value is error
 
 
+class TestAgtServiceAuthErrors:
+    """客户端鉴权错误：用户授权类错误码对目标 entry 发起 reauth，其余仍为 api_error。"""
+
+    @pytest.fixture
+    def mock_client(self):
+        """提供各下发方法返回 0 的客户端替身。"""
+        return _create_client()
+
+    @pytest.fixture
+    def cloud_entry(self, hass: HomeAssistant, setup_services, mock_client):
+        """提供一个带云端 data 的已加载 entry，其 hub 客户端为 mock_client。"""
+        return _attach_cloud_entry(hass, 0, mock_client)
+
+    @pytest.mark.parametrize("code", [10005, 10006])
+    @pytest.mark.parametrize(
+        "service,build_data,client_method",
+        [
+            ("send_ir_keys", _ir_keys_data, "async_send_ir_key"),
+            ("trigger_scene", _scene_data, "async_set_scene"),
+        ],
+    )
+    async def test_credential_error_starts_reauth(
+        self,
+        hass: HomeAssistant,
+        cloud_entry,
+        mock_client,
+        service,
+        build_data,
+        client_method,
+        code,
+    ):
+        """10005、10006：报 auth_error，并对该 entry 发起一个 reauth 流程。"""
+        err = LifeSmartAuthError("credential rejected", code)
+        getattr(mock_client, client_method).side_effect = err
+
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await hass.services.async_call(
+                DOMAIN, service, build_data(cloud_entry.entry_id), blocking=True
+            )
+
+        _assert_translated(exc_info.value, "auth_error", {"error": str(err)})
+        assert exc_info.value.__cause__ is err
+        await hass.async_block_till_done()
+        flows = _reauth_flows(hass, cloud_entry)
+        assert len(flows) == 1
+        assert flows[0]["context"]["entry_id"] == cloud_entry.entry_id
+
+    @pytest.mark.parametrize(
+        "err",
+        [
+            LifeSmartAuthError("signature rejected", 10004),
+            LifeSmartAuthError("auth failed without code", None),
+            LifeSmartAPIError("server error", 10008),
+            LifeSmartAPIError("network unstable", 10011),
+        ],
+        ids=["auth_10004", "auth_none", "api_10008", "api_10011"],
+    )
+    async def test_non_credential_error_keeps_api_error(
+        self, hass: HomeAssistant, cloud_entry, mock_client, err
+    ):
+        """非用户授权类错误码：仍报 api_error，不发起 reauth。"""
+        mock_client.async_send_ir_key.side_effect = err
+
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await hass.services.async_call(
+                DOMAIN,
+                "send_ir_keys",
+                _ir_keys_data(cloud_entry.entry_id),
+                blocking=True,
+            )
+
+        _assert_translated(exc_info.value, "api_error", {"error": str(err)})
+        await hass.async_block_till_done()
+        assert _reauth_flows(hass, cloud_entry) == []
+
+
 class TestAgtServiceSchema:
     """schema：类型转换、未声明字段、ai/idx 与 key/keys。"""
 
@@ -833,6 +932,28 @@ class TestAgtServiceRouting:
 
         clients[0].async_set_scene.assert_called_once_with(get_hub_id(1), "scene_123")
         clients[1].async_set_scene.assert_not_called()
+
+    async def test_credential_error_reauths_only_target_entry(
+        self, hass: HomeAssistant, setup_services, clients
+    ):
+        """两个云端 entry：只对处理该调用的 entry 发起 reauth。"""
+        entries = [_attach_cloud_entry(hass, i, clients[i]) for i in range(2)]
+        err = LifeSmartAuthError("credential rejected", 10005)
+        clients[1].async_send_ir_key.side_effect = err
+
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await hass.services.async_call(
+                DOMAIN,
+                "send_ir_keys",
+                _ir_keys_data(entries[1].entry_id, get_hub_id(1)),
+                blocking=True,
+            )
+
+        _assert_translated(exc_info.value, "auth_error", {"error": str(err)})
+        await hass.async_block_till_done()
+        assert len(_reauth_flows(hass, entries[1])) == 1
+        assert _reauth_flows(hass, entries[0]) == []
+        clients[0].async_send_ir_key.assert_not_called()
 
 
 class TestPressSwitch:

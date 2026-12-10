@@ -14,11 +14,12 @@ LifeSmart 集成核心功能测试套件。
 """
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
 import voluptuous as vol
 from homeassistant.config_entries import (
+    SOURCE_REAUTH,
     ConfigEntryState,
     CONN_CLASS_CLOUD_PUSH,
     CONN_CLASS_LOCAL_PUSH,
@@ -30,22 +31,36 @@ from homeassistant.const import (
     CONF_PORT,
     CONF_TYPE,
     CONF_USERNAME,
+    Platform,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.lifesmart import _get_active_platforms
+from custom_components.lifesmart.core.client import LifeSmartTCPClient
+from custom_components.lifesmart.core.concurrency_manager import ConcurrencyManager
 from custom_components.lifesmart.core.const import (
+    DEVICE_DATA_KEY,
+    DEVICE_ID_KEY,
+    DEVICE_TYPE_KEY,
     DOMAIN,
     CMD_TYPE_ON,
+    HUB_ID_KEY,
+    LIFESMART_SIGNAL_UPDATE_ENTITY,
+    SUBDEVICE_INDEX_KEY,
 )
 from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
     LifeSmartAuthError,
 )
-from custom_components.lifesmart.core.hub import LifeSmartHub
+from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.hub import LifeSmartHub, LifeSmartStateManager
 from ..utils.typed_factories import (
     create_gen2_devices,
+    create_mock_config_data,
     create_mock_failed_oapi_client,
     create_mock_config_data_with_validation,
     create_virtual_test_devices,
@@ -253,6 +268,7 @@ class TestIntegrationLifecycle:
         assert (
             len(mock_config_entry.update_listeners) == 1
         ), "setup 应注册一个更新监听器"
+        forwarded_platforms = mock_config_entry.runtime_data.platforms
 
         # 测试卸载
         with patch(
@@ -272,6 +288,9 @@ class TestIntegrationLifecycle:
                 ), "卸载后配置条目状态应该为未加载"
                 mock_hub_unload.assert_called_once()
                 mock_unload_platforms.assert_called_once()
+                assert (
+                    mock_unload_platforms.call_args[0][1] == forwarded_platforms
+                ), "卸载的平台应等于 setup 时转发的平台"
 
         # 验证数据清理
         assert not hasattr(
@@ -613,6 +632,7 @@ class TestPlatformLoading:
         with patched_hub_setup(mock_lifesmart_devices, mock_client):
             await hass.config_entries.async_setup(mock_config_entry.entry_id)
             await hass.async_block_till_done()
+        forwarded_platforms = mock_config_entry.runtime_data.platforms
 
         # 测试卸载
         with patch("custom_components.lifesmart.LifeSmartHub.async_unload"):
@@ -633,13 +653,10 @@ class TestPlatformLoading:
                 called_args = mock_unload.call_args[0]
                 assert called_args[0] == mock_config_entry, "应该传递正确的配置条目"
                 platforms = called_args[1]
-                # 使用实际的SUPPORTED_PLATFORMS进行验证
-                from custom_components.lifesmart.core.const import SUPPORTED_PLATFORMS
-
-                expected_platforms = set(
-                    str(p).split(".")[-1] for p in SUPPORTED_PLATFORMS
-                )
-                assert set(platforms) == expected_platforms, "应该卸载所有平台"
+                assert platforms == forwarded_platforms, "应卸载 setup 时转发的平台"
+                assert platforms == _get_active_platforms(
+                    mock_lifesmart_devices
+                ), "转发的平台由设备表决定"
 
 
 # ==================== 服务注册和调用测试类 ====================
@@ -1259,3 +1276,352 @@ class TestConcurrencyAndPerformance:
             assert (
                 mock_config_entry.state == ConfigEntryState.NOT_LOADED
             ), f"循环 {cycle}: 卸载后状态应该正确"
+
+
+# ==================== entry 生命周期契约（A2c-1） ====================
+
+
+class _OpenWebSocket:
+    """处于打开状态的 websocket 替身：close() 后 closed 为 True。"""
+
+    def __init__(self):
+        self.closed = False
+
+    async def close(self, code=1000):
+        self.closed = True
+
+    async def wait_for_close(self):
+        return None
+
+
+def _local_tcp_client(devices, connect_tasks):
+    """8888 客户端替身：async_connect 记下当前任务后挂起，直到被取消。"""
+    client = create_autospec(LifeSmartTCPClient, instance=True)
+    client.async_get_all_devices.return_value = devices
+
+    async def connect(_callback):
+        connect_tasks.append(asyncio.current_task())
+        await asyncio.Event().wait()
+
+    client.async_connect.side_effect = connect
+    return client
+
+
+class TestEntryLifecycleContracts:
+    """经 hass.config_entries 驱动的 setup / unload 契约。"""
+
+    @pytest.mark.asyncio
+    async def test_unload_uses_forwarded_platforms(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+        mock_client: MagicMock,
+    ):
+        """卸载的平台集合等于 setup 时转发的平台集合。"""
+        devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
+        expected = _get_active_platforms(devices)
+        mock_config_entry.add_to_hass(hass)
+        with patched_hub_setup(devices, mock_client):
+            assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
+        hub = mock_config_entry.runtime_data
+
+        with patch.object(
+            hass.config_entries,
+            "async_unload_platforms",
+            wraps=hass.config_entries.async_unload_platforms,
+        ) as unload_platforms:
+            result = await hass.config_entries.async_unload(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
+
+        unload_platforms.assert_called_once()
+        assert set(unload_platforms.call_args[0][1]) == set(expected)
+        assert hub.platforms == expected
+        assert result is True
+        assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+
+    @pytest.mark.asyncio
+    async def test_unload_skips_platforms_loaded_only_by_others(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+        mock_client: MagicMock,
+        caplog,
+    ):
+        """本 entry 未转发的平台域被别处加载时，卸载不触碰该域，日志干净。"""
+        devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
+        assert Platform.CLIMATE not in _get_active_platforms(devices)
+        assert await async_setup_component(hass, Platform.CLIMATE, {})
+        mock_config_entry.add_to_hass(hass)
+        with patched_hub_setup(devices, mock_client):
+            assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
+
+        result = await hass.config_entries.async_unload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert result is True
+        assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+        assert "Config entry was never loaded!" not in caplog.text
+        assert "Ignored unload request" not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_hub_unload_error_marks_failed_unload(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+        mock_client: MagicMock,
+    ):
+        """hub 卸载抛错：entry 卸载返回 False，状态为 FAILED_UNLOAD。"""
+        mock_config_entry.add_to_hass(hass)
+        with patched_hub_setup([], mock_client):
+            assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
+
+        with patch(
+            "custom_components.lifesmart.core.hub.LifeSmartHub.async_unload",
+            side_effect=RuntimeError("hub cleanup failed"),
+        ):
+            result = await hass.config_entries.async_unload(mock_config_entry.entry_id)
+
+        assert result is False
+        assert mock_config_entry.state is ConfigEntryState.FAILED_UNLOAD
+
+    @pytest.mark.asyncio
+    async def test_setup_credential_error_starts_reauth(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+        mock_client: MagicMock,
+    ):
+        """真实 hub：refresh 返回 10005 → SETUP_ERROR（auth_failed），HA 发起 reauth。"""
+        mock_client.async_refresh_token.side_effect = LifeSmartAuthError(
+            "token expired", 10005
+        )
+        mock_config_entry.add_to_hass(hass)
+
+        assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+        assert mock_config_entry.error_reason_translation_key == "auth_failed"
+        flows = list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+        assert len(flows) == 1
+
+    @pytest.mark.asyncio
+    async def test_setup_failure_after_timer_cancels_timer(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+        mock_client: MagicMock,
+    ):
+        """定时器建好后 StateManager.start() 抛错：取消函数经 on_unload 被调用。"""
+        mock_config_entry.add_to_hass(hass)
+        unsub = MagicMock()
+        state_manager = MagicMock(spec=LifeSmartStateManager)
+        state_manager.start.side_effect = RuntimeError("state manager start failed")
+
+        with (
+            patch(
+                "custom_components.lifesmart.core.hub.async_track_time_interval",
+                return_value=unsub,
+            ),
+            patch(
+                "custom_components.lifesmart.core.hub.LifeSmartStateManager",
+                return_value=state_manager,
+            ),
+        ):
+            assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
+
+        unsub.assert_called_once()
+        assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+
+    @pytest.mark.asyncio
+    async def test_unload_with_pending_state_manager_tasks(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+        mock_client: MagicMock,
+    ):
+        """websocket 打开、任务未结束时卸载：返回 True，状态为 NOT_LOADED。"""
+        mock_config_entry.add_to_hass(hass)
+        with patched_hub_setup([], mock_client):
+            assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
+
+        manager = LifeSmartStateManager(
+            hass=hass,
+            config_entry=mock_config_entry,
+            client=MagicMock(),
+            ws_url="wss://example.invalid/ws",
+            refresh_callback=AsyncMock(),
+            push_callback=AsyncMock(),
+            concurrency_manager=ConcurrencyManager(),
+        )
+        manager._ws = _OpenWebSocket()
+        manager._ws_task = asyncio.create_task(asyncio.Event().wait())
+        manager._token_task = asyncio.create_task(manager._token_refresh_handler())
+        await asyncio.sleep(0)
+        mock_config_entry.runtime_data._state_manager = manager
+
+        assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+
+        assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+        assert manager._ws_task.cancelled()
+        assert manager._token_task.cancelled()
+
+    @pytest.mark.asyncio
+    async def test_cloud_entry_without_conn_type_sets_up(
+        self, hass: HomeAssistant, mock_client: MagicMock
+    ):
+        """经 UI 创建的云端 entry 不存 CONF_TYPE：按云端 setup 成功并启动 StateManager。"""
+        data = create_mock_config_data()
+        del data[CONF_TYPE]
+        entry = MockConfigEntry(
+            domain=DOMAIN, data=data, entry_id="cloud_without_type", title="Cloud"
+        )
+        entry.add_to_hass(hass)
+        state_manager = MagicMock(spec=LifeSmartStateManager)
+
+        with patch(
+            "custom_components.lifesmart.core.hub.LifeSmartStateManager",
+            return_value=state_manager,
+        ) as state_manager_cls:
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+
+        assert entry.state is ConfigEntryState.LOADED
+        state_manager_cls.assert_called_once()
+        state_manager.start.assert_called_once_with()
+        assert entry.runtime_data.connection_type == CONN_CLASS_CLOUD_PUSH
+
+    @pytest.mark.asyncio
+    async def test_setup_timeout_maps_to_cannot_connect(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+        mock_client: MagicMock,
+    ):
+        """不带消息的 TimeoutError：NotReady（cannot_connect），占位符取异常类名。"""
+        mock_client.async_get_all_devices.side_effect = TimeoutError()
+        mock_config_entry.add_to_hass(hass)
+        hub = LifeSmartHub(hass, mock_config_entry)
+
+        with pytest.raises(ConfigEntryNotReady) as exc_info:
+            await hub._setup_oapi_client(dict(mock_config_entry.data))
+
+        assert exc_info.value.translation_key == "cannot_connect"
+        assert exc_info.value.translation_placeholders == {"error": "TimeoutError"}
+
+        assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+        assert mock_config_entry.error_reason_translation_key == "cannot_connect"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "failing_method,error",
+        [
+            ("async_refresh_token", LifeSmartAuthError("signature rejected", 10004)),
+            ("async_get_all_devices", LifeSmartAPIError("server error", 10008)),
+        ],
+        ids=["auth_10004", "api_10008"],
+    )
+    async def test_setup_transient_errors_retry_without_reauth(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+        mock_client: MagicMock,
+        failing_method,
+        error,
+    ):
+        """10004 鉴权错误与 10008 API 错误：SETUP_RETRY（cannot_connect），无 reauth 流程。"""
+        getattr(mock_client, failing_method).side_effect = error
+        mock_config_entry.add_to_hass(hass)
+
+        assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+        assert mock_config_entry.error_reason_translation_key == "cannot_connect"
+        assert (
+            list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH})) == []
+        )
+
+    @pytest.mark.asyncio
+    async def test_local_entry_lifecycle_dispatches_and_cancels_connection(
+        self, hass: HomeAssistant, mock_local_config_entry: MockConfigEntry
+    ):
+        """8888 entry：setup 后推送分发到实体信号，卸载时 disconnect 并取消连接任务。"""
+        devices = create_gen2_devices(["SL_OL"])
+        device = devices[0]
+        connect_tasks = []
+        client = _local_tcp_client(devices, connect_tasks)
+        mock_local_config_entry.add_to_hass(hass)
+
+        with patch(
+            "custom_components.lifesmart.core.hub.LifeSmartTCPClient",
+            return_value=client,
+        ):
+            assert await hass.config_entries.async_setup(
+                mock_local_config_entry.entry_id
+            )
+        assert mock_local_config_entry.state is ConfigEntryState.LOADED
+        (connect_task,) = connect_tasks
+
+        push = {
+            DEVICE_TYPE_KEY: device[DEVICE_TYPE_KEY],
+            HUB_ID_KEY: device[HUB_ID_KEY],
+            DEVICE_ID_KEY: device[DEVICE_ID_KEY],
+            SUBDEVICE_INDEX_KEY: "O",
+            **device[DEVICE_DATA_KEY]["O"],
+        }
+        signal = f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_" + generate_unique_id(
+            device[DEVICE_TYPE_KEY], device[HUB_ID_KEY], device[DEVICE_ID_KEY], "O"
+        )
+        received = []
+        delivered = asyncio.Event()
+
+        @callback
+        def on_update(data):
+            received.append(data)
+            delivered.set()
+
+        unsub = async_dispatcher_connect(hass, signal, on_update)
+        try:
+            await mock_local_config_entry.runtime_data._local_update_callback(
+                {"msg": push}
+            )
+            async with asyncio.timeout(5):
+                await delivered.wait()
+        finally:
+            unsub()
+        assert len(received) == 1
+
+        assert await hass.config_entries.async_unload(mock_local_config_entry.entry_id)
+        client.disconnect.assert_called_once()
+        assert connect_task.cancelled()
+
+    @pytest.mark.asyncio
+    async def test_local_entry_without_devices_retries_and_cancels_connection(
+        self, hass: HomeAssistant, mock_local_config_entry: MockConfigEntry
+    ):
+        """8888 entry 设备表为空：SETUP_RETRY，连接任务已被取消。"""
+        connect_tasks = []
+        client = _local_tcp_client([], connect_tasks)
+        mock_local_config_entry.add_to_hass(hass)
+
+        with patch(
+            "custom_components.lifesmart.core.hub.LifeSmartTCPClient",
+            return_value=client,
+        ):
+            assert not await hass.config_entries.async_setup(
+                mock_local_config_entry.entry_id
+            )
+
+        assert mock_local_config_entry.state is ConfigEntryState.SETUP_RETRY
+        (connect_task,) = connect_tasks
+        assert connect_task.done()
+        assert connect_task.cancelled()

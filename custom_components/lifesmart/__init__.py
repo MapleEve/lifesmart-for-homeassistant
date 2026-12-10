@@ -1,50 +1,13 @@
-"""LifeSmart Home Assistant 集成 - 主入口模块
+"""LifeSmart Home Assistant 集成入口。
 
-作者: @MapleEve
-
-本模块是整个LifeSmart智能家居设备集成系统的核心入口点，负责协调和管理
-与Home Assistant生态系统的完整生命周期集成。
-
-架构设计理念:
-==============
-本模块采用现代化的模块化架构设计，遵循单一职责原则和依赖注入模式。
-主要设计特点包括：
-
-1. **生命周期管理**: 处理集成的完整生命周期，包括设置、运行时管理和清理
-2. **资源协调**: 统一管理Hub、客户端、设备数据等核心资源
-3. **平台转发**: 自动化地将配置转发到所有支持的设备平台
-4. **服务注册**: 服务在 `async_setup` 注册
-5. **异常处理**: 提供完整的错误恢复和清理机制
-
-模块依赖关系:
-=============
-├── core/
-│   ├── hub.py           # 🏢 中央协调器 - 管理设备连接和数据流
-│   ├── client_base.py   # 🔌 客户端抽象层 - TCP/OpenAPI双协议支持
-│   └── const.py         # 📋 常量定义 - 域名、平台、消息类型等
-├── services.py          # 🛠️  服务在 async_setup 注册
-└── [platform].py       # 📱 平台实现 - sensor, light, climate等
-
-技术特性:
-=========
-- **异步优先**: 所有I/O操作均采用异步模式，避免阻塞主线程
-- **配置热重载**: 支持配置变更的动态重载，无需重启Home Assistant
-- **资源安全**: 实现完整的资源清理机制，防止内存泄漏
-- **错误恢复**: 提供多级错误处理和恢复策略
-- **可扩展性**: 通过平台转发机制支持动态添加新设备类型
-
-性能考虑:
-=========
-- Hub初始化采用懒加载模式，减少启动时间
-- 设备数据使用缓存机制，降低网络开销
-- 平台转发采用并发模式，提高初始化效率
-- 配置监听器使用轻量级回调，减少资源占用
+- async_setup：注册服务，与 config entry 是否加载无关。
+- async_setup_entry：建立 hub，按设备表转发平台，监听选项变更。
+- async_unload_entry：卸载已转发的平台，成功后释放 hub。
 """
 
 import logging
 
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
@@ -53,8 +16,6 @@ from .core.helpers import get_supported_platforms
 from .core.hub import LifeSmartConfigEntry, LifeSmartHub
 from .services import async_setup_services
 
-# 日志记录器 - 使用模块名作为日志标识符，便于调试和监控
-# 日志级别遵循Home Assistant标准：DEBUG < INFO < WARNING < ERROR
 _LOGGER = logging.getLogger(__name__)
 
 # 只支持经 UI 创建的 config entry，不接受 YAML 配置。
@@ -68,7 +29,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 def _get_active_platforms(devices: list[dict]) -> list:
-    """返回当前 Gen2 设备集合实际需要加载的 HA 平台。"""
+    """返回当前设备集合实际需要加载的 HA 平台。"""
     active_platforms = set()
 
     for device in devices:
@@ -83,368 +44,38 @@ def _get_active_platforms(devices: list[dict]) -> list:
 async def async_setup_entry(
     hass: HomeAssistant, config_entry: LifeSmartConfigEntry
 ) -> bool:
-    """异步设置LifeSmart集成 - 集成生命周期的核心入口点
-
-    本函数是Home Assistant调用的标准入口点，负责完整的集成初始化流程。
-    它遵循Home Assistant的异步设置模式，确保不会阻塞事件循环。
-
-    设置流程详解:
-    =============
-    1. **域数据初始化**
-       - 运行期对象存于config_entry.runtime_data
-       - 为多实例配置提供隔离的数据空间
-
-    2. **Hub创建与初始化**
-       - 实例化LifeSmartHub中央协调器
-       - 执行异步设置：建立设备连接、初始化数据缓存
-       - Hub负责管理TCP/OpenAPI客户端的生命周期
-
-    3. **数据存储结构**
-       - config_entry.runtime_data: 中央协调器Hub实例，设备表与客户端经其
-         get_devices()/get_client()读取
-       - update listener: 经config_entry.async_on_unload注册，卸载成功或
-         setup失败时由HA移除
-
-    4. **平台转发机制**
-       - 并发初始化所有支持的设备平台（sensor, light, climate等）
-       - 每个平台会从Hub获取相关设备并创建对应的Home Assistant实体
-       - 使用async_forward_entry_setups确保高效的并发设置
-
-    错误处理策略:
-    =============
-    - ConfigEntryNotReady: 可重试错误（网络问题、设备暂时不可达）
-    - Exception: 不可重试错误（配置错误、认证失败）
-    - 所有错误都会触发资源清理，防止不一致状态
-
-    性能优化:
-    =========
-    - Hub初始化采用连接池管理，复用网络连接
-    - 设备数据预加载，减少平台初始化时的网络请求
-    - 平台转发使用gather模式，最大化并发度
-
-    Args:
-        hass (HomeAssistant): Home Assistant的核心实例，提供事件循环、
-                              服务注册、实体管理等核心功能
-        config_entry (ConfigEntry): 配置条目实例，包含用户配置的连接参数、
-                                   设备偏好、调试选项等信息
-
-    Returns:
-        bool: True表示设置成功，False表示设置失败
-              成功后Home Assistant将标记集成为已加载状态
-
-    Raises:
-        ConfigEntryNotReady: 当遇到暂时性错误时抛出，Home Assistant会稍后重试
-                            常见场景：网络连接失败、LifeSmart服务暂时不可用
-        Exception: 其他不可重试的异常，导致集成设置永久失败
-
-    调用时机:
-    ========
-    - Home Assistant启动时自动调用
-    - 用户手动重新加载集成时调用
-    - 配置更新触发重新加载时调用
-    """
-    try:
-        # 1. 创建和初始化中央协调器Hub
-        # Hub是整个集成的核心，负责：
-        # - 设备发现和管理
-        # - 客户端连接管理（TCP优先，OpenAPI备用）
-        # - 数据缓存和状态同步
-        # - 事件分发和处理
-        hub = LifeSmartHub(hass, config_entry)
-
-        # 异步设置Hub：建立连接、初始化设备缓存、启动数据同步
-        # 这个过程可能涉及网络请求，因此必须异步执行
-        await hub.async_setup()
-
-        # 2. hub存入config_entry.runtime_data，更新监听器交由async_on_unload管理
-        devices = hub.get_devices()
-        active_platforms = _get_active_platforms(devices)
-
-        config_entry.runtime_data = hub
-        config_entry.async_on_unload(
-            config_entry.add_update_listener(_async_update_listener)
+    """建立 hub，按设备表转发平台。"""
+    hub = LifeSmartHub(hass, config_entry)
+    await hub.async_setup()
+    hub.platforms = _get_active_platforms(hub.get_devices())
+    config_entry.runtime_data = hub
+    config_entry.async_on_unload(
+        config_entry.add_update_listener(_async_update_listener)
+    )
+    if hub.platforms:
+        await hass.config_entries.async_forward_entry_setups(
+            config_entry, hub.platforms
         )
-
-        # 3. 平台转发 - 并发初始化所有支持的设备平台
-        # SUPPORTED_PLATFORMS包含：sensor, light, climate, cover, switch, fan等
-        # 每个平台会：
-        # - 从Hub获取相关设备列表
-        # - 创建对应的Home Assistant实体
-        # - 注册到实体注册表
-        # - 开始状态同步
-        if active_platforms:
-            await hass.config_entries.async_forward_entry_setups(
-                config_entry, active_platforms
-            )
-
-        # 记录成功初始化的关键信息，便于调试和监控
-        _LOGGER.info(
-            "LifeSmart integration setup completed for entry %s with %d devices",
-            config_entry.entry_id,
-            len(devices),
-        )
-
-        return True
-
-    except ConfigEntryNotReady as e:
-        # 可重试错误：网络问题、服务暂时不可用等
-        # Home Assistant将在稍后自动重试
-        _LOGGER.warning("LifeSmart integration setup not ready, will retry: %s", str(e))
-        raise
-
-    except Exception as e:
-        # 不可重试错误：配置错误、认证失败等
-        _LOGGER.error(
-            "Failed to setup LifeSmart integration for entry %s: %s",
-            config_entry.entry_id,
-            str(e),
-            exc_info=True,
-        )
-        raise
+    return True
 
 
 async def async_unload_entry(
     hass: HomeAssistant, config_entry: LifeSmartConfigEntry
 ) -> bool:
-    """异步卸载LifeSmart集成 - 资源清理和生命周期管理的关键入口
-
-    本函数是Home Assistant集成卸载的标准入口点，负责完整的资源清理流程。
-    它确保所有相关资源得到正确释放，防止内存泄漏和资源冲突。
-
-    卸载流程详解:
-    =============
-    1. **平台组件卸载**
-       - 并发卸载所有已加载的设备平台（sensor, light, climate等）
-       - 每个平台负责清理其管理的实体和监听器
-       - 使用async_unload_platforms确保原子性操作
-
-    2. **Hub资源清理**
-       - 关闭TCP/OpenAPI客户端连接
-       - 停止所有异步任务和定时器
-       - 清理设备缓存和状态监听器
-       - 释放网络连接池资源
-
-    3. **监听器清理**
-       - 配置更新监听器经config_entry.async_on_unload注册，卸载成功后由HA移除
-       - 取消所有未完成的异步回调
-
-    4. **运行期数据清理**
-       - config_entry.runtime_data（hub）在卸载成功后由HA删除
-
-    错误处理策略:
-    =============
-    - 平台卸载失败时返回False，并避免声明卸载成功
-    - Hub清理失败时返回False，确保失败状态可观测
-    - 数据清理仍尽力执行，避免泄漏，但不会把真实错误伪装成成功
-
-    性能考虑:
-    =========
-    - 平台卸载采用并发模式，减少卸载时间
-    - Hub清理使用异步模式，避免阻塞事件循环
-
-    线程安全:
-    ========
-    - 所有清理操作都在Home Assistant主事件循环中执行
-    - 使用异步锁确保Hub清理的原子性
-    - 数据删除采用原子操作，避免竞态条件
-
-    Args:
-        hass (HomeAssistant): Home Assistant的核心实例，提供平台管理、
-                              服务注册、数据存储等功能
-        config_entry (ConfigEntry): 正在被卸载的配置条目实例，包含该集成
-                                   实例的所有配置信息和标识符
-
-    Returns:
-        bool: True表示卸载成功，False表示卸载过程中遇到错误
-              返回False时资源清理仍会尽可能完成
-
-    Raises:
-        Exception: Home Assistant 外层可能捕获不可预期异常；已知清理失败
-                   会记录并通过 False 返回值暴露
-
-    调用时机:
-    ========
-    - 用户通过UI删除集成时
-    - 配置更新触发重新加载时的清理阶段
-    - Home Assistant关闭时的集成清理
-    - 集成重新加载的预清理阶段
-
-    资源清理检查清单:
-    ===============
-    ✓ TCP/OpenAPI连接关闭
-    ✓ 异步任务和定时器停止
-    ✓ 设备实体从注册表移除
-    ✓ 事件监听器取消注册
-    ✓ 内存缓存清空
-    ✓ 配置监听器移除（HA经async_on_unload执行）
-    ✓ runtime_data清理（HA执行）
-    """
-    # 获取配置条目标识符，用于定位要清理的数据
-    entry_id = config_entry.entry_id
-
-    try:
-        # 第一阶段：平台组件卸载
-        # ===========================
-        # 并发卸载所有已注册的设备平台，包拯sensor、light、climate等
-        # 这个过程会：
-        # - 从 Home Assistant实体注册表中移除所有相关实体
-        # - 取消所有平台级别的事件监听器和定时器
-        # - 清理平台特定的资源和缓存
-        # async_unload_platforms确保原子性：要么全部成功，要么全部回滚
-        _LOGGER.debug("Starting platform unloading for entry %s", entry_id)
-        unload_ok = await hass.config_entries.async_unload_platforms(
-            config_entry, SUPPORTED_PLATFORMS
-        )
-
-        cleanup_ok = True
-
-        # 第二阶段：核心资源清理（仅在平台卸载成功后执行）
-        # ==============================================
-        if unload_ok:
-            _LOGGER.debug(
-                "Platforms unloaded successfully, proceeding with resource cleanup"
-            )
-
-            # 2.1 Hub核心资源清理
-            # Hub是资源管理的核心，必须正确清理以避免：
-            # - TCP连接保持打开导致的资源泄漏
-            # - WebSocket连接占用端口
-            # - 未完成的异步任务继续运行
-            # - 定时器继续触发回调
-            try:
-                _LOGGER.debug("Cleaning up Hub resources")
-                await config_entry.runtime_data.async_unload()
-                _LOGGER.debug("Hub cleanup completed successfully")
-            except Exception as e:
-                cleanup_ok = False
-                # Hub清理失败必须体现在卸载结果中，不能伪装为成功。
-                # 继续执行后续清理只是为了避免资源泄漏。
-                _LOGGER.error(
-                    "Error occurred while unloading Hub for entry %s: %s",
-                    entry_id,
-                    e,
-                    exc_info=True,
-                )
-
-        else:
-            # 平台卸载失败的处理
-            # 即使平台卸载失败，我们仍然尝试清理可以清理的资源
-            _LOGGER.warning(
-                "Platform unloading failed for entry %s, skipping detailed cleanup",
-                entry_id,
-            )
-
-        unload_ok = unload_ok and cleanup_ok
-
-        # 记录卸载完成状态
-        _LOGGER.info(
-            "LifeSmart integration unloading completed for entry %s (success: %s)",
-            entry_id,
-            unload_ok,
-        )
-        return unload_ok
-
-    except Exception as e:
-        _LOGGER.error(
-            "Error occurred while unloading LifeSmart integration: %s",
-            e,
-            exc_info=True,
-        )
-        return False
+    """卸载已转发的平台，成功后释放 hub。"""
+    hub = config_entry.runtime_data
+    unload_ok = await hass.config_entries.async_unload_platforms(
+        config_entry, hub.platforms
+    )
+    if unload_ok:
+        await hub.async_unload()
+    return unload_ok
 
 
 async def _async_update_listener(
     hass: HomeAssistant, config_entry: LifeSmartConfigEntry
 ) -> None:
-    """异步配置更新监听器 - 处理用户配置变更的响应机制
-
-    本函数是Home Assistant配置选项更新的标准回调入口，当用户通过集成的
-    "选项"界面修改配置时自动触发。它负责协调配置变更的应用流程。
-
-    配置更新流程详解:
-    ===============
-    1. **变更检测**
-       - Home Assistant检测到config_entry.options的变化
-       - 自动调用所有已注册的更新监听器
-       - 传递更新后的配置条目实例
-
-    2. **重载策略**
-       - 采用"完整重载"策略而非"热更新"
-       - 确保所有配置变更都能正确应用
-       - 避免部分更新导致的状态不一致
-
-    3. **重载过程**
-       - 首先调用async_unload_entry清理现有资源
-       - 然后调用async_setup_entry重新初始化
-       - 整个过程在同一事件循环中完成，确保原子性
-
-    支持的配置更新场景:
-    =================
-    - **连接参数变更**: AppKey、AppToken、服务器地址等
-    - **客户端偏好调整**: TCP/OpenAPI客户端优先级
-    - **调试选项开关**: 日志级别、诊断信息收集等
-    - **设备过滤设置**: 设备类型包含/排除规则
-    - **性能调优参数**: 连接超时、重试次数、缓存策略等
-
-    错误处理机制:
-    =============
-    - 重载失败时保持原有配置不变
-    - 网络错误会触发ConfigEntryNotReady，自动重试
-    - 配置错误会显示明确的错误信息给用户
-    - 所有错误都会被记录用于故障排查
-
-    性能考虑:
-    =========
-    - 重载过程会暂时中断设备状态更新
-    - 设备实体会短暂显示为"unavailable"
-    - 客户端连接会重新建立，可能有几秒延迟
-    - 缓存数据会被清空，初次查询可能较慢
-
-    用户体验优化:
-    =============
-    - 记录详细的重载进度信息
-    - 提供明确的成功/失败反馈
-    - 最小化服务中断时间
-    - 保持设备状态的连续性
-
-    线程安全:
-    ========
-    - 重载过程在Home Assistant主事件循环中执行
-    - 使用配置条目锁防止并发修改
-    - 确保旧资源完全清理后再创建新资源
-
-    Args:
-        hass (HomeAssistant): Home Assistant的核心实例，提供配置管理、
-                              事件循环、重载控制等功能
-        config_entry (ConfigEntry): 更新后的配置条目实例，包含用户的
-                                   最新配置选项和数据
-
-    Returns:
-        None: 本函数不返回值，通过日志和Home Assistant UI反馈结果
-
-    Raises:
-        Exception: 重载过程中的任何异常都会被Home Assistant捕获并显示给用户
-
-    调用时机:
-    ========
-    - 用户在集成选项界面点击"提交"后
-    - 配置验证通过并保存到配置条目后
-    - 在新配置生效前自动调用
-
-    监听器生命周期:
-    =============
-    - 在async_setup_entry中注册并交给config_entry.async_on_unload
-    - 卸载成功或setup失败时由HA移除
-    - 与配置条目生命周期绑定
-    - 支持多个监听器并发执行
-
-    最佳实践:
-    ========
-    - 重载前备份关键状态信息
-    - 优先保证核心功能的连续性
-    - 重载失败必须可观测，不提供降级成功路径
-    - 记录配置变更的详细日志
-    """
+    """选项变更后重载 entry（先卸载，再按新选项 setup）。"""
     # 记录配置更新检测和重载启动
     _LOGGER.info(
         "Configuration update detected for entry %s, initiating integration reload...",

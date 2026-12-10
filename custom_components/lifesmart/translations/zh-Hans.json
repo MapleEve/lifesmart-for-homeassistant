@@ -622,6 +622,15 @@
     },
     "command_failed": {
       "message": "LifeSmart 命令执行失败，返回码 {code}。"
+    },
+    "auth_failed": {
+      "message": "LifeSmart 凭据无效或已过期，请重新认证。"
+    },
+    "cannot_connect": {
+      "message": "暂时无法连接 LifeSmart 云端：{error}"
+    },
+    "auth_error": {
+      "message": "LifeSmart 凭据无效或已过期，已发起重新认证：{error}"
     }
   }
 }

@@ -452,6 +452,7 @@ def create_mock_hub(devices_list, mock_client):
     mock_hub.get_devices.return_value = devices_list
     mock_hub.get_client.return_value = mock_client
     mock_hub.get_exclude_config.return_value = (set(), set())
+    mock_hub.platforms = []
     return mock_hub
 
 

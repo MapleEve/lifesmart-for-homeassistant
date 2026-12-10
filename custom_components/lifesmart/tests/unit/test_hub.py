@@ -11,10 +11,11 @@
 """
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from contextlib import contextmanager
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
-from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH
+from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH, ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -46,12 +47,13 @@ from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
     LifeSmartAuthError,
 )
-from custom_components.lifesmart.core.hub import LifeSmartHub
+from custom_components.lifesmart.core.client import LifeSmartTCPClient
+from custom_components.lifesmart.core.hub import LifeSmartHub, LifeSmartStateManager
 from ..utils.constants import (
     HUB_BUSINESS_LOGIC_TEST_VALUES,
     HUB_BUSINESS_LOGIC_EXTENDED,
 )
-from ..utils.typed_factories import create_mock_oapi_client
+from ..utils.typed_factories import create_gen2_devices, create_mock_oapi_client
 
 
 @pytest.fixture
@@ -121,9 +123,9 @@ class TestLifeSmartHub:
         # 模拟OAPI客户端创建失败
         with patch(
             "custom_components.lifesmart.core.hub.LifeSmartOpenAPIClient",
-            side_effect=Exception("客户端创建失败"),
+            side_effect=RuntimeError("客户端创建失败"),
         ):
-            with pytest.raises(ConfigEntryNotReady, match="Hub 设置失败"):
+            with pytest.raises(RuntimeError, match="客户端创建失败"):
                 await hub.async_setup()
 
     @pytest.mark.asyncio
@@ -161,9 +163,9 @@ class TestLifeSmartHub:
                 "usertoken": HUB_BUSINESS_LOGIC_TEST_VALUES["test_usertoken_oapi"],
                 "expiredtime": HUB_BUSINESS_LOGIC_TEST_VALUES["token_expiry_time"],
             }
-            mock_client.async_get_all_devices.side_effect = Exception("获取设备失败")
+            mock_client.async_get_all_devices.side_effect = RuntimeError("获取设备失败")
 
-            with pytest.raises(ConfigEntryNotReady, match="Hub 设置失败"):
+            with pytest.raises(RuntimeError, match="获取设备失败"):
                 await hub.async_setup()
 
     @pytest.mark.asyncio
@@ -200,12 +202,12 @@ class TestLifeSmartHub:
             ) as mock_get_registry:
                 mock_registry = MagicMock()
                 mock_get_registry.return_value = mock_registry
-                mock_registry.async_get_or_create.side_effect = Exception(
+                mock_registry.async_get_or_create.side_effect = RuntimeError(
                     "设备注册失败"
                 )
 
                 # 设备注册失败会导致整体设置失败
-                with pytest.raises(ConfigEntryNotReady, match="Hub 设置失败"):
+                with pytest.raises(RuntimeError, match="设备注册失败"):
                     await hub.async_setup()
 
     @pytest.mark.asyncio
@@ -233,10 +235,10 @@ class TestLifeSmartHub:
             ) as mock_state_mgr_cls:
                 mock_state_mgr = MagicMock()
                 mock_state_mgr_cls.return_value = mock_state_mgr
-                mock_state_mgr.start.side_effect = Exception("状态管理器启动失败")
+                mock_state_mgr.start.side_effect = RuntimeError("状态管理器启动失败")
 
                 # 状态管理器启动失败会导致整体设置失败
-                with pytest.raises(ConfigEntryNotReady, match="Hub 设置失败"):
+                with pytest.raises(RuntimeError, match="状态管理器启动失败"):
                     await hub.async_setup()
 
                 # 清理可能创建的资源
@@ -264,12 +266,15 @@ class TestLifeSmartHub:
         with patch(
             "custom_components.lifesmart.core.hub.LifeSmartTCPClient"
         ) as mock_client_cls:
-            mock_client = AsyncMock()
+            mock_client = create_autospec(LifeSmartTCPClient, instance=True)
             mock_client_cls.return_value = mock_client
             mock_client.async_get_all_devices.return_value = []
 
             with pytest.raises(ConfigEntryNotReady, match="从本地网关获取设备列表失败"):
                 await hub.async_setup()
+
+        # 设备为空时先清理一次，随后 8888 路径的捕获再清理一次
+        assert mock_client.disconnect.call_count == 2
 
     @pytest.mark.asyncio
     async def test_token_refresh_task_creation(
@@ -490,7 +495,11 @@ class TestLifeSmartHub:
                 await asyncio.sleep(100)  # 永不结束的任务
 
             real_task = asyncio.create_task(dummy_task())
-            with patch.object(hass, "async_create_task", return_value=real_task):
+            with patch.object(
+                mock_config_entry_local,
+                "async_create_background_task",
+                return_value=real_task,
+            ):
                 result = await hub.async_setup()
 
                 assert result is True, "本地模式设置应该成功"
@@ -520,8 +529,10 @@ class TestLifeSmartHub:
                 "Auth failed"
             )
 
-            with pytest.raises(ConfigEntryNotReady):
+            with pytest.raises(ConfigEntryNotReady) as exc_info:
                 await hub.async_setup()
+
+        assert exc_info.value.translation_key == "cannot_connect"
 
     @pytest.mark.asyncio
     async def test_hub_get_methods(self, hass: HomeAssistant, mock_config_entry_oapi):
@@ -1330,3 +1341,140 @@ class TestLifeSmartStateManager:
             await hub._local_update_callback(test_data)
 
             mock_hub_instance._local_update_callback.assert_called_once_with(test_data)
+
+
+async def _hang_websocket(_manager):
+    """替换 LifeSmartStateManager._create_websocket：挂起直到被取消，不建连接。"""
+    await asyncio.Event().wait()
+
+
+@contextmanager
+def _real_state_manager_runtime(managers, **timer_patch_kwargs):
+    """真实 hub 与真实 StateManager：只替换云端客户端、建连与定时器。
+
+    StateManager.start 用 autospec 包住，记录实例后调用原方法。
+    """
+    original_start = LifeSmartStateManager.start
+
+    def start(manager):
+        managers.append(manager)
+        original_start(manager)
+
+    client = create_mock_oapi_client()
+    client.async_get_all_devices.return_value = create_gen2_devices(["SL_OL"])
+    with (
+        patch(
+            "custom_components.lifesmart.core.hub.LifeSmartOpenAPIClient",
+            return_value=client,
+        ),
+        patch.object(LifeSmartStateManager, "_create_websocket", _hang_websocket),
+        patch.object(LifeSmartStateManager, "start", autospec=True, side_effect=start),
+        patch(
+            "custom_components.lifesmart.core.hub.async_track_time_interval",
+            **timer_patch_kwargs,
+        ),
+    ):
+        yield
+
+
+class TestHubEntryLifecycle:
+    """经 hass.config_entries 驱动真实 hub 与 StateManager 的生命周期。"""
+
+    @pytest.mark.asyncio
+    async def test_setup_forward_failure_cancels_timer_and_state_manager_tasks(
+        self, hass: HomeAssistant, mock_config_entry_oapi
+    ):
+        """平台转发失败：SETUP_ERROR，定时器取消函数被调用，StateManager 任务被取消。"""
+        mock_config_entry_oapi.add_to_hass(hass)
+        managers = []
+        unsub = MagicMock()
+
+        with (
+            _real_state_manager_runtime(managers, return_value=unsub),
+            patch.object(
+                hass.config_entries,
+                "async_forward_entry_setups",
+                side_effect=RuntimeError("forward"),
+            ),
+        ):
+            assert not await hass.config_entries.async_setup(
+                mock_config_entry_oapi.entry_id
+            )
+            await hass.async_block_till_done()
+
+        assert mock_config_entry_oapi.state is ConfigEntryState.SETUP_ERROR
+        unsub.assert_called_once()
+        (manager,) = managers
+        assert manager._ws_task.cancelled()
+        assert manager._token_task.cancelled()
+
+    @pytest.mark.asyncio
+    async def test_setup_retry_and_reload_do_not_accumulate_timers(
+        self, hass: HomeAssistant, mock_config_entry_oapi
+    ):
+        """两次 SETUP_RETRY：每次建的定时器都被取消一次，取消次数等于创建次数。"""
+        mock_config_entry_oapi.add_to_hass(hass)
+        managers = []
+        unsubs = []
+
+        def track_time_interval(*_args):
+            unsub = MagicMock()
+            unsubs.append(unsub)
+            return unsub
+
+        with (
+            _real_state_manager_runtime(managers, side_effect=track_time_interval),
+            patch.object(
+                hass.config_entries,
+                "async_forward_entry_setups",
+                side_effect=ConfigEntryNotReady("retry"),
+            ),
+        ):
+            await hass.config_entries.async_setup(mock_config_entry_oapi.entry_id)
+            assert mock_config_entry_oapi.state is ConfigEntryState.SETUP_RETRY
+            await hass.config_entries.async_reload(mock_config_entry_oapi.entry_id)
+            assert mock_config_entry_oapi.state is ConfigEntryState.SETUP_RETRY
+            await hass.async_block_till_done()
+
+        assert len(unsubs) == 2
+        for unsub in unsubs:
+            unsub.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_unload_cancels_timer_before_stopping_state_manager(
+        self, hass: HomeAssistant, mock_config_entry_oapi
+    ):
+        """卸载：先取消定时器再停 StateManager；HA 再处理 on_unload 时不重复取消。"""
+        mock_config_entry_oapi.add_to_hass(hass)
+        managers = []
+        calls = []
+        unsub = MagicMock(side_effect=lambda: calls.append("timer"))
+        original_stop = LifeSmartStateManager.stop
+
+        async def stop(manager):
+            calls.append("stop")
+            await original_stop(manager)
+
+        with (
+            _real_state_manager_runtime(managers, return_value=unsub),
+            patch.object(
+                hass.config_entries, "async_forward_entry_setups", return_value=None
+            ),
+            patch.object(
+                hass.config_entries, "async_unload_platforms", return_value=True
+            ),
+            patch.object(
+                LifeSmartStateManager, "stop", autospec=True, side_effect=stop
+            ),
+        ):
+            assert await hass.config_entries.async_setup(
+                mock_config_entry_oapi.entry_id
+            )
+            assert mock_config_entry_oapi.state is ConfigEntryState.LOADED
+            assert await hass.config_entries.async_unload(
+                mock_config_entry_oapi.entry_id
+            )
+            assert mock_config_entry_oapi.state is ConfigEntryState.NOT_LOADED
+
+        assert calls == ["timer", "stop"]
+        assert unsub.call_count == 1
