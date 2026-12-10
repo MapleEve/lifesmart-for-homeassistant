@@ -21,7 +21,7 @@ from homeassistant.config_entries import (
     CONN_CLASS_LOCAL_PUSH,
     ConfigEntryState,
 )
-from homeassistant.const import CONF_REGION, CONF_TYPE
+from homeassistant.const import CONF_REGION, CONF_TYPE, Platform
 from homeassistant.exceptions import ConfigEntryNotReady
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -293,20 +293,25 @@ async def test_init_setup_not_ready_cleanup_and_unload_error_edges(hass, cloud_e
 
     cloud_entry.mock_state(hass, ConfigEntryState.UNLOAD_IN_PROGRESS)
     cloud_entry.runtime_data = create_mock_hub([], MagicMock())
+    cloud_entry.runtime_data.platforms = [Platform.SWITCH]
     cloud_entry.runtime_data.async_unload.side_effect = RuntimeError("hub")
     with patch.object(
         hass.config_entries,
         "async_unload_platforms",
         AsyncMock(return_value=True),
     ):
-        assert await async_unload_entry(hass, cloud_entry) is False
+        with pytest.raises(RuntimeError, match="hub"):
+            await async_unload_entry(hass, cloud_entry)
 
+    cloud_entry.runtime_data.async_unload.reset_mock()
     with patch.object(
         hass.config_entries,
         "async_unload_platforms",
         AsyncMock(side_effect=RuntimeError("unload")),
     ):
-        assert await async_unload_entry(hass, cloud_entry) is False
+        with pytest.raises(RuntimeError, match="unload"):
+            await async_unload_entry(hass, cloud_entry)
+    cloud_entry.runtime_data.async_unload.assert_not_awaited()
 
     with patch.object(
         hass.config_entries,

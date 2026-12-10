@@ -256,6 +256,15 @@
     },
     "command_failed": {
       "message": "LifeSmart command failed with return code {code}."
+    },
+    "auth_failed": {
+      "message": "LifeSmart credentials are invalid or expired. Please re-authenticate."
+    },
+    "cannot_connect": {
+      "message": "Unable to connect to LifeSmart cloud: {error}"
+    },
+    "auth_error": {
+      "message": "LifeSmart credentials are invalid or expired; re-authentication has been started: {error}"
     }
   }
 }

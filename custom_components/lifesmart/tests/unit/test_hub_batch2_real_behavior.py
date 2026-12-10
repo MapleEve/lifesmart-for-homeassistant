@@ -6,17 +6,18 @@ import asyncio
 import json
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import aiohttp
 import pytest
 from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_TYPE, CONF_USERNAME
 from homeassistant.core import callback
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.lifesmart.core.client import LifeSmartTCPClient
 from custom_components.lifesmart.core.concurrency_manager import ConcurrencyManager
 from custom_components.lifesmart.core.const import (
     CONF_AI_INCLUDE_AGTS,
@@ -104,7 +105,7 @@ async def test_oapi_authentication_password_login_updates_token_and_entry(
 
 
 @pytest.mark.asyncio
-async def test_oapi_authentication_token_reauth_branch_raises_not_ready(
+async def test_oapi_authentication_token_refresh_auth_error_propagates_without_reauth(
     hass, cloud_entry
 ):
     cloud_entry.add_to_hass(hass)
@@ -114,10 +115,10 @@ async def test_oapi_authentication_token_reauth_branch_raises_not_ready(
     hub.client = client
 
     with patch.object(cloud_entry, "async_start_reauth") as reauth:
-        with pytest.raises(ConfigEntryNotReady, match="令牌已失效"):
+        with pytest.raises(LifeSmartAuthError):
             await hub._handle_oapi_authentication(cloud_entry.data.copy())
 
-    reauth.assert_called_once_with(hass)
+    reauth.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -132,7 +133,7 @@ async def test_setup_local_client_cleans_cancelled_task_when_no_devices(
 
     pending_task = asyncio.create_task(never_finishes())
 
-    def fake_create_task(coro, *args, **kwargs):
+    def fake_create_task(hass_arg, coro, name, eager_start=True):
         assert asyncio.iscoroutine(coro)
         coro.close()
         return pending_task
@@ -141,7 +142,9 @@ async def test_setup_local_client_cleans_cancelled_task_when_no_devices(
         client = cls.return_value
         client.async_connect = AsyncMock()
         client.async_get_all_devices = AsyncMock(return_value=[])
-        with patch.object(hass, "async_create_task", side_effect=fake_create_task):
+        with patch.object(
+            local_entry, "async_create_background_task", side_effect=fake_create_task
+        ):
             with pytest.raises(ConfigEntryNotReady):
                 await hub._setup_local_client()
 
@@ -554,31 +557,44 @@ async def test_hub_setup_and_periodic_refresh_error_boundaries(hass, cloud_entry
     cloud_entry.add_to_hass(hass)
     hub = LifeSmartHub(hass, cloud_entry)
 
-    with patch.object(hub, "_async_create_client_and_get_devices", side_effect=RuntimeError("boom")):
-        with pytest.raises(ConfigEntryNotReady, match="Hub 设置失败"):
+    with patch.object(
+        hub, "_async_create_client_and_get_devices", side_effect=RuntimeError("boom")
+    ):
+        with pytest.raises(RuntimeError, match="boom"):
             await hub.async_setup()
 
     with (
         patch("custom_components.lifesmart.core.hub.LifeSmartOpenAPIClient"),
-        patch.object(hub, "_handle_oapi_authentication", side_effect=LifeSmartAuthError("bad auth")),
+        patch.object(
+            hub,
+            "_handle_oapi_authentication",
+            side_effect=LifeSmartAuthError("bad auth"),
+        ),
     ):
-        with pytest.raises(ConfigEntryNotReady, match="认证失败"):
+        with pytest.raises(ConfigEntryNotReady) as exc_info:
             await hub._setup_oapi_client(cloud_entry.data.copy())
+    assert exc_info.value.translation_key == "cannot_connect"
 
-    with patch("custom_components.lifesmart.core.hub.LifeSmartOpenAPIClient") as client_cls:
+    with patch(
+        "custom_components.lifesmart.core.hub.LifeSmartOpenAPIClient"
+    ) as client_cls:
         client_cls.return_value.async_refresh_token = AsyncMock(
             return_value={"usertoken": "old-token"}
         )
         client_cls.return_value.async_get_all_devices = AsyncMock(
             side_effect=LifeSmartAPIError("api down")
         )
-        with pytest.raises(ConfigEntryNotReady, match="API错误"):
+        with pytest.raises(ConfigEntryNotReady) as exc_info:
             await hub._setup_oapi_client(cloud_entry.data.copy())
+    assert exc_info.value.translation_key == "cannot_connect"
 
     dispatched = []
     hub.client = MagicMock()
     hub.client.async_get_all_devices = AsyncMock(return_value=[{"dev": 1}])
-    with patch("custom_components.lifesmart.core.hub.dispatcher_send", lambda *args: dispatched.append(args)):
+    with patch(
+        "custom_components.lifesmart.core.hub.dispatcher_send",
+        lambda *args: dispatched.append(args),
+    ):
         await hub._async_periodic_refresh()
     assert hub.devices == [{"dev": 1}]
     assert dispatched == [(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)]
@@ -596,8 +612,7 @@ async def test_hub_unload_cleanup_and_local_callback_paths(hass, cloud_entry):
     calls = []
     hub._refresh_task_unsub = lambda: calls.append("unsub")
     hub._state_manager = SimpleNamespace(stop=AsyncMock(), get_network_stats=lambda: {})
-    hub.client = MagicMock()
-    hub.client.disconnect = AsyncMock()
+    hub.client = create_autospec(LifeSmartTCPClient, instance=True)
 
     async def never_finishes():
         await asyncio.Event().wait()
@@ -608,7 +623,7 @@ async def test_hub_unload_cleanup_and_local_callback_paths(hass, cloud_entry):
 
     assert calls == ["unsub"]
     hub._state_manager.stop.assert_awaited_once()
-    hub.client.disconnect.assert_awaited_once()
+    hub.client.disconnect.assert_called_once()
     assert hub._local_task.cancelled()
     shutdown.assert_awaited_once()
 
@@ -656,17 +671,20 @@ async def test_state_manager_start_token_handler_and_connection_error_branches(
 ):
     cloud_entry.add_to_hass(hass)
     manager, client = make_manager(hass, cloud_entry)
+    monkeypatch.setattr(manager, "_create_websocket", _hang)
 
     created = []
 
-    real_create_task = hass.loop.create_task
+    real_create_background_task = cloud_entry.async_create_background_task
 
-    def fake_create_task(coro, *args, **kwargs):
-        task = real_create_task(coro, *args, **kwargs)
+    def fake_create_task(hass_arg, target, name, eager_start=True):
+        task = real_create_background_task(hass_arg, target, name, eager_start)
         created.append(task)
         return task
 
-    with patch.object(hass.loop, "create_task", side_effect=fake_create_task):
+    with patch.object(
+        cloud_entry, "async_create_background_task", side_effect=fake_create_task
+    ):
         manager.start()
     assert len(created) == 2
     assert manager._should_stop is False
@@ -706,6 +724,7 @@ async def test_state_manager_start_token_handler_and_connection_error_branches(
 
     manager, _client = make_manager(hass, cloud_entry)
     retry_calls = []
+
     async def fake_retry():
         retry_calls.append(manager._retry_count)
         manager._retry_count += 1
@@ -780,3 +799,268 @@ def test_hub_filter_config_and_local_network_stats(hass, cloud_entry):
     stats = hub.get_network_stats()
     assert stats["connection_type"] == "local"
     assert stats["total_devices"] == 2
+
+
+# ---------------------------------------------------------------------------
+# A2c-1：setup 异常映射、StateManager.stop、8888 卸载与后台任务绑定
+# ---------------------------------------------------------------------------
+
+
+async def _hang(*_args, **_kwargs):
+    """挂在一个不会 set 的 Event 上，直到被取消。"""
+    await asyncio.Event().wait()
+
+
+@pytest.mark.asyncio
+async def test_setup_oapi_server_error_is_not_ready_without_reauth(hass, cloud_entry):
+    """非密码模式 refresh 返回 10008：NotReady（cannot_connect），不发起 reauth。"""
+    cloud_entry.add_to_hass(hass)
+    hub = LifeSmartHub(hass, cloud_entry)
+    err = LifeSmartAuthError("server busy", 10008)
+
+    with (
+        patch(
+            "custom_components.lifesmart.core.hub.LifeSmartOpenAPIClient"
+        ) as client_cls,
+        patch.object(cloud_entry, "async_start_reauth") as reauth,
+    ):
+        client_cls.return_value.async_refresh_token = AsyncMock(side_effect=err)
+        with pytest.raises(ConfigEntryNotReady) as exc_info:
+            await hub._setup_oapi_client(cloud_entry.data.copy())
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "cannot_connect"
+    assert exc_info.value.translation_placeholders == {"error": str(err)}
+    assert exc_info.value.__cause__ is err
+    reauth.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [10005, 10006])
+@pytest.mark.parametrize(
+    "auth_method,failing_method",
+    [("password", "login_async"), ("token", "async_refresh_token")],
+    ids=["password", "token"],
+)
+async def test_setup_oapi_credential_error_raises_auth_failed(
+    hass, cloud_entry, auth_method, failing_method, code
+):
+    """10005、10006 在密码与非密码模式下都映射为 ConfigEntryAuthFailed（auth_failed）。"""
+    cloud_entry.add_to_hass(hass)
+    hub = LifeSmartHub(hass, cloud_entry)
+    err = LifeSmartAuthError("credential rejected", code)
+    config_data = {**cloud_entry.data, CONF_LIFESMART_AUTH_METHOD: auth_method}
+
+    with (
+        patch(
+            "custom_components.lifesmart.core.hub.LifeSmartOpenAPIClient"
+        ) as client_cls,
+        patch.object(cloud_entry, "async_start_reauth") as reauth,
+    ):
+        setattr(client_cls.return_value, failing_method, AsyncMock(side_effect=err))
+        with pytest.raises(ConfigEntryAuthFailed) as exc_info:
+            await hub._setup_oapi_client(config_data)
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "auth_failed"
+    assert exc_info.value.__cause__ is err
+    reauth.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [10004, 10011, None])
+async def test_setup_oapi_non_credential_auth_error_is_not_ready_without_reauth(
+    hass, cloud_entry, code
+):
+    """10004、10011 与无错误码的鉴权错误：NotReady（cannot_connect），不发起 reauth。"""
+    cloud_entry.add_to_hass(hass)
+    hub = LifeSmartHub(hass, cloud_entry)
+    err = LifeSmartAuthError("token check failed", code)
+
+    with (
+        patch(
+            "custom_components.lifesmart.core.hub.LifeSmartOpenAPIClient"
+        ) as client_cls,
+        patch.object(cloud_entry, "async_start_reauth") as reauth,
+    ):
+        client_cls.return_value.async_refresh_token = AsyncMock(side_effect=err)
+        with pytest.raises(ConfigEntryNotReady) as exc_info:
+            await hub._setup_oapi_client(cloud_entry.data.copy())
+
+    assert exc_info.value.translation_key == "cannot_connect"
+    assert exc_info.value.translation_placeholders == {"error": str(err)}
+    reauth.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_state_manager_stop_without_websocket_cancels_pending_tasks(
+    hass, cloud_entry
+):
+    """_ws 为 None 且任务未结束时 stop() 正常返回，两个任务都被取消。"""
+    cloud_entry.add_to_hass(hass)
+    manager, _client = make_manager(hass, cloud_entry)
+    manager._ws_task = asyncio.create_task(_hang())
+    manager._token_task = asyncio.create_task(_hang())
+    await asyncio.sleep(0)
+    assert manager._ws is None
+
+    await manager.stop()
+
+    assert manager._ws_task.cancelled()
+    assert manager._token_task.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_state_manager_stop_during_initial_token_wait(hass, cloud_entry):
+    """_ws 打开、令牌任务停在启动后的 sleep(60) 时 stop() 正常返回。"""
+    cloud_entry.add_to_hass(hass)
+    manager, _client = make_manager(hass, cloud_entry)
+    ws = FakeWebSocket(SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data="{}"))
+    manager._ws = ws
+    manager._ws_task = asyncio.create_task(_hang())
+    manager._token_task = asyncio.create_task(manager._token_refresh_handler())
+    await asyncio.sleep(0)
+
+    await manager.stop()
+
+    assert ws.close_calls == [1000]
+    assert manager._ws is None
+    assert manager._ws_task.cancelled()
+    assert manager._token_task.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_hub_unload_local_task_cancelled_in_reconnect_sleep(hass, local_entry):
+    """真实 8888 客户端连接失败后停在 finally 的 sleep(5.0)：卸载不抛异常，任务结束。"""
+    local_entry.add_to_hass(hass)
+    hub = LifeSmartHub(hass, local_entry)
+    client = LifeSmartTCPClient(
+        "192.0.2.10", 8888, "admin", "pass", local_entry.entry_id
+    )
+    open_connection = AsyncMock(side_effect=OSError("connection refused"))
+
+    with patch(
+        "custom_components.lifesmart.core.client.local_tcp_client.asyncio.open_connection",
+        open_connection,
+    ):
+        task = asyncio.create_task(client.async_connect(None))
+        await asyncio.sleep(0)
+        assert open_connection.await_count == 1
+        assert not task.done()
+        hub.client = client
+        hub._local_task = task
+
+        await hub.async_unload()
+
+    assert task.done()
+    assert client.disconnected is True
+
+
+@pytest.mark.asyncio
+async def test_setup_local_client_constructor_error_without_task(hass, local_entry):
+    """LifeSmartTCPClient 构造即抛错：NotReady，_local_task 仍为 None 时清理不报错。"""
+    hub = LifeSmartHub(hass, local_entry)
+    error = RuntimeError("bad local config")
+
+    with patch(
+        "custom_components.lifesmart.core.hub.LifeSmartTCPClient", side_effect=error
+    ):
+        with pytest.raises(ConfigEntryNotReady) as exc_info:
+            await hub._setup_local_client()
+
+    assert exc_info.value.__cause__ is error
+    assert hub._local_task is None
+
+
+@pytest.mark.asyncio
+async def test_background_tasks_are_entry_bound_with_names(
+    monkeypatch, hass, cloud_entry, local_entry
+):
+    """8888 连接、WebSocket、令牌与重连刷新任务都经 entry 创建，名称带 entry_id。"""
+    local_entry.add_to_hass(hass)
+    cloud_entry.add_to_hass(hass)
+    created = []
+
+    def capture(entry):
+        original = entry.async_create_background_task
+
+        def create(hass_arg, target, name, eager_start=True):
+            task = original(hass_arg, target, name, eager_start)
+            created.append((name, task))
+            return task
+
+        return create
+
+    hub = LifeSmartHub(hass, local_entry)
+    manager = None
+    try:
+        with (
+            patch(
+                "custom_components.lifesmart.core.hub.LifeSmartTCPClient"
+            ) as client_cls,
+            patch.object(
+                local_entry,
+                "async_create_background_task",
+                side_effect=capture(local_entry),
+            ),
+        ):
+            client = create_autospec(LifeSmartTCPClient, instance=True)
+            client.async_connect.side_effect = _hang
+            client.async_get_all_devices.return_value = [{DEVICE_ID_KEY: "dev"}]
+            client_cls.return_value = client
+            await hub._setup_local_client()
+
+        assert [name for name, _task in created] == [
+            f"lifesmart_local_{local_entry.entry_id}"
+        ]
+
+        manager, _client = make_manager(hass, cloud_entry)
+        monkeypatch.setattr(manager, "_create_websocket", _hang)
+        with patch.object(
+            cloud_entry,
+            "async_create_background_task",
+            side_effect=capture(cloud_entry),
+        ):
+            manager.start()
+            manager._ws = FakeWebSocket(
+                SimpleNamespace(
+                    type=aiohttp.WSMsgType.TEXT, data='{"code":0,"message":"success"}'
+                )
+            )
+            manager._last_disconnect_time = datetime.now() - timedelta(minutes=31)
+            await manager._perform_auth()
+
+        assert [name for name, _task in created[1:]] == [
+            f"lifesmart_ws_{cloud_entry.entry_id}",
+            f"lifesmart_token_{cloud_entry.entry_id}",
+            f"lifesmart_reconnect_refresh_{cloud_entry.entry_id}",
+        ]
+        manager.refresh_callback.assert_called_once()
+    finally:
+        pending = [task for _name, task in created]
+        pending.append(hub._local_task)
+        if manager is not None:
+            pending.extend((manager._ws_task, manager._token_task))
+        pending = [task for task in pending if task is not None]
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_hub_unload_reraises_local_task_failure(hass, local_entry):
+    """8888 连接任务以非取消异常结束：卸载时原样重抛，disconnect 仍被调用。"""
+    hub = LifeSmartHub(hass, local_entry)
+    hub.client = create_autospec(LifeSmartTCPClient, instance=True)
+
+    async def boom():
+        raise RuntimeError("boom")
+
+    task = asyncio.create_task(boom())
+    await asyncio.wait([task])
+    hub._local_task = task
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await hub.async_unload()
+
+    hub.client.disconnect.assert_called_once()

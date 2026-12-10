@@ -99,9 +99,10 @@ from homeassistant.const import (
     CONF_REGION,
     CONF_TYPE,
     CONF_USERNAME,
+    Platform,
 )
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import dispatcher_send
@@ -132,11 +133,35 @@ from .const import (
     MANUFACTURER,
     SUBDEVICE_INDEX_KEY,
 )
+from .error_mapping import ERROR_CODE_MAPPING
 from .exceptions import LifeSmartAPIError, LifeSmartAuthError
 from .helpers import generate_unique_id
 from .network_quality_detector import NetworkQualityDetector, calculate_reconnect_delay
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def is_credential_error(err: Exception) -> bool:
+    """错误码属 ERROR_CODE_MAPPING 的用户授权类（10005、10006）时为 True。"""
+    return (
+        isinstance(err, LifeSmartAuthError)
+        and ERROR_CODE_MAPPING.get(err.code, (None, None))[1] == "user_authorization"
+    )
+
+
+def _setup_error(
+    err: LifeSmartAPIError | TimeoutError,
+) -> ConfigEntryAuthFailed | ConfigEntryNotReady:
+    """把云端 setup 的客户端异常映射为 HA 的 setup 异常。"""
+    if is_credential_error(err):
+        return ConfigEntryAuthFailed(
+            translation_domain=DOMAIN, translation_key="auth_failed"
+        )
+    return ConfigEntryNotReady(
+        translation_domain=DOMAIN,
+        translation_key="cannot_connect",
+        translation_placeholders={"error": str(err) or type(err).__name__},
+    )
 
 
 class LifeSmartHub:
@@ -214,6 +239,10 @@ class LifeSmartHub:
         self._state_manager: Optional[LifeSmartStateManager] = None
         self._local_task: Optional[asyncio.Task] = None
         self._refresh_task_unsub: Optional[Callable[[], None]] = None
+        self.platforms: list[Platform] = []
+        self.connection_type: str = config_entry.data.get(
+            CONF_TYPE, CONN_CLASS_CLOUD_PUSH
+        )
 
         # 初始化并发控制管理器
         self._concurrency_manager = ConcurrencyManager()
@@ -226,27 +255,21 @@ class LifeSmartHub:
 
         Raises:
             ConfigEntryNotReady: 如果设置过程中发生可重试的错误
+            ConfigEntryAuthFailed: 云端凭据无效或已过期
         """
-        try:
-            # 1. 创建客户端并获取设备
-            auth_response = await self._async_create_client_and_get_devices()
+        # 1. 创建客户端并获取设备
+        auth_response = await self._async_create_client_and_get_devices()
 
-            # 记录启动时间用于统计
-            self._startup_time = datetime.now()
+        # 记录启动时间用于统计
+        self._startup_time = datetime.now()
 
-            # 2. 注册中枢设备
-            await self._async_register_hubs()
+        # 2. 注册中枢设备
+        await self._async_register_hubs()
 
-            # 3. 设置后台任务
-            await self._async_setup_background_tasks(auth_response)
+        # 3. 设置后台任务
+        await self._async_setup_background_tasks(auth_response)
 
-            return True
-
-        except (LifeSmartAuthError, ConfigEntryNotReady):
-            raise
-        except Exception as e:
-            _LOGGER.error("设置 LifeSmart Hub 时发生未知错误: %s", e, exc_info=True)
-            raise ConfigEntryNotReady(f"Hub 设置失败: {e}") from e
+        return True
 
     async def _async_create_client_and_get_devices(self) -> Optional[dict]:
         """创建客户端并获取设备列表。
@@ -255,14 +278,13 @@ class LifeSmartHub:
             认证响应数据（OAPI 模式）或 None（本地模式）
 
         Raises:
-            LifeSmartAuthError: 认证失败
-            ConfigEntryNotReady: 网络或其他可重试错误
+            ConfigEntryAuthFailed: 云端凭据错误（10005、10006）
+            ConfigEntryNotReady: 其余 API 错误、超时与本地连接失败
         """
         config_data = self.config_entry.data.copy()
-        conn_type = config_data.get(CONF_TYPE, CONN_CLASS_CLOUD_PUSH)
         auth_response = None
 
-        if conn_type == CONN_CLASS_CLOUD_PUSH:
+        if self.connection_type == CONN_CLASS_CLOUD_PUSH:
             # OAPI 模式
             auth_response = await self._setup_oapi_client(config_data)
         else:
@@ -281,8 +303,8 @@ class LifeSmartHub:
             认证响应数据
 
         Raises:
-            LifeSmartAuthError: 认证失败
-            ConfigEntryNotReady: 网络错误
+            ConfigEntryAuthFailed: 凭据错误（10005、10006）
+            ConfigEntryNotReady: 其余 API 错误与超时
         """
         try:
             self.client = LifeSmartOpenAPIClient(
@@ -302,12 +324,8 @@ class LifeSmartHub:
             self.devices = await self.client.async_get_all_devices()
             return auth_response
 
-        except LifeSmartAuthError as e:
-            _LOGGER.error("OAPI 客户端认证失败")
-            raise ConfigEntryNotReady(f"认证失败: {e}") from e
-        except LifeSmartAPIError as e:
-            _LOGGER.error("OAPI 客户端 API 错误")
-            raise ConfigEntryNotReady(f"API错误: {e}") from e
+        except (LifeSmartAPIError, TimeoutError) as err:
+            raise _setup_error(err) from err
 
     async def _handle_oapi_authentication(self, config_data: dict) -> dict:
         """处理 OAPI 认证流程。
@@ -339,12 +357,10 @@ class LifeSmartHub:
                         self.config_entry, data=config_data
                     )
                 )
-        except LifeSmartAuthError as e:
-            # 如果刷新失败且不是密码登录，触发重新认证
+        except LifeSmartAuthError:
+            # 刷新失败且不是密码登录时原样上抛，由 _setup_oapi_client 映射
             if config_data.get(CONF_LIFESMART_AUTH_METHOD) != "password":
-                _LOGGER.error("令牌已失效，需要重新认证: %s", e)
-                self.config_entry.async_start_reauth(self.hass)
-                raise ConfigEntryNotReady("令牌已失效，请重新认证。") from e
+                raise
 
         return auth_response
 
@@ -363,9 +379,11 @@ class LifeSmartHub:
                 self.config_entry.entry_id,
             )
 
-            # 创建连接任务
-            self._local_task = self.hass.async_create_task(
-                self.client.async_connect(self._local_update_callback)
+            # 创建连接任务（绑定到 entry，卸载或 setup 失败时由 HA 取消）
+            self._local_task = self.config_entry.async_create_background_task(
+                self.hass,
+                self.client.async_connect(self._local_update_callback),
+                name=f"lifesmart_local_{self.config_entry.entry_id}",
             )
 
             # 获取设备列表
@@ -388,13 +406,14 @@ class LifeSmartHub:
         await self.data_update_handler(data)
 
     async def _cleanup_local_task(self) -> None:
-        """清理本地连接任务。"""
-        if self._local_task and not self._local_task.done():
-            self._local_task.cancel()
-            try:
-                await self._local_task
-            except asyncio.CancelledError:
-                pass
+        """断开本地客户端并等待连接任务结束；任务以非取消异常结束时原样重抛。"""
+        if self._local_task is None:
+            return
+        self.client.disconnect()
+        self._local_task.cancel()
+        await asyncio.wait([self._local_task])
+        if not self._local_task.cancelled():
+            self._local_task.result()
 
     async def _async_register_hubs(self) -> None:
         """在设备注册表中注册中枢设备。"""
@@ -421,9 +440,10 @@ class LifeSmartHub:
         self._refresh_task_unsub = async_track_time_interval(
             self.hass, self._async_periodic_refresh, timedelta(minutes=10)
         )
+        self.config_entry.async_on_unload(self._cancel_periodic_refresh)
 
         # OAPI 模式下设置 WebSocket 状态管理器
-        if self.client and hasattr(self.client, "get_wss_url"):
+        if self.connection_type == CONN_CLASS_CLOUD_PUSH:
             self._state_manager = LifeSmartStateManager(
                 hass=self.hass,
                 config_entry=self.config_entry,
@@ -439,6 +459,13 @@ class LifeSmartHub:
                 self._state_manager.set_token_expiry(auth_response["expiredtime"])
 
             self._state_manager.start()
+
+    @callback
+    def _cancel_periodic_refresh(self) -> None:
+        """取消定时刷新；可重复调用。"""
+        if self._refresh_task_unsub is not None:
+            self._refresh_task_unsub()
+            self._refresh_task_unsub = None
 
     async def _async_periodic_refresh(self, now=None) -> None:
         """定时刷新设备数据。
@@ -569,25 +596,14 @@ class LifeSmartHub:
         _LOGGER.info("正在卸载 LifeSmart Hub...")
 
         # 停止定时刷新任务
-        if self._refresh_task_unsub:
-            self._refresh_task_unsub()
+        self._cancel_periodic_refresh()
 
         # 停止 WebSocket 状态管理器
         if self._state_manager:
             await self._state_manager.stop()
 
-        # 清理本地连接
-        if self.client and hasattr(self.client, "disconnect"):
-            # 检查 disconnect 方法是否是协程，如果是则等待
-            disconnect_result = self.client.disconnect()
-            if asyncio.iscoroutine(disconnect_result):
-                await disconnect_result
-            if self._local_task:
-                self._local_task.cancel()
-                try:
-                    await self._local_task
-                except asyncio.CancelledError:
-                    pass
+        # 清理本地连接（只有本地模式会设置 _local_task）
+        await self._cleanup_local_task()
 
         # 关闭并发控制管理器
         await self._concurrency_manager.shutdown()
@@ -807,10 +823,18 @@ class LifeSmartStateManager:
         """启动 WebSocket 连接和令牌刷新管理循环。"""
         if not self._ws_task or self._ws_task.done():
             self._should_stop = False
-            self._ws_task = self.hass.loop.create_task(self._connection_handler())
+            self._ws_task = self.config_entry.async_create_background_task(
+                self.hass,
+                self._connection_handler(),
+                name=f"lifesmart_ws_{self.config_entry.entry_id}",
+            )
             _LOGGER.info("LifeSmart WebSocket 状态管理器已启动。")
         if not self._token_task or self._token_task.done():
-            self._token_task = self.hass.loop.create_task(self._token_refresh_handler())
+            self._token_task = self.config_entry.async_create_background_task(
+                self.hass,
+                self._token_refresh_handler(),
+                name=f"lifesmart_token_{self.config_entry.entry_id}",
+            )
             _LOGGER.info("LifeSmart 令牌刷新管理器已启动。")
 
     def set_token_expiry(self, expiry_timestamp: int):
@@ -973,7 +997,11 @@ class LifeSmartStateManager:
                     "WebSocket 断开已超过 %d 分钟，将触发一次全量设备刷新。",
                     int(disconnect_duration.total_seconds() / 60),
                 )
-                self.hass.loop.create_task(self.refresh_callback())
+                self.config_entry.async_create_background_task(
+                    self.hass,
+                    self.refresh_callback(),
+                    name=f"lifesmart_reconnect_refresh_{self.config_entry.entry_id}",
+                )
 
         # 连接成功后重置状态
         self._last_disconnect_time = None
@@ -1119,16 +1147,16 @@ class LifeSmartStateManager:
         _LOGGER.info("正在停止 LifeSmart WebSocket 状态管理器...")
         self._should_stop = True
 
+        # 获取当前网络质量的超时配置（关闭连接与等待任务都要用）
+        timeout_config = self._network_detector.get_timeout_config(
+            self._current_network_quality
+        )
+        close_timeout = timeout_config["close"]
+        heartbeat_timeout = timeout_config["heartbeat"]
+
         # 1. 安全关闭 WebSocket 连接，改进资源清理
         if self._ws and not self._ws.closed:
             try:
-                # 获取当前网络质量的超时配置
-                timeout_config = self._network_detector.get_timeout_config(
-                    self._current_network_quality
-                )
-                close_timeout = timeout_config["close"]
-                heartbeat_timeout = timeout_config["heartbeat"]
-
                 # 先发送关闭帧
                 await asyncio.wait_for(self._ws.close(code=1000), timeout=close_timeout)
                 # 等待连接完全关闭
@@ -1142,40 +1170,21 @@ class LifeSmartStateManager:
                 # 清理引用但不直接设置为None（避免内存泄漏）
                 self._ws = None
 
-        # 2. 收集并取消所有任务
-        tasks_to_cancel = []
-        if hasattr(self, "_ws_task") and self._ws_task and not self._ws_task.done():
-            self._ws_task.cancel()
-            tasks_to_cancel.append(self._ws_task)
-        if (
-            hasattr(self, "_token_task")
-            and self._token_task
-            and not self._token_task.done()
-        ):
-            self._token_task.cancel()
-            tasks_to_cancel.append(self._token_task)
-
-        # 3. 等待任务完成，设置超时和异常处理
-        if tasks_to_cancel:
-            try:
-                done, pending = await asyncio.wait_for(
-                    asyncio.wait(tasks_to_cancel, return_when=asyncio.ALL_COMPLETED),
-                    timeout=heartbeat_timeout,
-                )
-                # 检查是否有任务异常完成
-                for task in done:
-                    if task.exception() and not isinstance(
-                        task.exception(), asyncio.CancelledError
-                    ):
-                        _LOGGER.warning("任务异常结束: %s", task.exception())
-            except asyncio.TimeoutError:
-                _LOGGER.warning(
-                    "任务取消超时，仍有 %d 个任务未完成", len(tasks_to_cancel)
-                )
-                # 强制终止仍然运行的任务
-                for task in tasks_to_cancel:
-                    if not task.done():
-                        task.cancel()
+        # 2. 取消所有任务并等待结束；超时未结束的任务放在 pending 中返回
+        tasks = [
+            t
+            for t in (self._ws_task, self._token_task)
+            if t is not None and not t.done()
+        ]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            done, pending = await asyncio.wait(tasks, timeout=heartbeat_timeout)
+            for task in done:
+                if not task.cancelled() and task.exception() is not None:
+                    _LOGGER.warning("任务异常结束: %s", task.exception())
+            if pending:
+                _LOGGER.warning("任务取消超时，仍有 %d 个任务未完成", len(pending))
 
         _LOGGER.info("LifeSmart 状态管理器已完全停止。")
 
