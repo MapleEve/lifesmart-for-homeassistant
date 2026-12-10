@@ -11,9 +11,14 @@
 """
 
 import asyncio
+import json
+import logging
 from contextlib import contextmanager
+from datetime import datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
+import aiohttp
 import pytest
 from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH, ConfigEntryState
 from homeassistant.const import (
@@ -24,7 +29,8 @@ from homeassistant.const import (
     CONF_USERNAME,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lifesmart.core.const import (
@@ -37,6 +43,7 @@ from custom_components.lifesmart.core.const import (
     DEVICE_TYPE_KEY,
     DOMAIN,
     HUB_ID_KEY,
+    LIFESMART_SIGNAL_UPDATE_ENTITY,
     SUBDEVICE_INDEX_KEY,
     CONF_EXCLUDE_ITEMS,
     CONF_EXCLUDE_AGTS,
@@ -48,6 +55,8 @@ from custom_components.lifesmart.core.exceptions import (
     LifeSmartAuthError,
 )
 from custom_components.lifesmart.core.client import LifeSmartTCPClient
+from custom_components.lifesmart.core.concurrency_manager import ConcurrencyManager
+from custom_components.lifesmart.core.helpers import generate_unique_id
 from custom_components.lifesmart.core.hub import LifeSmartHub, LifeSmartStateManager
 from ..utils.constants import (
     HUB_BUSINESS_LOGIC_TEST_VALUES,
@@ -540,6 +549,15 @@ class TestLifeSmartHub:
         # 添加配置条目到 hass
         mock_config_entry_oapi.add_to_hass(hass)
 
+        # 使用 async_update_entry 来正确设置选项（hub 在构造时解析选项）
+        hass.config_entries.async_update_entry(
+            mock_config_entry_oapi,
+            options={
+                "exclude": HUB_BUSINESS_LOGIC_EXTENDED["exclude_devices_list"],
+                "exclude_agt": HUB_BUSINESS_LOGIC_EXTENDED["exclude_hubs_list"],
+            },
+        )
+
         hub = LifeSmartHub(hass, mock_config_entry_oapi)
         mock_client = MagicMock()
         mock_devices = [
@@ -551,15 +569,6 @@ class TestLifeSmartHub:
 
         hub.client = mock_client
         hub.devices = mock_devices
-
-        # 使用 async_update_entry 来正确设置选项
-        hass.config_entries.async_update_entry(
-            mock_config_entry_oapi,
-            options={
-                "exclude": HUB_BUSINESS_LOGIC_EXTENDED["exclude_devices_list"],
-                "exclude_agt": HUB_BUSINESS_LOGIC_EXTENDED["exclude_hubs_list"],
-            },
-        )
 
         # 测试 get_client
         assert hub.get_client() == mock_client, "get_client应该返回正确的客户端"
@@ -587,9 +596,6 @@ class TestLifeSmartHub:
 
         hub = LifeSmartHub(hass, mock_config_entry_oapi)
 
-        # 使用 async_update_entry 设置选项
-        hass.config_entries.async_update_entry(mock_config_entry_oapi, options={})
-
         # 测试正常的数据更新
         raw_data = {
             "msg": {
@@ -601,7 +607,7 @@ class TestLifeSmartHub:
         }
 
         with patch(
-            "custom_components.lifesmart.core.hub.dispatcher_send"
+            "custom_components.lifesmart.core.hub.async_dispatcher_send"
         ) as mock_dispatcher:
             await hub.data_update_handler(raw_data)
             mock_dispatcher.assert_called_once()
@@ -669,7 +675,7 @@ class TestLifeSmartStateManager:
     @pytest.fixture
     def mock_oapi_client(self):
         """提供模拟的 OAPI 客户端。"""
-        client = MagicMock()
+        client = create_mock_oapi_client()
         client.generate_wss_auth.return_value = '{"auth": "test"}'
         return client
 
@@ -682,70 +688,32 @@ class TestLifeSmartStateManager:
             entry_id="test_entry",
         )
 
-    @pytest.fixture
-    def mock_state_manager_class(self):
-        """Mock LifeSmartStateManager 类本身，避免创建真实实例。"""
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartStateManager"
-        ) as mock_class:
-            mock_instance = MagicMock()
-            mock_instance.hass = None
-            mock_instance.config_entry = None
-            mock_instance.client = None
-            mock_instance.ws_url = None
-            mock_instance.refresh_callback = None
-            mock_instance._should_stop = False
-            mock_instance._token_expiry_time = 0
-            mock_instance._token_refresh_event = MagicMock()
-            mock_instance._ws_task = None
-            mock_instance._token_task = None
-            mock_instance._ws = None
-            mock_instance.start = MagicMock()
-            mock_instance.stop = AsyncMock()
-            mock_instance.set_token_expiry = MagicMock()
-            mock_instance._create_websocket = AsyncMock()
-            mock_instance._perform_auth = AsyncMock()
-            mock_instance._message_consumer = AsyncMock()
-            mock_instance._process_text_message = AsyncMock()
-            mock_instance._schedule_retry = AsyncMock()
-            mock_instance._token_refresh_handler = AsyncMock()
-            mock_class.return_value = mock_instance
-            yield mock_class, mock_instance
-
     @pytest.mark.asyncio
     async def test_state_manager_initialization(
         self,
         hass: HomeAssistant,
         mock_config_entry,
         mock_oapi_client,
-        mock_hub_for_testing,
-        mock_state_manager_class,
     ):
         """测试状态管理器的初始化。"""
-        mock_class, mock_instance = mock_state_manager_class
-
         refresh_callback = AsyncMock()
+        push_callback = AsyncMock()
 
-        # 创建状态管理器 - 这会调用mock的类
-        manager = mock_class(
-            hass=hass,
-            config_entry=mock_config_entry,
-            client=mock_oapi_client,
-            ws_url="wss://test.com/ws",
+        manager = _make_state_manager(
+            hass,
+            mock_config_entry,
+            mock_oapi_client,
             refresh_callback=refresh_callback,
+            push_callback=push_callback,
         )
 
-        # 验证构造函数被正确调用
-        mock_class.assert_called_once_with(
-            hass=hass,
-            config_entry=mock_config_entry,
-            client=mock_oapi_client,
-            ws_url="wss://test.com/ws",
-            refresh_callback=refresh_callback,
-        )
-
-        # 验证返回的是mock实例
-        assert manager == mock_instance
+        assert manager.ws_url == "wss://test.com/ws"
+        assert manager._ws is None
+        assert manager._ws_task is None
+        assert manager._token_task is None
+        assert manager._retry_count == 0
+        assert manager.push_callback is push_callback
+        assert manager.refresh_callback is refresh_callback
 
     @pytest.mark.asyncio
     async def test_state_manager_token_expiry(
@@ -753,26 +721,14 @@ class TestLifeSmartStateManager:
         hass: HomeAssistant,
         mock_config_entry,
         mock_oapi_client,
-        mock_hub_for_testing,
-        mock_state_manager_class,
     ):
         """测试状态管理器的令牌过期时间设置。"""
-        mock_class, mock_instance = mock_state_manager_class
-
-        # 创建mock状态管理器
-        manager = mock_class(
-            hass=hass,
-            config_entry=mock_config_entry,
-            client=mock_oapi_client,
-            ws_url="wss://test.com/ws",
-            refresh_callback=AsyncMock(),
-        )
+        manager = _make_state_manager(hass, mock_config_entry, mock_oapi_client)
 
         expiry_time = 9999999999
         manager.set_token_expiry(expiry_time)
 
-        # 验证方法被调用
-        mock_instance.set_token_expiry.assert_called_once_with(expiry_time)
+        assert manager._token_expiry_time == expiry_time
 
     @pytest.mark.asyncio
     async def test_state_manager_start_stop(
@@ -780,28 +736,32 @@ class TestLifeSmartStateManager:
         hass: HomeAssistant,
         mock_config_entry,
         mock_oapi_client,
-        mock_hub_for_testing,
-        mock_state_manager_class,
     ):
         """测试状态管理器的启动和停止。"""
-        mock_class, mock_instance = mock_state_manager_class
+        manager = _make_state_manager(hass, mock_config_entry, mock_oapi_client)
+        created = []
+        real_create_background_task = mock_config_entry.async_create_background_task
 
-        # 创建mock状态管理器
-        manager = mock_class(
-            hass=hass,
-            config_entry=mock_config_entry,
-            client=mock_oapi_client,
-            ws_url="wss://test.com/ws",
-            refresh_callback=AsyncMock(),
-        )
+        def create_background_task(hass_arg, target, name, eager_start=True):
+            task = real_create_background_task(hass_arg, target, name, eager_start)
+            created.append(task)
+            return task
 
-        # 测试启动
-        manager.start()
-        mock_instance.start.assert_called_once()
+        with (
+            patch.object(LifeSmartStateManager, "_create_websocket", _hang_websocket),
+            patch.object(
+                mock_config_entry,
+                "async_create_background_task",
+                side_effect=create_background_task,
+            ),
+        ):
+            manager.start()
+            assert created == [manager._ws_task, manager._token_task]
 
-        # 测试停止
-        await manager.stop()
-        mock_instance.stop.assert_called_once()
+            await manager.stop()
+
+        assert manager._ws_task.done()
+        assert manager._token_task.done()
 
     @pytest.mark.asyncio
     async def test_state_manager_create_websocket_ssl_error(
@@ -809,26 +769,23 @@ class TestLifeSmartStateManager:
         hass: HomeAssistant,
         mock_config_entry,
         mock_oapi_client,
-        mock_hub_for_testing,
-        mock_state_manager_class,
     ):
         """测试WebSocket创建时的错误处理。"""
-        mock_class, mock_instance = mock_state_manager_class
+        manager = _make_state_manager(hass, mock_config_entry, mock_oapi_client)
 
-        # 创建mock状态管理器
-        manager = mock_class(
-            hass=hass,
-            config_entry=mock_config_entry,
-            client=mock_oapi_client,
-            ws_url="ws://localhost/test",
-            refresh_callback=AsyncMock(),
-        )
+        class CertSession:
+            async def ws_connect(self, *args, **kwargs):
+                conn_key = SimpleNamespace(host="test.com", port=443, is_ssl=True)
+                raise aiohttp.ClientConnectorCertificateError(
+                    conn_key, RuntimeError("cert")
+                )
 
-        # 配置mock方法抛出异常
-        mock_instance._create_websocket.side_effect = Exception("Connection failed")
-
-        with pytest.raises(Exception):
-            await manager._create_websocket()
+        with patch(
+            "custom_components.lifesmart.core.hub.async_get_clientsession",
+            return_value=CertSession(),
+        ):
+            with pytest.raises(aiohttp.ClientConnectorCertificateError):
+                await manager._create_websocket()
 
     @pytest.mark.asyncio
     async def test_state_manager_perform_auth_failure(
@@ -836,25 +793,23 @@ class TestLifeSmartStateManager:
         hass: HomeAssistant,
         mock_config_entry,
         mock_oapi_client,
-        mock_hub_for_testing,
-        mock_state_manager_class,
     ):
         """测试WebSocket认证失败的处理。"""
-        mock_class, mock_instance = mock_state_manager_class
+        manager = _make_state_manager(hass, mock_config_entry, mock_oapi_client)
 
-        # 创建mock状态管理器
-        manager = mock_class(
-            hass=hass,
-            config_entry=mock_config_entry,
-            client=mock_oapi_client,
-            ws_url="wss://test.com/ws",
-            refresh_callback=AsyncMock(),
+        manager._ws = _AuthWebSocket(
+            SimpleNamespace(
+                type=aiohttp.WSMsgType.TEXT,
+                data=json.dumps({"code": 1, "message": "denied"}),
+            )
         )
-
-        # 配置mock方法抛出权限错误
-        mock_instance._perform_auth.side_effect = PermissionError("认证被服务器拒绝")
-
         with pytest.raises(PermissionError, match="认证被服务器拒绝"):
+            await manager._perform_auth()
+
+        manager._ws = _AuthWebSocket(
+            SimpleNamespace(type=aiohttp.WSMsgType.BINARY, data=b"")
+        )
+        with pytest.raises(PermissionError, match="非预期的响应类型"):
             await manager._perform_auth()
 
     @pytest.mark.asyncio
@@ -863,26 +818,21 @@ class TestLifeSmartStateManager:
         hass: HomeAssistant,
         mock_config_entry,
         mock_oapi_client,
-        mock_hub_for_testing,
-        mock_state_manager_class,
     ):
         """测试消息消费循环中的错误处理。"""
-        mock_class, mock_instance = mock_state_manager_class
+        manager = _make_state_manager(hass, mock_config_entry, mock_oapi_client)
 
-        # 创建mock状态管理器
-        manager = mock_class(
-            hass=hass,
-            config_entry=mock_config_entry,
-            client=mock_oapi_client,
-            ws_url="wss://test.com/ws",
-            refresh_callback=AsyncMock(),
-        )
+        class BrokenWebSocket:
+            def __aiter__(self):
+                return self
 
-        # 消费循环应该在遇到错误消息时中断，不应该抛出异常
-        await manager._message_consumer()
+            async def __anext__(self):
+                raise RuntimeError("stream broken")
 
-        # 验证方法被调用
-        mock_instance._message_consumer.assert_called_once()
+        manager._ws = BrokenWebSocket()
+
+        with pytest.raises(RuntimeError, match="stream broken"):
+            await manager._message_consumer()
 
     @pytest.mark.asyncio
     async def test_state_manager_process_text_message(
@@ -890,36 +840,29 @@ class TestLifeSmartStateManager:
         hass: HomeAssistant,
         mock_config_entry,
         mock_oapi_client,
-        mock_hub_for_testing,
-        mock_state_manager_class,
+        caplog,
     ):
         """测试文本消息处理。"""
-        mock_class, mock_instance = mock_state_manager_class
-
-        # 创建mock状态管理器
-        manager = mock_class(
-            hass=hass,
-            config_entry=mock_config_entry,
-            client=mock_oapi_client,
-            ws_url="wss://test.com/ws",
-            refresh_callback=AsyncMock(),
+        push_callback = AsyncMock()
+        manager = _make_state_manager(
+            hass, mock_config_entry, mock_oapi_client, push_callback=push_callback
         )
 
         # 测试有效的io消息
         valid_message = '{"type": "io", "msg": {"test": "data"}}'
         await manager._process_text_message(valid_message)
-        mock_instance._process_text_message.assert_called_with(valid_message)
+        push_callback.assert_awaited_once_with({"type": "io", "msg": {"test": "data"}})
 
         # 测试无效JSON
         invalid_json = "invalid json"
         await manager._process_text_message(invalid_json)
+        assert "无法解析收到的 WebSocket 消息" in caplog.text
+        assert push_callback.await_count == 1
 
         # 测试非io类型消息
         non_io_message = '{"type": "other", "data": "test"}'
         await manager._process_text_message(non_io_message)
-
-        # 验证总共调用了3次
-        assert mock_instance._process_text_message.call_count == 3
+        assert push_callback.await_count == 1
 
     @pytest.mark.asyncio
     async def test_state_manager_schedule_retry(
@@ -927,29 +870,25 @@ class TestLifeSmartStateManager:
         hass: HomeAssistant,
         mock_config_entry,
         mock_oapi_client,
-        mock_hub_for_testing,
-        mock_state_manager_class,
     ):
         """测试重试调度逻辑。"""
-        mock_class, mock_instance = mock_state_manager_class
+        manager = _make_state_manager(hass, mock_config_entry, mock_oapi_client)
+        delays = []
 
-        # 创建mock状态管理器
-        manager = mock_class(
-            hass=hass,
-            config_entry=mock_config_entry,
-            client=mock_oapi_client,
-            ws_url="wss://test.com/ws",
-            refresh_callback=AsyncMock(),
-            max_retries=2,
-        )
+        async def record_sleep(delay):
+            delays.append(delay)
 
-        # 第一次重试
-        await manager._schedule_retry()
-        mock_instance._schedule_retry.assert_called_once()
+        with patch("custom_components.lifesmart.core.hub.asyncio.sleep", record_sleep):
+            # 第一次重试
+            await manager._schedule_retry()
+            assert manager._retry_count == 1
+            assert manager._last_disconnect_time is not None
+            assert len(delays) == 1
 
-        # 第二次重试
-        await manager._schedule_retry()
-        assert mock_instance._schedule_retry.call_count == 2
+            # 超过最大重试次数后直接返回，不再等待
+            manager._retry_count = manager._get_max_reconnect_attempts()
+            await manager._schedule_retry()
+            assert len(delays) == 1
 
     @pytest.mark.asyncio
     async def test_state_manager_token_refresh_handler(
@@ -957,33 +896,35 @@ class TestLifeSmartStateManager:
         hass: HomeAssistant,
         mock_config_entry,
         mock_oapi_client,
-        mock_hub_for_testing,
-        mock_state_manager_class,
     ):
         """测试令牌刷新处理器。"""
-        mock_class, mock_instance = mock_state_manager_class
+        mock_config_entry.add_to_hass(hass)
+        manager = _make_state_manager(hass, mock_config_entry, mock_oapi_client)
 
-        # 创建mock状态管理器
-        manager = mock_class(
-            hass=hass,
-            config_entry=mock_config_entry,
-            client=mock_oapi_client,
-            ws_url="wss://test.com/ws",
-            refresh_callback=AsyncMock(),
-        )
-
-        # 模拟令牌刷新成功
         import time
 
         current_time = int(time.time())
-        mock_oapi_client.async_refresh_token.return_value = {
-            "usertoken": "new_token",
-            "expiredtime": current_time + 10000,
-        }
+        new_expiry = current_time + 10000
+        mock_oapi_client.async_refresh_token = AsyncMock(
+            return_value={"usertoken": "new_token", "expiredtime": new_expiry}
+        )
+        # 设在刷新阈值内，第一轮循环即刷新
+        manager._token_expiry_time = current_time + 60
+        sleeps = []
 
-        # 启动刷新任务
-        await manager._token_refresh_handler()
-        mock_instance._token_refresh_handler.assert_called_once()
+        async def sleep_then_cancel(delay):
+            sleeps.append(delay)
+            if len(sleeps) >= 2:
+                raise asyncio.CancelledError
+
+        with patch(
+            "custom_components.lifesmart.core.hub.asyncio.sleep", sleep_then_cancel
+        ):
+            await manager._token_refresh_handler()
+
+        mock_oapi_client.async_refresh_token.assert_awaited_once()
+        assert manager._token_expiry_time == new_expiry
+        assert mock_config_entry.data[CONF_LIFESMART_USERTOKEN] == "new_token"
 
     @pytest.mark.asyncio
     async def test_state_manager_auth_with_disconnect_recovery(
@@ -991,356 +932,400 @@ class TestLifeSmartStateManager:
         hass: HomeAssistant,
         mock_config_entry,
         mock_oapi_client,
-        mock_hub_for_testing,
-        mock_state_manager_class,
     ):
         """测试认证成功后的断线恢复逻辑。"""
-        mock_class, mock_instance = mock_state_manager_class
         refresh_callback = AsyncMock()
-
-        # 创建mock状态管理器
-        manager = mock_class(
-            hass=hass,
-            config_entry=mock_config_entry,
-            client=mock_oapi_client,
-            ws_url="wss://test.com/ws",
+        manager = _make_state_manager(
+            hass,
+            mock_config_entry,
+            mock_oapi_client,
             refresh_callback=refresh_callback,
         )
+        success = SimpleNamespace(
+            type=aiohttp.WSMsgType.TEXT,
+            data=json.dumps({"code": 0, "message": "success"}),
+        )
+        created = []
+        real_create_background_task = mock_config_entry.async_create_background_task
 
-        # 模拟认证成功
-        await manager._perform_auth()
+        def create_background_task(hass_arg, target, name, eager_start=True):
+            task = real_create_background_task(hass_arg, target, name, eager_start)
+            created.append((name, task))
+            return task
 
-        # 验证认证方法被调用
-        mock_instance._perform_auth.assert_called_once()
+        with patch.object(
+            mock_config_entry,
+            "async_create_background_task",
+            side_effect=create_background_task,
+        ):
+            # 断开超过 30 分钟：认证成功后调度一次全量刷新
+            manager._ws = _AuthWebSocket(success)
+            manager._last_disconnect_time = datetime.now() - timedelta(minutes=31)
+            manager._retry_count = 3
+            await manager._perform_auth()
+
+            assert [name for name, _task in created] == [
+                f"lifesmart_reconnect_refresh_{mock_config_entry.entry_id}"
+            ]
+            await created[0][1]
+            refresh_callback.assert_awaited_once()
+            assert manager._last_disconnect_time is None
+            assert manager._retry_count == 0
+
+            # 断开不足 30 分钟：不调度
+            manager._ws = _AuthWebSocket(success)
+            manager._last_disconnect_time = datetime.now() - timedelta(minutes=5)
+            await manager._perform_auth()
+
+        assert len(created) == 1
+        assert manager._last_disconnect_time is None
 
     @pytest.mark.asyncio
-    async def test_periodic_refresh(
-        self, hass: HomeAssistant, mock_config_entry_oapi, mock_hub_for_testing
-    ):
-        """测试定时刷新功能 - 使用Hub类的单元测试。"""
+    async def test_periodic_refresh(self, hass: HomeAssistant, mock_config_entry_oapi):
+        """测试定时刷新：设备表更新并分发全局刷新信号。"""
+        hub = LifeSmartHub(hass, mock_config_entry_oapi)
+        mock_client = create_mock_oapi_client()
+        mock_devices = [
+            {
+                "agt": HUB_BUSINESS_LOGIC_TEST_VALUES["hub_identifier_1"],
+                "me": HUB_BUSINESS_LOGIC_TEST_VALUES["device_identifier_1"],
+            }
+        ]
+        mock_client.async_get_all_devices.return_value = mock_devices
+        hub.client = mock_client
+
         with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub"
-        ) as mock_hub_class:
-            mock_hub_instance = MagicMock()
-            mock_hub_class.return_value = mock_hub_instance
+            "custom_components.lifesmart.core.hub.async_dispatcher_send"
+        ) as mock_dispatcher:
+            await hub._async_periodic_refresh()
 
-            mock_client = create_mock_oapi_client()
-            mock_devices = [
-                {
-                    "agt": HUB_BUSINESS_LOGIC_TEST_VALUES["hub_identifier_1"],
-                    "me": HUB_BUSINESS_LOGIC_TEST_VALUES["device_identifier_1"],
-                }
-            ]
-
-            mock_hub_instance.client = mock_client
-            mock_client.async_get_all_devices.return_value = mock_devices
-            mock_hub_instance._async_periodic_refresh = AsyncMock()
-
-            hub = mock_hub_class(hass, mock_config_entry_oapi)
-
-            with patch("homeassistant.helpers.dispatcher.dispatcher_send"):
-                await hub._async_periodic_refresh()
-                mock_hub_instance._async_periodic_refresh.assert_called_once()
+        assert hub.devices == mock_devices
+        mock_dispatcher.assert_called_once_with(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
 
     @pytest.mark.asyncio
     async def test_periodic_refresh_with_error(
-        self, hass: HomeAssistant, mock_config_entry_oapi, mock_hub_for_testing
+        self, hass: HomeAssistant, mock_config_entry_oapi, caplog
     ):
-        """测试定时刷新遇到错误的情况 - 使用Hub类的单元测试。"""
+        """测试定时刷新遇到 API 错误：设备表不变，记 warning，不分发。"""
+        hub = LifeSmartHub(hass, mock_config_entry_oapi)
+        mock_client = create_mock_oapi_client()
+        mock_client.async_get_all_devices.side_effect = LifeSmartAPIError("API Error")
+        hub.client = mock_client
+        original_devices = [{"agt": "hub1", "me": "dev1"}]
+        hub.devices = original_devices
+
         with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub"
-        ) as mock_hub_class:
-            mock_hub_instance = MagicMock()
-            mock_hub_class.return_value = mock_hub_instance
-
-            mock_client = create_mock_oapi_client()
-            mock_hub_instance.client = mock_client
-            mock_client.async_get_all_devices.side_effect = LifeSmartAPIError(
-                "API Error"
-            )
-            mock_hub_instance._async_periodic_refresh = AsyncMock()
-
-            hub = mock_hub_class(hass, mock_config_entry_oapi)
-
-            # 不应该抛出异常，而是记录警告
+            "custom_components.lifesmart.core.hub.async_dispatcher_send"
+        ) as mock_dispatcher:
             await hub._async_periodic_refresh()
-            mock_hub_instance._async_periodic_refresh.assert_called_once()
+
+        assert hub.devices is original_devices
+        mock_dispatcher.assert_not_called()
+        assert "定时刷新失败: API Error" in caplog.text
 
     @pytest.mark.asyncio
     async def test_hub_setup_local_connection_failure(
-        self, hass: HomeAssistant, mock_config_entry_local, mock_hub_for_testing
+        self, hass: HomeAssistant, mock_config_entry_local
     ):
-        """测试本地模式连接失败的处理 - 使用Hub类的单元测试。"""
+        """测试本地模式设备表为空：NotReady，连接任务已结束，disconnect 被调用。"""
+        client = _hanging_tcp_client(devices=[])
+        hub = LifeSmartHub(hass, mock_config_entry_local)
+
         with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub"
-        ) as mock_hub_class:
-            mock_hub_instance = MagicMock()
-            mock_hub_class.return_value = mock_hub_instance
-            mock_hub_instance.async_setup = AsyncMock(side_effect=ConfigEntryNotReady())
-
-            hub = mock_hub_class(hass, mock_config_entry_local)
-
+            "custom_components.lifesmart.core.hub.LifeSmartTCPClient",
+            return_value=client,
+        ):
             with pytest.raises(ConfigEntryNotReady):
                 await hub.async_setup()
+
+        assert hub._local_task.done()
+        client.disconnect.assert_called()
 
     @pytest.mark.asyncio
     async def test_hub_setup_local_exception(
-        self, hass: HomeAssistant, mock_config_entry_local, mock_hub_for_testing
+        self, hass: HomeAssistant, mock_config_entry_local
     ):
-        """测试本地模式设置时的异常处理 - 使用Hub类的单元测试。"""
+        """测试本地模式取设备表抛错：NotReady，连接任务已结束。"""
+        client = _hanging_tcp_client(devices=[])
+        client.async_get_all_devices.side_effect = OSError("gateway unreachable")
+        hub = LifeSmartHub(hass, mock_config_entry_local)
+
         with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub"
-        ) as mock_hub_class:
-            mock_hub_instance = MagicMock()
-            mock_hub_class.return_value = mock_hub_instance
-            mock_hub_instance.async_setup = AsyncMock(side_effect=ConfigEntryNotReady())
-
-            hub = mock_hub_class(hass, mock_config_entry_local)
-
+            "custom_components.lifesmart.core.hub.LifeSmartTCPClient",
+            return_value=client,
+        ):
             with pytest.raises(ConfigEntryNotReady):
                 await hub.async_setup()
+
+        assert hub._local_task.done()
 
     @pytest.mark.asyncio
     async def test_hub_setup_oapi_auth_error_password_login(
-        self, hass: HomeAssistant, mock_config_entry_oapi, mock_hub_for_testing
+        self, hass: HomeAssistant, mock_config_entry_oapi
     ):
-        """测试密码登录时的认证错误处理 - 使用Hub类的单元测试。"""
+        """测试密码登录时凭据错误（10005）：ConfigEntryAuthFailed。"""
+        mock_config_entry_oapi.add_to_hass(hass)
+        hass.config_entries.async_update_entry(
+            mock_config_entry_oapi,
+            data={
+                **mock_config_entry_oapi.data,
+                CONF_LIFESMART_AUTH_METHOD: "password",
+            },
+        )
+        mock_client = create_mock_oapi_client()
+        mock_client.login_async.side_effect = LifeSmartAuthError(
+            "用户凭据已失效", 10005
+        )
+        hub = LifeSmartHub(hass, mock_config_entry_oapi)
+
         with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub"
-        ) as mock_hub_class:
-            mock_hub_instance = MagicMock()
-            mock_hub_class.return_value = mock_hub_instance
-            mock_hub_instance.async_setup = AsyncMock(side_effect=ConfigEntryNotReady())
-
-            # 将配置条目添加到hass并修改配置为密码登录
-            mock_config_entry_oapi.add_to_hass(hass)
-            hass.config_entries.async_update_entry(
-                mock_config_entry_oapi,
-                data={
-                    **mock_config_entry_oapi.data,
-                    CONF_LIFESMART_AUTH_METHOD: "password",
-                },
-            )
-
-            hub = mock_hub_class(hass, mock_config_entry_oapi)
-
-            with pytest.raises(ConfigEntryNotReady):
+            "custom_components.lifesmart.core.hub.LifeSmartOpenAPIClient",
+            return_value=mock_client,
+        ):
+            with pytest.raises(ConfigEntryAuthFailed) as exc_info:
                 await hub.async_setup()
+
+        assert exc_info.value.translation_key == "auth_failed"
 
     @pytest.mark.asyncio
     async def test_hub_setup_api_error(
-        self, hass: HomeAssistant, mock_config_entry_oapi, mock_hub_for_testing
+        self, hass: HomeAssistant, mock_config_entry_oapi
     ):
-        """测试 API 错误的处理 - 使用Hub类的单元测试。"""
+        """测试取设备表时 API 错误（10008）：NotReady（cannot_connect）。"""
+        mock_config_entry_oapi.add_to_hass(hass)
+        mock_client = create_mock_oapi_client()
+        mock_client.async_get_all_devices.side_effect = LifeSmartAPIError(
+            "服务器内部错误", 10008
+        )
+        hub = LifeSmartHub(hass, mock_config_entry_oapi)
+
         with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub"
-        ) as mock_hub_class:
-            mock_hub_instance = MagicMock()
-            mock_hub_class.return_value = mock_hub_instance
-            mock_hub_instance.async_setup = AsyncMock(side_effect=ConfigEntryNotReady())
-
-            hub = mock_hub_class(hass, mock_config_entry_oapi)
-
-            with pytest.raises(ConfigEntryNotReady):
+            "custom_components.lifesmart.core.hub.LifeSmartOpenAPIClient",
+            return_value=mock_client,
+        ):
+            with pytest.raises(ConfigEntryNotReady) as exc_info:
                 await hub.async_setup()
+
+        assert exc_info.value.translation_key == "cannot_connect"
 
     @pytest.mark.asyncio
     async def test_data_update_handler_filtered_device(
-        self, hass: HomeAssistant, mock_config_entry_oapi, mock_hub_for_testing
+        self, hass: HomeAssistant, mock_config_entry_oapi
     ):
-        """测试被过滤设备的数据更新处理 - 使用Hub类的单元测试。"""
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub"
-        ) as mock_hub_class:
-            mock_hub_instance = MagicMock()
-            mock_hub_class.return_value = mock_hub_instance
-            mock_hub_instance.data_update_handler = AsyncMock()
+        """测试被过滤设备的数据更新不分发。"""
+        mock_config_entry_oapi.add_to_hass(hass)
+        hass.config_entries.async_update_entry(
+            mock_config_entry_oapi,
+            options={
+                CONF_EXCLUDE_ITEMS: "filtered_device",
+                CONF_EXCLUDE_AGTS: "filtered_hub",
+            },
+        )
+        hub = LifeSmartHub(hass, mock_config_entry_oapi)
 
-            mock_config_entry_oapi.add_to_hass(hass)
-            hub = mock_hub_class(hass, mock_config_entry_oapi)
-
-            # 设置过滤配置
-            hass.config_entries.async_update_entry(
-                mock_config_entry_oapi,
-                options={
-                    CONF_EXCLUDE_ITEMS: "filtered_device",
-                    CONF_EXCLUDE_AGTS: "filtered_hub",
-                },
-            )
-
-            # 测试被过滤的设备数据
-            filtered_data = {
-                "msg": {
-                    DEVICE_TYPE_KEY: "SL_SW",
-                    HUB_ID_KEY: "filtered_hub",
-                    DEVICE_ID_KEY: HUB_BUSINESS_LOGIC_TEST_VALUES[
-                        "device_identifier_1"
-                    ],
-                    SUBDEVICE_INDEX_KEY: "L1",
-                }
+        filtered_by_hub = {
+            "msg": {
+                DEVICE_TYPE_KEY: "SL_SW",
+                HUB_ID_KEY: "filtered_hub",
+                DEVICE_ID_KEY: HUB_BUSINESS_LOGIC_TEST_VALUES["device_identifier_1"],
+                SUBDEVICE_INDEX_KEY: "L1",
             }
+        }
+        filtered_by_device = {
+            "msg": {
+                DEVICE_TYPE_KEY: "SL_SW",
+                HUB_ID_KEY: "hub1",
+                DEVICE_ID_KEY: "filtered_device",
+                SUBDEVICE_INDEX_KEY: "L1",
+            }
+        }
 
-            await hub.data_update_handler(filtered_data)
-            mock_hub_instance.data_update_handler.assert_called_once_with(filtered_data)
+        with patch(
+            "custom_components.lifesmart.core.hub.async_dispatcher_send"
+        ) as mock_dispatcher:
+            await hub.data_update_handler(filtered_by_hub)
+            await hub.data_update_handler(filtered_by_device)
+
+        mock_dispatcher.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_data_update_handler_error_handling(
-        self, hass: HomeAssistant, mock_config_entry_oapi, mock_hub_for_testing
+        self, hass: HomeAssistant, mock_config_entry_oapi
     ):
-        """测试数据更新处理中的错误处理 - 使用Hub类的单元测试。"""
+        """测试 agt 为 None 的推送：以空串 agt 分发一次，不抛异常。"""
+        hub = LifeSmartHub(hass, mock_config_entry_oapi)
+        device_id = HUB_BUSINESS_LOGIC_TEST_VALUES["device_identifier_1"]
+        msg = {
+            DEVICE_TYPE_KEY: "SL_SW",
+            HUB_ID_KEY: None,
+            DEVICE_ID_KEY: device_id,
+            SUBDEVICE_INDEX_KEY: "L1",
+        }
+
         with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub"
-        ) as mock_hub_class:
-            mock_hub_instance = MagicMock()
-            mock_hub_class.return_value = mock_hub_instance
-            mock_hub_instance.data_update_handler = AsyncMock()
+            "custom_components.lifesmart.core.hub.async_dispatcher_send"
+        ) as mock_dispatcher:
+            await hub.data_update_handler({"msg": msg})
 
-            mock_config_entry_oapi.add_to_hass(hass)
-            hub = mock_hub_class(hass, mock_config_entry_oapi)
-
-            # 测试无效数据
-            invalid_data = {"invalid": "data"}
-            await hub.data_update_handler(invalid_data)
-            mock_hub_instance.data_update_handler.assert_called_with(invalid_data)
-
-            # 测试包含异常的数据处理
-            exception_data = {
-                "msg": {
-                    DEVICE_TYPE_KEY: "SL_SW",
-                    HUB_ID_KEY: "hub1",
-                    DEVICE_ID_KEY: HUB_BUSINESS_LOGIC_TEST_VALUES[
-                        "device_identifier_1"
-                    ],
-                    SUBDEVICE_INDEX_KEY: "L1",
-                }
-            }
-
-            await hub.data_update_handler(exception_data)
-            assert mock_hub_instance.data_update_handler.call_count == 2
+        unique_id = generate_unique_id("SL_SW", "", device_id, "L1")
+        mock_dispatcher.assert_called_once_with(
+            hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", msg
+        )
 
     @pytest.mark.asyncio
     async def test_handle_ai_event(
-        self, hass: HomeAssistant, mock_config_entry_oapi, mock_hub_for_testing
+        self, hass: HomeAssistant, mock_config_entry_oapi, caplog
     ):
-        """测试 AI 事件处理 - 使用Hub类的单元测试。"""
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub"
-        ) as mock_hub_class:
-            mock_hub_instance = MagicMock()
-            mock_hub_class.return_value = mock_hub_instance
-            mock_hub_instance._handle_ai_event = MagicMock()
+        """测试 AI 事件处理：设备与网关都在 AI 名单中时记 info。"""
+        mock_config_entry_oapi.add_to_hass(hass)
+        hass.config_entries.async_update_entry(
+            mock_config_entry_oapi,
+            options={
+                CONF_AI_INCLUDE_ITEMS: "ai_device",
+                CONF_AI_INCLUDE_AGTS: "ai_hub",
+            },
+        )
+        hub = LifeSmartHub(hass, mock_config_entry_oapi)
 
-            mock_config_entry_oapi.add_to_hass(hass)
-            hub = mock_hub_class(hass, mock_config_entry_oapi)
+        ai_event_data = {
+            DEVICE_TYPE_KEY: "SL_SCENE",
+            HUB_ID_KEY: "ai_hub",
+            DEVICE_ID_KEY: "ai_device",
+        }
 
-            # 设置 AI 包含配置
-            hass.config_entries.async_update_entry(
-                mock_config_entry_oapi,
-                options={
-                    CONF_AI_INCLUDE_ITEMS: "ai_device",
-                    CONF_AI_INCLUDE_AGTS: "ai_hub",
-                },
-            )
-
-            # 模拟 AI 事件数据
-            ai_event_data = {
-                DEVICE_TYPE_KEY: "SL_SCENE",
-                HUB_ID_KEY: "ai_hub",
-                DEVICE_ID_KEY: "ai_device",
-            }
-
+        with caplog.at_level(
+            logging.INFO, logger="custom_components.lifesmart.core.hub"
+        ):
             hub._handle_ai_event(ai_event_data, "ai_device", "ai_hub")
-            mock_hub_instance._handle_ai_event.assert_called_once_with(
-                ai_event_data, "ai_device", "ai_hub"
-            )
+        assert "触发AI事件" in caplog.text
 
     @pytest.mark.asyncio
     async def test_async_register_hubs(
-        self, hass: HomeAssistant, mock_config_entry_oapi, mock_hub_for_testing
+        self, hass: HomeAssistant, mock_config_entry_oapi
     ):
-        """测试中枢设备注册功能 - 使用Hub类的单元测试。"""
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub"
-        ) as mock_hub_class:
-            mock_hub_instance = MagicMock()
-            mock_hub_class.return_value = mock_hub_instance
-            mock_hub_instance._async_register_hubs = AsyncMock()
-            mock_hub_instance.devices = [
-                {
-                    HUB_ID_KEY: HUB_BUSINESS_LOGIC_TEST_VALUES["hub_identifier_1"],
-                    DEVICE_ID_KEY: HUB_BUSINESS_LOGIC_TEST_VALUES[
-                        "device_identifier_1"
-                    ],
-                },
-                {HUB_ID_KEY: "hub2", DEVICE_ID_KEY: "dev2"},
-                {"invalid": "devices"},  # 没有hub_id的设备
-            ]
+        """测试中枢设备注册：每个网关注册一个设备，没有 agt 的设备不注册。"""
+        mock_config_entry_oapi.add_to_hass(hass)
+        hub = LifeSmartHub(hass, mock_config_entry_oapi)
+        hub_identifier = HUB_BUSINESS_LOGIC_TEST_VALUES["hub_identifier_1"]
+        hub.devices = [
+            {
+                HUB_ID_KEY: hub_identifier,
+                DEVICE_ID_KEY: HUB_BUSINESS_LOGIC_TEST_VALUES["device_identifier_1"],
+            },
+            {HUB_ID_KEY: "hub2", DEVICE_ID_KEY: "dev2"},
+            {"invalid": "devices"},  # 没有hub_id的设备
+        ]
 
-            mock_config_entry_oapi.add_to_hass(hass)
-            hub = mock_hub_class(hass, mock_config_entry_oapi)
+        await hub._async_register_hubs()
 
-            await hub._async_register_hubs()
-            mock_hub_instance._async_register_hubs.assert_called_once()
+        registry = dr.async_get(hass)
+        registered = dr.async_entries_for_config_entry(
+            registry, mock_config_entry_oapi.entry_id
+        )
+        assert {
+            identifier for device in registered for identifier in device.identifiers
+        } == {(DOMAIN, hub_identifier), (DOMAIN, "hub2")}
 
     @pytest.mark.asyncio
     async def test_cleanup_local_task(
-        self, hass: HomeAssistant, mock_config_entry_local, mock_hub_for_testing
+        self, hass: HomeAssistant, mock_config_entry_local
     ):
-        """测试本地任务清理功能 - 使用Hub类的单元测试。"""
-        with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub"
-        ) as mock_hub_class:
-            mock_hub_instance = MagicMock()
-            mock_hub_class.return_value = mock_hub_instance
-            mock_hub_instance._cleanup_local_task = AsyncMock()
+        """测试本地任务清理：断开客户端，挂起的连接任务被取消。"""
+        hub = LifeSmartHub(hass, mock_config_entry_local)
+        hub.client = create_autospec(LifeSmartTCPClient, instance=True)
+        hub._local_task = asyncio.create_task(asyncio.Event().wait())
 
-            hub = mock_hub_class(hass, mock_config_entry_local)
+        await hub._cleanup_local_task()
 
-            # 测试清理
-            await hub._cleanup_local_task()
-            mock_hub_instance._cleanup_local_task.assert_called_once()
+        assert hub._local_task.cancelled()
+        hub.client.disconnect.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_hub_setup_token_update(
-        self, hass: HomeAssistant, mock_config_entry_oapi, mock_hub_for_testing
+        self, hass: HomeAssistant, mock_config_entry_oapi
     ):
-        """测试设置过程中的令牌更新 - 使用Hub类的单元测试。"""
+        """测试设置过程中的令牌更新：refresh 返回新令牌后写回 entry。"""
+        mock_config_entry_oapi.add_to_hass(hass)
+        mock_client = create_mock_oapi_client()
+        mock_client.async_refresh_token.return_value = {
+            "usertoken": "refreshed_token",
+            "expiredtime": 9999999999,
+        }
+        hub = LifeSmartHub(hass, mock_config_entry_oapi)
+
         with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub"
-        ) as mock_hub_class:
-            mock_hub_instance = MagicMock()
-            mock_hub_class.return_value = mock_hub_instance
-            mock_hub_instance.async_setup = AsyncMock(return_value=True)
-            mock_hub_instance.async_unload = AsyncMock()
+            "custom_components.lifesmart.core.hub.LifeSmartOpenAPIClient",
+            return_value=mock_client,
+        ):
+            await hub._setup_oapi_client(dict(mock_config_entry_oapi.data))
 
-            mock_config_entry_oapi.add_to_hass(hass)
-            hub = mock_hub_class(hass, mock_config_entry_oapi)
-
-            result = await hub.async_setup()
-            assert result is True
-            mock_hub_instance.async_setup.assert_called_once()
-
-            await hub.async_unload()
-            mock_hub_instance.async_unload.assert_called_once()
+        assert mock_config_entry_oapi.data[CONF_LIFESMART_USERTOKEN] == (
+            "refreshed_token"
+        )
 
     @pytest.mark.asyncio
     async def test_local_update_callback(
-        self, hass: HomeAssistant, mock_config_entry_local, mock_hub_for_testing
+        self, hass: HomeAssistant, mock_config_entry_local
     ):
-        """测试本地更新回调 - 使用Hub类的单元测试。"""
+        """测试本地更新回调：推送经 data_update_handler 分发到实体信号。"""
+        hub = LifeSmartHub(hass, mock_config_entry_local)
+        msg = {
+            DEVICE_TYPE_KEY: "SL_SW",
+            HUB_ID_KEY: "hub1",
+            DEVICE_ID_KEY: "dev1",
+            SUBDEVICE_INDEX_KEY: "L1",
+        }
+
         with patch(
-            "custom_components.lifesmart.core.hub.LifeSmartHub"
-        ) as mock_hub_class:
-            mock_hub_instance = MagicMock()
-            mock_hub_class.return_value = mock_hub_instance
-            mock_hub_instance._local_update_callback = AsyncMock()
+            "custom_components.lifesmart.core.hub.async_dispatcher_send"
+        ) as mock_dispatcher:
+            await hub._local_update_callback({"msg": msg})
 
-            hub = mock_hub_class(hass, mock_config_entry_local)
+        unique_id = generate_unique_id("SL_SW", "hub1", "dev1", "L1")
+        mock_dispatcher.assert_called_once_with(
+            hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", msg
+        )
 
-            test_data = {"test": "data"}
-            await hub._local_update_callback(test_data)
 
-            mock_hub_instance._local_update_callback.assert_called_once_with(test_data)
+class _AuthWebSocket:
+    """WebSocket 认证用替身：send_str 记录载荷，receive 返回给定的帧。"""
+
+    def __init__(self, response):
+        self.response = response
+        self.sent = []
+
+    async def send_str(self, payload):
+        self.sent.append(payload)
+
+    async def receive(self, timeout=None):
+        return self.response
+
+
+def _make_state_manager(
+    hass, config_entry, client, *, refresh_callback=None, push_callback=None
+):
+    """构造真实的 LifeSmartStateManager（构造方式同 test_hub_batch2 的 make_manager）。"""
+    return LifeSmartStateManager(
+        hass=hass,
+        config_entry=config_entry,
+        client=client,
+        ws_url="wss://test.com/ws",
+        refresh_callback=refresh_callback or AsyncMock(),
+        push_callback=push_callback or AsyncMock(),
+        concurrency_manager=ConcurrencyManager(),
+    )
+
+
+def _hanging_tcp_client(devices):
+    """8888 客户端替身：async_connect 挂起直到被取消，disconnect 为同步方法。"""
+    client = create_autospec(LifeSmartTCPClient, instance=True)
+    client.async_get_all_devices.return_value = devices
+
+    async def connect(_callback):
+        await asyncio.Event().wait()
+
+    client.async_connect.side_effect = connect
+    return client
 
 
 async def _hang_websocket(_manager):

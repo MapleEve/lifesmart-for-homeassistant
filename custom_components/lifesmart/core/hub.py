@@ -1,85 +1,12 @@
-"""LifeSmart 智能家居系统集成的中央协调器 Hub。
+"""LifeSmart 集成的 hub：每个 config entry 一个实例。
 
-═══════════════════════════════════════════════════════════════════════════════════
-🏗️ 架构设计理念
-═══════════════════════════════════════════════════════════════════════════════════
-
-本模块实现了 LifeSmart 集成的核心协调器模式，采用三层架构设计：
-
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│ 🎯 业务层 (Hub Layer)                                                            │
-│ ├── 设备生命周期管理                                                             │
-│ ├── 实时状态更新分发                                                             │
-│ ├── 设备过滤和AI事件处理                                                         │
-│ └── 统一数据访问接口                                                             │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│ 🔌 通信层 (Communication Layer)                                                  │
-│ ├── OAPI客户端 (云端REST + WebSocket)                                           │
-│ ├── Local TCP客户端 (本地网关直连)                                              │
-│ └── 自适应网络质量检测                                                           │
-├─────────────────────────────────────────────────────────────────────────────────┤
-│ ⚡ 基础设施层 (Infrastructure Layer)                                            │
-│ ├── 并发控制管理器 (防止竞态条件)                                               │
-│ ├── WebSocket状态管理器 (长连接维护)                                            │
-│ ├── 令牌生命周期管理                                                             │
-│ └── 故障检测与恢复机制                                                           │
-└─────────────────────────────────────────────────────────────────────────────────┘
-
-═══════════════════════════════════════════════════════════════════════════════════
-🔥 核心功能特性
-═══════════════════════════════════════════════════════════════════════════════════
-
-🎛️  **双模式通信支持**
-    - OAPI模式：云端REST API + WebSocket实时推送
-    - 本地模式：TCP直连网关，低延迟控制
-    - 动态模式切换和故障转移
-
-🔄  **智能设备状态管理**
-    - 实时WebSocket推送处理
-    - 设备状态缓存和增量更新
-    - 断线重连后的状态同步策略
-
-🛡️  **企业级并发控制**
-    - 令牌刷新防竞态保护
-    - 设备更新并发限制
-    - WebSocket连接独占锁
-    - 消息处理异步队列
-
-🌐  **网络质量自适应**
-    - 实时网络质量检测
-    - 动态调整心跳间隔
-    - 智能重连延迟算法
-    - 网络异常预测和预处理
-
-🔧  **生产级错误处理**
-    - 多层异常捕获和分类
-    - 设备问题标记和跟踪
-    - 自动故障恢复流程
-    - 详细的诊断信息记录
-
-💡  **高级功能集成**
-    - 设备和网关过滤配置
-    - AI事件特殊处理
-    - Home Assistant原生集成
-    - 实时诊断统计接口
-
-═══════════════════════════════════════════════════════════════════════════════════
-⚠️  关键技术考虑
-═══════════════════════════════════════════════════════════════════════════════════
-
-🔐 **安全性**：令牌安全存储、WebSocket认证、本地连接加密
-🚀 **性能**：异步I/O、消息队列、设备状态缓存、网络优化
-🛡️ **可靠性**：故障检测、自动重连、数据一致性保证
-📊 **可观测性**：详细日志、性能统计、网络质量监控
-🔧 **可维护性**：模块化设计、清晰接口、完整测试覆盖
-
-═══════════════════════════════════════════════════════════════════════════════════
-
-作者：@MapleEve
-版本：v2.0 (架构重构版)
-创建日期：2024年
-更新日期：2025年8月
-许可：遵循项目开源许可证
+- 客户端生命周期：按 entry 的连接类型建立云端 OpenAPI 客户端或本地 8888 TCP 客户端，
+  完成认证并在卸载时释放。
+- 设备表：setup 时取全量设备并注册网关设备，之后每 10 分钟全量刷新一次。
+- 推送分发：把云端 WebSocket 与本地连接收到的设备状态推送按实体信号分发，
+  按 entry 选项过滤设备与网关、识别 AI 事件。
+- 后台任务：定时刷新、云端 WebSocket 状态管理器（LifeSmartStateManager）与本地连接任务
+  都绑定在 entry 上，随卸载或 setup 失败一起取消。
 """
 
 import asyncio
@@ -105,7 +32,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.dispatcher import dispatcher_send
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 
 from .client import LifeSmartTCPClient, LifeSmartOpenAPIClient
@@ -164,65 +91,21 @@ def _setup_error(
     )
 
 
+def _parse_id_list(value: str) -> set[str]:
+    """把选项中逗号分隔的 ID 串解析为集合，忽略空白项。"""
+    return {item.strip() for item in value.split(",") if item.strip()}
+
+
 class LifeSmartHub:
-    """LifeSmart 智能家居系统集成的中央协调器核心类。
-
-    ═══════════════════════════════════════════════════════════════════════════════════
-    🎯 设计模式与架构理念
-    ═══════════════════════════════════════════════════════════════════════════════════
-
-    本类采用 **中央协调器模式 (Central Coordinator Pattern)**，作为整个 LifeSmart
-    集成的单一入口点和状态管理中心。设计遵循以下核心原则：
-
-    🏗️ **单一职责原则**：每个方法专注于一个特定的业务功能
-    🔒 **封装性原则**：内部状态通过受控接口访问
-    🔗 **依赖注入原则**：通过构造函数注入核心依赖
-    ♻️  **资源生命周期管理**：完整的创建-使用-销毁循环
-    🛡️ **故障隔离原则**：错误不会级联影响其他组件
-
-    ═══════════════════════════════════════════════════════════════════════════════════
-    📋 核心职责模块
-    ═══════════════════════════════════════════════════════════════════════════════════
-
-    🔌 **客户端生命周期管理**
-       ├── 根据配置创建合适的客户端实例 (OAPI/TCP)
-       ├── 处理客户端认证和令牌管理
-       ├── 管理客户端连接状态和重连逻辑
-       └── 提供统一的客户端访问接口
-
-    📊 **设备数据中心化管理**
-       ├── 维护全局设备列表和状态缓存
-       ├── 处理设备列表的增量和全量更新
-       ├── 实现设备数据的过滤和筛选逻辑
-       └── 为平台实体提供设备数据访问
-
-    🔄 **实时状态更新分发系统**
-       ├── 接收WebSocket/TCP推送的设备状态变更
-       ├── 解析和验证状态更新数据的完整性
-       ├── 通过Home Assistant dispatcher分发更新事件
-       └── 处理特殊事件类型 (如AI事件)
-
-    🌐 **WebSocket长连接维护**
-       ├── 管理与LifeSmart云端的WebSocket连接
-       ├── 处理连接断开和自动重连逻辑
-       ├── 维护心跳和网络质量检测
-       └── 协调令牌刷新和连接认证
-
-    🛡️ **故障检测与恢复机制**
-       ├── 监控各组件的健康状态
-       ├── 实现多级故障恢复策略
-       ├── 记录和分析设备异常模式
-       └── 提供故障诊断和统计接口
+    """一个 config entry 的 hub：客户端、设备表、推送分发与后台任务。
 
     Attributes:
-        hass (HomeAssistant): Home Assistant核心实例，提供异步事件循环等
-        config_entry (ConfigEntry): 集成配置条目，包含用户配置和选项
-        client (Optional[LifeSmartClientBase]): 统一客户端接口 (OAPI/TCP)
-        devices (list[dict]): 全局设备列表缓存，支持过滤和实时更新
-        _state_manager (Optional[LifeSmartStateManager]): WebSocket状态管理器
-        _local_task (Optional[asyncio.Task]): 本地TCP连接任务
-        _refresh_task_unsub (Optional[Callable]): 定时刷新任务取消函数
-        _concurrency_manager (ConcurrencyManager): 企业级并发控制管理器
+        hass: Home Assistant 实例
+        config_entry: 所属 config entry
+        client: 云端 OpenAPI 客户端或本地 8888 TCP 客户端，setup 时建立
+        devices: 当前设备表
+        platforms: setup 时转发的平台，卸载时按它卸载
+        connection_type: entry 的连接类型；经 UI 创建的云端 entry 不存该键，即为云端
     """
 
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry) -> None:
@@ -244,6 +127,13 @@ class LifeSmartHub:
             CONF_TYPE, CONN_CLASS_CLOUD_PUSH
         )
 
+        # 选项变化时 update listener 会重载 entry，所以只在构造时解析一次
+        options = config_entry.options
+        self._excluded_devices = _parse_id_list(options.get(CONF_EXCLUDE_ITEMS, ""))
+        self._excluded_hubs = _parse_id_list(options.get(CONF_EXCLUDE_AGTS, ""))
+        self._ai_include_hubs = _parse_id_list(options.get(CONF_AI_INCLUDE_AGTS, ""))
+        self._ai_include_items = _parse_id_list(options.get(CONF_AI_INCLUDE_ITEMS, ""))
+
         # 初始化并发控制管理器
         self._concurrency_manager = ConcurrencyManager()
 
@@ -259,9 +149,6 @@ class LifeSmartHub:
         """
         # 1. 创建客户端并获取设备
         auth_response = await self._async_create_client_and_get_devices()
-
-        # 记录启动时间用于统计
-        self._startup_time = datetime.now()
 
         # 2. 注册中枢设备
         await self._async_register_hubs()
@@ -477,74 +364,50 @@ class LifeSmartHub:
             _LOGGER.debug("开始定时刷新设备数据。")
             new_devices = await self.client.async_get_all_devices()
             self.devices = new_devices
-            dispatcher_send(self.hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+            async_dispatcher_send(self.hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
             _LOGGER.debug("全局设备数据刷新完成。")
         except (LifeSmartAPIError, LifeSmartAuthError) as e:
             _LOGGER.warning("因 API/认证 错误，定时刷新失败: %s", e)
-        except Exception as e:
-            _LOGGER.warning("定时刷新时发生意外错误: %s", e)
+        except Exception as err:
+            _LOGGER.exception("定时刷新时发生意外错误: %s", err)
 
     async def data_update_handler(self, raw_data: dict) -> None:
-        """处理实时设备状态更新。
+        """处理实时设备状态推送，按实体信号分发。
+
+        推送来自外部（云端 WebSocket 或本地 8888 连接）：msg 不是非空 dict 时忽略；
+        agt、me、idx 缺失或为 None 时取空串，devtype 缺失或为 None 时取 "unknown"。
 
         Args:
             raw_data: 从 WebSocket 或本地连接收到的原始数据
         """
+        data = raw_data.get("msg")
+        if not isinstance(data, dict) or not data:
+            _LOGGER.debug("忽略 msg 不是非空 dict 的推送: %s", raw_data)
+            return
 
-        # 使用并发控制管理器处理设备更新
-        async def _process_update():
-            try:
-                data = raw_data.get("msg", {})
-                if not data:
-                    _LOGGER.debug("收到空数据包，已忽略: %s", raw_data)
-                    return
+        agt = data.get(HUB_ID_KEY)
+        hub_id = "" if agt is None else str(agt).strip()
+        me = data.get(DEVICE_ID_KEY)
+        device_id = "" if me is None else str(me).strip()
+        device_type = data.get(DEVICE_TYPE_KEY)
+        if device_type is None:
+            device_type = "unknown"
+        idx = data.get(SUBDEVICE_INDEX_KEY)
+        sub_device_key = "" if idx is None else str(idx).strip()
 
-                # 解析关键字段
-                device_type = data.get(DEVICE_TYPE_KEY, "unknown")
-                hub_id = data.get(HUB_ID_KEY, "").strip()
-                device_id = data.get(DEVICE_ID_KEY, "").strip()
-                sub_device_key = str(data.get(SUBDEVICE_INDEX_KEY, "")).strip()
+        if self._should_filter_device(device_id, hub_id):
+            return
 
-                # 应用过滤器
-                if self._should_filter_device(device_id, hub_id):
-                    return
+        # 处理特殊子设备（AI事件）
+        if sub_device_key == "s":
+            self._handle_ai_event(data, device_id, hub_id)
+            return
 
-                # 处理特殊子设备（AI事件）
-                if sub_device_key == "s":
-                    self._handle_ai_event(data, device_id, hub_id)
-                    return
-
-                # 分发普通设备更新
-                unique_id = generate_unique_id(
-                    device_type, hub_id, device_id, sub_device_key
-                )
-                dispatcher_send(
-                    self.hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", data
-                )
-
-                _LOGGER.debug(
-                    "状态更新已派发 -> %s: %s",
-                    unique_id,
-                    json.dumps(data, ensure_ascii=False),
-                )
-
-            except json.JSONDecodeError as e:
-                _LOGGER.warning("设备数据JSON解析失败: %s", e)
-                # 触发设备重新同步
-                asyncio.create_task(self._schedule_device_sync())
-
-            except KeyError as e:
-                _LOGGER.warning("设备数据字段缺失: %s", e)
-                # 记录设备状态异常
-                device_type = raw_data.get("msg", {}).get(DEVICE_TYPE_KEY, "unknown")
-                asyncio.create_task(self._mark_device_problematic(device_type))
-
-            except Exception as e:
-                _LOGGER.error("处理设备更新时发生异常: %s", e, exc_info=True)
-                # 触发故障恢复流程
-                asyncio.create_task(self._trigger_recovery_procedure(raw_data))
-
-        await self._concurrency_manager.safe_device_update(_process_update)
+        unique_id = generate_unique_id(device_type, hub_id, device_id, sub_device_key)
+        async_dispatcher_send(
+            self.hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", data
+        )
+        _LOGGER.debug("状态更新已派发 -> %s: %s", unique_id, data)
 
     def _should_filter_device(self, device_id: str, hub_id: str) -> bool:
         """检查设备是否应被过滤。
@@ -556,18 +419,7 @@ class LifeSmartHub:
         Returns:
             如果应该过滤返回 True
         """
-        options = self.config_entry.options
-        exclude_devices = {
-            dev.strip()
-            for dev in options.get(CONF_EXCLUDE_ITEMS, "").split(",")
-            if dev.strip()
-        }
-        exclude_hubs = {
-            hub.strip()
-            for hub in options.get(CONF_EXCLUDE_AGTS, "").split(",")
-            if hub.strip()
-        }
-        return device_id in exclude_devices or hub_id in exclude_hubs
+        return device_id in self._excluded_devices or hub_id in self._excluded_hubs
 
     def _handle_ai_event(self, data: dict, device_id: str, hub_id: str) -> None:
         """处理 AI 事件。
@@ -577,18 +429,7 @@ class LifeSmartHub:
             device_id: 设备 ID
             hub_id: 中枢 ID
         """
-        options = self.config_entry.options
-        ai_include_hubs = {
-            hub.strip()
-            for hub in options.get(CONF_AI_INCLUDE_AGTS, "").split(",")
-            if hub.strip()
-        }
-        ai_include_items = {
-            item.strip()
-            for item in options.get(CONF_AI_INCLUDE_ITEMS, "").split(",")
-            if item.strip()
-        }
-        if device_id in ai_include_items and hub_id in ai_include_hubs:
+        if device_id in self._ai_include_items and hub_id in self._ai_include_hubs:
             _LOGGER.info("触发AI事件: %s", data)
 
     async def async_unload(self) -> None:
@@ -609,81 +450,6 @@ class LifeSmartHub:
         await self._concurrency_manager.shutdown()
 
         _LOGGER.info("LifeSmart Hub 已成功卸载。")
-
-    async def _schedule_device_sync(self):
-        """调度设备重新同步"""
-
-        async def _sync_operation():
-            try:
-                _LOGGER.info("开始执行设备重新同步...")
-                await asyncio.sleep(5)  # 延迟5秒避免频繁同步
-                # 重新获取设备列表并更新本地缓存
-                if self.client:
-                    new_devices = await self.client.async_get_all_devices()
-                    self.devices = new_devices
-                    # 通知所有实体更新
-                    dispatcher_send(self.hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
-                    _LOGGER.info("设备重新同步完成，更新了 %d 个设备", len(new_devices))
-            except LifeSmartAPIError as e:
-                _LOGGER.error("设备同步API错误: %s", e)
-            except Exception as e:
-                _LOGGER.error("设备重新同步失败: %s", e)
-
-        await self._concurrency_manager.safe_device_sync(_sync_operation)
-
-    async def _mark_device_problematic(self, device_type: str):
-        """标记设备存在问题"""
-        try:
-            _LOGGER.warning("设备类型 %s 存在数据问题，已标记", device_type)
-            # 实现设备健康状态跟踪
-            if not hasattr(self, "_problematic_devices"):
-                self._problematic_devices = {}
-
-            self._problematic_devices[device_type] = {
-                "timestamp": datetime.now(),
-                "count": self._problematic_devices.get(device_type, {}).get("count", 0)
-                + 1,
-            }
-
-            # 如果某设备类型问题过多，考虑暂时跳过
-            if self._problematic_devices[device_type]["count"] > 10:
-                _LOGGER.error("设备类型 %s 问题过多，需要人工检查", device_type)
-        except Exception as e:
-            _LOGGER.error("标记设备问题时异常: %s", e)
-
-    async def _trigger_recovery_procedure(self, raw_data: dict):
-        """触发故障恢复流程"""
-
-        async def _recovery_operation():
-            try:
-                _LOGGER.info("触发故障恢复流程...")
-
-                # 1. 记录故障信息
-                _LOGGER.debug(
-                    "故障恢复: 记录信息 - 时间: %s, 数据: %s",
-                    datetime.now().isoformat(),
-                    raw_data,
-                )
-
-                # 2. 尝试恢复策略
-                await asyncio.sleep(10)  # 给系统一些时间稳定
-
-                # 3. 检查WebSocket连接状态（仅OAPI模式）
-                if self._state_manager:
-                    if hasattr(self._state_manager, "_ws") and (
-                        not self._state_manager._ws or self._state_manager._ws.closed
-                    ):
-                        _LOGGER.info("WebSocket连接异常，将触发重连")
-                        # 可以触发_state_manager的重连逻辑
-
-                # 4. 触发一次设备状态全量刷新
-                await self._schedule_device_sync()
-
-                _LOGGER.info("故障恢复流程完成")
-            except Exception as e:
-                _LOGGER.error("故障恢复流程异常: %s", e, exc_info=True)
-
-        await self._concurrency_manager.safe_recovery_operation(_recovery_operation)
 
     # 便利方法，供平台实体使用
     def get_devices(self) -> list[dict]:
@@ -708,41 +474,11 @@ class LifeSmartHub:
         Returns:
             (排除设备集合, 排除中枢集合)
         """
-        options = self.config_entry.options
-        exclude_devices = {
-            dev.strip()
-            for dev in options.get(CONF_EXCLUDE_ITEMS, "").split(",")
-            if dev.strip()
-        }
-        exclude_hubs = {
-            hub.strip()
-            for hub in options.get(CONF_EXCLUDE_AGTS, "").split(",")
-            if hub.strip()
-        }
-        return exclude_devices, exclude_hubs
+        return self._excluded_devices, self._excluded_hubs
 
     def get_concurrency_stats(self) -> Dict[str, Any]:
         """获取并发控制统计信息（用于诊断）。"""
         return self._concurrency_manager.get_concurrency_stats()
-
-    def get_network_stats(self) -> Dict[str, Any]:
-        """获取网络状态统计信息（用于诊断和监控）。"""
-        stats = {}
-        if self._state_manager:
-            stats = self._state_manager.get_network_stats()
-
-        # 添加Hub级别的网络信息
-        stats.update(
-            {
-                "connection_type": (
-                    "cloud" if hasattr(self.client, "get_wss_url") else "local"
-                ),
-                "total_devices": len(self.devices),
-                "hub_active_since": getattr(self, "_startup_time", None),
-            }
-        )
-
-        return stats
 
 
 type LifeSmartConfigEntry = ConfigEntry[LifeSmartHub]
@@ -806,6 +542,7 @@ class LifeSmartStateManager:
         self._last_disconnect_time: Optional[datetime] = None
         self._token_expiry_time: int = 0
         self._token_refresh_event = asyncio.Event()
+        self._unknown_error_count = 0
 
         # 网络质量相关状态
         self._current_network_quality = "normal"
@@ -914,9 +651,6 @@ class LifeSmartStateManager:
                 )
 
                 # 限制未知异常的重试次数
-                if not hasattr(self, "_unknown_error_count"):
-                    self._unknown_error_count = 0
-
                 self._unknown_error_count += 1
                 if self._unknown_error_count > 3:
                     _LOGGER.error(
@@ -1043,8 +777,8 @@ class LifeSmartStateManager:
                 await self.push_callback(data)
         except json.JSONDecodeError:
             _LOGGER.warning("无法解析收到的 WebSocket 消息: %s", raw_data[:200])
-        except Exception as e:
-            _LOGGER.error("处理 WebSocket 消息时发生错误: %s", e)
+        except Exception as err:
+            _LOGGER.exception("处理 WebSocket 消息时发生错误: %s", err)
 
     async def _schedule_retry(self):
         """调度下一次重连尝试。"""
@@ -1221,13 +955,3 @@ class LifeSmartStateManager:
         return self._network_detector.get_heartbeat_interval(
             self._current_network_quality
         )
-
-    def get_network_stats(self) -> Dict[str, Any]:
-        """获取网络质量统计信息。"""
-        return {
-            "current_quality": self._current_network_quality,
-            "detector_stats": self._network_detector.get_stats(),
-            "retry_count": self._retry_count,
-            "max_retries": self._get_max_reconnect_attempts(),
-            "heartbeat_interval": self._get_heartbeat_interval(),
-        }

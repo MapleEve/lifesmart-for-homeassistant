@@ -164,8 +164,6 @@ async def test_hub_update_filters_dispatches_syncs_and_recovers(hass, cloud_entr
         },
     )
     hub = LifeSmartHub(hass, cloud_entry)
-    hub.client = MagicMock()
-    hub.client.async_get_all_devices = AsyncMock(return_value=[{"me": "dev2"}])
 
     dispatched = []
 
@@ -198,52 +196,14 @@ async def test_hub_update_filters_dispatches_syncs_and_recovers(hass, cloud_entr
         }
     }
 
-    with patch("custom_components.lifesmart.core.hub.dispatcher_send", fake_dispatch):
+    with patch("custom_components.lifesmart.core.hub.async_dispatcher_send", fake_dispatch):
         await hub.data_update_handler(normal_payload)
         await hub.data_update_handler(blocked_payload)
         with patch.object(hub, "_handle_ai_event", wraps=hub._handle_ai_event) as ai:
             await hub.data_update_handler(ai_payload)
             ai.assert_called_once()
-        await hub._schedule_device_sync()
 
     assert dispatched[0][1].startswith(f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_sl_sw_if3")
-    assert dispatched[-1] == (hass, LIFESMART_SIGNAL_UPDATE_ENTITY, None)
-    assert hub.devices == [{"me": "dev2"}]
-
-    await hub._mark_device_problematic("SL_SW_IF3")
-    await hub._mark_device_problematic("SL_SW_IF3")
-    assert hub._problematic_devices["SL_SW_IF3"]["count"] == 2
-
-
-@pytest.mark.asyncio
-async def test_hub_error_path_schedules_recovery_without_leaking_task(
-    hass, cloud_entry
-):
-    cloud_entry.add_to_hass(hass)
-    hub = LifeSmartHub(hass, cloud_entry)
-    captured = []
-
-    def fake_create_task(coro):
-        captured.append(coro)
-        coro.close()
-        return MagicMock()
-
-    with (
-        patch("custom_components.lifesmart.core.hub.generate_unique_id", side_effect=RuntimeError("bad id")),
-        patch("custom_components.lifesmart.core.hub.asyncio.create_task", fake_create_task),
-    ):
-        await hub.data_update_handler(
-            {
-                "msg": {
-                    DEVICE_TYPE_KEY: "SL_SW_IF3",
-                    HUB_ID_KEY: "hub1",
-                    DEVICE_ID_KEY: "device1",
-                    SUBDEVICE_INDEX_KEY: "P1",
-                }
-            }
-        )
-
-    assert len(captured) == 1
 
 
 class FakeWebSocket:
@@ -376,9 +336,6 @@ async def test_state_manager_message_consumer_process_text_and_retry(monkeypatch
     assert sleeps == [1.25]
     assert manager._get_heartbeat_interval() == 17
     assert manager._get_max_reconnect_attempts() == 4
-    stats = manager.get_network_stats()
-    assert stats["heartbeat_interval"] == 17
-    assert stats["max_retries"] == 4
 
 
 @pytest.mark.asyncio
@@ -457,9 +414,6 @@ async def test_hub_async_setup_registers_background_tasks_and_stats(hass, cloud_
         def start(self):
             self.started = True
 
-        def get_network_stats(self):
-            return {"ws": "ok"}
-
         async def stop(self):
             self.stopped = True
 
@@ -489,8 +443,6 @@ async def test_hub_async_setup_registers_background_tasks_and_stats(hass, cloud_
     assert FakeStateManager.instances[0].started is True
     assert hub.get_devices() is created_devices
     assert hub.get_client() is client
-    assert hub.get_network_stats()["ws"] == "ok"
-    assert hub.get_network_stats()["connection_type"] == "cloud"
     assert hub.get_concurrency_stats()["active_operations"] == 0
 
 
@@ -553,7 +505,9 @@ async def test_hub_state_manager_forwards_io_push_to_hub_data_update_handler(
 
 
 @pytest.mark.asyncio
-async def test_hub_setup_and_periodic_refresh_error_boundaries(hass, cloud_entry):
+async def test_hub_setup_and_periodic_refresh_error_boundaries(
+    hass, cloud_entry, caplog
+):
     cloud_entry.add_to_hass(hass)
     hub = LifeSmartHub(hass, cloud_entry)
 
@@ -592,7 +546,7 @@ async def test_hub_setup_and_periodic_refresh_error_boundaries(hass, cloud_entry
     hub.client = MagicMock()
     hub.client.async_get_all_devices = AsyncMock(return_value=[{"dev": 1}])
     with patch(
-        "custom_components.lifesmart.core.hub.dispatcher_send",
+        "custom_components.lifesmart.core.hub.async_dispatcher_send",
         lambda *args: dispatched.append(args),
     ):
         await hub._async_periodic_refresh()
@@ -603,6 +557,13 @@ async def test_hub_setup_and_periodic_refresh_error_boundaries(hass, cloud_entry
     await hub._async_periodic_refresh()
     hub.client.async_get_all_devices = AsyncMock(side_effect=RuntimeError("generic"))
     await hub._async_periodic_refresh()
+    refresh_records = [
+        record
+        for record in caplog.records
+        if record.getMessage() == "定时刷新时发生意外错误: generic"
+    ]
+    assert len(refresh_records) == 1
+    assert refresh_records[0].exc_info is not None
 
 
 @pytest.mark.asyncio
@@ -611,7 +572,7 @@ async def test_hub_unload_cleanup_and_local_callback_paths(hass, cloud_entry):
     hub = LifeSmartHub(hass, cloud_entry)
     calls = []
     hub._refresh_task_unsub = lambda: calls.append("unsub")
-    hub._state_manager = SimpleNamespace(stop=AsyncMock(), get_network_stats=lambda: {})
+    hub._state_manager = SimpleNamespace(stop=AsyncMock())
     hub.client = create_autospec(LifeSmartTCPClient, instance=True)
 
     async def never_finishes():
@@ -630,39 +591,6 @@ async def test_hub_unload_cleanup_and_local_callback_paths(hass, cloud_entry):
     with patch.object(hub, "data_update_handler", AsyncMock()) as handler:
         await hub._local_update_callback({"msg": {"x": 1}})
     handler.assert_awaited_once_with({"msg": {"x": 1}})
-
-
-@pytest.mark.asyncio
-async def test_hub_sync_problem_and_recovery_branches(monkeypatch, hass, cloud_entry):
-    cloud_entry.add_to_hass(hass)
-    hub = LifeSmartHub(hass, cloud_entry)
-    sleeps = []
-
-    async def fake_sleep(delay):
-        sleeps.append(delay)
-
-    monkeypatch.setattr("custom_components.lifesmart.core.hub.asyncio.sleep", fake_sleep)
-    hub.client = MagicMock()
-    hub.client.async_get_all_devices = AsyncMock(side_effect=LifeSmartAPIError("api"))
-    await hub._schedule_device_sync()
-    hub.client.async_get_all_devices = AsyncMock(side_effect=RuntimeError("boom"))
-    await hub._schedule_device_sync()
-
-    for _ in range(11):
-        await hub._mark_device_problematic("NOISY_TYPE")
-    assert hub._problematic_devices["NOISY_TYPE"]["count"] == 11
-
-    hub._state_manager = SimpleNamespace(_ws=SimpleNamespace(closed=True))
-    hub.client.async_get_all_devices = AsyncMock(return_value=[{"ok": True}])
-    dispatched = []
-    with patch("custom_components.lifesmart.core.hub.dispatcher_send", lambda *args: dispatched.append(args)):
-        await hub._trigger_recovery_procedure({"raw": True})
-    assert 10 in sleeps
-    assert hub.devices == [{"ok": True}]
-    assert dispatched[-1] == (hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
-
-    with patch.object(hub, "_schedule_device_sync", AsyncMock(side_effect=RuntimeError("recover"))):
-        await hub._trigger_recovery_procedure({"raw": "bad"})
 
 
 @pytest.mark.asyncio
@@ -755,6 +683,13 @@ async def test_state_manager_misc_error_edges(monkeypatch, hass, cloud_entry, ca
     await manager._process_text_message('{"type":"io","msg":{"v":3}}')
     failing_push.assert_awaited_once_with({"type": "io", "msg": {"v": 3}})
     assert "处理 WebSocket 消息时发生错误: push failed" in caplog.text
+    ws_records = [
+        record
+        for record in caplog.records
+        if record.getMessage() == "处理 WebSocket 消息时发生错误: push failed"
+    ]
+    assert len(ws_records) == 1
+    assert ws_records[0].exc_info is not None
 
     manager._retry_count = 99
     await manager._schedule_retry()
@@ -796,9 +731,6 @@ def test_hub_filter_config_and_local_network_stats(hass, cloud_entry):
     hub.client = object()
     hub.devices = [{"a": 1}, {"b": 2}]
     assert hub.get_exclude_config() == ({"dev-a", "dev-b"}, {"hub-a"})
-    stats = hub.get_network_stats()
-    assert stats["connection_type"] == "local"
-    assert stats["total_devices"] == 2
 
 
 # ---------------------------------------------------------------------------
@@ -1064,3 +996,123 @@ async def test_hub_unload_reraises_local_task_failure(hass, local_entry):
         await hub.async_unload()
 
     hub.client.disconnect.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# A2c-2：推送入口外部边界、构造时解析排除 / AI 配置
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_push_entry_normalizes_external_fields(hass, cloud_entry):
+    """msg 不是非空 dict 时不分发；agt/me/idx 缺失或为 None 取空串，devtype 取 "unknown"。"""
+    cloud_entry.add_to_hass(hass)
+    hub = LifeSmartHub(hass, cloud_entry)
+    packets = {
+        "agt_none": (
+            {DEVICE_TYPE_KEY: "SL_SW_IF3", HUB_ID_KEY: None, DEVICE_ID_KEY: "dev-agt-none", SUBDEVICE_INDEX_KEY: "P1"},
+            generate_unique_id("SL_SW_IF3", "", "dev-agt-none", "P1"),
+        ),
+        "me_none": (
+            {DEVICE_TYPE_KEY: "SL_SW_IF3", HUB_ID_KEY: "hub1", DEVICE_ID_KEY: None, SUBDEVICE_INDEX_KEY: "P2"},
+            generate_unique_id("SL_SW_IF3", "hub1", "", "P2"),
+        ),
+        "devtype_missing": (
+            {HUB_ID_KEY: "hub1", DEVICE_ID_KEY: "dev-no-type", SUBDEVICE_INDEX_KEY: "P1"},
+            generate_unique_id("unknown", "hub1", "dev-no-type", "P1"),
+        ),
+        "devtype_none": (
+            {DEVICE_TYPE_KEY: None, HUB_ID_KEY: "hub1", DEVICE_ID_KEY: "dev-none-type", SUBDEVICE_INDEX_KEY: "P1"},
+            generate_unique_id("unknown", "hub1", "dev-none-type", "P1"),
+        ),
+        "idx_none": (
+            {DEVICE_TYPE_KEY: "SL_SW_IF3", HUB_ID_KEY: "hub1", DEVICE_ID_KEY: "dev-idx-none", SUBDEVICE_INDEX_KEY: None},
+            generate_unique_id("SL_SW_IF3", "hub1", "dev-idx-none", ""),
+        ),
+        "idx_int": (
+            {DEVICE_TYPE_KEY: "SL_SW_IF3", HUB_ID_KEY: "hub1", DEVICE_ID_KEY: "dev-idx-int", SUBDEVICE_INDEX_KEY: 2},
+            generate_unique_id("SL_SW_IF3", "hub1", "dev-idx-int", "2"),
+        ),
+    }
+    received = {name: [] for name in packets}
+    unsubs = []
+    for name, (_msg, unique_id) in packets.items():
+
+        @callback
+        def _record(data, name=name):
+            received[name].append(data)
+
+        unsubs.append(
+            async_dispatcher_connect(hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", _record)
+        )
+
+    try:
+        with patch(
+            "custom_components.lifesmart.core.hub.async_dispatcher_send"
+        ) as mock_dispatcher:
+            for raw in ({"reload": True}, {"msg": "text"}, {"msg": [1]}):
+                await hub.data_update_handler(raw)
+            mock_dispatcher.assert_not_called()
+        await hass.async_block_till_done()
+        assert received == {name: [] for name in packets}
+
+        for msg, _unique_id in packets.values():
+            await hub.data_update_handler({"msg": msg})
+        await hass.async_block_till_done()
+    finally:
+        for unsub in unsubs:
+            unsub()
+
+    assert received["agt_none"] == [packets["agt_none"][0]]
+    assert received["me_none"] == [packets["me_none"][0]]
+    assert received["devtype_missing"] == [packets["devtype_missing"][0]]
+    assert received["devtype_none"] == [packets["devtype_none"][0]]
+    assert received["idx_none"] == [packets["idx_none"][0]]
+    assert received["idx_int"] == [packets["idx_int"][0]]
+
+
+@pytest.mark.asyncio
+async def test_exclude_config_is_parsed_once_at_construction(hass, cloud_entry):
+    """构造后再改 options 不影响过滤结果（options 变化经 update listener 重载生效）。"""
+    cloud_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        cloud_entry,
+        options={CONF_EXCLUDE_ITEMS: "blocked-device", CONF_EXCLUDE_AGTS: "blocked-hub"},
+    )
+    hub = LifeSmartHub(hass, cloud_entry)
+    hass.config_entries.async_update_entry(
+        cloud_entry,
+        options={CONF_EXCLUDE_ITEMS: "other-device", CONF_EXCLUDE_AGTS: "other-hub"},
+    )
+    blocked = {
+        DEVICE_TYPE_KEY: "SL_SW_IF3",
+        HUB_ID_KEY: "hub1",
+        DEVICE_ID_KEY: "blocked-device",
+        SUBDEVICE_INDEX_KEY: "P1",
+    }
+    other = {**blocked, DEVICE_ID_KEY: "other-device"}
+    received = []
+
+    @callback
+    def _record(data):
+        received.append(data)
+
+    unsubs = [
+        async_dispatcher_connect(
+            hass,
+            f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_"
+            f"{generate_unique_id('SL_SW_IF3', 'hub1', msg[DEVICE_ID_KEY], 'P1')}",
+            _record,
+        )
+        for msg in (blocked, other)
+    ]
+    try:
+        await hub.data_update_handler({"msg": blocked})
+        await hub.data_update_handler({"msg": other})
+        await hass.async_block_till_done()
+    finally:
+        for unsub in unsubs:
+            unsub()
+
+    assert hub.get_exclude_config() == ({"blocked-device"}, {"blocked-hub"})
+    assert received == [other]
