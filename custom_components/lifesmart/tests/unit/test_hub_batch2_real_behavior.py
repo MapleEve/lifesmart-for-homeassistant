@@ -398,6 +398,7 @@ async def test_hub_async_setup_registers_background_tasks_and_stats(hass, cloud_
     class FakeRegistry:
         def async_get_or_create(self, **kwargs):
             registry_calls.append(kwargs)
+            return SimpleNamespace(id=f"gw-{len(registry_calls)}")
 
     class FakeStateManager:
         instances = []
