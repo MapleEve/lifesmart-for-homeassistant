@@ -8,8 +8,6 @@ from custom_components.lifesmart.core.data.processors.data_processors import (
     EVTLODataProcessor,
     alm_data_processor,
     evtlo_data_processor,
-    get_alm_subdevices,
-    get_evtlo_subdevices,
     is_alm_io_port,
     is_evtlo_io_port,
     process_alm_data,
@@ -60,25 +58,6 @@ def test_alm_processor_extracts_configured_bits_and_ignores_invalid_inputs():
     assert process_alm_data(alm_value)[0] == results[0]
     assert is_alm_io_port("alm") is True
     assert is_alm_io_port("EVTLO") is False
-
-
-def test_alm_subdevice_generation_preserves_runtime_metadata():
-    """Generated ALM virtual subdevices should preserve source IO and bit metadata."""
-    subdevices = ALMDataProcessor().generate_alm_subdevices("ALARM")
-
-    assert set(subdevices) == {f"ALARM_bit{bit}" for bit in ALM_BIT_CONFIG}
-    low_battery = subdevices["ALARM_bit4"]
-    assert low_battery["rw"] == "R"
-    assert low_battery["data_type"] == "alm_binary_sensor"
-    assert low_battery["conversion"] == "alm_bit_extraction"
-    assert low_battery["_is_alm_subdevice"] is True
-    assert low_battery["_source_io_port"] == "ALARM"
-    assert low_battery["_bit_position"] == 4
-    assert low_battery["_bit_name"] == "low_battery"
-
-    default_subdevices = get_alm_subdevices()
-    assert "ALM_bit0" in default_subdevices
-    assert default_subdevices["ALM_bit0"]["_source_io_port"] == "ALM"
 
 
 def test_evtlo_processor_extracts_lock_status_user_method_and_dual_unlock():
@@ -161,34 +140,6 @@ def test_evtlo_processor_handles_unknown_mapping_and_missing_logic():
         )
         == 0xABC
     )
-
-
-def test_evtlo_subdevice_generation_preserves_runtime_metadata():
-    """Generated EVTLO virtual subdevices should preserve extraction metadata."""
-    subdevices = EVTLODataProcessor().generate_evtlo_subdevices("LOCK_EVT")
-
-    assert set(subdevices) == {f"LOCK_EVT_{data_key}" for data_key in EVTLO_DATA_CONFIG}
-    unlock_method = subdevices["LOCK_EVT_unlock_method"]
-    assert unlock_method["rw"] == "R"
-    assert unlock_method["data_type"] == "evtlo_sensor"
-    assert unlock_method["conversion"] == "evtlo_data_extraction"
-    assert unlock_method["_is_evtlo_subdevice"] is True
-    assert unlock_method["_source_io_port"] == "LOCK_EVT"
-    assert unlock_method["_data_key"] == "unlock_method"
-    assert unlock_method["_platform"] == "sensor"
-    assert unlock_method["_extraction_logic"] == "bit_range_mapped"
-    assert unlock_method["_extraction_params"]["mapping"] == UNLOCK_METHOD
-
-    default_subdevices = get_evtlo_subdevices()
-    assert "EVTLO_lock_status" in default_subdevices
-    assert default_subdevices["EVTLO_lock_status"]["_source_io_port"] == "EVTLO"
-
-
-# ================= v_field 处理器 =================
-# 出处：规格基线《LifeSmart 智慧设备规格属性说明》附录 3.5.1「如何判断IO实际值是否
-# 需要手动转换？」伪代码：IO.v 存在不需要手动转换；不存在时
-# IO.v = getIoFriendVal(IO_TYPE, IO_VAL)；if (not IO.v) then IO.v = IO_VAL。
-# getIoFriendVal 按附录 Java 样例（PDF 中另编号 3.4.2「如何转换IO的实际值」）。
 
 
 def test_v_field_processor_is_registered_and_uses_raw_io_dict():

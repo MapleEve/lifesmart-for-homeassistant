@@ -4,6 +4,7 @@ These tests exercise entity internals, command dispatch, state updates, and stri
 unsupported paths without real Home Assistant live runtime or network calls.
 """
 
+import copy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
 
@@ -27,7 +28,7 @@ from custom_components.lifesmart.core.const import (
     HUB_ID_KEY,
 )
 from ..utils.helpers import attach_hub, create_mock_hub, set_hub_devices
-from ..utils.typed_factories import create_virtual_test_devices
+from ..utils.typed_factories import create_gen2_devices, create_virtual_test_devices
 
 
 def _device(devtype="BATCH11_DEV", me="dev1", data=None, name="Batch11 Device"):
@@ -52,235 +53,169 @@ def _entity_ready(entity, hass=None, entity_id="test.batch11"):
 class TestBatch11SensorRuntime:
     @pytest.mark.asyncio
     async def test_sensor_properties_attributes_update_refresh_and_strict_missing_config(
-        self, monkeypatch, hass
+        self, hass
     ):
-        import custom_components.lifesmart.sensor as sensor_module
-        from custom_components.lifesmart.sensor import LifeSmartSensor
+        from custom_components.lifesmart.sensor import (
+            LifeSmartSensor,
+            build_sensor_description,
+        )
 
-        cfg = {
-            "description": "Temperature",
-            "device_class": SensorDeviceClass.TEMPERATURE,
-            "state_class": SensorStateClass.MEASUREMENT,
+        io_config = {
+            "device_class": "temperature",
+            "state_class": "measurement",
             "unit_of_measurement": "°C",
             "conversion": "val_div_10",
             "processor_type": "val_div_10",
-            "extra_attributes": {"raw": "val", "fixed": "ok"},
         }
-        monkeypatch.setattr(
-            sensor_module,
-            "_get_enhanced_io_config",
-            lambda device, sub_key, hass=None: cfg if sub_key == "P1" else None,
-        )
-
+        device = _device(data={"P1": {"val": 215, "name": "Temp"}})
+        hub = create_mock_hub([device], MagicMock())
+        entry = attach_hub(hass, hub, entry_id="entry")
         sensor = _entity_ready(
             LifeSmartSensor(
-                _device(data={"P1": {"val": 215, "name": "Temp"}}),
-                MagicMock(),
-                "entry",
-                "P1",
-                {"val": 215, "name": "Temp"},
+                entry, device, "BATCH11_DEV", build_sensor_description("P1", io_config)
             ),
             hass,
             "sensor.batch11",
         )
 
-        assert sensor.name == "Batch11 Device Temp"
+        assert sensor.name == "Temp"
         assert sensor.device_class == SensorDeviceClass.TEMPERATURE
         assert sensor.state_class == SensorStateClass.MEASUREMENT
         assert sensor.native_unit_of_measurement == "°C"
         assert sensor.native_value == 21.5
-        attrs = sensor.extra_state_attributes
-        assert attrs["raw"] is None
-        assert attrs["fixed"] == "ok"
+        assert sensor.extra_state_attributes is None
 
-        # Non-numeric direct conversion input is rejected by _convert_raw_value.
-        assert sensor._convert_raw_value("not-a-number") is None
-
-        # Realtime update supports msg-wrapper and direct payload shapes.
+        # 推送载荷是扁平的 IO 字典：有效值更新并恢复可用，无效值与嵌套 msg 变为未知。
         sensor._attr_available = False
         sensor.async_write_ha_state.reset_mock()
-        await sensor._handle_update({"msg": {"P1": {"val": 223}}})
+        sensor._handle_push("P1", {"val": 223})
         assert sensor.native_value == 22.3
         assert sensor.available is True
         sensor.async_write_ha_state.assert_called_once()
 
-        # Global refresh updates value and availability from the hub's current
-        # device table (hub.get_devices()), not the "devices" list saved at setup.
-        hub = create_mock_hub([], MagicMock())
-        attach_hub(hass, hub, entry_id="entry")
+        sensor._handle_push("P1", {"val": "not-a-number"})
+        assert sensor.native_value is None
+        sensor._handle_push("P1", {"msg": {"P1": {"val": 223}}})
+        assert sensor.native_value is None
+
+        # 全局刷新从 hub 当前设备表（hub.get_devices()）取值，而不是装载时的列表。
         hub.get_devices.return_value = [
             _device(data={"P1": {"val": 199, "name": "Temp"}})
         ]
         sensor.async_write_ha_state.reset_mock()
-        await sensor._handle_global_refresh()
+        sensor._handle_refresh()
         assert sensor.native_value == 19.9
         sensor.async_write_ha_state.assert_called_once()
 
-        # Missing mapping remains a strict architecture error.
-        monkeypatch.setattr(
-            sensor_module,
-            "_get_enhanced_io_config",
-            lambda device, sub_key, hass=None: None,
-        )
-        strict_sensor = object.__new__(LifeSmartSensor)
-        strict_sensor._raw_device = _device(me="strict")
-        strict_sensor._sub_key = "BAD"
-        strict_sensor._sub_data = {"val": 1}
-        with pytest.raises(HomeAssistantError, match="No sensor configuration"):
-            strict_sensor._extract_initial_value()
+        # 描述构造严格校验：缺处理器或枚举值非法都抛 ValueError。
+        with pytest.raises(ValueError, match="Missing processor_type"):
+            build_sensor_description("BAD", {"device_class": "temperature"})
+        with pytest.raises(ValueError, match="bogus"):
+            build_sensor_description(
+                "BAD", {"processor_type": "val_div_10", "device_class": "bogus"}
+            )
+        with pytest.raises(ValueError, match="bogus"):
+            build_sensor_description(
+                "BAD", {"processor_type": "val_div_10", "state_class": "bogus"}
+            )
 
     @pytest.mark.asyncio
     async def test_sensor_global_refresh_marks_missing_device_and_subdevice_unavailable(
-        self, monkeypatch, hass
+        self, hass
     ):
-        import custom_components.lifesmart.sensor as sensor_module
-        from custom_components.lifesmart.sensor import LifeSmartSensor
-
-        monkeypatch.setattr(
-            sensor_module,
-            "_get_enhanced_io_config",
-            lambda device, sub_key, hass=None: {
-                "conversion": "v_field",
-                "processor_type": "friendly_value",
-            },
+        from custom_components.lifesmart.sensor import (
+            LifeSmartSensor,
+            build_sensor_description,
         )
+
+        io_config = {"processor_type": "friendly_value"}
+        device = _device(data={"P1": {"v": 1}})
+        hub = create_mock_hub([device], MagicMock())
+        entry = attach_hub(hass, hub, entry_id="entry")
         sensor = _entity_ready(
             LifeSmartSensor(
-                _device(data={"P1": {"v": 1}}), MagicMock(), "entry", "P1", {"v": 1}
+                entry, device, "BATCH11_DEV", build_sensor_description("P1", io_config)
             ),
             hass,
         )
-        sensor._attr_available = True
+        assert sensor.available is True
+        assert sensor.native_value == 1
 
-        hub = create_mock_hub([], MagicMock())
-        attach_hub(hass, hub, entry_id="entry")
+        # 设备不在设备表中：不可用。
         hub.get_devices.return_value = []
-        await sensor._handle_global_refresh()
+        sensor._handle_refresh()
         assert sensor.available is False
 
-        sensor._attr_available = True
+        # 设备在但缺少该 IO：保持可用，值为未知。
         hub.get_devices.return_value = [_device(data={})]
-        await sensor._handle_global_refresh()
-        assert sensor.available is False
+        sensor._handle_refresh()
+        assert sensor.available is True
+        assert sensor.native_value is None
 
 
 class TestBatch11BinarySensorRuntime:
     @pytest.mark.asyncio
     async def test_binary_sensor_bitmask_momentary_attributes_updates_and_strict_errors(
-        self, monkeypatch, hass
+        self, hass
     ):
-        import custom_components.lifesmart.binary_sensor as bs_module
-        from custom_components.lifesmart.binary_sensor import LifeSmartBinarySensor
-        from custom_components.lifesmart.core.error_handling import (
-            DeviceMappingNotFoundError,
+        from custom_components.lifesmart.binary_sensor import (
+            LifeSmartBinarySensor,
+            build_binary_sensor_description,
         )
 
-        configs = {
-            "P1": {
-                "friendly_name": "Motion",
-                "device_class": BinarySensorDeviceClass.MOTION,
-                "processor_type": "motion_sensor",
-                "attribute_generator": "default",
-            },
-            "ALM_bit1": {"friendly_name": "Low Battery"},
-        }
-        monkeypatch.setattr(
-            bs_module,
-            "get_binary_sensor_io_config",
-            lambda device, sub_key: configs.get(sub_key),
+        lock = create_gen2_devices(["SL_LK_LS"])[0]
+        hub = create_mock_hub([lock], MagicMock())
+        entry = attach_hub(hass, hub, entry_id="entry")
+        _, config = hub.resolved_devices[0]
+        description = build_binary_sensor_description(
+            "ALM", config.platforms["binary_sensor"]["ALM"]
         )
-        monkeypatch.setattr(
-            bs_module,
-            "is_momentary_button_device",
-            lambda devtype, sub_key, data: sub_key == "P1",
-        )
-        scheduled = []
-        monkeypatch.setattr(
-            bs_module,
-            "async_call_later",
-            lambda hass, delay, cb: scheduled.append((delay, cb)) or (lambda: None),
-        )
+        assert description.attribute_generator == "raw_value_attributes"
+        assert description.device_class == BinarySensorDeviceClass.PROBLEM
 
         binary = _entity_ready(
-            LifeSmartBinarySensor(
-                _device(data={"P1": {"val": 1, "type": CMD_TYPE_ON}}),
-                MagicMock(),
-                "entry",
-                "P1",
-                {"val": 1, "type": CMD_TYPE_ON},
-            ),
+            LifeSmartBinarySensor(entry, lock, config.model, description),
             hass,
             "binary_sensor.batch11",
         )
+        legacy_keys = {"agt", "me", "devtype"}
         assert binary.is_on is True
-        assert binary.device_class == BinarySensorDeviceClass.MOTION
-        assert binary.extra_state_attributes["last_event"] == "single_click"
-        assert scheduled
-        scheduled[-1][1](None)
+        assert binary.device_class == BinarySensorDeviceClass.PROBLEM
+        assert binary.extra_state_attributes["val"] == 2
+        assert not legacy_keys & set(binary.extra_state_attributes)
+
+        # 扁平推送：值与原始 val 属性同步更新。
+        binary.async_write_ha_state.reset_mock()
+        binary._handle_push("ALM", {"val": 0})
         assert binary.is_on is False
-
-        binary.async_write_ha_state.reset_mock()
-        await binary._handle_update({"val": 2, "type": CMD_TYPE_ON})
-        assert binary.extra_state_attributes["last_event"] == "double_click"
-        binary.async_write_ha_state.assert_called()
-
-        scheduled_count = len(scheduled)
-        binary.async_write_ha_state.reset_mock()
-        await binary._handle_update({"type": CMD_TYPE_ON})
-        assert binary.is_on is None
-        assert binary.extra_state_attributes["last_event"] is None
-        assert binary.extra_state_attributes["last_event_time"] is None
-        assert len(scheduled) == scheduled_count
+        assert binary.extra_state_attributes["val"] == 0
         binary.async_write_ha_state.assert_called_once()
 
-        bitmask = _entity_ready(
-            LifeSmartBinarySensor(
-                _device(data={"ALM": {"val": 0b10}}),
-                MagicMock(),
-                "entry",
-                "ALM_bit1",
-                {},
-            ),
-            hass,
-            "binary_sensor.batch11_bit",
-        )
-        assert bitmask.name == "Batch11 Device Low Battery"
-        assert bitmask.is_on is True
+        # 推送为 None：值未知，不带属性，不报错。
+        binary._handle_push("ALM", None)
+        assert binary.is_on is None
+        assert binary.extra_state_attributes is None
 
-        missing_raw_bitmask = object.__new__(LifeSmartBinarySensor)
-        missing_raw_bitmask._raw_device = _device(data={"ALM": {"type": 0}})
-        missing_raw_bitmask._sub_key = "ALM_bit1"
-        assert missing_raw_bitmask._parse_bitmask_bit_state() is None
+        # 全局刷新：设备不在设备表中不可用；设备在但缺少该 IO 时可用且值未知。
+        hub.get_devices.return_value = []
+        binary._handle_refresh()
+        assert binary.available is False
 
-        from custom_components.lifesmart.core.data.processors import io_processors
+        without_io = copy.deepcopy(lock)
+        del without_io[DEVICE_DATA_KEY]["ALM"]
+        hub.get_devices.return_value = [without_io]
+        binary._handle_refresh()
+        assert binary.available is True
+        assert binary.is_on is None
+        assert binary.extra_state_attributes is None
 
-        monkeypatch.setattr(
-            io_processors,
-            "process_io_attributes",
-            MagicMock(side_effect=RuntimeError("attribute processor boom")),
-        )
-        attribute_failure = object.__new__(LifeSmartBinarySensor)
-        attribute_failure._raw_device = _device(data={"P1": {"val": 1}})
-        attribute_failure._sub_key = "P1"
-        attribute_failure._sub_data = {"val": 1}
-        attribute_failure._attr_is_on = True
-        attribute_failure._devtype = "BATCH11_DEV"
-        attribute_failure._is_momentary_button_device = lambda: False
-        with pytest.raises(RuntimeError, match="attribute processor boom"):
-            attribute_failure._get_attributes()
-
-        monkeypatch.setattr(
-            bs_module, "get_binary_sensor_io_config", lambda device, sub_key: None
-        )
-        strict = object.__new__(LifeSmartBinarySensor)
-        strict._raw_device = _device()
-        strict._sub_key = "BAD"
-        strict._device_id = "dev1"
-        strict._devtype = "BATCH11_DEV"
-        with pytest.raises(DeviceMappingNotFoundError, match="没有找到映射配置"):
-            strict._parse_state()
-        with pytest.raises(DeviceMappingNotFoundError, match="没有找到属性映射配置"):
-            strict._get_attributes()
+        # 描述构造严格校验：缺处理器或枚举值非法都抛 ValueError。
+        with pytest.raises(ValueError, match="Missing processor_type"):
+            build_binary_sensor_description("BAD", {"device_class": "motion"})
+        with pytest.raises(ValueError, match="bogus"):
+            build_binary_sensor_description(
+                "BAD", {"processor_type": "motion_sensor", "device_class": "bogus"}
+            )
 
 
 class TestBatch11ButtonFanLockRuntime:

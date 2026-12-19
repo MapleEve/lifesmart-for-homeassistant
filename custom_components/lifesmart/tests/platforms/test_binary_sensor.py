@@ -10,13 +10,18 @@
 - 边界条件和异常情况
 """
 
+import copy
+import logging
+from contextlib import asynccontextmanager
+from unittest.mock import MagicMock
+
 import pytest
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -29,14 +34,20 @@ from custom_components.lifesmart.core.const import (
     LIFESMART_SIGNAL_UPDATE_ENTITY,
     MANUFACTURER,
 )
+from custom_components.lifesmart.binary_sensor import (
+    LifeSmartBinarySensor,
+    build_binary_sensor_description,
+)
 from custom_components.lifesmart.core.helpers import generate_unique_id
-from ..utils.typed_factories import create_gen2_devices
+from custom_components.lifesmart.core.hub import LifeSmartHub
+from ..utils.typed_factories import create_gen2_devices, create_mock_config_data
 from ..utils.helpers import (
     attach_hub,
     create_mock_hub,
     find_test_device,
     get_attached_hub,
     get_hub_id,
+    patched_hub_setup,
     set_hub_devices,
 )
 
@@ -306,7 +317,6 @@ class TestBinarySensorSetup:
     ):
         """测试设置过程正确排除指定的设备。"""
         from custom_components.lifesmart.binary_sensor import async_setup_entry
-        from unittest.mock import MagicMock
 
         # 使用工厂函数创建测试设备
         mock_lifesmart_devices = create_gen2_devices(
@@ -330,7 +340,7 @@ class TestBinarySensorSetup:
         await async_setup_entry(hass, mock_config_entry, mock_add_entities)
 
         # 验证被排除的设备没有创建实体
-        door_entities = [entity for entity in entities_added if entity.me == "SL_SC_G"]
+        door_entities = [entity for entity in entities_added if entity._me == "SL_SC_G"]
         assert len(door_entities) == 0, "被排除的设备不应该创建实体"
 
     @pytest.mark.asyncio
@@ -340,7 +350,6 @@ class TestBinarySensorSetup:
     ):
         """测试设置过程正确排除指定的 hub。"""
         from custom_components.lifesmart.binary_sensor import async_setup_entry
-        from unittest.mock import MagicMock
 
         # 使用工厂函数创建测试设备
         mock_lifesmart_devices = create_gen2_devices(
@@ -366,7 +375,7 @@ class TestBinarySensorSetup:
 
         # 验证来自被排除 hub 的设备没有创建实体
         excluded_hub_entities = [
-            entity for entity in entities_added if entity.agt == "mocked_agt"
+            entity for entity in entities_added if entity._agt == "mocked_agt"
         ]
         assert len(excluded_hub_entities) == 0, "来自被排除hub的设备不应该创建实体"
 
@@ -809,12 +818,9 @@ class TestSpecialDeviceTypes:
         self,
         hass: HomeAssistant,
         setup_integration_binary_sensor_only: ConfigEntry,
+        caplog,
     ):
-        """测试未知设备类型的处理。"""
-        from custom_components.lifesmart.binary_sensor import LifeSmartBinarySensor
-        from unittest.mock import MagicMock
-
-        # 创建一个未知设备类型的传感器
+        """未知设备类型在 hub 解析时被跳过并记一条 WARNING；描述构造严格校验。"""
         unknown_device = {
             DEVICE_TYPE_KEY: "UNKNOWN_TYPE",
             HUB_ID_KEY: "test_hub",
@@ -822,19 +828,24 @@ class TestSpecialDeviceTypes:
             DEVICE_DATA_KEY: {"P1": {"val": 1, "type": 0}},
             "name": "Unknown Device",
         }
+        hub = LifeSmartHub(hass, MockConfigEntry(domain=DOMAIN))
+        hub.devices = [unknown_device]
+        caplog.clear()
 
-        # Strict Gen2 no longer falls back to default logic for unknown device types.
-        from custom_components.lifesmart.core.error_handling import (
-            DeviceMappingNotFoundError,
-        )
+        with caplog.at_level(logging.DEBUG):
+            hub.resolve_devices()
 
-        with pytest.raises(DeviceMappingNotFoundError, match="没有找到映射配置"):
-            LifeSmartBinarySensor(
-                raw_device=unknown_device,
-                client=MagicMock(),
-                entry_id="test_entry",
-                sub_device_key="P1",
-                sub_device_data={"val": 1, "type": 0},
+        assert hub.resolved_devices == ()
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        assert "UNKNOWN_TYPE" in warnings[0].getMessage()
+
+        with pytest.raises(ValueError, match="Missing processor_type"):
+            build_binary_sensor_description("P1", {"device_class": "door"})
+        with pytest.raises(ValueError):
+            build_binary_sensor_description(
+                "P1",
+                {"processor_type": "type_bit_0_switch", "device_class": "bogus"},
             )
 
 
@@ -880,25 +891,15 @@ class TestEdgeCasesAndExceptions:
         mock_lifesmart_devices = create_gen2_devices(
             ["SL_SC_G", "SL_SC_MHW", "SL_SC_WA", "SL_LK_LS"]
         )
-        from custom_components.lifesmart.binary_sensor import LifeSmartBinarySensor
-        from unittest.mock import MagicMock
-
         device = find_test_device(mock_lifesmart_devices, "SL_SC_G")
-        sensor = LifeSmartBinarySensor(
-            raw_device=device,
-            client=MagicMock(),
-            entry_id="test_entry",
-            sub_device_key="G",
-            sub_device_data=device[DEVICE_DATA_KEY]["G"],
-        )
+        identifiers = {(DOMAIN, device[HUB_ID_KEY], device[DEVICE_ID_KEY])}
 
-        device_info = sensor.device_info
-        assert device_info is not None, "应该有设备信息"
-        assert (DOMAIN, device[HUB_ID_KEY], device[DEVICE_ID_KEY]) in device_info[
-            "identifiers"
-        ], "设备标识符应该正确"
-        assert device_info["name"] == device["name"], "设备名称应该正确"
-        assert device_info["manufacturer"] == MANUFACTURER, "制造商应该正确"
+        device_entry = dr.async_get(hass).async_get_device(identifiers=identifiers)
+
+        assert device_entry is not None, "应该有设备信息"
+        assert device_entry.identifiers == identifiers, "设备标识符应该正确"
+        assert device_entry.name == device["name"], "设备名称应该正确"
+        assert device_entry.manufacturer == MANUFACTURER, "制造商应该正确"
 
     @pytest.mark.asyncio
     async def test_entity_unique_id_and_object_id(
@@ -906,20 +907,23 @@ class TestEdgeCasesAndExceptions:
         hass: HomeAssistant,
         setup_integration_binary_sensor_only: ConfigEntry,
     ):
-        """测试实体的唯一ID和对象ID生成。"""
+        """测试实体的唯一ID、命名方式与注册后的实体ID。"""
         mock_lifesmart_devices = create_gen2_devices(
             ["SL_SC_G", "SL_SC_MHW", "SL_SC_WA", "SL_LK_LS"]
         )
-        from custom_components.lifesmart.binary_sensor import LifeSmartBinarySensor
-        from unittest.mock import MagicMock
-
         device = find_test_device(mock_lifesmart_devices, "SL_SC_G")
+        hub = create_mock_hub([device], MagicMock())
+        entry = attach_hub(
+            hass, hub, MockConfigEntry(domain=DOMAIN, entry_id="unique_id_entry")
+        )
+        _, config = hub.resolved_devices[0]
         sensor = LifeSmartBinarySensor(
-            raw_device=device,
-            client=MagicMock(),
-            entry_id="test_entry",
-            sub_device_key="G",
-            sub_device_data=device[DEVICE_DATA_KEY]["G"],
+            entry,
+            device,
+            config.model,
+            build_binary_sensor_description(
+                "G", config.platforms["binary_sensor"]["G"]
+            ),
         )
 
         # 测试唯一ID
@@ -928,10 +932,141 @@ class TestEdgeCasesAndExceptions:
         )
         assert sensor.unique_id == expected_unique_id, "唯一ID应该正确生成"
 
-        # 测试对象ID（用于实体ID生成）
-        expected_object_id = f"{device['name'].lower().replace(' ', '_')}_g"
-        assert sensor._attr_object_id == expected_object_id, "对象ID应该正确生成"
+        # 实体名称只含 IO 部分，设备名由 has_entity_name 在注册后拼接，不设 object_id
+        assert sensor.has_entity_name is True
+        assert sensor._attr_name == "G", "实体名称应该正确生成"
+        assert getattr(sensor, "_attr_object_id", None) is None
 
-        # 测试实体名称：当前 Gen2 映射未声明 friendly_name 时不使用 sub_key.upper 兜底
-        expected_name = device["name"]
-        assert sensor._attr_name == expected_name, "实体名称应该正确生成"
+        # 经集成装载的实体：实体ID以 _g 结尾，状态名为「设备名 G」
+        entity_id = er.async_get(hass).async_get_entity_id(
+            BINARY_SENSOR_DOMAIN, DOMAIN, expected_unique_id
+        )
+        assert entity_id is not None
+        assert entity_id.endswith("_g")
+        assert hass.states.get(entity_id).name == f"{device['name']} G"
+
+
+# ==================== A3-3 合同测试 ====================
+
+_A33_HUB_ENTRY_ID = "binary_sensor_a33_entry"
+
+
+@asynccontextmanager
+async def _a33_loaded_entry(hass, devices):
+    """经真实 async_setup_entry 加载 entry，期间 get_devices 可被测试改写。"""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=create_mock_config_data(), entry_id=_A33_HUB_ENTRY_ID
+    )
+    entry.add_to_hass(hass)
+    with patched_hub_setup(devices, MagicMock()) as (_, get_devices, _c):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        yield entry, get_devices
+
+
+def _a33_entity_id(hass: HomeAssistant, device: dict, io_key: str) -> str | None:
+    """按 unique_id 取 binary_sensor 实体的 entity_id，不存在时为 None。"""
+    return er.async_get(hass).async_get_entity_id(
+        BINARY_SENSOR_DOMAIN,
+        DOMAIN,
+        generate_unique_id(
+            device[DEVICE_TYPE_KEY], device[HUB_ID_KEY], device[DEVICE_ID_KEY], io_key
+        ),
+    )
+
+
+async def _a33_refresh(hass: HomeAssistant) -> None:
+    """发全局刷新信号。"""
+    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    await hass.async_block_till_done()
+
+
+class TestBinarySensorA33Contracts:
+    """A3-3：二元传感器平台迁移到 LifeSmartDeviceEntity 后的合同。"""
+
+    @pytest.fixture(autouse=True)
+    def _patch_unload(self, mock_hub_for_testing):
+        """teardown 卸载 entry 时不走真实 hub 卸载。"""
+
+    @pytest.mark.asyncio
+    async def test_missing_io_data_creates_unknown_binary_sensor(
+        self, hass: HomeAssistant
+    ):
+        """N40：设备数据里没有 G 时实体仍创建，状态未知而非不可用。"""
+        device = create_gen2_devices(["SL_SC_G"])[0]
+        del device[DEVICE_DATA_KEY]["G"]
+
+        async with _a33_loaded_entry(hass, [device]):
+            entity_id = _a33_entity_id(hass, device, "G")
+            assert entity_id is not None
+            assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+    @pytest.mark.asyncio
+    async def test_global_refresh_availability_and_missing_io(
+        self, hass: HomeAssistant
+    ):
+        """全局刷新按设备表更新可用性；IO 缺失为未知，设备缺失为不可用。"""
+        device = create_gen2_devices(["SL_SC_G"])[0]
+
+        async with _a33_loaded_entry(hass, [device]) as (_, get_devices):
+            entity_id = _a33_entity_id(hass, device, "G")
+            assert hass.states.get(entity_id).state == STATE_ON
+
+            without_io = copy.deepcopy(device)
+            del without_io[DEVICE_DATA_KEY]["G"]
+            get_devices.return_value = [without_io]
+            await _a33_refresh(hass)
+            assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+            get_devices.return_value = []
+            await _a33_refresh(hass)
+            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+            get_devices.return_value = [copy.deepcopy(device)]
+            await _a33_refresh(hass)
+            assert hass.states.get(entity_id).state == STATE_ON
+
+    @pytest.mark.asyncio
+    async def test_push_restores_binary_sensor_availability(
+        self, hass: HomeAssistant
+    ):
+        """设备缺失致不可用后，该 IO 的推送让实体恢复可用并带上新状态。"""
+        device = create_gen2_devices(["SL_SC_G"])[0]
+
+        async with _a33_loaded_entry(hass, [device]) as (_, get_devices):
+            entity_id = _a33_entity_id(hass, device, "G")
+            get_devices.return_value = []
+            await _a33_refresh(hass)
+            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+            unique_id = generate_unique_id(
+                device[DEVICE_TYPE_KEY],
+                device[HUB_ID_KEY],
+                device[DEVICE_ID_KEY],
+                "G",
+            )
+            async_dispatcher_send(
+                hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", {"val": 0}
+            )
+            await hass.async_block_till_done()
+            assert hass.states.get(entity_id).state == STATE_ON
+
+    @pytest.mark.asyncio
+    async def test_no_legacy_extra_state_attributes_while_preserving_raw_val(
+        self, hass: HomeAssistant
+    ):
+        """状态属性不再带 agt、me、devtype；门锁 ALM 仍保留原始 val。"""
+        door = create_gen2_devices(["SL_SC_G"])[0]
+        lock = create_gen2_devices(["SL_LK_LS"])[0]
+
+        async with _a33_loaded_entry(hass, [door, lock]):
+            legacy = {"agt", "me", "devtype"}
+
+            door_state = hass.states.get(_a33_entity_id(hass, door, "G"))
+            assert door_state is not None
+            assert not legacy & set(door_state.attributes)
+
+            alm_state = hass.states.get(_a33_entity_id(hass, lock, "ALM"))
+            assert alm_state is not None
+            assert alm_state.attributes.get("val") == 2
+            assert not legacy & set(alm_state.attributes)

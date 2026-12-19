@@ -19,11 +19,8 @@ from typing import Any, Optional
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 
-from ...config.alm_config import ALM_BIT_CONFIG, get_alm_bit_config, get_all_alm_bits
-from ...config.lock_event_config import (
-    EVTLO_DATA_CONFIG,
-    get_all_evtlo_configs,
-)
+from ...config.alm_config import ALM_BIT_CONFIG, get_alm_bit_config
+from ...config.lock_event_config import EVTLO_DATA_CONFIG
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -147,46 +144,6 @@ class ALMDataProcessor:
         except (TypeError, ValueError):
             return False
 
-    def generate_alm_subdevices(
-        self, io_port: str = "ALM"
-    ) -> dict[str, dict[str, Any]]:
-        """生成ALM虚拟子设备配置
-
-        基于预定义的ALM配置生成虚拟子设备。
-
-        Args:
-            io_port: IO口名称，默认为"ALM"
-
-        Returns:
-            虚拟子设备配置字典，格式: {子设备键: 配置}
-        """
-        virtual_subdevices = {}
-
-        # 直接使用配置，无需解析
-        for bit_position, bit_config in get_all_alm_bits().items():
-            # 生成虚拟子设备键: ALM_bit0, ALM_bit1, etc.
-            virtual_key = f"{io_port}_bit{bit_position}"
-
-            # 生成子设备配置
-            subdevice_config = {
-                "description": bit_config["description"],
-                "rw": "R",
-                "data_type": "alm_binary_sensor",
-                "conversion": "alm_bit_extraction",
-                "detailed_description": bit_config["detail"],
-                "device_class": bit_config["device_class"],
-                "friendly_name": bit_config["friendly_name"],
-                # ALM特定的元数据
-                "_is_alm_subdevice": True,
-                "_source_io_port": io_port,
-                "_bit_position": bit_position,
-                "_bit_name": bit_config["name"],
-            }
-
-            virtual_subdevices[virtual_key] = subdevice_config
-
-        return virtual_subdevices
-
 
 # 全局ALM数据处理器实例
 alm_data_processor = ALMDataProcessor()
@@ -207,15 +164,6 @@ def process_alm_data(alm_value: int) -> list[ALMBitResult]:
         ALM bit处理结果列表
     """
     return alm_data_processor.process_alm_value(alm_value)
-
-
-def get_alm_subdevices() -> dict[str, dict[str, Any]]:
-    """获取ALM子设备配置的便捷函数
-
-    Returns:
-        ALM虚拟子设备配置字典
-    """
-    return alm_data_processor.generate_alm_subdevices()
 
 
 class EVTLODataProcessor:
@@ -312,47 +260,6 @@ class EVTLODataProcessor:
 
         return None
 
-    def generate_evtlo_subdevices(
-        self, io_port: str = "EVTLO"
-    ) -> dict[str, dict[str, Any]]:
-        """生成EVTLO虚拟子设备配置
-
-        只生成有价值的子设备，避免无意义拆分。
-
-        Args:
-            io_port: IO口名称，默认为"EVTLO"
-
-        Returns:
-            虚拟子设备配置字典
-        """
-        virtual_subdevices = {}
-
-        for data_key, config in get_all_evtlo_configs().items():
-            # 生成虚拟子设备键: EVTLO_lock_status, EVTLO_user_id, etc.
-            virtual_key = f"{io_port}_{data_key}"
-
-            # 生成子设备配置
-            subdevice_config = {
-                "description": config["description"],
-                "rw": "R",
-                "data_type": f"evtlo_{config['platform']}",
-                "conversion": "evtlo_data_extraction",
-                "detailed_description": config["description"],
-                "device_class": config.get("device_class"),
-                "friendly_name": config["friendly_name"],
-                # EVTLO特定的元数据
-                "_is_evtlo_subdevice": True,
-                "_source_io_port": io_port,
-                "_data_key": data_key,
-                "_platform": config["platform"],
-                "_extraction_logic": config["extraction_logic"],
-                "_extraction_params": config.get("extraction_params"),
-            }
-
-            virtual_subdevices[virtual_key] = subdevice_config
-
-        return virtual_subdevices
-
 
 # 全局数据处理器实例
 evtlo_data_processor = EVTLODataProcessor()
@@ -374,12 +281,3 @@ def process_evtlo_data(val: int, type_val: int) -> list[EVTLODataResult]:
         EVTLO数据处理结果列表
     """
     return evtlo_data_processor.process_evtlo_value(val, type_val)
-
-
-def get_evtlo_subdevices() -> dict[str, dict[str, Any]]:
-    """获取EVTLO子设备配置的便捷函数
-
-    Returns:
-        EVTLO虚拟子设备配置字典
-    """
-    return evtlo_data_processor.generate_evtlo_subdevices()

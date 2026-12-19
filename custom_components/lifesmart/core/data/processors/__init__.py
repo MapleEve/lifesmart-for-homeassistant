@@ -11,13 +11,11 @@ from .data_processors import (
     alm_data_processor,
     is_alm_io_port,
     process_alm_data,
-    get_alm_subdevices,
     EVTLODataProcessor,
     EVTLODataResult,
     evtlo_data_processor,
     is_evtlo_io_port,
     process_evtlo_data,
-    get_evtlo_subdevices,
 )
 from .feature_extraction import (
     FeatureExtractionError,
@@ -40,13 +38,11 @@ __all__ = [
     "alm_data_processor",
     "is_alm_io_port",
     "process_alm_data",
-    "get_alm_subdevices",
     "EVTLODataProcessor",
     "EVTLODataResult",
     "evtlo_data_processor",
     "is_evtlo_io_port",
     "process_evtlo_data",
-    "get_evtlo_subdevices",
     "FeatureExtractionError",
     "get_generation2_features",
 ]
