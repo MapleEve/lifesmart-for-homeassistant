@@ -158,6 +158,25 @@ class TestBuildSirenDescription:
         with pytest.raises(ValueError, match="Missing processor_type"):
             build_siren_description("P1", {"commands": {}})
 
+    @pytest.mark.asyncio
+    async def test_features_follow_declared_commands(self, hass: HomeAssistant):
+        """只声明 on 命令时只支持开（避免受 _patch_unload 的 autospec 冲突）。"""
+        device = _a34_siren()
+        entry = attach_hub(
+            hass, create_mock_hub([device], _a34_client()), entry_id="siren_unit"
+        )
+        description = build_siren_description(
+            "P1",
+            {
+                "processor_type": "type_bit_0_switch",
+                "commands": {"on": {"type": 0x81, "val": 1}},
+            },
+        )
+
+        siren = LifeSmartSiren(entry, device, "SL_DF_SR", description)
+
+        assert siren.supported_features == SirenEntityFeature.TURN_ON
+
 
 class TestSirenA34Contracts:
     """A3-4：siren 平台迁移到 LifeSmartDeviceEntity 后的合同。"""
@@ -239,25 +258,6 @@ class TestSirenA34Contracts:
                     expected.val,
                 )
                 assert hass.states.get(entity_id).state == state
-
-    @pytest.mark.asyncio
-    async def test_features_follow_declared_commands(self, hass: HomeAssistant):
-        """只声明 on 命令时只支持开。"""
-        device = _a34_siren()
-        entry = attach_hub(
-            hass, create_mock_hub([device], _a34_client()), entry_id="siren_unit"
-        )
-        description = build_siren_description(
-            "P1",
-            {
-                "processor_type": "type_bit_0_switch",
-                "commands": {"on": {"type": 0x81, "val": 1}},
-            },
-        )
-
-        siren = LifeSmartSiren(entry, device, "SL_DF_SR", description)
-
-        assert siren.supported_features == SirenEntityFeature.TURN_ON
 
     @pytest.mark.parametrize(
         ("service", "error", "translation_key", "reauth", "placeholders"),
