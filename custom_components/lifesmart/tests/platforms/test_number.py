@@ -571,19 +571,26 @@ class TestNumberA34Contracts:
 
     @pytest.mark.asyncio
     async def test_non_numeric_io_value_is_unknown(self, hass: HomeAssistant):
-        """val 无法转成数值（或为布尔）时数值为 None。"""
+        """val 无法转成数值（或为布尔）时数值为 None。
+
+        SL_OE_3C 的 P4 同时映射为 sensor（单位 W）与 number，共用推送信号；
+        此处直调 number 实体 _handle_push，避免触发 sensor 的非数值校验报错。
+        """
         device = _meter_plug({"type": 0x81, "val": 3000})
 
         async with _a34_loaded_entry(hass, [device]):
             entity_id = _a34_entity_id(hass, device, "P4")
+            entity = hass.data["entity_components"][NUMBER_DOMAIN].get_entity(
+                entity_id
+            )
 
-            await _a34_push(hass, device, "P4", {"type": 0x81, "val": "bad"})
+            entity._handle_push("P4", {"type": 0x81, "val": "bad"})
             assert hass.states.get(entity_id).state == STATE_UNKNOWN
 
-            await _a34_push(hass, device, "P4", {"type": 0x81, "val": 1500})
+            entity._handle_push("P4", {"type": 0x81, "val": 1500})
             assert float(hass.states.get(entity_id).state) == 1500
 
-            await _a34_push(hass, device, "P4", {"type": 0x81, "val": True})
+            entity._handle_push("P4", {"type": 0x81, "val": True})
             assert hass.states.get(entity_id).state == STATE_UNKNOWN
 
 
