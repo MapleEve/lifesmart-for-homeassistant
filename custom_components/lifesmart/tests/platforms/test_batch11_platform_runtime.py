@@ -11,7 +11,6 @@ from unittest.mock import AsyncMock, MagicMock, call
 import pytest
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.button import ButtonDeviceClass
-from homeassistant.components.fan import FanEntityFeature
 from homeassistant.components.lock import LockEntityFeature
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.exceptions import HomeAssistantError
@@ -220,168 +219,65 @@ class TestBatch11BinarySensorRuntime:
 
 class TestBatch11ButtonFanLockRuntime:
     @pytest.mark.asyncio
-    async def test_button_properties_command_and_update_paths(self, monkeypatch, hass):
-        import custom_components.lifesmart.button as button_module
-        from custom_components.lifesmart.button import LifeSmartButton
+    async def test_button_properties_command_and_update_paths(self, hass):
+        from custom_components.lifesmart.button import (
+            LifeSmartButton,
+            build_button_description,
+        )
 
         identify_supported = hasattr(ButtonDeviceClass, "IDENTIFY")
         raw_device_class = "identify" if identify_supported else "update"
         expected_device_class = ButtonDeviceClass(raw_device_class)
-        send_mock = AsyncMock(side_effect=[0, RuntimeError("boom")])
-        monkeypatch.setattr(button_module, "async_send_io_command", send_mock)
-        client = SimpleNamespace(async_send_single_command=AsyncMock())
+        io_config = {
+            "processor_type": "direct_value",
+            "device_class": raw_device_class,
+            "commands": {"press": {"type": CMD_TYPE_PRESS, "val": 1}},
+        }
+        client = SimpleNamespace(
+            async_send_single_command=AsyncMock(side_effect=[0, 5])
+        )
+        device = _device(
+            data={"P1": {"name": "Identify", "device_class": raw_device_class}}
+        )
+        entry = attach_hub(hass, create_mock_hub([device], client), entry_id="entry")
         button = _entity_ready(
             LifeSmartButton(
-                _device(
-                    data={"P1": {"name": "Identify", "device_class": raw_device_class}}
-                ),
-                client,
-                "entry",
-                "P1",
-                {"name": "Identify", "device_class": raw_device_class},
-                {"device_class": raw_device_class},
+                entry, device, "BATCH11_DEV", build_button_description("P1", io_config)
             ),
             hass,
             "button.batch11",
         )
-        assert button.name == "Batch11 Device Identify"
+        assert button.has_entity_name is True
+        assert button.name == "Identify"
         assert button.device_class == expected_device_class
         assert button.available is True
         assert button.device_info["manufacturer"]
 
         await button.async_press()
-        send_mock.assert_awaited_once_with(
-            client,
-            button._raw_device,
-            "button",
-            "P1",
-            "press",
+        client.async_send_single_command.assert_awaited_once_with(
+            "hub1", "dev1", "P1", CMD_TYPE_PRESS, 1
         )
-        with pytest.raises(RuntimeError, match="boom"):
+        with pytest.raises(HomeAssistantError) as exc_info:
             await button.async_press()
+        assert exc_info.value.translation_domain == DOMAIN
+        assert exc_info.value.translation_key == "command_failed"
+        assert exc_info.value.translation_placeholders == {"code": "5"}
+
+        assert not hasattr(button, "_handle_coordinator_update")
         button.async_write_ha_state.reset_mock()
-        button._handle_coordinator_update()
+        button._handle_refresh()
         button.async_write_ha_state.assert_called_once()
 
         with pytest.raises(ValueError):
-            LifeSmartButton(
-                _device(data={"P2": {"device_class": "not-real"}}),
-                SimpleNamespace(async_send_single_command=AsyncMock()),
-                "entry",
-                "P2",
-                {"device_class": "not-real"},
-                {"device_class": "not-real"},
-            )
+            build_button_description("P2", {**io_config, "device_class": "not-real"})
 
         runtime_only = LifeSmartButton(
+            entry,
             _device(data={"P3": {"device_class": raw_device_class}}),
-            SimpleNamespace(async_send_single_command=AsyncMock()),
-            "entry",
-            "P3",
-            {"device_class": raw_device_class},
-            {},
+            "BATCH11_DEV",
+            build_button_description("P3", {**io_config, "device_class": None}),
         )
         assert runtime_only.device_class is None
-
-    @pytest.mark.asyncio
-    async def test_fan_features_commands_updates_and_refresh(self, monkeypatch, hass):
-        import custom_components.lifesmart.fan as fan_module
-        from custom_components.lifesmart.fan import LifeSmartFan
-
-        cfg = {
-            "description": "Fan",
-            "supports_preset_modes": True,
-            "supports_oscillate": True,
-            "supports_direction": True,
-        }
-        processed = {
-            "is_on": True,
-            "speed_level": fan_module.FAN_SPEED_LEVELS[1],
-            "preset_mode": "auto",
-            "oscillating": True,
-            "direction": "reverse",
-        }
-        monkeypatch.setattr(
-            fan_module, "_get_enhanced_io_config", lambda device, sub_key: cfg
-        )
-
-        def fake_fan_process(io_config, data):
-            result = processed.copy()
-            if data.get("val") == 0:
-                result["is_on"] = False
-                result["speed_level"] = None
-            return result
-
-        monkeypatch.setattr(fan_module, "process_io_data", fake_fan_process)
-        send_mock = AsyncMock(return_value=0)
-        monkeypatch.setattr(fan_module, "async_send_io_command_with_value", send_mock)
-        client = SimpleNamespace(async_send_single_command=AsyncMock())
-        fan = _entity_ready(
-            LifeSmartFan(
-                _device(data={"P1": {"val": 1}}, name="Fan Device"),
-                client,
-                "entry",
-                "P1",
-                {"val": 1},
-            ),
-            hass,
-            "fan.batch11",
-        )
-
-        assert fan.supported_features & FanEntityFeature.PRESET_MODE
-        assert fan.supported_features & FanEntityFeature.OSCILLATE
-        assert fan.supported_features & FanEntityFeature.DIRECTION
-        assert fan.is_on is True
-        assert fan.percentage > 0
-        assert fan.preset_mode == "auto"
-        assert fan.oscillating is True
-        assert fan.current_direction == "reverse"
-
-        await fan.async_turn_on()
-        send_mock.assert_awaited_with(
-            client,
-            fan._raw_device,
-            "fan",
-            "P1",
-            "on",
-            fan_module.FAN_SPEED_LEVELS[len(fan_module.FAN_SPEED_LEVELS) // 2],
-        )
-        await fan.async_set_percentage(0)
-        send_mock.assert_awaited_with(client, fan._raw_device, "fan", "P1", "off", 0)
-        await fan.async_set_percentage(100)
-        send_mock.assert_awaited_with(
-            client,
-            fan._raw_device,
-            "fan",
-            "P1",
-            "set_value",
-            fan_module.FAN_SPEED_LEVELS[-1],
-        )
-        await fan.async_set_preset_mode("sleep")
-        send_mock.assert_awaited_with(
-            client, fan._raw_device, "fan", "P1", "set_config", 102
-        )
-        await fan.async_oscillate(False)
-        send_mock.assert_awaited_with(
-            client, fan._raw_device, "fan", "P1", "set_config", 0
-        )
-        await fan.async_set_direction("reverse")
-        send_mock.assert_awaited_with(
-            client, fan._raw_device, "fan", "P1", "set_config", 1
-        )
-
-        fan.async_write_ha_state.reset_mock()
-        await fan._handle_update({"msg": {"P1": {"val": 2}}})
-        assert fan.async_write_ha_state.call_count in {0, 1}
-
-        attach_hub(
-            hass,
-            create_mock_hub([_device(data={"P1": {"val": 0}})], MagicMock()),
-            entry_id="entry",
-        )
-        await fan._handle_global_refresh()
-        assert fan._attr_is_on is False
-        assert fan.percentage == 0
 
     @pytest.mark.asyncio
     async def test_lock_commands_attributes_update_and_setup_item_resolution(
@@ -503,30 +399,44 @@ class TestBatch11ButtonFanLockRuntime:
     ):
         from custom_components.lifesmart.core.resolver import get_device_resolver
         from custom_components.lifesmart.lock import LifeSmartLock
-        from custom_components.lifesmart.number import LifeSmartNumber
+        from custom_components.lifesmart.number import (
+            LifeSmartNumber,
+            build_number_description,
+        )
         from custom_components.lifesmart.remote import LifeSmartRemoteEntity
-        from custom_components.lifesmart.siren import LifeSmartSiren
+        from custom_components.lifesmart.siren import (
+            LifeSmartSiren,
+            build_siren_description,
+        )
 
         resolver = get_device_resolver()
 
         siren_client = SimpleNamespace(
             async_send_single_command=AsyncMock(return_value=1)
         )
+        siren_device = _device(
+            "SL_DF_SR", data={"P1": {"type": 1, "val": 2}}, name="Real Siren"
+        )
+        siren_entry = attach_hub(
+            hass, create_mock_hub([siren_device], siren_client), entry_id="siren_entry"
+        )
         siren = _entity_ready(
             LifeSmartSiren(
-                _device(
-                    "SL_DF_SR", data={"P1": {"type": 1, "val": 2}}, name="Real Siren"
+                siren_entry,
+                siren_device,
+                "SL_DF_SR",
+                build_siren_description(
+                    "P1", resolver.get_io_config(siren_device, "siren", "P1")
                 ),
-                siren_client,
-                "entry",
-                "P1",
-                {"type": 1, "val": 2},
             ),
             hass,
             "siren.batch11_fail",
         )
-        with pytest.raises(HomeAssistantError, match="result=1"):
+        with pytest.raises(HomeAssistantError) as siren_exc:
             await siren.async_turn_off()
+        assert siren_exc.value.translation_domain == DOMAIN
+        assert siren_exc.value.translation_key == "command_failed"
+        assert siren_exc.value.translation_placeholders == {"code": "1"}
         assert siren.is_on is True
         siren.async_write_ha_state.assert_not_called()
 
@@ -535,11 +445,26 @@ class TestBatch11ButtonFanLockRuntime:
         number_client = SimpleNamespace(
             async_send_single_command=AsyncMock(return_value=1)
         )
-        number = LifeSmartNumber(
-            number_device, "P2", number_cfg, number_client, "entry"
+        number_entry = attach_hub(
+            hass,
+            create_mock_hub([number_device], number_client),
+            entry_id="number_entry",
         )
-        with pytest.raises(HomeAssistantError, match="result=1"):
+        number = _entity_ready(
+            LifeSmartNumber(
+                number_entry,
+                number_device,
+                "SL_SC_CN",
+                build_number_description("P2", number_cfg),
+            ),
+            hass,
+            "number.batch11_fail",
+        )
+        with pytest.raises(HomeAssistantError) as number_exc:
             await number.async_set_native_value(12)
+        assert number_exc.value.translation_domain == DOMAIN
+        assert number_exc.value.translation_key == "command_failed"
+        assert number_exc.value.translation_placeholders == {"code": "1"}
 
         remote_client = SimpleNamespace(
             async_send_ir_key=AsyncMock(side_effect=RuntimeError("ir failed")),

@@ -361,83 +361,76 @@ class TestBatch6NumberAndSwitchRuntimeBranches:
         )
         from custom_components.lifesmart.number import (
             LifeSmartNumber,
-            _get_number_mapping,
+            build_number_description,
         )
-
-        assert _get_number_mapping(None) == {}
-        assert _get_number_mapping({"platforms": {"number": ["P1"]}}) == {}
-        assert _get_number_mapping(
-            {"platforms": {"number": {"io_configs": {"P1": {"name": "Level"}}}}}
-        ) == {"P1": {"name": "Level"}}
 
         number_config = DEVICE_SPECS_DATA["SL_OE_3C"]["platforms"]["number"][
             "io_configs"
         ]["P4"]
+        with pytest.raises(ValueError):
+            build_number_description("P4", {**number_config, "mode": "bad"})
+        with pytest.raises(ValueError):
+            build_number_description("P4", {**number_config, "device_class": "bad"})
+
         client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
         number_device = copy.deepcopy(create_power_meter_plug())
         number_device[DEVICE_DATA_KEY]["P4"] = {"type": CMD_TYPE_ON, "val": 50}
+        number_hub = create_mock_hub([number_device], client)
+        entry = attach_hub(hass, number_hub, entry_id="entry")
         number = LifeSmartNumber(
+            entry,
             number_device,
-            "P4",
-            {**number_config, "step": 0.5, "mode": "bad", "device_class": "bad"},
-            client,
-            "entry",
+            "SL_OE_3C",
+            build_number_description("P4", {**number_config, "step": 0.5}),
         )
+        number.hass = hass
+        number.entity_id = "number.batch6"
+        number.async_write_ha_state = MagicMock()
         assert number.mode == NumberMode.SLIDER
         assert number.native_step == 0.5
+        assert number.native_value == 50
         assert number.available is True
+        assert number.device_info["manufacturer"]
+
         # 规格基线 2.1.2 P4：按当前上报 type 的奇偶选设门限命令（PM 答复「按奇偶读」）。
         # 奇（使能）→ enable_and_set（207），偶（不使能）→ disable_and_set（206），
         # 缺 type 时使能状态未知，报错不下发。
-        assert number._get_set_command_name() == "enable_and_set"
-        number._io_data = {"type": CMD_TYPE_OFF, "val": 50}
-        assert number._get_set_command_name() == "disable_and_set"
-        number._io_data = {"val": 50}
-        with pytest.raises(HomeAssistantError):
-            number._get_set_command_name()
-        number._io_data = {"type": CMD_TYPE_ON, "val": 50}
-        assert number._get_set_command_name() == "enable_and_set"
-        device_value = number._convert_to_device_value(25)
-        assert device_value == 25
-        assert isinstance(device_value, int)
-        assert number._convert_from_device_value("bad") is None
-        assert number.device_info["manufacturer"]
+        agt, me = get_hub_id(1), "sensor_power_plug"
+        await number.async_set_native_value(25)
+        client.async_send_single_command.assert_awaited_with(agt, me, "P4", 207, 25)
+        assert isinstance(client.async_send_single_command.await_args.args[4], int)
 
+        number._handle_push("P4", {"type": CMD_TYPE_OFF, "val": 50})
+        await number.async_set_native_value(25)
+        client.async_send_single_command.assert_awaited_with(agt, me, "P4", 206, 25)
+
+        client.async_send_single_command.reset_mock()
+        number._handle_push("P4", {"val": 50})
+        with pytest.raises(HomeAssistantError):
+            await number.async_set_native_value(25)
+        client.async_send_single_command.assert_not_awaited()
+
+        number._handle_push("P4", {"type": CMD_TYPE_ON, "val": 50})
         await number.async_set_native_value(4000)
         # 使能并设门限：type=207,val=门限值（规格基线 2.1.2 P4）；4000 夹到上限 3500。
         client.async_send_single_command.assert_awaited_once_with(
-            get_hub_id(1),
-            "sensor_power_plug",
-            "P4",
-            207,
-            3500,
+            agt, me, "P4", 207, 3500
         )
         assert isinstance(client.async_send_single_command.await_args.args[4], int)
-        number.async_write_ha_state = MagicMock()
-        number._number_config = {
-            "conversion": "scale",
-            "scale": 10,
-            "processor_type": "direct_value",
-        }
-        number_hub = create_mock_hub([], MagicMock())
-        attach_hub(hass, number_hub, entry_id="entry")
-        number_hub.get_devices.return_value = [number_device]
-        number.hass = hass
-        number._handle_global_refresh()
+
+        # 全局刷新读 hub 当前设备表；本 IO 数据变更后数值随之更新，设备缺失则不可用。
+        number.async_write_ha_state.reset_mock()
+        refreshed = copy.deepcopy(number_device)
+        refreshed[DEVICE_DATA_KEY]["P4"] = {"type": CMD_TYPE_OFF, "val": 5}
+        number_hub.get_devices.return_value = [refreshed]
+        number._handle_refresh()
         assert number.native_value == 5
+        assert number.available is True
         number.async_write_ha_state.assert_called_once()
 
-        inverse = LifeSmartNumber(
-            _device(data={"P2": {"val": 4}}),
-            "P2",
-            {"min_value": 0, "max_value": 10, "conversion": "inverse", "commands": []},
-            SimpleNamespace(async_send_single_command=AsyncMock()),
-            "entry",
-        )
-        assert inverse._get_set_command_name() == "set_value"
-        assert inverse._convert_to_device_value(3) == 7
-        assert inverse._convert_from_device_value(7) == 3
-        assert inverse.available is True
+        number_hub.get_devices.return_value = []
+        number._handle_refresh()
+        assert number.available is False
 
     @pytest.mark.asyncio
     async def test_开关resolver错误会刷新并使用元数据命令(self, hass):

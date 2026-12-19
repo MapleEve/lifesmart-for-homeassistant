@@ -770,7 +770,8 @@ class TestMeterPowerThresholdNumber:
         mock_outlet_devices_2_1: list,
         devtype: str,
     ):
-        """C12 缺 IO：hub 整表替换，该设备 data 去掉 P4 → 值不变、不写状态。〔推论〕I7"""
+        """C12 缺 IO：hub 整表替换，该设备 data 去掉 P4 → 写一次状态、值为 unknown、
+        实体保持可用。〔裁定〕D7b / PM 裁定 Problem 10 (A)，取代原 I7「值不变、不写状态」。"""
         device = _find_device(mock_outlet_devices_2_1, devtype)
         entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P4")
         entity = _entity_object(hass, NUMBER_DOMAIN, entity_id)
@@ -785,8 +786,10 @@ class TestMeterPowerThresholdNumber:
                 hass, setup_integration_outlets_2_1, mock_outlet_devices_2_1, _drop_p4
             )
 
-        write_spy.assert_not_called()
-        assert _float_state(hass, entity_id) == 3000
+        write_spy.assert_called_once()
+        assert hass.states.get(entity_id).state == "unknown"
+        assert entity.available is True
+        assert entity.native_value is None
 
     @pytest.mark.parametrize("devtype", METER_DEVTYPES)
     async def test_c13_missing_device_does_not_write(
@@ -796,7 +799,8 @@ class TestMeterPowerThresholdNumber:
         mock_outlet_devices_2_1: list,
         devtype: str,
     ):
-        """C13 缺设备：hub 整表替换，去掉该设备 → 不写状态。〔推论〕计划 4.4 第 4 条。"""
+        """C13 缺设备：hub 整表替换，去掉该设备 → 写一次状态、状态为 unavailable、
+        实体不可用。〔裁定〕D7b / PM 裁定 Problem 10 (A)，取代原「不写状态」。"""
         device = _find_device(mock_outlet_devices_2_1, devtype)
         entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P4")
         entity = _entity_object(hass, NUMBER_DOMAIN, entity_id)
@@ -821,8 +825,9 @@ class TestMeterPowerThresholdNumber:
                 _drop_device,
             )
 
-        write_spy.assert_not_called()
-        assert _float_state(hass, entity_id) == 3000
+        write_spy.assert_called_once()
+        assert hass.states.get(entity_id).state == "unavailable"
+        assert entity.available is False
 
 
 # ============================================================================

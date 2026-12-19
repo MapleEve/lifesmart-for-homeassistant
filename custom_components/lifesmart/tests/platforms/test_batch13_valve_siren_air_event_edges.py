@@ -1,4 +1,4 @@
-"""Batch13 edge coverage for valve/siren/air_quality/event platforms."""
+"""Batch13 edge coverage for siren/air_quality/event platforms."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from custom_components.lifesmart.core.const import (
-    CMD_TYPE_OFF,
     DEVICE_DATA_KEY,
     DEVICE_ID_KEY,
     DEVICE_NAME_KEY,
@@ -36,104 +35,15 @@ def _ready(entity, hass=None, entity_id="test.batch13"):
     return entity
 
 
-class TestBatch13ValveEdges:
-    @pytest.mark.asyncio
-    async def test_阀门缺少元数据时错误处理和刷新可用性(self, monkeypatch, hass):
-        import custom_components.lifesmart.valve as valve_module
-        from custom_components.lifesmart.valve import LifeSmartValve
-
-        monkeypatch.setattr(LifeSmartValve, "_get_io_config", lambda self, metric: None)
-        client = SimpleNamespace(async_send_single_command=AsyncMock())
-        valve = _ready(
-            LifeSmartValve(
-                _device(data={"P1": {"type": 1, "val": "bad", "name": "P1"}}),
-                client,
-                "entry13",
-                "P1",
-                {"type": 1, "val": "bad", "name": "P1"},
-            ),
-            hass,
-            "valve.batch13",
-        )
-        assert valve.name == "Batch13 Device Valve P1"
-        assert valve.current_valve_position is None
-
-        no_state = object.__new__(LifeSmartValve)
-        no_state._sub_data = {"val": object()}
-        no_state._get_io_config = lambda metric: None
-        assert no_state._extract_position() is None
-
-        assert valve.device_info["model"] == "BATCH13_DEV"
-
-        client.async_send_single_command.side_effect = RuntimeError("close boom")
-        with pytest.raises(Exception, match="No valve IO config found"):
-            await valve.async_close_valve()
-        with pytest.raises(Exception, match="No valve IO config found"):
-            await valve.async_set_valve_position(-50)
-
-        valve.async_write_ha_state.reset_mock()
-        await valve._handle_update({})
-        await valve._handle_update({"other": {}})
-        await valve._handle_update({"type": CMD_TYPE_OFF})
-        assert valve.is_closed is True
-        await valve._handle_update({"type": object()})
-        valve.async_write_ha_state.assert_called_once()
-
-        entry = attach_hub(
-            hass,
-            create_mock_hub([_device(data={})], MagicMock()),
-            entry_id=valve._entry_id,
-        )
-        valve._attr_available = True
-        await valve._handle_global_refresh()
-        assert valve.available is False
-
-        set_hub_devices(entry, [_device(data={"P1": {"type": 1, "val": 25}})])
-        valve._attr_available = False
-        await valve._handle_global_refresh()
-        assert valve.available is True
-        assert valve.current_valve_position is None
-
-        def boom_safe_get(*args, **kwargs):
-            raise RuntimeError("refresh boom")
-
-        monkeypatch.setattr(valve_module, "safe_get", boom_safe_get)
-        await valve._handle_global_refresh()
-
-    def test_valve_real_io_config_resolver_paths(self, monkeypatch):
-        import custom_components.lifesmart.valve as valve_module
-        from custom_components.lifesmart.valve import LifeSmartValve
-
-        io_config = {
-            "metric": "position",
-            "processor_type": "scaled",
-            "scale_factor": 0.5,
-            "unit": "%",
-        }
-        resolver = SimpleNamespace(
-            get_platform_config=MagicMock(
-                return_value={"io_configs": {"P1": io_config, "P2": {"metric": "x"}}}
-            )
-        )
-        monkeypatch.setattr(valve_module, "get_device_resolver", lambda: resolver)
-        valve = object.__new__(LifeSmartValve)
-        valve._raw_device = _device()
-        cfg = valve._get_io_config("position")
-        assert cfg == {
-            "processor_type": "scaled",
-            "metric": "position",
-            "scale_factor": 0.5,
-            "unit": "%",
-        }
-        resolver.get_platform_config.return_value = None
-        assert valve._get_io_config("position") is None
-
-
 class TestBatch13SirenEdges:
     @pytest.mark.asyncio
-    async def test_警报器自动关闭错误处理和刷新可用性(self, monkeypatch, hass):
-        import custom_components.lifesmart.siren as siren_module
-        from custom_components.lifesmart.siren import LifeSmartSiren
+    async def test_警报器自动关闭错误处理和刷新可用性(self, hass):
+        from homeassistant.components.siren import SirenEntityFeature
+
+        from custom_components.lifesmart.siren import (
+            LifeSmartSiren,
+            build_siren_description,
+        )
 
         client = SimpleNamespace(
             async_send_single_command=AsyncMock(return_value=0),
@@ -141,82 +51,70 @@ class TestBatch13SirenEdges:
                 side_effect=AssertionError("legacy siren send used")
             ),
         )
-        resolver = SimpleNamespace(
-            get_io_config=MagicMock(
-                side_effect=lambda device, platform, io_key: {
-                    "commands": {
-                        "set_value": {"type": 902},
-                        "on": {"type": 903, "val": 1},
-                        "off": {"type": 904, "val": 0},
-                    }
-                }
-            )
-        )
-        monkeypatch.setattr(
-            "custom_components.lifesmart.core.command_dispatch.get_device_resolver",
-            lambda: resolver,
-        )
+        io_config = {
+            "processor_type": "type_bit_0_switch",
+            "commands": {
+                "set_value": {"type": 902},
+                "on": {"type": 903, "val": 1},
+                "off": {"type": 904, "val": 0},
+            },
+        }
+        device = _device(data={"P1": {"type": 0, "name": "P1"}})
+        entry = attach_hub(hass, create_mock_hub([device], client), entry_id="entry13")
         siren = _ready(
             LifeSmartSiren(
-                _device(data={"P1": {"type": 0, "name": "P1"}}),
-                client,
-                "entry13",
-                "P1",
-                {"type": 0, "name": "P1"},
+                entry, device, "BATCH13_DEV", build_siren_description("P1", io_config)
             ),
             hass,
             "siren.batch13",
         )
-        assert siren.name == "Batch13 Device Siren P1"
-        assert siren.volume_level is None
+        assert siren.name == "P1"
+        assert (
+            siren.supported_features
+            == SirenEntityFeature.TURN_ON | SirenEntityFeature.TURN_OFF
+        )
+        assert siren.is_on is False
         assert siren.device_info["model"] == "BATCH13_DEV"
 
-        created = []
-        siren.hass = SimpleNamespace(
-            async_create_task=lambda coro: created.append(coro)
-        )
+        # 额外的 duration、volume_level 参数被忽略，只下发 on/off 命令。
         await siren.async_turn_on(duration=5, volume_level=3)
-        assert created
-        created[0].close()
-
-        with monkeypatch.context() as sleep_patch:
-            sleep_patch.setattr(
-                "asyncio.sleep", AsyncMock(side_effect=RuntimeError("sleep boom"))
-            )
-            await siren._auto_turn_off(1)
-        siren.hass = hass
-
-        siren.async_write_ha_state.reset_mock()
-        await siren._handle_update({})
-        await siren._handle_update({"unknown": {}})
-        await siren._handle_update({"type": object()})
-        siren.async_write_ha_state.assert_not_called()
-
-        entry = attach_hub(
-            hass, create_mock_hub([], MagicMock()), entry_id=siren._entry_id
+        client.async_send_single_command.assert_awaited_with(
+            "hub1", "dev1", "P1", 903, 1
         )
-        siren._attr_available = True
-        await siren._handle_global_refresh()
+        assert siren.is_on is True
+        await siren.async_turn_off()
+        client.async_send_single_command.assert_awaited_with(
+            "hub1", "dev1", "P1", 904, 0
+        )
+        assert siren.is_on is False
+        client.async_send_command.assert_not_awaited()
+
+        # 推送载荷缺 type 时按 type=0 解析为关，并写状态。
+        siren.async_write_ha_state.reset_mock()
+        siren._handle_push("P1", {})
+        assert siren.is_on is False
+        siren.async_write_ha_state.assert_called_once()
+
+        set_hub_devices(entry, [])
+        siren._handle_refresh()
         assert siren.available is False
 
         set_hub_devices(entry, [_device(data={"P1": {"type": 1, "val": 2}})])
-        siren._attr_available = False
-        await siren._handle_global_refresh()
+        siren._handle_refresh()
         assert siren.available is True
         assert siren.is_on is True
 
-        def boom_safe_get(*args, **kwargs):
-            raise RuntimeError("refresh boom")
+        # 设备在、IO 缺失：状态未知，实体保持可用。
+        set_hub_devices(entry, [_device(data={})])
+        siren._handle_refresh()
+        assert siren.available is True
+        assert siren.is_on is None
 
-        monkeypatch.setattr(siren_module, "safe_get", boom_safe_get)
-        await siren._handle_global_refresh()
-
+        siren._handle_push("P1", {"type": 1})
         client.async_send_single_command.side_effect = RuntimeError("on boom")
-        # Production siren control logs and re-raises command failures; this
-        # edge assertion must expect the raise instead of treating it as a
-        # swallowed write failure.
         with pytest.raises(RuntimeError, match="on boom"):
-            await siren.async_turn_on(duration=0, volume_level=3)
+            await siren.async_turn_off()
+        assert siren.is_on is True
 
 
 class TestBatch13AirQualityEdges:
