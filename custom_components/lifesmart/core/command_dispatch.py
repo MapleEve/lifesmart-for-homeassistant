@@ -116,60 +116,6 @@ def get_io_command_with_value(
     return _resolve_io_command(device, platform, io_key, command_name, value)
 
 
-async def async_send_io_command_with_value(
-    client: Any,
-    device: dict[str, Any],
-    platform: str,
-    io_key: str,
-    command_name: str,
-    value: Any,
-) -> int:
-    """使用显式运行时值解析并下发动态 HA service 命令。"""
-    command = get_io_command_with_value(device, platform, io_key, command_name, value)
-    result = await client.async_send_single_command(
-        device["agt"],
-        device["me"],
-        command.idx,
-        command.command_type,
-        command.val,
-    )
-    if result != 0:
-        raise HomeAssistantError(
-            f"LifeSmart command failed for device {device.get('me', 'unknown')} "
-            f"{platform}.{io_key}.{command_name}: result={result!r}"
-        )
-    return result
-
-
-async def async_send_io_command(
-    client: Any,
-    device: dict[str, Any],
-    platform: str,
-    io_key: str,
-    command_name: str,
-) -> int:
-    """解析并下发命令，强制执行 LifeSmart 返回码契约。
-
-    LifeSmart 客户端成功时返回 0。任何非 0 返回码都表示命令失败，必须以
-    HomeAssistantError 暴露给调用方，确保所有写入路径遵守同一契约：
-    写入失败后不得继续更新本地状态。
-    """
-    command = get_io_command(device, platform, io_key, command_name)
-    result = await client.async_send_single_command(
-        device["agt"],
-        device["me"],
-        command.idx,
-        command.command_type,
-        command.val,
-    )
-    if result != 0:
-        raise HomeAssistantError(
-            f"LifeSmart command failed for device {device.get('me', 'unknown')} "
-            f"{platform}.{io_key}.{command_name}: result={result!r}"
-        )
-    return result
-
-
 async def _raise_for_command(
     hass: HomeAssistant, entry: LifeSmartConfigEntry, command: Awaitable[int]
 ) -> int:

@@ -14,7 +14,7 @@ from custom_components.lifesmart.core.config.static_config_validator import (
 from custom_components.lifesmart.core.const import SUPPORTED_PLATFORMS
 from custom_components.lifesmart.core.platform import platform_detection as pd
 
-from ..utils.helpers import create_mock_hub
+from ..utils.helpers import attach_hub, create_mock_hub
 
 
 def _platform_ios(platform_data):
@@ -90,9 +90,10 @@ def test_static_validator_platform_and_data_type_whitelists_cover_device_specs_a
 
 @pytest.mark.asyncio
 async def test_platform_detection_output_is_io_key_list_and_event_consumer_uses_resolver_config(
-    monkeypatch,
+    monkeypatch, hass
 ):
     """PURE UNIT/SYNTHETIC resolver 注入，不作为 release-positive 元数据。"""
+    import custom_components.lifesmart.core.resolver as core_resolver
     import custom_components.lifesmart.event as event_module
 
     device = {
@@ -101,18 +102,22 @@ async def test_platform_detection_output_is_io_key_list_and_event_consumer_uses_
         "me": "dev1",
         "data": {"P1": {"val": 1}},
     }
+    event_io_config = {
+        "processor_type": "direct_value",
+        "event_types": ["button_press"],
+        "event_value_map": {1: "button_press"},
+    }
     resolver = SimpleNamespace(
         resolve_device_config=lambda dev: SimpleNamespace(
+            success=True,
+            error_message=None,
             device_config=SimpleNamespace(
-                platforms={"event": {"P1": {"enabled": True}}}
-            )
-        ),
-        get_platform_config=lambda dev, platform: {
-            "P1": {"enabled": True, "name": "Button"}
-        },
+                model="EVENT_DEV", platforms={"event": {"P1": event_io_config}}
+            ),
+        )
     )
     monkeypatch.setattr(pd, "get_device_resolver", lambda: resolver)
-    monkeypatch.setattr(event_module, "get_device_resolver", lambda: resolver)
+    monkeypatch.setattr(core_resolver, "get_device_resolver", lambda: resolver)
     monkeypatch.setattr(
         event_module, "LifeSmartEvent", lambda *args: SimpleNamespace(args=args)
     )
@@ -122,13 +127,18 @@ async def test_platform_detection_output_is_io_key_list_and_event_consumer_uses_
 
     client = MagicMock()
     hub = create_mock_hub([device], client)
-    hass = SimpleNamespace()
-    config_entry = SimpleNamespace(entry_id="entry1", runtime_data=hub)
+    config_entry = attach_hub(hass, hub, entry_id="entry1")
     add_entities = MagicMock()
 
     await event_module.async_setup_entry(hass, config_entry, add_entities)
     add_entities.assert_called_once()
     entity_args = add_entities.call_args[0][0][0].args
-    assert entity_args[1] == "P1"
-    assert entity_args[2] == {"enabled": True, "name": "Button"}
-    assert entity_args[3] is client
+    assert entity_args[0] is config_entry
+    assert entity_args[1] is device
+    assert entity_args[2] == "EVENT_DEV"
+    description = entity_args[3]
+    assert isinstance(description, event_module.LifeSmartEventEntityDescription)
+    assert description.key == "P1"
+    assert description.event_types == ["button_press"]
+    assert dict(description.event_value_map) == {1: "button_press"}
+    assert description.ios["P1"].processor_type == "direct_value"

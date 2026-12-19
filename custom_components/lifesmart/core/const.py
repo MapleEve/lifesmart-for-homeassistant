@@ -272,7 +272,6 @@ SUPPORTED_PLATFORMS: set[Platform] = {
     Platform.CAMERA,  # 新增: 摄像头平台
     Platform.REMOTE,
     Platform.NUMBER,  # 新增: 数值平台
-    Platform.AIR_QUALITY,  # 新增: 空气质量平台
     Platform.SIREN,  # 新增: 警报平台
     Platform.SCENE,  # 新增: 场景平台
     Platform.EVENT,  # 新增: 事件平台

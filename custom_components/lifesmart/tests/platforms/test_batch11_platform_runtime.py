@@ -13,11 +13,10 @@ from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.button import ButtonDeviceClass
 from homeassistant.components.lock import LockEntityFeature
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceNotSupported
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lifesmart.core.const import (
-    CMD_TYPE_ON,
     CMD_TYPE_PRESS,
     DEVICE_DATA_KEY,
     DEVICE_ID_KEY,
@@ -26,8 +25,8 @@ from custom_components.lifesmart.core.const import (
     DOMAIN,
     HUB_ID_KEY,
 )
-from ..utils.helpers import attach_hub, create_mock_hub, set_hub_devices
-from ..utils.typed_factories import create_gen2_devices, create_virtual_test_devices
+from ..utils.helpers import attach_hub, create_mock_hub
+from ..utils.typed_factories import create_gen2_devices
 
 
 def _device(devtype="BATCH11_DEV", me="dev1", data=None, name="Batch11 Device"):
@@ -281,124 +280,87 @@ class TestBatch11ButtonFanLockRuntime:
 
     @pytest.mark.asyncio
     async def test_lock_commands_attributes_update_and_setup_item_resolution(
-        self, monkeypatch, hass
+        self, hass
     ):
         import custom_components.lifesmart.lock as lock_module
-        from custom_components.lifesmart.core.command_dispatch import get_io_command
-        from custom_components.lifesmart.lock import LifeSmartLock, _get_lock_items
+        from custom_components.lifesmart.lock import (
+            LifeSmartLock,
+            build_lock_description,
+        )
 
         client = SimpleNamespace(async_send_single_command=AsyncMock())
-        hub = create_mock_hub([], client)
         device = _device(
             "SL_LK_LS",
-            data={"EVTLO": {"val": 1}, "BAT": {"val": 88}, "UMD": {"val": 2}},
+            data={"EVTLO": {"type": 1, "val": 1, "name": "Front"}, "BAT": {"val": 88}},
+        )
+        hub = create_mock_hub([device], client)
+        entry = attach_hub(hass, hub, entry_id="lock_entry")
+        description = build_lock_description(
+            "EVTLO", {"processor_type": "type_bit_0_switch"}
         )
         lock = _entity_ready(
-            LifeSmartLock(
-                device,
-                "EVTLO",
-                {"name": "Front", "processor_type": "type_bit_0_switch"},
-                hub,
-            ),
-            hass,
-            "lock.batch11",
+            LifeSmartLock(entry, device, "SL_LK_LS", description), hass, "lock.batch11"
         )
-        assert lock.name == "Batch11 Device Front"
+        assert lock.name == "Front"
         assert lock.unique_id
         assert lock.available is True
-        assert not (lock.supported_features & LockEntityFeature.OPEN)
+        assert lock.supported_features == LockEntityFeature(0)
         assert lock.device_info["manufacturer"]
+        assert lock.is_locked is False
 
-        monkeypatch.setattr(
-            lock_module,
-            "get_io_command",
-            MagicMock(
-                side_effect=HomeAssistantError(
-                    "No lock.EVTLO.open command metadata found for device dev1"
-                )
-            ),
-        )
-        assert lock._has_lock_command("open") is False
-        monkeypatch.setattr(
-            lock_module,
-            "get_io_command",
-            MagicMock(
-                side_effect=HomeAssistantError(
-                    "Invalid lock.EVTLO.open command metadata for device dev1"
-                )
-            ),
-        )
-        with pytest.raises(
-            HomeAssistantError, match="Invalid lock.EVTLO.open command metadata"
-        ):
-            lock._has_lock_command("open")
-        monkeypatch.setattr(lock_module, "get_io_command", get_io_command)
-
-        with pytest.raises(
-            HomeAssistantError, match="No lock.EVTLO.lock command metadata"
-        ):
+        # 只读：上锁与解锁一律不支持，且不下发命令。
+        with pytest.raises(ServiceNotSupported):
             await lock.async_lock()
-        with pytest.raises(
-            HomeAssistantError, match="No lock.EVTLO.unlock command metadata"
-        ):
+        with pytest.raises(ServiceNotSupported):
             await lock.async_unlock()
-        await lock.async_open()
-        assert [c for c in hub.mock_calls if c != call.get_client()] == []
         client.async_send_single_command.assert_not_awaited()
 
-        def fake_process(config, data):
-            if config.get("processor_type") == "direct_value":
-                return data.get("val")
-            return {
-                "is_locked": False,
-                "is_jammed": True,
-                "unlock_method": 1,
-                "battery_level": 77,
-            }
-
-        monkeypatch.setattr(lock_module, "process_io_data", fake_process)
+        # 推送载荷是扁平的 IO 字典：type%2==0 为关闭（locked），并恢复可用。
+        lock._attr_available = False
         lock.async_write_ha_state.reset_mock()
-        lock._handle_coordinator_update()
-        assert lock.is_locked is False
-        assert lock.is_jammed is True
-        attrs = lock.extra_state_attributes
-        assert attrs["battery_level"] == 88
-        assert attrs["unlock_method"] != "Unknown"
+        lock._handle_push("EVTLO", {"type": 0, "val": 0})
+        assert lock.is_locked is True
+        assert lock.available is True
         lock.async_write_ha_state.assert_called_once()
 
-        platform_config = {
-            "EVTLO": {"description": "lock", "data_type": "event", "enabled": True},
-            "DISABLED": {"description": "off", "data_type": "event", "enabled": False},
-        }
-        monkeypatch.setattr(
-            lock_module,
-            "get_device_resolver",
-            lambda: SimpleNamespace(
-                get_platform_config=MagicMock(return_value=platform_config)
-            ),
-        )
-        items = _get_lock_items(device, {"lock": ["EVTLO", "MISSING"]})
-        assert items == [
-            ("EVTLO", {"description": "lock", "data_type": "event", "enabled": True})
+        # 全局刷新从 hub 当前设备表取值；设备表里没有该 IO 时为未知。
+        hub.get_devices.return_value = [
+            _device("SL_LK_LS", data={"EVTLO": {"type": 1, "val": 1}})
         ]
-        assert _get_lock_items(device, {}) == []
+        lock.async_write_ha_state.reset_mock()
+        lock._handle_refresh()
+        assert lock.is_locked is False
+        lock.async_write_ha_state.assert_called_once()
+        hub.get_devices.return_value = [_device("SL_LK_LS", data={"BAT": {"val": 1}})]
+        lock._handle_refresh()
+        assert lock.is_locked is None
+        assert lock.available is True
 
-        monkeypatch.setattr(
-            lock_module,
-            "get_device_resolver",
-            lambda: SimpleNamespace(
-                get_platform_config=MagicMock(side_effect=RuntimeError("resolver boom"))
-            ),
+        # 描述构造严格校验：缺处理器抛 ValueError。
+        with pytest.raises(ValueError, match="Missing processor_type"):
+            build_lock_description("EVTLO", {})
+
+        # setup 为每个映射的 lock IO 建实体，即使设备数据里没有该 IO。
+        real = create_gen2_devices(["SL_LK_LS"])[0]
+        real[DEVICE_DATA_KEY].pop("EVTLO", None)
+        real_entry = attach_hub(
+            hass, create_mock_hub([real], client), entry_id="lock_setup_entry"
         )
-        with pytest.raises(RuntimeError, match="resolver boom"):
-            _get_lock_items(device, {"lock": ["EVTLO"]})
+        added = []
+        await lock_module.async_setup_entry(hass, real_entry, added.extend)
+        assert [item.entity_description.key for item in added] == ["EVTLO"]
+        assert added[0].is_locked is None
+        assert added[0].available is True
 
     @pytest.mark.asyncio
     async def test_non_light_write_command_failures_propagate_for_siren_number_remote_lock(
         self, hass
     ):
         from custom_components.lifesmart.core.resolver import get_device_resolver
-        from custom_components.lifesmart.lock import LifeSmartLock
+        from custom_components.lifesmart.lock import (
+            LifeSmartLock,
+            build_lock_description,
+        )
         from custom_components.lifesmart.number import (
             LifeSmartNumber,
             build_number_description,
@@ -489,25 +451,32 @@ class TestBatch11ButtonFanLockRuntime:
             await remote.async_send_command(["POWER"])
 
         lock_client = SimpleNamespace(async_send_single_command=AsyncMock())
-        lock_hub = create_mock_hub([], lock_client)
+        lock_device = _device(
+            "SL_LK_LS", data={"EVTLO": {"type": 1, "val": 1}}, name="Real Lock"
+        )
+        lock_hub = create_mock_hub([lock_device], lock_client)
+        lock_entry = attach_hub(hass, lock_hub, entry_id="lock_fail_entry")
         lock = _entity_ready(
             LifeSmartLock(
-                _device(
-                    "SL_LK_LS", data={"EVTLO": {"type": 1, "val": 1}}, name="Real Lock"
+                lock_entry,
+                lock_device,
+                "SL_LK_LS",
+                build_lock_description(
+                    "EVTLO",
+                    resolver.get_io_config(_device("SL_LK_LS"), "lock", "EVTLO"),
                 ),
-                "EVTLO",
-                resolver.get_io_config(_device("SL_LK_LS"), "lock", "EVTLO"),
-                lock_hub,
             ),
             hass,
             "lock.batch11_fail",
         )
-        with pytest.raises(
-            HomeAssistantError, match="No lock.EVTLO.lock command metadata"
-        ):
+        with pytest.raises(ServiceNotSupported):
             await lock.async_lock()
         lock_client.async_send_single_command.assert_not_awaited()
-        assert [c for c in lock_hub.mock_calls if c != call.get_client()] == []
+        assert [
+            c
+            for c in lock_hub.mock_calls
+            if c != call.get_client() and c[0] != "gateway_device_id"
+        ] == []
 
 
 class TestBatch11RemoteSceneRuntime:
@@ -615,77 +584,70 @@ class TestBatch11RemoteSceneRuntime:
         assert len(added) == 1
 
     @pytest.mark.asyncio
-    async def test_scene_legacy_async_send_command_activation_attributes_update_and_refresh(
-        self, hass
-    ):
-        """Pure legacy/unit coverage for scene's current async_send_command path."""
+    async def test_scene_activate_calls_set_scene_and_maps_command_errors(self, hass):
+        """激活场景调用 async_set_scene(agt, 场景名)，错误经 async_run_command 映射。"""
         from custom_components.lifesmart.scene import LifeSmartScene
 
         client = SimpleNamespace(
-            async_send_command=AsyncMock(side_effect=[None, RuntimeError("boom")])
+            async_set_scene=AsyncMock(side_effect=[0, 5, RuntimeError("boom")])
         )
+        entry = attach_hub(hass, create_mock_hub([], client), entry_id="entry")
         scene = _entity_ready(
-            LifeSmartScene(
-                _device(data={"P1": {"val": 7, "scene_name": "Morning"}}),
-                client,
-                "entry",
-                "P1",
-                {"val": 7, "scene_name": "Morning"},
-            ),
-            hass,
-            "scene.batch11",
+            LifeSmartScene(entry, "hub1", "7", "Morning"), hass, "scene.batch11"
         )
-        assert scene.name == "Batch11 Device Morning"
-        assert scene.extra_state_attributes["scene_id"] == 7
-        assert scene.extra_state_attributes["scene_name"] == "Morning"
-        assert scene.device_info["manufacturer"]
+        assert scene.name == "Morning"
+        assert scene.unique_id == "hub1_scene_7"
+        assert scene.device_info["identifiers"] == {(DOMAIN, "hub1")}
 
         await scene.async_activate()
-        # LEGACY/UNIT: scene.py still issues the old client.async_send_command
-        # tuple directly; keep this assertion explicitly labeled so it is not
-        # counted as a Gen2/release-positive metadata-derived write-path test.
-        client.async_send_command.assert_awaited_once_with(
-            "hub1", "dev1", "P1", CMD_TYPE_PRESS, 1
-        )
-        assert "last_activated" in scene.extra_state_attributes
-        await scene.async_activate()  # logged error path
+        client.async_set_scene.assert_awaited_once_with("hub1", "Morning")
 
-        scene.async_write_ha_state.reset_mock()
-        await scene._handle_update(
-            {"msg": {"P1": {"type": CMD_TYPE_ON, "val": 8, "scene_name": "Night"}}}
-        )
-        assert scene.extra_state_attributes["scene_id"] == 8
-        assert scene.extra_state_attributes["scene_name"] == "Night"
-        assert scene.async_write_ha_state.call_count >= 1
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await scene.async_activate()
+        assert exc_info.value.translation_domain == DOMAIN
+        assert exc_info.value.translation_key == "command_failed"
+        assert exc_info.value.translation_placeholders == {"code": "5"}
 
-        entry = attach_hub(
-            hass,
-            create_mock_hub(
-                [_device(data={"P1": {"val": 9, "name": "Away"}})], MagicMock()
-            ),
-            entry_id="entry",
-        )
-        await scene._handle_global_refresh()
-        assert scene.extra_state_attributes["scene_id"] == 9
-        assert scene.extra_state_attributes["scene_name"] == "Away"
-
-        set_hub_devices(entry, [])
-        scene._attr_available = True
-        await scene._handle_global_refresh()
-        assert scene.available is False
+        # 非 LifeSmart 客户端异常不映射，原样上抛。
+        with pytest.raises(RuntimeError, match="boom"):
+            await scene.async_activate()
 
     @pytest.mark.asyncio
     async def test_scene_setup_entry_reads_hub_from_runtime_data(self, hass):
-        """scene 平台 setup 从 config_entry.runtime_data 取 hub 并读取其设备表。"""
+        """scene 平台 setup 从 runtime_data 取 hub，按网关取场景列表且只收 scene。"""
         from custom_components.lifesmart.scene import async_setup_entry
 
-        hub = create_mock_hub(create_virtual_test_devices(), MagicMock())
+        devices = [
+            {**_device(me="a1"), HUB_ID_KEY: "hubA"},
+            {**_device(me="a2"), HUB_ID_KEY: "hubA"},
+            {**_device(me="b1"), HUB_ID_KEY: "hubB"},
+            {**_device(me="x1"), HUB_ID_KEY: "hubX"},
+        ]
+        scene_lists = {
+            "hubA": [
+                {"cls": "scene", "id": "1", "name": "Home"},
+                {"cls": "groupsw", "id": "2", "name": "Group"},
+                {"cls": "scene", "id": "3"},
+            ],
+            "hubB": [{"cls": "scene", "id": 9, "name": "Away"}],
+        }
+        client = SimpleNamespace(
+            async_get_scene_list=AsyncMock(side_effect=lambda agt: scene_lists[agt])
+        )
+        hub = create_mock_hub(devices, client)
+        hub.get_exclude_config.return_value = (set(), {"hubX"})
         config_entry = attach_hub(hass, hub, entry_id="scene_entry")
-        add_entities = MagicMock()
+        added = []
 
-        await async_setup_entry(hass, config_entry, add_entities)
+        await async_setup_entry(hass, config_entry, added.extend)
 
         hub.get_exclude_config.assert_called_once_with()
         hub.get_devices.assert_called_once_with()
-        # 夹具中的 SL_SCENE 设备没有 IO 数据，不产生场景实体
-        add_entities.assert_not_called()
+        assert client.async_get_scene_list.await_args_list == [
+            call("hubA"),
+            call("hubB"),
+        ]
+        assert [(s.unique_id, s.name) for s in added] == [
+            ("hubA_scene_1", "Home"),
+            ("hubB_scene_9", "Away"),
+        ]
