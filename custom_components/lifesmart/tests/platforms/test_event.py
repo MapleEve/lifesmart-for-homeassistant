@@ -25,7 +25,10 @@ from custom_components.lifesmart.event import (
     LifeSmartEventEntityDescription,
     build_event_description,
 )
-from custom_components.lifesmart.tests.utils.helpers import patched_hub_setup
+from custom_components.lifesmart.tests.utils.helpers import (
+    get_hub_id,
+    patched_hub_setup,
+)
 from custom_components.lifesmart.tests.utils.typed_factories import (
     create_gen2_devices,
     create_mock_config_data,
@@ -43,7 +46,18 @@ _VALID_CONFIG = {
 
 def _a35_device(devtype: str, io_key: str, io: dict | None, name: str | None = None):
     """规格书事件设备；io 为 None 时去掉该 IO，否则以 io 替换其数据。"""
-    device = create_gen2_devices([devtype])[0]
+    if devtype == "SL_SC_BB_V2":
+        device = {
+            "agt": get_hub_id(0),
+            "me": "sc_bb_v2_a35",
+            "devtype": "SL_SC_BB_V2",
+            "name": "Cube Clicker 2",
+            "data": {"P1": {"val": 0}, "P2": {"val": 90}},
+            "stat": 1,
+            "ver": "1.0.0",
+        }
+    else:
+        device = create_gen2_devices([devtype])[0]
     if io is None:
         device["data"].pop(io_key, None)
     else:
