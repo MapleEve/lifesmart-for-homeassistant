@@ -1370,6 +1370,41 @@ def test_resolve_device_table_filters_collects_and_stays_silent(
     assert caplog.records == []
 
 
+def test_hub_resolve_devices_populates_and_warns_once_per_failure(
+    hass: HomeAssistant, caplog
+):
+    """resolve_devices：按表序填充 resolved_devices，每台失败设备恰一条 WARNING。"""
+    plug_a, plug_c, plug_d = create_gen2_devices(["SL_OL", "SL_OL", "SL_OL"])
+    plug_a.update({HUB_ID_KEY: "hub_a", DEVICE_ID_KEY: "plug_a"})
+    plug_c.update({HUB_ID_KEY: "hub_b", DEVICE_ID_KEY: "plug_c"})
+    plug_d.update({HUB_ID_KEY: "hub_a", DEVICE_ID_KEY: "plug_d"})
+    unknown = {
+        HUB_ID_KEY: "hub_a",
+        DEVICE_ID_KEY: "unknown_dev",
+        DEVICE_TYPE_KEY: "NOT_A_REAL_DEVTYPE",
+        "data": {},
+    }
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        options={CONF_EXCLUDE_ITEMS: "plug_d", CONF_EXCLUDE_AGTS: "hub_b"},
+    )
+    hub = LifeSmartHub(hass, entry)
+    hub.devices = [plug_a, unknown, plug_c, plug_d]
+    assert hub.resolved_devices == ()
+
+    with caplog.at_level(logging.DEBUG):
+        hub.resolve_devices()
+
+    assert [device[DEVICE_ID_KEY] for device, _ in hub.resolved_devices] == ["plug_a"]
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    message = warnings[0].getMessage()
+    assert "agt=hub_a" in message
+    assert "me=unknown_dev" in message
+    assert "devtype=NOT_A_REAL_DEVTYPE" in message
+    assert "NOT_A_REAL_DEVTYPE" in message.split("): ", 1)[1]
+
+
 class _AuthWebSocket:
     """WebSocket 认证用替身：send_str 记录载荷，receive 返回给定的帧。"""
 

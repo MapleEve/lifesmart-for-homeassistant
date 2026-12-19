@@ -9,14 +9,21 @@
 """
 
 from contextlib import contextmanager
-from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
+from unittest.mock import (
+    AsyncMock,
+    MagicMock,
+    PropertyMock,
+    create_autospec,
+    patch,
+)
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers.entity_registry import async_get as async_get_entity_registry
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lifesmart.core.const import DEVICE_ID_KEY, DOMAIN
-from custom_components.lifesmart.core.hub import LifeSmartHub
+import custom_components.lifesmart.core.resolver as core_resolver
+from custom_components.lifesmart.core.hub import LifeSmartHub, resolve_device_table
 from .constants import (
     TEST_CONFIG_ENTRY,
     TEST_HUB_IDS,
@@ -461,6 +468,13 @@ def create_mock_hub(devices_list, mock_client):
     mock_hub.gateway_device_id.return_value = None
     mock_hub.get_client.return_value = mock_client
     mock_hub.get_exclude_config.return_value = (set(), set())
+    type(mock_hub).resolved_devices = PropertyMock(
+        side_effect=lambda: resolve_device_table(
+            mock_hub.get_devices.return_value,
+            *mock_hub.get_exclude_config.return_value,
+            core_resolver.get_device_resolver(),
+        )[0]
+    )
     mock_hub.platforms = []
     return mock_hub
 

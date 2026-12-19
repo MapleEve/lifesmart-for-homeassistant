@@ -13,13 +13,18 @@ LifeSmart 开关平台测试套件。
 并包含详细的中文注释以确保可维护性。
 """
 
-from unittest.mock import AsyncMock, MagicMock
+import copy
+from contextlib import ExitStack, asynccontextmanager
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchDeviceClass
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF, STATE_ON, STATE_OFF
+from homeassistant.const import SERVICE_TURN_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -29,7 +34,13 @@ from custom_components.lifesmart.core.const import (
     CONF_EXCLUDE_ITEMS,
     DOMAIN,
     LIFESMART_SIGNAL_UPDATE_ENTITY,
+    MANUFACTURER,
 )
+from custom_components.lifesmart.core.exceptions import (
+    LifeSmartAPIError,
+    LifeSmartAuthError,
+)
+from custom_components.lifesmart.core.helpers import generate_unique_id
 from custom_components.lifesmart.switch import async_setup_entry
 
 # Gen2-only static resolver imports
@@ -42,7 +53,7 @@ from custom_components.lifesmart.core.command_dispatch import get_io_command
 from ..utils.constants import (
     FRIENDLY_DEVICE_NAMES,
 )
-from ..utils.typed_factories import create_gen2_devices
+from ..utils.typed_factories import create_gen2_devices, create_mock_config_data
 from ..utils.typed_factories import (
     create_traditional_switch_devices,
     create_smart_plug_devices,
@@ -55,6 +66,8 @@ from ..utils.helpers import (
     assert_platform_entity_count_matches_devices,
     verify_platform_entity_count,
     find_device_by_friendly_name,
+    get_hub_id,
+    patched_hub_setup,
     validate_device_data,
 )
 
@@ -488,3 +501,297 @@ class TestNineWayController:
         _assert_last_switch_command_matches_metadata(
             mock_client, controller_device, sub_key, "off"
         )
+
+
+# ==================== A3-2 合同测试 ====================
+
+_A32_HUB_ENTRY_ID = "switch_a32_entry"
+
+
+def _a32_client(return_code: int = 0) -> MagicMock:
+    """各下发方法返回 return_code 的客户端替身。"""
+    client = MagicMock()
+    client.async_send_single_command = AsyncMock(return_value=return_code)
+    return client
+
+
+def _a32_outlet(on: bool | None = True) -> dict:
+    """SL_OL 工厂设备；on 为 None 时去掉 O 的数据。"""
+    device = create_gen2_devices(["SL_OL"])[0]
+    if on is None:
+        del device["data"]["O"]
+    else:
+        device["data"]["O"] = {"type": 0x81 if on else 0x80, "val": int(on)}
+    return device
+
+
+def _a32_entity_id(hass: HomeAssistant, device: dict, io_key: str) -> str | None:
+    """按 unique_id 取开关实体的 entity_id，不存在时为 None。"""
+    return er.async_get(hass).async_get_entity_id(
+        SWITCH_DOMAIN,
+        DOMAIN,
+        generate_unique_id(device["devtype"], device["agt"], device["me"], io_key),
+    )
+
+
+async def _a32_register_gateways(hub) -> bool:
+    """替代 async_setup：只执行真实的网关设备注册。"""
+    hub.devices = hub.get_devices()
+    await hub._async_register_hubs()
+    return True
+
+
+@asynccontextmanager
+async def _a32_loaded_entry(hass, devices, client=None, *, register_gateways=False):
+    """经真实 async_setup_entry 加载 entry，期间 get_devices 可被测试改写。"""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=create_mock_config_data(), entry_id=_A32_HUB_ENTRY_ID
+    )
+    entry.add_to_hass(hass)
+    with patched_hub_setup(devices, client or _a32_client()) as (_, get_devices, _c):
+        with ExitStack() as stack:
+            if register_gateways:
+                stack.enter_context(
+                    patch(
+                        "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
+                        new=_a32_register_gateways,
+                    )
+                )
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+            yield entry, get_devices
+
+
+async def _a32_refresh(hass: HomeAssistant) -> None:
+    """发全局刷新信号。"""
+    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    await hass.async_block_till_done()
+
+
+class TestSwitchA32Contracts:
+    """A3-2：开关平台迁移到 LifeSmartDeviceEntity 后的合同。"""
+
+    @pytest.fixture(autouse=True)
+    def _patch_unload(self, mock_hub_for_testing):
+        """teardown 卸载 entry 时不走真实 hub 卸载。"""
+
+    @pytest.mark.asyncio
+    async def test_device_registry_entry_fields(self, hass: HomeAssistant):
+        """N4：设备注册表条目的厂商、标识符、上级网关与固件版本。"""
+        with_ver = _a32_outlet()
+        no_ver = _a32_outlet()
+        no_ver.update({"me": "sw_ol_nover", "name": "No Ver Outlet"})
+        del no_ver["ver"]
+        blank_ver = _a32_outlet()
+        blank_ver.update({"me": "sw_ol_blank", "name": "Blank Ver Outlet", "ver": ""})
+
+        async with _a32_loaded_entry(
+            hass, [with_ver, no_ver, blank_ver], register_gateways=True
+        ) as (entry, _):
+            registry = dr.async_get(hass)
+            gateway_id = entry.runtime_data.gateway_device_id(with_ver["agt"])
+            assert gateway_id is not None
+
+            for device, sw_version in (
+                (with_ver, with_ver["ver"]),
+                (no_ver, None),
+                (blank_ver, None),
+            ):
+                identifiers = {(DOMAIN, device["agt"], device["me"])}
+                device_entry = registry.async_get_device(identifiers=identifiers)
+                assert device_entry is not None
+                assert device_entry.manufacturer == MANUFACTURER == "LifeSmart"
+                assert device_entry.identifiers == identifiers
+                assert device_entry.via_device_id == gateway_id
+                assert device_entry.sw_version == sw_version
+
+    @pytest.mark.asyncio
+    async def test_missing_io_data_creates_unknown_available_entity(
+        self, hass: HomeAssistant
+    ):
+        """N14：设备数据里没有 O 时实体仍创建，状态未知而非不可用。"""
+        device = _a32_outlet(on=None)
+
+        async with _a32_loaded_entry(hass, [device]):
+            entity_id = _a32_entity_id(hass, device, "O")
+            assert entity_id is not None
+            assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+    @pytest.mark.asyncio
+    async def test_global_refresh_availability_and_missing_io(
+        self, hass: HomeAssistant
+    ):
+        """N16：全局刷新按设备表更新可用性；IO 缺失为未知，设备缺失为不可用。"""
+        device = _a32_outlet(on=False)
+
+        async with _a32_loaded_entry(hass, [device]) as (_, get_devices):
+            entity_id = _a32_entity_id(hass, device, "O")
+            assert hass.states.get(entity_id).state == STATE_OFF
+
+            without_io = copy.deepcopy(device)
+            del without_io["data"]["O"]
+            get_devices.return_value = [without_io]
+            await _a32_refresh(hass)
+            assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+            get_devices.return_value = []
+            await _a32_refresh(hass)
+            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+            restored = copy.deepcopy(device)
+            restored["data"]["O"] = {"type": 0x81, "val": 1}
+            get_devices.return_value = [restored]
+            await _a32_refresh(hass)
+            assert hass.states.get(entity_id).state == STATE_ON
+
+    @pytest.mark.asyncio
+    async def test_push_restores_availability_after_missing_device(
+        self, hass: HomeAssistant
+    ):
+        """N16b：设备缺失致不可用后，该 IO 的推送让实体恢复可用并带上新状态。"""
+        device = _a32_outlet(on=False)
+
+        async with _a32_loaded_entry(hass, [device]) as (_, get_devices):
+            entity_id = _a32_entity_id(hass, device, "O")
+            get_devices.return_value = []
+            await _a32_refresh(hass)
+            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+            unique_id = get_entity_unique_id(hass, entity_id)
+            async_dispatcher_send(
+                hass,
+                f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}",
+                {"type": 0x81, "val": 1},
+            )
+            await hass.async_block_till_done()
+            assert hass.states.get(entity_id).state == STATE_ON
+
+    @pytest.mark.asyncio
+    async def test_no_legacy_extra_state_attributes(self, hass: HomeAssistant):
+        """N17：开关状态属性不再带 agt、me、idx。"""
+        device = _a32_outlet()
+
+        async with _a32_loaded_entry(hass, [device]):
+            state = hass.states.get(_a32_entity_id(hass, device, "O"))
+            assert state is not None
+            assert not {"agt", "me", "idx"} & set(state.attributes)
+
+    @pytest.mark.parametrize(
+        ("service", "error", "translation_key", "reauth", "placeholders"),
+        [
+            (
+                SERVICE_TURN_ON,
+                LifeSmartAuthError("expired", 10005),
+                "auth_error",
+                True,
+                None,
+            ),
+            (
+                SERVICE_TURN_OFF,
+                LifeSmartAPIError("boom", 10008),
+                "api_error",
+                False,
+                None,
+            ),
+            (
+                SERVICE_TURN_ON,
+                ConnectionResetError("lost"),
+                "communication_error",
+                False,
+                None,
+            ),
+            (SERVICE_TURN_OFF, 17, "command_failed", False, {"code": "17"}),
+        ],
+        ids=["auth_error", "api_error", "communication_error", "command_failed"],
+    )
+    @pytest.mark.asyncio
+    async def test_turn_on_off_command_error_mapping(
+        self,
+        hass: HomeAssistant,
+        service,
+        error,
+        translation_key,
+        reauth,
+        placeholders,
+    ):
+        """N22：开关命令的错误映射；失败时状态不变，仅凭据错误发起 reauth。"""
+        initially_on = service == SERVICE_TURN_OFF
+        device = _a32_outlet(on=initially_on)
+        client = _a32_client()
+        if isinstance(error, int):
+            client.async_send_single_command.return_value = error
+        else:
+            client.async_send_single_command.side_effect = error
+
+        async with _a32_loaded_entry(hass, [device], client) as (entry, _):
+            entity_id = _a32_entity_id(hass, device, "O")
+            before = hass.states.get(entity_id).state
+            assert before == (STATE_ON if initially_on else STATE_OFF)
+
+            with pytest.raises(HomeAssistantError) as exc_info:
+                await hass.services.async_call(
+                    SWITCH_DOMAIN,
+                    service,
+                    {ATTR_ENTITY_ID: entity_id},
+                    blocking=True,
+                )
+
+            assert exc_info.value.translation_domain == DOMAIN
+            assert exc_info.value.translation_key == translation_key
+            if placeholders is not None:
+                assert exc_info.value.translation_placeholders == placeholders
+            await hass.async_block_till_done()
+            flows = list(entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+            assert len(flows) == (1 if reauth else 0)
+            assert hass.states.get(entity_id).state == before
+
+    @pytest.mark.asyncio
+    async def test_sl_alm_p2_on_off_commands(self, hass: HomeAssistant):
+        """SL_ALM 的 P2 作为开关：on 下发 0x81/1，off 下发 0x80/0。"""
+        agt, me = get_hub_id(0), "alm_a32"
+        device = {
+            "agt": agt,
+            "me": me,
+            "devtype": "SL_ALM",
+            "name": "Alarm",
+            "data": {
+                "P1": {"type": 0x80, "val": 0},
+                "P2": {"type": 0x80, "val": 0},
+            },
+        }
+        client = _a32_client()
+
+        async with _a32_loaded_entry(hass, [device], client):
+            entity_id = _a32_entity_id(hass, device, "P2")
+            assert entity_id is not None
+
+            await hass.services.async_call(
+                SWITCH_DOMAIN,
+                SERVICE_TURN_ON,
+                {ATTR_ENTITY_ID: entity_id},
+                blocking=True,
+            )
+            client.async_send_single_command.assert_called_with(agt, me, "P2", 0x81, 1)
+
+            await hass.services.async_call(
+                SWITCH_DOMAIN,
+                SERVICE_TURN_OFF,
+                {ATTR_ENTITY_ID: entity_id},
+                blocking=True,
+            )
+            client.async_send_single_command.assert_called_with(agt, me, "P2", 0x80, 0)
+
+    @pytest.mark.asyncio
+    async def test_v_fresh_p_switch_excludes_mode(self, hass: HomeAssistant):
+        """V_FRESH_P 只有 O 为开关；MODE 不再生成开关实体。"""
+        device = {
+            "agt": get_hub_id(0),
+            "me": "fresh_a32",
+            "devtype": "V_FRESH_P",
+            "name": "Fresh",
+            "data": {"O": {"type": 0x80, "val": 0}, "MODE": {"type": 0, "val": 1}},
+        }
+
+        async with _a32_loaded_entry(hass, [device]):
+            assert _a32_entity_id(hass, device, "O") is not None
+            assert _a32_entity_id(hass, device, "MODE") is None

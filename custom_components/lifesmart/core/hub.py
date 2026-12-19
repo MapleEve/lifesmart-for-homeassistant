@@ -9,6 +9,8 @@
   都绑定在 entry 上，随卸载或 setup 失败一起取消。
 """
 
+from __future__ import annotations
+
 import asyncio
 import json
 import logging
@@ -64,6 +66,7 @@ from .error_mapping import ERROR_CODE_MAPPING
 from .exceptions import LifeSmartAPIError, LifeSmartAuthError
 from .helpers import generate_unique_id
 from .network_quality_detector import NetworkQualityDetector, calculate_reconnect_delay
+from .resolver import get_device_resolver
 
 if TYPE_CHECKING:
     from .resolver.static_device_resolver import DeviceConfig, StaticDeviceResolver
@@ -117,10 +120,12 @@ def resolve_device_table(
         ):
             continue
         result = resolver.resolve_device_config(device)
-        if result is not None and result.success:
+        if result is not None and result.success and result.device_config is not None:
             resolved.append((device, result.device_config))
         else:
-            failed.append((device, result.error_message if result else "unknown error"))
+            failed.append(
+                (device, (result.error_message if result else None) or "unknown error")
+            )
     return tuple(resolved), tuple(failed)
 
 
@@ -153,6 +158,7 @@ class LifeSmartHub:
         self.client: Optional[LifeSmartClientBase] = None
         self.devices: list[dict] = []
         self._gateway_device_ids: dict[str, str] = {}
+        self._resolved_devices: tuple[tuple[dict[str, Any], DeviceConfig], ...] = ()
         self._state_manager: Optional[LifeSmartStateManager] = None
         self._local_task: Optional[asyncio.Task] = None
         self._refresh_task_unsub: Optional[Callable[[], None]] = None
@@ -494,6 +500,27 @@ class LifeSmartHub:
             设备列表
         """
         return self.devices
+
+    @property
+    def resolved_devices(self) -> tuple[tuple[dict[str, Any], DeviceConfig], ...]:
+        """setup 时解析成功的（设备, 配置）组，按设备表顺序，已剔除排除项。"""
+        return self._resolved_devices
+
+    def resolve_devices(self) -> None:
+        """解析当前设备表；无法解析的设备各记一条 warning 后跳过。"""
+        resolved, failed = resolve_device_table(
+            self.get_devices(), *self.get_exclude_config(), get_device_resolver()
+        )
+        for device, error_message in failed:
+            _LOGGER.warning(
+                "Skipping unresolvable LifeSmart device (agt=%s, me=%s, "
+                "devtype=%s): %s",
+                device.get(HUB_ID_KEY),
+                device.get(DEVICE_ID_KEY),
+                device.get(DEVICE_TYPE_KEY),
+                error_message,
+            )
+        self._resolved_devices = resolved
 
     def get_device(self, agt: str, me: str) -> dict[str, Any] | None:
         """按网关与设备 ID 在当前设备表中查找设备，不存在时返回 None。"""

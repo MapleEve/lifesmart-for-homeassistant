@@ -1057,18 +1057,27 @@ class TestPressSwitch:
             client.async_send_single_command.assert_not_called()
 
     @pytest.mark.parametrize(
-        "error",
-        [LifeSmartAPIError("Press switch failed"), ConnectionResetError("reset")],
+        ("error", "translation_key"),
+        [
+            (LifeSmartAPIError("Press switch failed"), "api_error"),
+            (ConnectionResetError("reset"), "communication_error"),
+        ],
         ids=["api_error", "connection_reset"],
     )
     async def test_press_switch_service_with_exception(
-        self, hass: HomeAssistant, press_entries, press_devices, clients, error
+        self,
+        hass: HomeAssistant,
+        press_entries,
+        press_devices,
+        clients,
+        error,
+        translation_key,
     ):
-        """实体命令路径的客户端异常原样上抛（实体命令异常契约归 A3）。"""
+        """实体命令路径的客户端异常映射为带翻译键的 HomeAssistantError。"""
         clients[0].async_send_single_command.side_effect = error
         entity_id = _switch_entity_id(hass, press_devices[0], "P1")
 
-        with pytest.raises(type(error)) as exc_info:
+        with pytest.raises(HomeAssistantError) as exc_info:
             await hass.services.async_call(
                 DOMAIN,
                 "press_switch",
@@ -1077,17 +1086,19 @@ class TestPressSwitch:
                 blocking=True,
             )
 
-        assert exc_info.value is error
+        assert exc_info.value.translation_domain == DOMAIN
+        assert exc_info.value.translation_key == translation_key
+        assert exc_info.value.__cause__ is error
         clients[0].async_send_single_command.assert_called_once()
 
     async def test_press_switch_non_zero_result(
         self, hass: HomeAssistant, press_entries, press_devices, clients
     ):
-        """返回码非 0 时为 command_dispatch 既有的异常，不经本集成翻译键。"""
+        """返回码非 0 时为 command_failed，占位符带返回码。"""
         clients[0].async_send_single_command.return_value = -1
         entity_id = _switch_entity_id(hass, press_devices[0], "P1")
 
-        with pytest.raises(HomeAssistantError, match="result=-1") as exc_info:
+        with pytest.raises(HomeAssistantError) as exc_info:
             await hass.services.async_call(
                 DOMAIN,
                 "press_switch",
@@ -1096,7 +1107,67 @@ class TestPressSwitch:
                 blocking=True,
             )
 
-        assert exc_info.value.translation_key is None
+        assert exc_info.value.translation_domain == DOMAIN
+        assert exc_info.value.translation_key == "command_failed"
+        assert exc_info.value.translation_placeholders == {"code": "-1"}
+
+    async def test_press_switch_unsupported_entity_raises_command_not_supported(
+        self, hass: HomeAssistant, mock_hub_for_testing
+    ):
+        """未声明 press 命令的开关（SL_OL）被拒，且不下发。"""
+        outlet = create_gen2_devices(["SL_OL"])[0]
+        client = _create_client()
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data=create_mock_config_data(),
+            entry_id="press_unsupported_entry",
+        )
+        with patched_hub_setup([outlet], client):
+            entry.add_to_hass(hass)
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+        entity_id = _switch_entity_id(hass, outlet, "O")
+
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await hass.services.async_call(
+                DOMAIN,
+                "press_switch",
+                {"duration": 1000},
+                target={"entity_id": entity_id},
+                blocking=True,
+            )
+
+        assert exc_info.value.translation_domain == DOMAIN
+        assert exc_info.value.translation_key == "command_not_supported"
+        assert exc_info.value.translation_placeholders == {
+            "entity_id": entity_id,
+            "command": "press",
+        }
+        client.async_send_single_command.assert_not_called()
+
+    async def test_press_switch_auth_error_starts_reauth(
+        self, hass: HomeAssistant, press_entries, press_devices, clients
+    ):
+        """凭据错误只对处理该调用的 entry 发起 reauth。"""
+        clients[0].async_send_single_command.side_effect = LifeSmartAuthError(
+            "expired", 10005
+        )
+        entity_id = _switch_entity_id(hass, press_devices[0], "P1")
+
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await hass.services.async_call(
+                DOMAIN,
+                "press_switch",
+                {"duration": 1000},
+                target={"entity_id": entity_id},
+                blocking=True,
+            )
+
+        assert exc_info.value.translation_domain == DOMAIN
+        assert exc_info.value.translation_key == "auth_error"
+        await hass.async_block_till_done()
+        assert len(_reauth_flows(hass, press_entries[0])) == 1
+        assert _reauth_flows(hass, press_entries[1]) == []
 
     @pytest.mark.parametrize("duration", [50, 20000])
     async def test_press_switch_duration_out_of_range_rejected(
