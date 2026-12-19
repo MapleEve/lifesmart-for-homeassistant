@@ -1,14 +1,22 @@
-"""运行时写入路径的第二代设备命令元数据解析。"""
+"""命令元数据解析与统一下发入口。"""
 
 from __future__ import annotations
 
+from collections.abc import Awaitable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from . import const as lifesmart_const
+from .const import DOMAIN
+from .exceptions import LifeSmartAPIError
+from .hub import is_credential_error
 from .resolver import get_device_resolver
+
+if TYPE_CHECKING:
+    from .hub import LifeSmartConfigEntry
 
 
 @dataclass(frozen=True)
@@ -160,3 +168,44 @@ async def async_send_io_command(
             f"{platform}.{io_key}.{command_name}: result={result!r}"
         )
     return result
+
+
+async def _raise_for_command(
+    hass: HomeAssistant, entry: LifeSmartConfigEntry, command: Awaitable[int]
+) -> int:
+    """等待客户端命令并映射错误；正常返回时返回码为 0（int）。"""
+    try:
+        result = await command
+    except LifeSmartAPIError as err:
+        if is_credential_error(err):
+            entry.async_start_reauth(hass)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="auth_error",
+                translation_placeholders={"error": str(err)},
+            ) from err
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="api_error",
+            translation_placeholders={"error": str(err)},
+        ) from err
+    except OSError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="communication_error",
+            translation_placeholders={"error": str(err)},
+        ) from err
+    if result != 0:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="command_failed",
+            translation_placeholders={"code": str(result)},
+        )
+    return result
+
+
+async def async_run_command(
+    hass: HomeAssistant, entry: LifeSmartConfigEntry, command: Awaitable[int]
+) -> None:
+    """服务与实体命令共用的下发入口。"""
+    await _raise_for_command(hass, entry, command)

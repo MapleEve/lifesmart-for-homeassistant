@@ -57,7 +57,12 @@ from custom_components.lifesmart.core.exceptions import (
 from custom_components.lifesmart.core.client import LifeSmartTCPClient
 from custom_components.lifesmart.core.concurrency_manager import ConcurrencyManager
 from custom_components.lifesmart.core.helpers import generate_unique_id
-from custom_components.lifesmart.core.hub import LifeSmartHub, LifeSmartStateManager
+from custom_components.lifesmart.core.hub import (
+    LifeSmartHub,
+    LifeSmartStateManager,
+    resolve_device_table,
+)
+from custom_components.lifesmart.core.resolver import get_device_resolver
 from ..utils.constants import (
     HUB_BUSINESS_LOGIC_TEST_VALUES,
     HUB_BUSINESS_LOGIC_EXTENDED,
@@ -1227,6 +1232,46 @@ class TestLifeSmartStateManager:
         } == {(DOMAIN, hub_identifier), (DOMAIN, "hub2")}
 
     @pytest.mark.asyncio
+    async def test_get_device_follows_table_replacement(
+        self, hass: HomeAssistant, mock_config_entry_oapi
+    ):
+        """N12：get_device 在定时刷新整表替换后返回新表中的设备，不存在时返回 None。"""
+        hub = LifeSmartHub(hass, mock_config_entry_oapi)
+        old = {HUB_ID_KEY: "hub1", DEVICE_ID_KEY: "dev1", "name": "old"}
+        hub.devices = [old]
+        assert hub.get_device("hub1", "dev1") is old
+
+        new = {HUB_ID_KEY: "hub1", DEVICE_ID_KEY: "dev1", "name": "new"}
+        hub.client = create_mock_oapi_client()
+        hub.client.async_get_all_devices.return_value = [new]
+        await hub._async_periodic_refresh()
+
+        assert hub.get_device("hub1", "dev1") is new
+        assert hub.get_device("hub1", "gone") is None
+        assert hub.get_device("hub2", "dev1") is None
+
+    @pytest.mark.asyncio
+    async def test_gateway_device_id_matches_device_registry(
+        self, hass: HomeAssistant, mock_config_entry_oapi
+    ):
+        """N27：gateway_device_id 等于注册表中网关设备的 id；未注册的 agt 返回 None。"""
+        mock_config_entry_oapi.add_to_hass(hass)
+        hub = LifeSmartHub(hass, mock_config_entry_oapi)
+        hub.devices = [
+            {HUB_ID_KEY: "hub1", DEVICE_ID_KEY: "dev1"},
+            {HUB_ID_KEY: "hub2", DEVICE_ID_KEY: "dev2"},
+        ]
+
+        await hub._async_register_hubs()
+
+        registry = dr.async_get(hass)
+        for agt in ("hub1", "hub2"):
+            device_entry = registry.async_get_device(identifiers={(DOMAIN, agt)})
+            assert device_entry is not None
+            assert hub.gateway_device_id(agt) == device_entry.id
+        assert hub.gateway_device_id("unregistered") is None
+
+    @pytest.mark.asyncio
     async def test_cleanup_local_task(
         self, hass: HomeAssistant, mock_config_entry_local
     ):
@@ -1285,6 +1330,44 @@ class TestLifeSmartStateManager:
         mock_dispatcher.assert_called_once_with(
             hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", msg
         )
+
+
+@pytest.mark.parametrize(
+    "excluded_devices,excluded_hubs,expected_resolved",
+    [
+        pytest.param(set(), set(), ["plug_a", "plug_c", "plug_d"], id="no_exclusion"),
+        pytest.param({"plug_d"}, {"hub_b"}, ["plug_a"], id="excluded"),
+    ],
+)
+def test_resolve_device_table_filters_collects_and_stays_silent(
+    caplog, excluded_devices, excluded_hubs, expected_resolved
+):
+    """N13：排除项不进任何一组；无法解析的 devtype 进失败组；成功组保持表序；不记日志。"""
+    plug_a, plug_c, plug_d = create_gen2_devices(["SL_OL", "SL_OL", "SL_OL"])
+    plug_a.update({HUB_ID_KEY: "hub_a", DEVICE_ID_KEY: "plug_a"})
+    plug_c.update({HUB_ID_KEY: "hub_b", DEVICE_ID_KEY: "plug_c"})
+    plug_d.update({HUB_ID_KEY: "hub_a", DEVICE_ID_KEY: "plug_d"})
+    unknown = {
+        HUB_ID_KEY: "hub_a",
+        DEVICE_ID_KEY: "unknown_dev",
+        DEVICE_TYPE_KEY: "NOT_A_REAL_DEVTYPE",
+        "data": {},
+    }
+    table = [plug_a, unknown, plug_c, plug_d]
+    resolver = get_device_resolver()
+    caplog.clear()
+
+    with caplog.at_level(logging.DEBUG):
+        resolved, failed = resolve_device_table(
+            table, excluded_devices, excluded_hubs, resolver
+        )
+
+    assert [device[DEVICE_ID_KEY] for device, _ in resolved] == expected_resolved
+    assert all(config.device_type == "SL_OL" for _, config in resolved)
+    assert len(failed) == 1
+    assert failed[0][0] is unknown
+    assert "NOT_A_REAL_DEVTYPE" in failed[0][1]
+    assert caplog.records == []
 
 
 class _AuthWebSocket:

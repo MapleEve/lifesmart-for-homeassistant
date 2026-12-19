@@ -450,6 +450,15 @@ def create_mock_hub(devices_list, mock_client):
     mock_hub.async_setup.return_value = True
     mock_hub.async_unload.return_value = None
     mock_hub.get_devices.return_value = devices_list
+    mock_hub.get_device.side_effect = lambda agt, me: next(
+        (
+            d
+            for d in mock_hub.get_devices.return_value
+            if d.get("agt") == agt and d.get("me") == me
+        ),
+        None,
+    )
+    mock_hub.gateway_device_id.return_value = None
     mock_hub.get_client.return_value = mock_client
     mock_hub.get_exclude_config.return_value = (set(), set())
     mock_hub.platforms = []

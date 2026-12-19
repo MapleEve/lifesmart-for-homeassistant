@@ -239,14 +239,8 @@
     }
   },
   "exceptions": {
-    "config_entry_not_found": {
-      "message": "Config entry {config_entry_id} was not found."
-    },
-    "config_entry_wrong_domain": {
-      "message": "Config entry {entry_title} does not belong to the LifeSmart integration."
-    },
-    "config_entry_not_loaded": {
-      "message": "Config entry {entry_title} is not loaded."
+    "command_not_supported": {
+      "message": "Entity {entity_id} does not support command {command}."
     },
     "api_error": {
       "message": "LifeSmart API error: {error}"

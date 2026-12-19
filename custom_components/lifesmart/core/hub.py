@@ -15,7 +15,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
-from typing import Optional, Dict, Any
+from typing import TYPE_CHECKING, Optional, Dict, Any
 
 import aiohttp
 from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH, ConfigEntry
@@ -65,6 +65,9 @@ from .exceptions import LifeSmartAPIError, LifeSmartAuthError
 from .helpers import generate_unique_id
 from .network_quality_detector import NetworkQualityDetector, calculate_reconnect_delay
 
+if TYPE_CHECKING:
+    from .resolver.static_device_resolver import DeviceConfig, StaticDeviceResolver
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -89,6 +92,36 @@ def _setup_error(
         translation_key="cannot_connect",
         translation_placeholders={"error": str(err) or type(err).__name__},
     )
+
+
+def resolve_device_table(
+    devices: list[dict[str, Any]],
+    excluded_devices: set[str],
+    excluded_hubs: set[str],
+    resolver: StaticDeviceResolver,
+) -> tuple[
+    tuple[tuple[dict[str, Any], DeviceConfig], ...],
+    tuple[tuple[dict[str, Any], str], ...],
+]:
+    """按设备表顺序解析设备配置，返回（解析成功组，解析失败组）。
+
+    被排除的设备或网关两组都不含；每台设备只调用一次 resolver。
+    纯函数：不记日志、不读 hub 状态、不缓存。
+    """
+    resolved: list[tuple[dict[str, Any], DeviceConfig]] = []
+    failed: list[tuple[dict[str, Any], str]] = []
+    for device in devices:
+        if (
+            device.get(DEVICE_ID_KEY) in excluded_devices
+            or device.get(HUB_ID_KEY) in excluded_hubs
+        ):
+            continue
+        result = resolver.resolve_device_config(device)
+        if result is not None and result.success:
+            resolved.append((device, result.device_config))
+        else:
+            failed.append((device, result.error_message if result else "unknown error"))
+    return tuple(resolved), tuple(failed)
 
 
 def _parse_id_list(value: str) -> set[str]:
@@ -119,6 +152,7 @@ class LifeSmartHub:
         self.config_entry = config_entry
         self.client: Optional[LifeSmartClientBase] = None
         self.devices: list[dict] = []
+        self._gateway_device_ids: dict[str, str] = {}
         self._state_manager: Optional[LifeSmartStateManager] = None
         self._local_task: Optional[asyncio.Task] = None
         self._refresh_task_unsub: Optional[Callable[[], None]] = None
@@ -307,13 +341,14 @@ class LifeSmartHub:
         registry = dr.async_get(self.hass)
         hubs = {d[HUB_ID_KEY] for d in self.devices if HUB_ID_KEY in d}
         for hub_id in hubs:
-            registry.async_get_or_create(
+            device_entry = registry.async_get_or_create(
                 config_entry_id=self.config_entry.entry_id,
                 identifiers={(DOMAIN, hub_id)},
                 manufacturer=MANUFACTURER,
                 name=f"LifeSmart Hub ({hub_id[-6:]})",
                 model="LifeSmart Gateway",
             )
+            self._gateway_device_ids[hub_id] = device_entry.id
 
     async def _async_setup_background_tasks(
         self, auth_response: Optional[dict]
@@ -459,6 +494,17 @@ class LifeSmartHub:
             设备列表
         """
         return self.devices
+
+    def get_device(self, agt: str, me: str) -> dict[str, Any] | None:
+        """按网关与设备 ID 在当前设备表中查找设备，不存在时返回 None。"""
+        for device in self.get_devices():
+            if device.get(HUB_ID_KEY) == agt and device.get(DEVICE_ID_KEY) == me:
+                return device
+        return None
+
+    def gateway_device_id(self, agt: str) -> str | None:
+        """返回 setup 时注册的网关设备的注册表 ID；未注册的网关返回 None。"""
+        return self._gateway_device_ids.get(agt)
 
     def get_client(self) -> LifeSmartClientBase:
         """获取客户端实例。
