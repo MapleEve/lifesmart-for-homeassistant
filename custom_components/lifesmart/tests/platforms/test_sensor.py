@@ -686,9 +686,24 @@ class TestSensorA33Contracts:
         async with _a33_loaded_entry(hass, [device]):
             ee1 = _a33_entity_id(hass, device, "EE1")
             ev2 = _a33_entity_id(hass, device, "EV2")
+            ee = _a33_entity_id(hass, device, "EE")
+            ev = _a33_entity_id(hass, device, "EV")
             assert ee1 is not None
             assert ev2 is not None
+            assert ee is not None
+            assert ev is not None
             assert float(hass.states.get(ee1).state) == pytest.approx(12.5)
             assert float(hass.states.get(ev2).state) == 220
-            assert _a33_entity_id(hass, device, "EE*") is None
-            assert _a33_entity_id(hass, device, "EV*") is None
+            # 非通配 EE/EV 按 D7b 建出并置 unknown；
+            # generate_unique_id 会去掉 '*'，不可用它查 'EE*'/'EV*'
+            assert hass.states.get(ee).state == "unknown"
+            assert hass.states.get(ev).state == "unknown"
+            names = {
+                entry.original_name
+                for entry in er.async_get(hass).entities.values()
+                if entry.domain == "sensor"
+                and entry.config_entry_id == _A33_HUB_ENTRY_ID
+            }
+            assert {"EE1", "EV2", "EE", "EV"} <= names
+            assert not any("*" in (name or "") or name == "PMX" for name in names)
+            assert len(names) == 21
