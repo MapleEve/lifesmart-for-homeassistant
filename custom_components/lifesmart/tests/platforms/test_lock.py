@@ -17,15 +17,17 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from typing import Any
-from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockEntityFeature
+from homeassistant.components.lock import (
+    DOMAIN as LOCK_DOMAIN,
+    LockEntityFeature,
+    LockState,
+)
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     SERVICE_LOCK,
     SERVICE_UNLOCK,
-    STATE_LOCKED,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
-    STATE_UNLOCKED,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceNotSupported
@@ -262,7 +264,9 @@ class TestLockStateUpdates:
 
         lock_state = hass.states.get(entity_id)
         assert lock_state is not None, "dispatcher 更新后锁实体应仍存在"
-        assert lock_state.state == STATE_UNLOCKED, "type=1 表示打开，应为 unlocked"
+        assert (
+            lock_state.state == LockState.UNLOCKED
+        ), "type=1 表示打开，应为 unlocked"
 
     @pytest.mark.asyncio
     async def test_lock_state_persists_through_empty_update(
@@ -525,7 +529,7 @@ class TestLockA35Contracts:
 
     @pytest.mark.parametrize(
         ("io_type", "expected_state"),
-        [(1, STATE_UNLOCKED), (0, STATE_LOCKED)],
+        [(1, LockState.UNLOCKED), (0, LockState.LOCKED)],
         ids=["type_1_unlocked", "type_0_locked"],
     )
     @pytest.mark.asyncio
@@ -548,17 +552,17 @@ class TestLockA35Contracts:
 
         async with _a35_loaded_entry(hass, [device]) as (_, get_devices):
             entity_id = _a35_entity_id(hass, device)
-            assert hass.states.get(entity_id).state == STATE_UNLOCKED
+            assert hass.states.get(entity_id).state == LockState.UNLOCKED
 
             await _a35_push(hass, device, {"type": 0, "val": 0})
-            assert hass.states.get(entity_id).state == STATE_LOCKED
+            assert hass.states.get(entity_id).state == LockState.LOCKED
 
             get_devices.return_value = []
             await _a35_refresh(hass)
             assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
             await _a35_push(hass, device, {"type": 1, "val": 0})
-            assert hass.states.get(entity_id).state == STATE_UNLOCKED
+            assert hass.states.get(entity_id).state == LockState.UNLOCKED
 
     @pytest.mark.asyncio
     async def test_missing_io_is_unknown_and_available(self, hass: HomeAssistant):
