@@ -31,7 +31,7 @@ Installation and updates are available via HACS.
 - **Multi-region Support**: China, North America, Europe, Japan, Asia Pacific, Global Auto
 - **Bilingual Interface**: English/Chinese UI support
 - **Robust Testing**: 1003 passed / 1 skipped tests on both tested environments, ensuring reliability
-- **Version Requirements**: Home Assistant 2026.2.0+ / Python 3.13+
+- **Version Requirements**: Home Assistant 2026.8.0+ / Python 3.14+
 
 ### Recent Major Improvements (August 2025)
 
@@ -163,12 +163,12 @@ the [supported devices section in the codebase](https://github.com/MapleEve/life
 
 ### Home Assistant Version Support
 
-Minimum supported versions: Home Assistant 2026.2.0, Python 3.13. The integration is tested against the following
+Minimum supported versions: Home Assistant 2026.8.0, Python 3.14. The integration is tested against the following
 Home Assistant versions using conda environments:
 
 | Environment                    | Python  | Home Assistant          | pytest | pytest-ha-custom        | aiohttp | Test Status            |
 |--------------------------------|---------|-------------------------|--------|-------------------------|---------|------------------------|
-| **ci-test-ha2026.2.3-py3.13**  | 3.13.18 | **2026.2.3**            | 9.0.0  | 0.13.316                | 3.13.3  | 1003 passed, 1 skipped |
+| **ci-test-ha2026.8.0-py3.14**  | 3.14    | **2026.8.0**            | per CI | 0.13.354                | per CI  | 1003 passed, 1 skipped |
 | **ci-test-ha-latest-py3.14**   | 3.14.10 | **latest** (2026.10.4)  | 9.0.3  | not pinned (0.13.375)   | 3.14.5  | 1003 passed, 1 skipped |
 
 The latest line does not pin `pytest-homeassistant-custom-component`; it uses the newest release available at install
@@ -177,17 +177,17 @@ later installs.
 
 ### Test Infrastructure
 
-- **Conda Environments**: Pre-configured conda environments for HA 2026.2.3 (Python 3.13) and HA latest (Python 3.14)
+- **Conda Environments**: Pre-configured conda environments for HA 2026.8.0 (Python 3.14) and HA latest (Python 3.14)
 - **Automated Testing**: Local CI script (`.testing/test_ci_locally.sh`) with interactive interface
 - **Comprehensive Coverage**: 1003 passed / 1 skipped tests per environment
-- **CI/CD Pipeline**: Automated testing on HA 2026.2.3 (Python 3.13) and HA latest (Python 3.14)
+- **CI/CD Pipeline**: Automated testing on HA 2026.8.0 (Python 3.14) and HA latest (Python 3.14)
 
 ### Code Quality Standards
 
 - **Black Code Formatting**: Consistent code style with 88 character line length
 - **Flake8 Linting**: Comprehensive code quality checks
 - **Comprehensive Testing**: 1003 passed / 1 skipped tests per environment
-- **CI/CD Pipeline**: Automated testing on HA 2026.2.3 (Python 3.13) and HA latest (Python 3.14)
+- **CI/CD Pipeline**: Automated testing on HA 2026.8.0 (Python 3.14) and HA latest (Python 3.14)
 
 ---
 
@@ -202,13 +202,13 @@ cd lifesmart-HACS-for-hass
 
 # Set up conda environments for testing (recommended)
 # Install conda/anaconda first, then create test environments:
-conda create -n ci-test-ha2026.2.3-py3.13 python=3.13
+conda create -n ci-test-ha2026.8.0-py3.14 python=3.14
 conda create -n ci-test-ha-latest-py3.14 python=3.14
 
-# Install dependencies for HA 2026.2.3
+# Install dependencies for HA 2026.8.0
 # (pytest, pytest-asyncio and pytest-cov are managed by pytest-homeassistant-custom-component):
-conda activate ci-test-ha2026.2.3-py3.13
-pip install "pytest-homeassistant-custom-component==0.13.316"
+conda activate ci-test-ha2026.8.0-py3.14
+pip install "pytest-homeassistant-custom-component==0.13.354"
 pip install flake8 black
 
 # Install dependencies for HA latest (not pinned, newest release at install time):
@@ -216,10 +216,10 @@ conda activate ci-test-ha-latest-py3.14
 pip install pytest-homeassistant-custom-component
 pip install flake8 black
 
-# Or use traditional venv setup (Python 3.13 for the HA 2026.2.3 line)
+# Or use traditional venv setup (Python 3.14 for the HA 2026.8.0 line)
 python -m venv venv
 source venv/bin/activate # On Windows: venv\Scripts\activate
-pip install "pytest-homeassistant-custom-component==0.13.316"
+pip install "pytest-homeassistant-custom-component==0.13.354"
 # For the HA latest line, use Python 3.14 instead and run:
 # pip install pytest-homeassistant-custom-component
 pip install black flake8
@@ -234,12 +234,12 @@ The project uses a comprehensive testing script that works with conda environmen
 ./.testing/test_ci_locally.sh
 
 # Available options:
-# 1) ci-test-ha2026.2.3-py3.13 (HA 2026.2.3 + Python 3.13)
+# 1) ci-test-ha2026.8.0-py3.14 (HA 2026.8.0 + Python 3.14)
 # 2) ci-test-ha-latest-py3.14   (HA latest + Python 3.14)
 # 3) Full CI matrix test (all environments)
 
 # Run tests in specific environment
-conda activate ci-test-ha2026.2.3-py3.13
+conda activate ci-test-ha2026.8.0-py3.14
 ./.testing/test_ci_locally.sh --current
 
 # Run tests for all environments

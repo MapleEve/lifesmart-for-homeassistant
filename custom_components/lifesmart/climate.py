@@ -71,7 +71,7 @@
 • 调试追踪: 使用模块级日志记录器 _LOGGER
 
 作者: @MapleEve | 维护团队: LifeSmart HACS 开发组
-协议: MIT License | 版本要求: Python 3.13+ | HA 2026.2+
+协议: MIT License | 版本要求: Python 3.14+ | HA 2026.8+
 """
 
 import logging

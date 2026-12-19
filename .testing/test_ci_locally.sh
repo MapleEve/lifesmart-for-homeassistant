@@ -4,7 +4,7 @@
 # 模拟GitHub Actions环境，测试不同HA版本组合
 #
 # 测试矩阵（与 .github/workflows/test.yml 一致）：
-# - HA 2026.2.3  + Python 3.13：pytest-homeassistant-custom-component==0.13.316
+# - HA 2026.8.0  + Python 3.14：pytest-homeassistant-custom-component==0.13.354
 # - HA latest    + Python 3.14：pytest-homeassistant-custom-component（不锁版本，以安装时最新为准）
 
 set -e
@@ -292,8 +292,8 @@ source "$SCRIPT_DIR/version_mapping.sh"
 # 测试配置 - 与GitHub Actions完全一致
 # 使用更兼容的方式声明关联数组
 declare -A test_matrix
-# Supported CI matrix per project policy (HA 2026.2.0+ only).
-test_matrix["2026.2.3"]="3.13"
+# Supported CI matrix per project policy (HA 2026.8.0+ only).
+test_matrix["2026.8.0"]="3.14"
 test_matrix["latest"]="3.14"
 
 LOG_DIR="$SCRIPT_DIR/test_logs"
@@ -313,13 +313,13 @@ usage() {
   echo "  -i, --interactive       强制交互式选择"
   echo ""
   echo "环境名称:"
-  echo "  ci-test-ha2026.2.3-py3.13"
+  echo "  ci-test-ha2026.8.0-py3.14"
   echo "  ci-test-ha-latest-py3.14"
   echo ""
   echo "示例:"
   echo "  $0                                   # 交互式选择"
   echo "  $0 --all                             # 运行全部环境"
-  echo "  $0 --env ci-test-ha2026.2.3-py3.13  # 运行指定环境"
+  echo "  $0 --env ci-test-ha2026.8.0-py3.14  # 运行指定环境"
   echo "  $0 --current                         # 当前环境测试"
   echo "  echo '3' | $0                        # 通过管道输入选择全部环境"
 }
@@ -373,7 +373,7 @@ detect_current_env() {
 is_valid_ci_env() {
   local env_name=$1
   case "$env_name" in
-  "ci-test-ha2026.2.3-py3.13" | "ci-test-ha-latest-py3.14")
+  "ci-test-ha2026.8.0-py3.14" | "ci-test-ha-latest-py3.14")
     return 0
     ;;
   *)
@@ -386,8 +386,8 @@ is_valid_ci_env() {
 get_versions_from_env() {
   local env_name=$1
   case "$env_name" in
-  "ci-test-ha2026.2.3-py3.13")
-    echo "2026.2.3 3.13"
+  "ci-test-ha2026.8.0-py3.14")
+    echo "2026.8.0 3.14"
     ;;
   "ci-test-ha-latest-py3.14")
     echo "latest 3.14"
@@ -401,7 +401,7 @@ get_versions_from_env() {
 # 函数：交互式环境选择
 interactive_env_selection() {
   echo -e "${YELLOW}请选择要测试的CI环境:${NC}" >&2
-  echo "1) ci-test-ha2026.2.3-py3.13 (HA 2026.2.3 + Python 3.13)" >&2
+  echo "1) ci-test-ha2026.8.0-py3.14 (HA 2026.8.0 + Python 3.14)" >&2
   echo "2) ci-test-ha-latest-py3.14  (HA latest + Python 3.14)" >&2
   echo "3) 全部环境测试 (完整CI矩阵)" >&2
   echo "" >&2
@@ -409,7 +409,7 @@ interactive_env_selection() {
 
   case $choice in
   1)
-    echo "ci-test-ha2026.2.3-py3.13"
+    echo "ci-test-ha2026.8.0-py3.14"
     ;;
   2)
     echo "ci-test-ha-latest-py3.14"
@@ -454,7 +454,7 @@ elif [ -n "$SPECIFIC_ENV" ]; then
   else
     echo -e "${RED}错误: 无效的环境名称: $SPECIFIC_ENV${NC}"
     echo -e "${YELLOW}有效的环境名称:${NC}"
-    echo "  ci-test-ha2026.2.3-py3.13"
+    echo "  ci-test-ha2026.8.0-py3.14"
     echo "  ci-test-ha-latest-py3.14"
     exit 1
   fi
@@ -525,7 +525,7 @@ else
       read -r choice
       case $choice in
       1)
-        selected_env="ci-test-ha2026.2.3-py3.13"
+        selected_env="ci-test-ha2026.8.0-py3.14"
         single_env_mode=true
         ;;
       2)
@@ -596,8 +596,8 @@ get_conda_env() {
   local py_version=$2
 
   case "${ha_version}_${py_version}" in
-  "2026.2.3_3.13")
-    echo "ci-test-ha2026.2.3-py3.13"
+  "2026.8.0_3.14")
+    echo "ci-test-ha2026.8.0-py3.14"
     ;;
   "latest_3.14")
     echo "ci-test-ha-latest-py3.14"
@@ -632,8 +632,8 @@ python -m pip install --upgrade pip -q &&
 echo 'Installing fresh dependencies...' &&
 "
 
-  if [[ "$ha_version" == "2026.2.3" ]]; then
-    install_cmd_common+="pip install --force-reinstall -q 'pytest-homeassistant-custom-component==0.13.316' &&"
+  if [[ "$ha_version" == "2026.8.0" ]]; then
+    install_cmd_common+="pip install --force-reinstall -q 'pytest-homeassistant-custom-component==0.13.354' &&"
   elif [[ "$ha_version" == "latest" ]]; then
     install_cmd_common+="pip install --force-reinstall -q 'pytest-homeassistant-custom-component' &&"
   else

@@ -92,7 +92,7 @@
 • 场景模式扩展: 集成新的自动化场景和联动逻辑
 
 作者: @MapleEve | 维护团队: LifeSmart HACS 开发组
-协议: MIT License | 版本要求: Python 3.13+ | HA 2026.2+
+协议: MIT License | 版本要求: Python 3.14+ | HA 2026.8+
 """
 
 import logging

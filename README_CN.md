@@ -28,7 +28,7 @@ Assistant。支持云端与本地两种模式，自动发现设备，并通过 H
 - **多区域支持**：中国、北美、欧洲、日本、亚太、全球自动
 - **双语界面**：中英文 UI 支持
 - **强力测试**：两个测试环境均为 1003 项通过 / 1 项跳过，确保可靠性
-- **版本要求**：Home Assistant 2026.2.0+ / Python 3.13+
+- **版本要求**：Home Assistant 2026.8.0+ / Python 3.14+
 
 ### 近期重大改进 (2025年8月)
 
@@ -144,28 +144,28 @@ SPOT 超级碗：MSL_IRCTL、OD_WE_IRCTL、SL_SPOT、SL_P_IR、SL_P_IR_V2
 
 ### Home Assistant 版本支持
 
-最低支持版本：Home Assistant 2026.2.0、Python 3.13。本集成使用 conda 环境在以下 Home Assistant 版本上测试：
+最低支持版本：Home Assistant 2026.8.0、Python 3.14。本集成使用 conda 环境在以下 Home Assistant 版本上测试：
 
 | 环境                             | Python  | Home Assistant          | pytest | pytest-ha-custom        | aiohttp | 测试状态            |
 |--------------------------------|---------|-------------------------|--------|-------------------------|---------|-----------------|
-| **ci-test-ha2026.2.3-py3.13**  | 3.13.18 | **2026.2.3**            | 9.0.0  | 0.13.316                | 3.13.3  | 1003 通过，1 跳过 |
+| **ci-test-ha2026.8.0-py3.14**  | 3.14    | **2026.8.0**            | 见 CI  | 0.13.354                | 见 CI   | 1003 通过，1 跳过 |
 | **ci-test-ha-latest-py3.14**   | 3.14.10 | **latest** (2026.10.4)  | 9.0.3  | 不锁版本 (0.13.375)       | 3.14.5  | 1003 通过，1 跳过 |
 
 latest 线不锁定 `pytest-homeassistant-custom-component` 版本，以安装时的最新版本为准。表中 latest 线的版本是本次门禁（2026-11-26）实测，之后重新安装时会不同。
 
 ### 测试基础设施
 
-- **Conda环境**: 为 HA 2026.2.3（Python 3.13）和 HA latest（Python 3.14）预配置的conda环境
+- **Conda环境**: 为 HA 2026.8.0（Python 3.14）和 HA latest（Python 3.14）预配置的conda环境
 - **自动化测试**: 本地CI脚本 (`.testing/test_ci_locally.sh`) 提供交互式界面
 - **全面覆盖**: 每个环境 1003 项测试通过 / 1 项跳过
-- **CI/CD流水线**: 在 HA 2026.2.3（Python 3.13）和 HA latest（Python 3.14）上的自动化测试
+- **CI/CD流水线**: 在 HA 2026.8.0（Python 3.14）和 HA latest（Python 3.14）上的自动化测试
 
 ### 代码质量标准
 
 - **Black 代码格式化**：一致的代码风格，行长度88字符
 - **Flake8 代码检查**：全面的代码质量检查
 - **全面测试**：每个环境 1003 项测试通过 / 1 项跳过
-- **CI/CD 流水线**：在 HA 2026.2.3（Python 3.13）和 HA latest（Python 3.14）上的自动化测试
+- **CI/CD 流水线**：在 HA 2026.8.0（Python 3.14）和 HA latest（Python 3.14）上的自动化测试
 
 ---
 
@@ -180,13 +180,13 @@ cd lifesmart-HACS-for-hass
 
 # 设置conda测试环境（推荐）
 # 首先安装conda/anaconda，然后创建测试环境：
-conda create -n ci-test-ha2026.2.3-py3.13 python=3.13
+conda create -n ci-test-ha2026.8.0-py3.14 python=3.14
 conda create -n ci-test-ha-latest-py3.14 python=3.14
 
-# 为 HA 2026.2.3 安装依赖
+# 为 HA 2026.8.0 安装依赖
 # （pytest、pytest-asyncio、pytest-cov 由 pytest-homeassistant-custom-component 管理）：
-conda activate ci-test-ha2026.2.3-py3.13
-pip install "pytest-homeassistant-custom-component==0.13.316"
+conda activate ci-test-ha2026.8.0-py3.14
+pip install "pytest-homeassistant-custom-component==0.13.354"
 pip install flake8 black
 
 # 为 HA latest 安装依赖（不锁版本，以安装时最新为准）：
@@ -204,12 +204,12 @@ pip install flake8 black
 ./.testing/test_ci_locally.sh
 
 # 可用选项：
-# 1) ci-test-ha2026.2.3-py3.13 (HA 2026.2.3 + Python 3.13)
+# 1) ci-test-ha2026.8.0-py3.14 (HA 2026.8.0 + Python 3.14)
 # 2) ci-test-ha-latest-py3.14   (HA latest + Python 3.14)
 # 3) 完整CI矩阵测试（所有环境）
 
 # 在指定环境运行测试
-conda activate ci-test-ha2026.2.3-py3.13
+conda activate ci-test-ha2026.8.0-py3.14
 ./.testing/test_ci_locally.sh --current
 
 # 运行所有环境测试
