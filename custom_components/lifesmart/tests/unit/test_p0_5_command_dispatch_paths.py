@@ -12,14 +12,24 @@ from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 from homeassistant.components.climate import HVACMode
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lifesmart.button import LifeSmartButton
 from custom_components.lifesmart.core.command_dispatch import (
+    _raise_for_command,
+    async_run_command,
     async_send_io_command,
     get_io_command,
 )
 from custom_components.lifesmart.core.client_base import LifeSmartClientBase
+from custom_components.lifesmart.core.const import DOMAIN
+from custom_components.lifesmart.core.exceptions import (
+    LifeSmartAPIError,
+    LifeSmartAuthError,
+)
 from custom_components.lifesmart.fan import LifeSmartFan
 from custom_components.lifesmart.light import (
     LifeSmartBrightnessLight,
@@ -30,7 +40,10 @@ from custom_components.lifesmart.siren import LifeSmartSiren
 from custom_components.lifesmart.switch import LifeSmartSwitch
 from custom_components.lifesmart.valve import LifeSmartValve
 from custom_components.lifesmart.core.config.effect_mappings import DYN_EFFECT_MAP
-from custom_components.lifesmart.tests.utils.typed_factories import create_gen2_devices
+from custom_components.lifesmart.tests.utils.typed_factories import (
+    create_gen2_devices,
+    create_mock_config_data,
+)
 
 
 @pytest.mark.asyncio
@@ -612,3 +625,73 @@ async def test_light_dual_rgbw_effect_uses_resolved_multi_command_metadata(
             {"idx": "DYN_META", "type": 952, "val": DYN_EFFECT_MAP["魔力红"]},
         ],
     )
+
+
+def _loaded_entry(hass: HomeAssistant) -> MockConfigEntry:
+    """返回已加载状态的 entry（reauth 流程要求 entry 已加入 hass）。"""
+    entry = MockConfigEntry(domain=DOMAIN, data=create_mock_config_data())
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, ConfigEntryState.LOADED)
+    return entry
+
+
+async def _fail_with(err: BaseException) -> int:
+    raise err
+
+
+async def _return_code(code: int) -> int:
+    return code
+
+
+@pytest.mark.asyncio
+async def test_async_run_command_nonzero_code_raises_command_failed(
+    hass: HomeAssistant,
+):
+    """N1'：返回码非 0 → command_failed，占位符为返回码。"""
+    entry = _loaded_entry(hass)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_run_command(hass, entry, _return_code(17))
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "command_failed"
+    assert exc_info.value.translation_placeholders == {"code": "17"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "err,translation_key,reauth_started",
+    [
+        (LifeSmartAuthError("bad auth", 10005), "auth_error", True),
+        (LifeSmartAPIError("boom", 10008), "api_error", False),
+        (ConnectionResetError("drop"), "communication_error", False),
+    ],
+    ids=["credential_error", "api_error", "os_error"],
+)
+async def test_async_run_command_maps_client_errors(
+    hass: HomeAssistant, err, translation_key, reauth_started
+):
+    """N2'：客户端异常按类型映射；只有凭据错误对该 entry 发起 reauth。"""
+    entry = _loaded_entry(hass)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_run_command(hass, entry, _fail_with(err))
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == {"error": str(err)}
+    assert exc_info.value.__cause__ is err
+    await hass.async_block_till_done()
+    flows = list(entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+    assert bool(flows) is reauth_started
+
+
+@pytest.mark.asyncio
+async def test_raise_for_command_returns_int_zero_on_success(hass: HomeAssistant):
+    """N3r：返回码 0 正常返回 0（int）。"""
+    entry = _loaded_entry(hass)
+
+    res = await _raise_for_command(hass, entry, _return_code(0))
+
+    assert res == 0
+    assert type(res) is int

@@ -33,7 +33,7 @@ from homeassistant.const import (
     CONF_USERNAME,
     Platform,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -844,10 +844,11 @@ class TestServiceRegistration:
                 },
                 blocking=True,
             )
-        assert exc_info.value.translation_domain == DOMAIN
-        assert exc_info.value.translation_key == "config_entry_not_loaded"
+        assert exc_info.value.translation_domain == HOMEASSISTANT_DOMAIN
+        assert exc_info.value.translation_key == "service_config_entry_not_loaded"
         assert exc_info.value.translation_placeholders == {
-            "entry_title": mock_config_entry.title
+            "domain": DOMAIN,
+            "entry_title": mock_config_entry.title,
         }
         mock_client.async_set_scene.assert_not_called()
 
@@ -1816,3 +1817,257 @@ class TestSpecProcessorTypePlatformLoading:
         state = hass.states.get(by_unique_id[expected_uid])
         assert state is not None
         assert state.state == "on"
+
+
+# ==================== 全部工厂设备的实体注册表基线（N6） ====================
+
+# 每个平台的 unique_id 集合：把 GEN2_DEVICE_FACTORIES 中除 SL_ETDOOR 外的全部设备
+# 经各平台现有 async_setup_entry 的选择逻辑建出的实体（A3a-1 之前的行为）。
+# 之后每个平台批迁移到新基类时，这张表都必须保持不变。
+# 没有出现的平台（fan、siren、valve、scene、air_quality、camera、remote）在这组
+# 设备上不建实体；camera 因此不会被转发，CI 缺 turbojpeg 时不受影响。
+GEN2_ENTITY_BASELINE = {
+    "binary_sensor": {
+        "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single_p2",
+        "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p2",
+        "sl_li_gd1_a3eaaabgaewqrzmonjg1na_wall_dimmer_light_p2",
+        "sl_li_ug1_a3eaaabgaewqrzmonjg1na_outdoor_light_p3",
+        "sl_lk_ls_f8jfffglej1vwzrtrok6sf_sl_lk_ls_alm",
+        "sl_nature_h0lhhhingl3xyztvtqm8uh_climate_nature_thermo_p2",
+        "sl_nature_h0lhhhingl3xyztvtqm8uh_climate_nature_thermo_p3",
+        "sl_sc_g_f8jfffglej1vwzrtrok6sf_sl_sc_g_g",
+        "sl_sc_mhw_a3eaaabgaewqrzmonjg1na_sl_sc_mhw_m",
+        "sl_sc_wa_a3eaaabgaewqrzmonjg1na_sl_sc_wa_wa",
+    },
+    "button": {
+        "sl_p_sw_a3eaaabgaewqrzmonjg1na_sl_p_sw_p1",
+        "sl_p_sw_a3eaaabgaewqrzmonjg1na_sl_p_sw_p2",
+        "sl_p_sw_a3eaaabgaewqrzmonjg1na_sl_p_sw_p3",
+        "sl_p_sw_a3eaaabgaewqrzmonjg1na_sl_p_sw_p4",
+        "sl_p_sw_a3eaaabgaewqrzmonjg1na_sl_p_sw_p5",
+        "sl_p_sw_a3eaaabgaewqrzmonjg1na_sl_p_sw_p6",
+        "sl_p_sw_a3eaaabgaewqrzmonjg1na_sl_p_sw_p7",
+        "sl_p_sw_a3eaaabgaewqrzmonjg1na_sl_p_sw_p8",
+        "sl_p_sw_a3eaaabgaewqrzmonjg1na_sl_p_sw_p9",
+    },
+    "climate": {
+        "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single",
+        "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn",
+        "sl_nature_h0lhhhingl3xyztvtqm8uh_climate_nature_thermo",
+        "v_air_p_a3eaaabgaewqrzmonjg1na_v_air_p",
+    },
+    "cover": {
+        "sl_dooya_g9kggghmfk2wxzsuspl7tg_sl_dooya_p1",
+        "sl_dooya_g9kggghmfk2wxzsuspl7tg_sl_dooya_p2",
+        "sl_sw_win_a3eaaabgaewqrzmonjg1na_sl_sw_win_op",
+    },
+    "event": {
+        "sl_p_b_a3eaaabgaewqrzmonjg1na_sl_p_b_b",
+        "sl_sc_bb_a3eaaabgaewqrzmonjg1na_sl_sc_bb_b",
+    },
+    "light": {
+        "msl_irctl_a3eaaabgaewqrzmonjg1na_spot_rgbw_light",
+        "od_we_quan_a3eaaabgaewqrzmonjg1na_quantum_light",
+        "sl_ct_rgbw_d6hdddejchztuzprpmi4qd_5b9a",
+        "sl_li_gd1_a3eaaabgaewqrzmonjg1na_wall_dimmer_light_p1",
+        "sl_li_rgbw_a3eaaabgaewqrzmonjg1na_single_io_rgbw_single_test",
+        "sl_li_ug1_a3eaaabgaewqrzmonjg1na_outdoor_light_p1",
+        "sl_li_ww_c5gcccdibgystzoqolh3pc_light_dimmer",
+        "sl_ol_w_a3eaaabtaewqrzmonjg5na_sl_ol_w_bright",
+        "sl_ol_w_a3eaaabtaewqrzmonjg5na_sl_ol_w_dark",
+        "sl_sc_rgb_hub_light_single_io_rgb_single_rgb",
+        "sl_sf_if1_a3eaaabtaewqrzmonjg5na_sl_sf_if1_bright",
+        "sl_sf_if1_a3eaaabtaewqrzmonjg5na_sl_sf_if1_dark",
+        "sl_sf_if2_a3eaaabtaewqrzmonjg5na_sl_sf_if2_bright1",
+        "sl_sf_if2_a3eaaabtaewqrzmonjg5na_sl_sf_if2_bright2",
+        "sl_sf_if2_a3eaaabtaewqrzmonjg5na_sl_sf_if2_dark1",
+        "sl_sf_if2_a3eaaabtaewqrzmonjg5na_sl_sf_if2_dark2",
+        "sl_sf_if3_a3eaaabtaewqrzmonjg5na_sl_sf_if3_bright1",
+        "sl_sf_if3_a3eaaabtaewqrzmonjg5na_sl_sf_if3_bright2",
+        "sl_sf_if3_a3eaaabtaewqrzmonjg5na_sl_sf_if3_bright3",
+        "sl_sf_if3_a3eaaabtaewqrzmonjg5na_sl_sf_if3_dark1",
+        "sl_sf_if3_a3eaaabtaewqrzmonjg5na_sl_sf_if3_dark2",
+        "sl_sf_if3_a3eaaabtaewqrzmonjg5na_sl_sf_if3_dark3",
+        "sl_sf_rc_a3eaaabtaewqrzmonjg5na_sl_sf_rc_bright",
+        "sl_sf_rc_a3eaaabtaewqrzmonjg5na_sl_sf_rc_dark",
+        "sl_spot_hub_light_spot_rgb_single_rgb",
+        "sl_sw_cp1_a3eaaabtaewqrzmonjg5na_sl_sw_cp1_bright",
+        "sl_sw_cp1_a3eaaabtaewqrzmonjg5na_sl_sw_cp1_dark",
+        "sl_sw_cp2_a3eaaabtaewqrzmonjg5na_sl_sw_cp2_bright1",
+        "sl_sw_cp2_a3eaaabtaewqrzmonjg5na_sl_sw_cp2_bright2",
+        "sl_sw_cp2_a3eaaabtaewqrzmonjg5na_sl_sw_cp2_dark1",
+        "sl_sw_cp2_a3eaaabtaewqrzmonjg5na_sl_sw_cp2_dark2",
+        "sl_sw_cp3_a3eaaabtaewqrzmonjg5na_sl_sw_cp3_bright1",
+        "sl_sw_cp3_a3eaaabtaewqrzmonjg5na_sl_sw_cp3_bright2",
+        "sl_sw_cp3_a3eaaabtaewqrzmonjg5na_sl_sw_cp3_bright3",
+        "sl_sw_cp3_a3eaaabtaewqrzmonjg5na_sl_sw_cp3_dark1",
+        "sl_sw_cp3_a3eaaabtaewqrzmonjg5na_sl_sw_cp3_dark2",
+        "sl_sw_cp3_a3eaaabtaewqrzmonjg5na_sl_sw_cp3_dark3",
+        "sl_sw_fe1_a3eaaabtaewqrzmonjg5na_sl_sw_fe1_bright",
+        "sl_sw_fe1_a3eaaabtaewqrzmonjg5na_sl_sw_fe1_dark",
+        "sl_sw_fe2_a3eaaabtaewqrzmonjg5na_sl_sw_fe2_bright1",
+        "sl_sw_fe2_a3eaaabtaewqrzmonjg5na_sl_sw_fe2_bright2",
+        "sl_sw_fe2_a3eaaabtaewqrzmonjg5na_sl_sw_fe2_dark1",
+        "sl_sw_fe2_a3eaaabtaewqrzmonjg5na_sl_sw_fe2_dark2",
+        "sl_sw_if1_a3eaaabtaewqrzmonjg5na_sl_sw_if1_bright",
+        "sl_sw_if1_a3eaaabtaewqrzmonjg5na_sl_sw_if1_dark",
+        "sl_sw_if2_a3eaaabtaewqrzmonjg5na_sl_sw_if2_bright1",
+        "sl_sw_if2_a3eaaabtaewqrzmonjg5na_sl_sw_if2_bright2",
+        "sl_sw_if2_a3eaaabtaewqrzmonjg5na_sl_sw_if2_dark1",
+        "sl_sw_if2_a3eaaabtaewqrzmonjg5na_sl_sw_if2_dark2",
+        "sl_sw_if3_a3eaaabtaewqrzmonjg5na_sl_sw_if3_bright1",
+        "sl_sw_if3_a3eaaabtaewqrzmonjg5na_sl_sw_if3_bright2",
+        "sl_sw_if3_a3eaaabtaewqrzmonjg5na_sl_sw_if3_bright3",
+        "sl_sw_if3_a3eaaabtaewqrzmonjg5na_sl_sw_if3_dark1",
+        "sl_sw_if3_a3eaaabtaewqrzmonjg5na_sl_sw_if3_dark2",
+        "sl_sw_if3_a3eaaabtaewqrzmonjg5na_sl_sw_if3_dark3",
+        "sl_sw_rc1_a3eaaabtaewqrzmonjg5na_sl_sw_rc1_bright",
+        "sl_sw_rc1_a3eaaabtaewqrzmonjg5na_sl_sw_rc1_dark",
+        "sl_sw_rc2_a3eaaabtaewqrzmonjg5na_sl_sw_rc2_bright1",
+        "sl_sw_rc2_a3eaaabtaewqrzmonjg5na_sl_sw_rc2_bright2",
+        "sl_sw_rc2_a3eaaabtaewqrzmonjg5na_sl_sw_rc2_dark1",
+        "sl_sw_rc2_a3eaaabtaewqrzmonjg5na_sl_sw_rc2_dark2",
+        "sl_sw_rc3_a3eaaabtaewqrzmonjg5na_sl_sw_rc3_bright1",
+        "sl_sw_rc3_a3eaaabtaewqrzmonjg5na_sl_sw_rc3_bright2",
+        "sl_sw_rc3_a3eaaabtaewqrzmonjg5na_sl_sw_rc3_bright3",
+        "sl_sw_rc3_a3eaaabtaewqrzmonjg5na_sl_sw_rc3_dark1",
+        "sl_sw_rc3_a3eaaabtaewqrzmonjg5na_sl_sw_rc3_dark2",
+        "sl_sw_rc3_a3eaaabtaewqrzmonjg5na_sl_sw_rc3_dark3",
+        "sl_sw_rc_a3eaaabtaewqrzmonjg5na_sl_sw_rc_bright",
+        "sl_sw_rc_a3eaaabtaewqrzmonjg5na_sl_sw_rc_dark",
+        "sl_sw_win_a3eaaabgaewqrzmonjg1na_sl_sw_win_bright",
+        "sl_sw_win_a3eaaabgaewqrzmonjg1na_sl_sw_win_dark",
+    },
+    "lock": {
+        "sl_lk_ls_f8jfffglej1vwzrtrok6sf_sl_lk_ls_evtlo",
+    },
+    "number": {
+        "sl_oe_3c_a3eaaabtaewqrzmonjg5na_sensor_power_plug_p4",
+        "sl_oe_de_a3eaaabtaewqrzmonjg5na_oe_de_p4",
+        "sl_oe_w_a3eaaabtaewqrzmonjg5na_oe_w_p4",
+    },
+    "sensor": {
+        "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single_p5",
+        "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p4",
+        "sl_li_gd1_a3eaaabgaewqrzmonjg1na_wall_dimmer_light_p3",
+        "sl_li_ug1_a3eaaabgaewqrzmonjg1na_outdoor_light_p2",
+        "sl_li_ug1_a3eaaabgaewqrzmonjg1na_outdoor_light_p4",
+        "sl_lk_ls_f8jfffglej1vwzrtrok6sf_sl_lk_ls_alm",
+        "sl_lk_ls_f8jfffglej1vwzrtrok6sf_sl_lk_ls_bat",
+        "sl_lk_ls_f8jfffglej1vwzrtrok6sf_sl_lk_ls_evtlo",
+        "sl_oe_3c_a3eaaabtaewqrzmonjg5na_sensor_power_plug_p2",
+        "sl_oe_3c_a3eaaabtaewqrzmonjg5na_sensor_power_plug_p3",
+        "sl_oe_3c_a3eaaabtaewqrzmonjg5na_sensor_power_plug_p4",
+        "sl_oe_de_a3eaaabtaewqrzmonjg5na_oe_de_p2",
+        "sl_oe_de_a3eaaabtaewqrzmonjg5na_oe_de_p3",
+        "sl_oe_de_a3eaaabtaewqrzmonjg5na_oe_de_p4",
+        "sl_oe_w_a3eaaabtaewqrzmonjg5na_oe_w_p2",
+        "sl_oe_w_a3eaaabtaewqrzmonjg5na_oe_w_p3",
+        "sl_oe_w_a3eaaabtaewqrzmonjg5na_oe_w_p4",
+        "sl_p_b_a3eaaabgaewqrzmonjg1na_sl_p_b_v",
+        "sl_sc_bb_a3eaaabgaewqrzmonjg1na_sl_sc_bb_v",
+        "sl_sc_g_f8jfffglej1vwzrtrok6sf_sl_sc_g_v",
+        "sl_sc_mhw_a3eaaabgaewqrzmonjg1na_sl_sc_mhw_v",
+        "sl_sc_thl_e7ieeefkdi0uvzqsqnj5re_sl_sc_thl_h",
+        "sl_sc_thl_e7ieeefkdi0uvzqsqnj5re_sl_sc_thl_t",
+        "sl_sc_thl_e7ieeefkdi0uvzqsqnj5re_sl_sc_thl_v",
+        "sl_sc_thl_e7ieeefkdi0uvzqsqnj5re_sl_sc_thl_z",
+        "sl_sc_wa_a3eaaabgaewqrzmonjg1na_sl_sc_wa_v",
+        "sl_sc_wa_a3eaaabgaewqrzmonjg1na_sl_sc_wa_wa",
+    },
+    "switch": {
+        "od_we_ot1_a3eaaabgaewqrzmonjg1na_od_we_ot1_p1",
+        "sl_oe_3c_a3eaaabtaewqrzmonjg5na_sensor_power_plug_p1",
+        "sl_oe_3c_a3eaaabtaewqrzmonjg5na_sensor_power_plug_p4",
+        "sl_oe_de_a3eaaabtaewqrzmonjg5na_oe_de_p1",
+        "sl_oe_de_a3eaaabtaewqrzmonjg5na_oe_de_p4",
+        "sl_oe_w_a3eaaabtaewqrzmonjg5na_oe_w_p1",
+        "sl_oe_w_a3eaaabtaewqrzmonjg5na_oe_w_p4",
+        "sl_ol_3c_a3eaaabgaewqrzmonjg1na_sw_ol_3c_o",
+        "sl_ol_a3eaaabgaewqrzmonjg1na_sw_ol_o",
+        "sl_ol_de_a3eaaabgaewqrzmonjg1na_sw_ol_de_o",
+        "sl_ol_uk_a3eaaabgaewqrzmonjg1na_sw_ol_uk_o",
+        "sl_ol_ul_a3eaaabgaewqrzmonjg1na_sw_ol_ul_o",
+        "sl_ol_w_a3eaaabtaewqrzmonjg5na_sl_ol_w_l1",
+        "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p2",
+        "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p3",
+        "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p4",
+        "sl_p_sw_a3eaaabgaewqrzmonjg1na_sl_p_sw_p1",
+        "sl_p_sw_a3eaaabgaewqrzmonjg1na_sl_p_sw_p2",
+        "sl_p_sw_a3eaaabgaewqrzmonjg1na_sl_p_sw_p3",
+        "sl_p_sw_a3eaaabgaewqrzmonjg1na_sl_p_sw_p4",
+        "sl_p_sw_a3eaaabgaewqrzmonjg1na_sl_p_sw_p5",
+        "sl_p_sw_a3eaaabgaewqrzmonjg1na_sl_p_sw_p6",
+        "sl_p_sw_a3eaaabgaewqrzmonjg1na_sl_p_sw_p7",
+        "sl_p_sw_a3eaaabgaewqrzmonjg1na_sl_p_sw_p8",
+        "sl_p_sw_a3eaaabgaewqrzmonjg1na_sl_p_sw_p9",
+        "sl_sf_if1_a3eaaabtaewqrzmonjg5na_sl_sf_if1_l1",
+        "sl_sf_if2_a3eaaabtaewqrzmonjg5na_sl_sf_if2_l1",
+        "sl_sf_if2_a3eaaabtaewqrzmonjg5na_sl_sf_if2_l2",
+        "sl_sf_if3_a3eaaabtaewqrzmonjg5na_sl_sf_if3_l1",
+        "sl_sf_if3_a3eaaabtaewqrzmonjg5na_sl_sf_if3_l2",
+        "sl_sf_if3_a3eaaabtaewqrzmonjg5na_sl_sf_if3_l3",
+        "sl_sf_rc_a3eaaabtaewqrzmonjg5na_sl_sf_rc_l1",
+        "sl_sf_rc_a3eaaabtaewqrzmonjg5na_sl_sf_rc_l2",
+        "sl_sf_rc_a3eaaabtaewqrzmonjg5na_sl_sf_rc_l3",
+        "sl_sw_cp1_a3eaaabtaewqrzmonjg5na_sl_sw_cp1_l1",
+        "sl_sw_cp2_a3eaaabtaewqrzmonjg5na_sl_sw_cp2_l1",
+        "sl_sw_cp2_a3eaaabtaewqrzmonjg5na_sl_sw_cp2_l2",
+        "sl_sw_cp3_a3eaaabtaewqrzmonjg5na_sl_sw_cp3_l1",
+        "sl_sw_cp3_a3eaaabtaewqrzmonjg5na_sl_sw_cp3_l2",
+        "sl_sw_cp3_a3eaaabtaewqrzmonjg5na_sl_sw_cp3_l3",
+        "sl_sw_fe1_a3eaaabtaewqrzmonjg5na_sl_sw_fe1_l1",
+        "sl_sw_fe2_a3eaaabtaewqrzmonjg5na_sl_sw_fe2_l1",
+        "sl_sw_fe2_a3eaaabtaewqrzmonjg5na_sl_sw_fe2_l2",
+        "sl_sw_if1_a3eaaabtaewqrzmonjg5na_sl_sw_if1_l1",
+        "sl_sw_if2_a3eaaabtaewqrzmonjg5na_sl_sw_if2_l1",
+        "sl_sw_if2_a3eaaabtaewqrzmonjg5na_sl_sw_if2_l2",
+        "sl_sw_if3_a3eaaabtaewqrzmonjg5na_sl_sw_if3_l1",
+        "sl_sw_if3_a3eaaabtaewqrzmonjg5na_sl_sw_if3_l2",
+        "sl_sw_if3_a3eaaabtaewqrzmonjg5na_sl_sw_if3_l3",
+        "sl_sw_rc1_a3eaaabtaewqrzmonjg5na_sl_sw_rc1_l1",
+        "sl_sw_rc2_a3eaaabtaewqrzmonjg5na_sl_sw_rc2_l1",
+        "sl_sw_rc2_a3eaaabtaewqrzmonjg5na_sl_sw_rc2_l2",
+        "sl_sw_rc3_a3eaaabtaewqrzmonjg5na_sl_sw_rc3_l1",
+        "sl_sw_rc3_a3eaaabtaewqrzmonjg5na_sl_sw_rc3_l2",
+        "sl_sw_rc3_a3eaaabtaewqrzmonjg5na_sl_sw_rc3_l3",
+        "sl_sw_rc_a3eaaabtaewqrzmonjg5na_sl_sw_rc_l1",
+        "sl_sw_rc_a3eaaabtaewqrzmonjg5na_sl_sw_rc_l2",
+        "sl_sw_rc_a3eaaabtaewqrzmonjg5na_sl_sw_rc_l3",
+    },
+}
+
+
+class TestAllFactoryDevicesEntityBaseline:
+    """N6：全部工厂设备经真实 setup 后，各平台实体注册表条目等于基线。"""
+
+    @pytest.mark.asyncio
+    async def test_all_factory_devices_entity_registry_baseline(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+        mock_client: MagicMock,
+        mock_hub_for_testing,
+        caplog,
+    ):
+        """所有平台装载不报错，且 {平台: unique_id 集合} 与基线逐项相等。"""
+        # PM A13 选 (B)：SL_ETDOOR 使 cover 平台整体装载失败（cover_features 缺陷），
+        # 在 cover 批修复前不进入本基线；修复后由 cover 批把它加回并更新基线。
+        devices = [
+            factory()
+            for key, factory in GEN2_DEVICE_FACTORIES.items()
+            if key != "SL_ETDOOR"
+        ]
+        mock_config_entry.add_to_hass(hass)
+
+        with patched_hub_setup(devices, mock_client):
+            assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
+
+        assert "Error while setting up lifesmart platform for" not in caplog.text
+        registered: dict[str, set[str]] = {}
+        for reg_entry in er.async_entries_for_config_entry(
+            er.async_get(hass), mock_config_entry.entry_id
+        ):
+            registered.setdefault(reg_entry.domain, set()).add(reg_entry.unique_id)
+        assert registered == GEN2_ENTITY_BASELINE

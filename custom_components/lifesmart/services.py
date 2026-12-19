@@ -6,20 +6,17 @@ send_ir_keys、send_ackeys、trigger_scene 由必填的 `config_entry_id` 指定
 凭据错误（10005、10006）时对目标 entry 发起重新认证。
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 
 import voluptuous as vol
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_CONFIG_ENTRY_ID
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv, service
 
+from .core.command_dispatch import async_run_command
 from .core.const import DEVICE_ID_KEY, DOMAIN, HUB_ID_KEY
-from .core.exceptions import LifeSmartAPIError
-from .core.hub import LifeSmartConfigEntry, is_credential_error
 
 
 def _require_non_empty(*keys: str) -> Callable[[dict], dict]:
@@ -115,73 +112,14 @@ def async_setup_services(hass: HomeAssistant) -> None:
     )
 
 
-@callback
-def _async_get_entry(call: ServiceCall) -> LifeSmartConfigEntry:
-    """返回 config_entry_id 指定的已加载 entry。
-
-    与 HA `service.async_get_config_entry` 同语义（HA 2026.2 无该函数）。
-    """
-    entry_id = call.data[ATTR_CONFIG_ENTRY_ID]
-    if not (entry := call.hass.config_entries.async_get_entry(entry_id)):
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="config_entry_not_found",
-            translation_placeholders={"config_entry_id": entry_id},
-        )
-    if entry.domain != DOMAIN:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="config_entry_wrong_domain",
-            translation_placeholders={"entry_title": entry.title},
-        )
-    if entry.state is not ConfigEntryState.LOADED:
-        raise ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="config_entry_not_loaded",
-            translation_placeholders={"entry_title": entry.title},
-        )
-    return entry
-
-
-async def _async_send_command(
-    call: ServiceCall, entry: LifeSmartConfigEntry, command: Awaitable[int]
-) -> None:
-    """等待客户端命令，失败时抛带翻译的 HomeAssistantError；凭据错误时对 entry 发起 reauth。"""
-    try:
-        result = await command
-    except LifeSmartAPIError as err:
-        if is_credential_error(err):
-            entry.async_start_reauth(call.hass)
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="auth_error",
-                translation_placeholders={"error": str(err)},
-            ) from err
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="api_error",
-            translation_placeholders={"error": str(err)},
-        ) from err
-    except OSError as err:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="communication_error",
-            translation_placeholders={"error": str(err)},
-        ) from err
-    if result != 0:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="command_failed",
-            translation_placeholders={"code": str(result)},
-        )
-
-
 async def _async_send_ir_keys(call: ServiceCall) -> None:
     """发送红外按键。"""
     data = call.data
-    entry = _async_get_entry(call)
-    await _async_send_command(
-        call,
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, call.data[ATTR_CONFIG_ENTRY_ID]
+    )
+    await async_run_command(
+        call.hass,
         entry,
         entry.runtime_data.get_client().async_send_ir_key(
             data[HUB_ID_KEY],
@@ -217,9 +155,11 @@ async def _async_send_ackeys(call: ServiceCall) -> None:
     if "keyDetail" in data:
         ac_options["keyDetail"] = data["keyDetail"]
 
-    entry = _async_get_entry(call)
-    await _async_send_command(
-        call,
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, call.data[ATTR_CONFIG_ENTRY_ID]
+    )
+    await async_run_command(
+        call.hass,
         entry,
         entry.runtime_data.get_client().async_ir_control(
             data[DEVICE_ID_KEY], ac_options
@@ -230,9 +170,11 @@ async def _async_send_ackeys(call: ServiceCall) -> None:
 async def _async_trigger_scene(call: ServiceCall) -> None:
     """触发场景（给出 id 时按 id，否则按 name）。"""
     data = call.data
-    entry = _async_get_entry(call)
-    await _async_send_command(
-        call,
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, call.data[ATTR_CONFIG_ENTRY_ID]
+    )
+    await async_run_command(
+        call.hass,
         entry,
         entry.runtime_data.get_client().async_set_scene(
             data[HUB_ID_KEY], data.get("id") or data["name"]

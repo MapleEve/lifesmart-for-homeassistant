@@ -605,14 +605,8 @@
     }
   },
   "exceptions": {
-    "config_entry_not_found": {
-      "message": "未找到配置项 {config_entry_id}。"
-    },
-    "config_entry_wrong_domain": {
-      "message": "配置项 {entry_title} 不属于 LifeSmart 集成。"
-    },
-    "config_entry_not_loaded": {
-      "message": "配置项 {entry_title} 未加载。"
+    "command_not_supported": {
+      "message": "实体 {entity_id} 不支持命令 {command}。"
     },
     "api_error": {
       "message": "LifeSmart 接口错误：{error}"

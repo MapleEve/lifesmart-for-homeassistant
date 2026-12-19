@@ -15,7 +15,7 @@ import pytest
 import voluptuous as vol
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import ATTR_CONFIG_ENTRY_ID
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -48,9 +48,7 @@ from ..utils.typed_factories import (
 
 SERVICES = ("send_ir_keys", "send_ackeys", "trigger_scene", "press_switch")
 EXCEPTION_KEYS = {
-    "config_entry_not_found": ("config_entry_id",),
-    "config_entry_wrong_domain": ("entry_title",),
-    "config_entry_not_loaded": ("entry_title",),
+    "command_not_supported": ("entity_id", "command"),
     "api_error": ("error",),
     "communication_error": ("error",),
     "command_failed": ("code",),
@@ -112,9 +110,11 @@ AGT_SERVICE_CALLS = [
 ]
 
 
-def _assert_translated(err, translation_key, placeholders):
-    """断言异常带本集成的翻译键与占位符。"""
-    assert err.translation_domain == DOMAIN
+def _assert_translated(
+    err, translation_key, placeholders, translation_domain=DOMAIN
+):
+    """断言异常带指定域（默认本集成）的翻译键与占位符。"""
+    assert err.translation_domain == translation_domain
     assert err.translation_key == translation_key
     assert err.translation_placeholders == placeholders
 
@@ -189,15 +189,16 @@ class TestServiceRegistration:
     async def test_service_without_entry_reports_entry_not_found(
         self, hass: HomeAssistant, setup_services
     ):
-        """没有 entry 时调用按 agt 的服务报 config_entry_not_found。"""
+        """没有 entry 时调用按 agt 的服务报 service_config_entry_not_found。"""
         with pytest.raises(ServiceValidationError) as exc_info:
             await hass.services.async_call(
                 DOMAIN, "trigger_scene", _scene_data("missing_entry"), blocking=True
             )
         _assert_translated(
             exc_info.value,
-            "config_entry_not_found",
-            {"config_entry_id": "missing_entry"},
+            "service_config_entry_not_found",
+            {"domain": DOMAIN, "entry_id": "missing_entry"},
+            HOMEASSISTANT_DOMAIN,
         )
 
     @pytest.mark.parametrize("filename", ["en.json", "zh-Hans.json"])
@@ -829,8 +830,9 @@ class TestAgtServiceRouting:
             )
         _assert_translated(
             exc_info.value,
-            "config_entry_not_loaded",
-            {"entry_title": two_entries[1].title},
+            "service_config_entry_not_loaded",
+            {"domain": DOMAIN, "entry_title": two_entries[1].title},
+            HOMEASSISTANT_DOMAIN,
         )
         assert clients[1].async_set_scene.call_count == 1
 
@@ -844,7 +846,7 @@ class TestAgtServiceRouting:
         build_data,
         client_method,
     ):
-        """两个已配置 entry 其一未加载：以未加载者为目标报 config_entry_not_loaded。"""
+        """两个已配置 entry 其一未加载：以未加载者为目标报 service_config_entry_not_loaded。"""
         _attach_entry(hass, 0, clients[0])
         not_loaded = MockConfigEntry(
             domain=DOMAIN, entry_id="services_entry_1", title="Services 1"
@@ -861,7 +863,10 @@ class TestAgtServiceRouting:
             )
 
         _assert_translated(
-            exc_info.value, "config_entry_not_loaded", {"entry_title": "Services 1"}
+            exc_info.value,
+            "service_config_entry_not_loaded",
+            {"domain": DOMAIN, "entry_title": "Services 1"},
+            HOMEASSISTANT_DOMAIN,
         )
         getattr(clients[0], client_method).assert_not_called()
 
@@ -888,8 +893,9 @@ class TestAgtServiceRouting:
 
         _assert_translated(
             exc_info.value,
-            "config_entry_not_found",
-            {"config_entry_id": "no_such_entry"},
+            "service_config_entry_not_found",
+            {"domain": DOMAIN, "entry_id": "no_such_entry"},
+            HOMEASSISTANT_DOMAIN,
         )
         for client in clients:
             client.async_send_ir_key.assert_not_called()
@@ -908,8 +914,9 @@ class TestAgtServiceRouting:
 
         _assert_translated(
             exc_info.value,
-            "config_entry_wrong_domain",
-            {"entry_title": "Other Integration"},
+            "service_config_entry_wrong_domain",
+            {"domain": DOMAIN, "entry_title": "Other Integration"},
+            HOMEASSISTANT_DOMAIN,
         )
         for client in clients:
             client.async_ir_control.assert_not_called()
