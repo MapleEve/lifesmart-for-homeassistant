@@ -24,7 +24,6 @@ from custom_components.lifesmart.button import (
 from custom_components.lifesmart.core.command_dispatch import (
     _raise_for_command,
     async_run_command,
-    async_send_io_command,
     get_io_command,
 )
 from custom_components.lifesmart.core.client_base import LifeSmartClientBase
@@ -134,57 +133,45 @@ async def test_sl_p_sw_switch_turn_on_uses_commands_not_light_switch_helper(hass
 
 
 @pytest.mark.asyncio
-async def test_async_send_io_command_success_returns_zero(monkeypatch):
-    """PURE UNIT command-dispatch contract: result 0 returns success for injected metadata."""
+async def test_switch_nonzero_result_raises_command_failed_contract_error(hass):
+    """PURE UNIT command-dispatch contract: non-zero result raises command_failed."""
     device = _command_device("P0_5_RESULT_CONTRACT")
-    resolver = _patch_command_resolver(
-        monkeypatch,
-        {"on": {"idx": "RESULT_META", "type": 801, "val": 1}},
-    )
-    client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
-
-    result = await async_send_io_command(client, device, "switch", "P1", "on")
-
-    assert result == 0
-    resolver.get_io_config.assert_any_call(device, "switch", "P1")
-    client.async_send_single_command.assert_awaited_once_with(
-        "hub-p0-5", "device-p0-5", "RESULT_META", 801, 1
-    )
-
-
-@pytest.mark.asyncio
-async def test_async_send_io_command_nonzero_result_raises_contract_error(monkeypatch):
-    """PURE UNIT command-dispatch contract: non-zero result raises for injected metadata."""
-    device = _command_device("P0_5_RESULT_CONTRACT")
-    _patch_command_resolver(
-        monkeypatch,
-        {"on": {"idx": "RESULT_META", "type": 802, "val": 1}},
-    )
     client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=17))
+    entry = attach_hub(hass, create_mock_hub([device], client), entry_id="entry-p0-5")
+    io_config = {
+        "processor_type": "type_bit_0_switch",
+        "commands": {"on": {"idx": "RESULT_META", "type": 802, "val": 1}},
+    }
+    switch = LifeSmartSwitch(
+        entry,
+        device,
+        "P0_5_RESULT_CONTRACT",
+        build_switch_description("P1", io_config),
+    )
+    switch.hass = hass
+    switch.entity_id = "switch.p0_5_result_contract"
+    switch.async_write_ha_state = MagicMock()
 
     with pytest.raises(HomeAssistantError) as exc_info:
-        await async_send_io_command(client, device, "switch", "P1", "on")
+        await switch.async_turn_on()
 
-    error_message = str(exc_info.value)
-    assert "device-p0-5" in error_message
-    assert "switch" in error_message
-    assert "P1" in error_message
-    assert "on" in error_message
-    assert "result=17" in error_message
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "command_failed"
+    assert exc_info.value.translation_placeholders == {"code": "17"}
     client.async_send_single_command.assert_awaited_once_with(
         "hub-p0-5", "device-p0-5", "RESULT_META", 802, 1
     )
 
 
 @pytest.mark.asyncio
-async def test_sl_p_sw_real_device_specs_switch_p1_command_dispatch_success():
+async def test_sl_p_sw_real_device_specs_switch_p1_command_dispatch_success(hass):
     """Real DEVICE_SPECS_DATA boundary: SL_P_SW switch.P1 on dispatch succeeds."""
     device = create_gen2_devices(["SL_P_SW"])[0]
     client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
+    switch = _build_p1_switch(hass, device, client)
 
-    result = await async_send_io_command(client, device, "switch", "P1", "on")
+    await switch.async_turn_on()
 
-    assert result == 0
     expected = get_io_command(device, "switch", "P1", "on")
     client.async_send_single_command.assert_awaited_once_with(
         device["agt"], device["me"], expected.idx, expected.command_type, expected.val
@@ -489,30 +476,6 @@ async def test_light_brightness_turn_on_uses_resolved_command_metadata(
     )
     client.turn_on_light_switch_async.assert_not_awaited()
     client.turn_off_light_switch_async.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_missing_fan_valve_siren_command_metadata_does_not_send(monkeypatch):
-    """Absent strict command metadata is an error, not guessed write support."""
-    from custom_components.lifesmart.core.command_dispatch import async_send_io_command
-
-    device = _command_device("P0_5_NO_WRITE")
-    client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
-    resolver = MagicMock()
-    resolver.get_io_config.side_effect = lambda raw_device, platform, io_key: {
-        "description": f"{platform} read-only io",
-        "data_type": platform,
-    }
-    monkeypatch.setattr(
-        "custom_components.lifesmart.core.command_dispatch.get_device_resolver",
-        lambda: resolver,
-    )
-
-    for platform in ("siren",):
-        with pytest.raises(HomeAssistantError, match="command metadata"):
-            await async_send_io_command(client, device, platform, "P1", "on")
-
-    client.async_send_single_command.assert_not_awaited()
 
 
 @pytest.mark.asyncio

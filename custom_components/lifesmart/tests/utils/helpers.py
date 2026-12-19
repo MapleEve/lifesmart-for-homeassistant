@@ -17,7 +17,7 @@ from unittest.mock import (
     patch,
 )
 
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH, ConfigEntryState
 from homeassistant.helpers.entity_registry import async_get as async_get_entity_registry
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -476,6 +476,7 @@ def create_mock_hub(devices_list, mock_client):
         )[0]
     )
     mock_hub.platforms = []
+    mock_hub.connection_type = CONN_CLASS_CLOUD_PUSH
     return mock_hub
 
 

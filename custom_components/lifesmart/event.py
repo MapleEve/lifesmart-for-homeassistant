@@ -1,45 +1,101 @@
+"""LifeSmart 事件平台。
+
+- 每个映射为 event 的 IO 对应一个实体，配置取自 hub 已解析的设备配置。
+- 只在收到该 IO 的推送时触发事件：推送值经 event_value_map 映射为事件类型，
+  映射不到的值不触发。
+- 初次加载与全局刷新只更新可用性，不合成事件。
+- 设备数据里没有该 IO 时实体照常创建，保持可用。
+
+作者: @MapleEve
 """
-LifeSmart 事件平台实现。
 
-本模块实现LifeSmart智能家居系统的事件实体：
-- 事件类型只由 IO 配置的 event_value_map 决定，不按设备类型猜测
-- 逐实体实时推送每条判定一次并触发事件，不按值去重
-- 全局刷新只按 hub 当前设备表更新可用性，不触发事件
-
-创建者：@MapleEve
-技术架构：基于 Gen2 设备规格的统一配置管理
-"""
-
-import logging
+from collections.abc import Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
-from homeassistant.components.event import EventEntity, EventDeviceClass
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.components.event import (
+    EventDeviceClass,
+    EventEntity,
+    EventEntityDescription,
+)
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .core.const import (
-    # 核心常量
-    DOMAIN,
-    MANUFACTURER,
-    HUB_ID_KEY,
-    DEVICE_ID_KEY,
-    DEVICE_TYPE_KEY,
-    DEVICE_NAME_KEY,
-    DEVICE_DATA_KEY,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
-    # 事件平台相关
-    EVENT_TYPES,
-)
-from .core.data.processors import process_io_data
-from .core.entity import LifeSmartEntity
-from .core.helpers import generate_unique_id
+from .core.const import DEVICE_DATA_KEY, DEVICE_NAME_KEY
 from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_device_platform_mapping
-from .core.resolver import get_device_resolver
+from .entity import (
+    LifeSmartDeviceEntity,
+    LifeSmartEntityDescription,
+    LifeSmartIO,
+)
 
-_LOGGER = logging.getLogger(__name__)
+PARALLEL_UPDATES = 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class LifeSmartEventEntityDescription(
+    EventEntityDescription, LifeSmartEntityDescription
+):
+    """LifeSmart event 实体描述。"""
+
+    event_value_map: Mapping[int, str]
+
+
+def build_event_description(
+    io_key: str, io_config: Mapping[str, Any]
+) -> LifeSmartEventEntityDescription:
+    """由 event IO 配置构造实体描述。
+
+    缺 processor_type、device_class 不合法、event_types 缺失或为空、
+    event_value_map 缺失或含非 int 键、取值不在 event_types 中时抛 ValueError。
+    """
+    processor_type = io_config.get("processor_type")
+    if not processor_type:
+        raise ValueError(f"Missing processor_type in event IO config for {io_key}")
+    declared_class = io_config.get("device_class")
+    device_class = EventDeviceClass(declared_class) if declared_class else None
+
+    raw_types = io_config.get("event_types")
+    # 配置数据校验边界：event_types 必须是非空字符串列表
+    if (
+        not isinstance(raw_types, (list, tuple))
+        or not raw_types
+        or not all(isinstance(item, str) and item for item in raw_types)
+    ):
+        raise ValueError(f"Invalid event_types in event IO config for {io_key}")
+    event_types = list(raw_types)
+
+    raw_map = io_config.get("event_value_map")
+    # 配置数据校验边界：event_value_map 必须是 int（非 bool）到 event_types 的映射
+    if not isinstance(raw_map, Mapping):
+        raise ValueError(f"Missing event_value_map in event IO config for {io_key}")
+    for map_key, event_type in raw_map.items():
+        if (
+            not isinstance(map_key, int)
+            or isinstance(map_key, bool)
+            or event_type not in event_types
+        ):
+            raise ValueError(
+                f"Invalid event_value_map entry {map_key!r}: {event_type!r} "
+                f"in event IO config for {io_key}"
+            )
+    event_value_map = MappingProxyType(dict(raw_map))
+
+    return LifeSmartEventEntityDescription(
+        key=io_key,
+        device_class=device_class,
+        event_types=event_types,
+        event_value_map=event_value_map,
+        ios={
+            io_key: LifeSmartIO(
+                key=io_key,
+                processor_type=processor_type,
+                conversion=io_config.get("conversion"),
+            )
+        },
+    )
 
 
 async def async_setup_entry(
@@ -47,183 +103,49 @@ async def async_setup_entry(
     config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """
-    设置LifeSmart事件平台。
-
-    从配置条目初始化事件实体，根据设备类型自动检测支持的事件类型。
-    """
-    hub = config_entry.runtime_data
-    exclude_devices, exclude_hubs = hub.get_exclude_config()
-
-    events = []
-    for device in hub.get_devices():
-        if (
-            device[DEVICE_ID_KEY] in exclude_devices
-            or device[HUB_ID_KEY] in exclude_hubs
-        ):
+    """为每台已解析设备映射为 event 的 IO 创建实体。"""
+    events: list[LifeSmartEvent] = []
+    for device, config in config_entry.runtime_data.resolved_devices:
+        event_configs = config.platforms.get("event")
+        if not event_configs:
             continue
-
-        device_type = device.get(DEVICE_TYPE_KEY)
-        if not device_type:
-            continue
-
-        # 检查是否支持事件平台
-        platform_mapping = get_device_platform_mapping(device)
-        if "event" not in platform_mapping:
-            continue
-
-        event_keys = platform_mapping.get("event", [])
-        if isinstance(event_keys, dict):
-            event_keys = list(event_keys)
-
-        event_config = get_device_resolver().get_platform_config(device, "event")
-        if not isinstance(event_config, dict):
-            _LOGGER.warning(
-                "Skipping event setup for %s: no resolved Gen2 event platform config",
-                device.get(DEVICE_NAME_KEY),
-            )
-            continue
-
-        # 为每个支持的事件源创建实体
-        for event_key in event_keys:
-            event_cfg = event_config.get(event_key)
-            if isinstance(event_cfg, dict) and event_cfg.get("enabled", True):
-                event = LifeSmartEvent(
+        for io_key in get_device_platform_mapping(device).get("event", []):
+            events.append(
+                LifeSmartEvent(
+                    config_entry,
                     device,
-                    event_key,
-                    event_cfg,
-                    hub.get_client(),
-                    config_entry.entry_id,
+                    config.model,
+                    build_event_description(io_key, event_configs[io_key]),
                 )
-                events.append(event)
-                _LOGGER.debug(
-                    "Added event %s for device %s",
-                    event_key,
-                    device.get(DEVICE_NAME_KEY),
-                )
-
-    if events:
-        async_add_entities(events)
-        _LOGGER.info("Added %d LifeSmart events", len(events))
+            )
+    async_add_entities(events)
 
 
-class LifeSmartEvent(LifeSmartEntity, EventEntity):
-    """
-    LifeSmart事件实现。
+class LifeSmartEvent(LifeSmartDeviceEntity, EventEntity):
+    """LifeSmart 事件实体：一个实体对应一个 event IO。"""
 
-    事件类型由该 IO 配置的 event_value_map 决定：处理后的值转成整数后在
-    map 中查到的事件类型才触发。
-    """
+    entity_description: LifeSmartEventEntityDescription
 
     def __init__(
         self,
-        device: dict,
-        sub_key: str,
-        event_config: dict,
-        client,
-        entry_id: str,
+        entry: LifeSmartConfigEntry,
+        device: dict[str, Any],
+        model: str,
+        description: LifeSmartEventEntityDescription,
     ) -> None:
-        """
-        初始化事件实体。
-
-        Args:
-            device: 设备信息字典
-            sub_key: 子设备键名
-            event_config: 事件配置信息
-            client: LifeSmart API客户端实例
-            entry_id: 配置条目ID，用于在全局刷新时读取 hub 当前设备表
-        """
-        super().__init__(device, client)
-        self._device = device
-        self._sub_key = sub_key
-        self._event_config = event_config
-        self._entry_id = entry_id
-        self._attr_available = bool(device.get(DEVICE_DATA_KEY, {}))
-
-        if not isinstance(event_config.get("event_value_map"), dict):
-            _LOGGER.error(
-                "Event config for %s %s has no event_value_map; "
-                "this event entity will not trigger",
-                device.get(DEVICE_TYPE_KEY),
-                sub_key,
-            )
-
-        # 从配置获取支持的事件类型
-        self._attr_event_types = event_config.get(
-            "event_types", list(EVENT_TYPES.keys())
-        )
-
-        # 设置设备类别
-        device_class = event_config.get("device_class", "generic")
-        try:
-            self._attr_device_class = EventDeviceClass(device_class)
-        except ValueError:
-            self._attr_device_class = EventDeviceClass.GENERIC
-            _LOGGER.warning("Invalid event device class: %s", device_class)
-
-    @property
-    def unique_id(self) -> str:
-        """
-        返回事件的唯一ID。
-        """
-        return generate_unique_id(
-            self._device.get(DEVICE_TYPE_KEY, ""),
-            self._device.get(HUB_ID_KEY, ""),
-            self._device.get(DEVICE_ID_KEY, ""),
-            self._sub_key,
-        )
-
-    @property
-    def name(self) -> str:
-        """
-        返回事件实体的名称。
-        """
-        device_name = self._device.get(DEVICE_NAME_KEY, "Unknown Device")
-        event_name = self._event_config.get("name", self._sub_key)
-        return f"{device_name} {event_name}"
-
-    @property
-    def available(self) -> bool:
-        """
-        返回True如果实体可用。
-
-        构造时按传入的设备数据取初值，之后由全局刷新按 hub 当前设备表更新。
-        """
-        return self._attr_available
-
-    def _trigger_event(self, event_type: str, event_data: dict | None = None) -> None:
-        """
-        触发事件。
-
-        Args:
-            event_type: 事件类型
-            event_data: 事件数据（可选）
-        """
-        if event_type not in self.event_types:
-            _LOGGER.warning("Unsupported event type: %s", event_type)
-            return
-
-        # 交给 Home Assistant EventEntity 记录本次事件
-        super()._trigger_event(event_type, event_data or {})
-
-        _LOGGER.debug(
-            "Triggered event %s for device %s with data: %s",
-            event_type,
-            self._device.get(DEVICE_NAME_KEY),
-            event_data,
+        super().__init__(entry, device, model, description)
+        io = device.get(DEVICE_DATA_KEY, {}).get(description.key)
+        sub_name = io.get(DEVICE_NAME_KEY) if io else None
+        self._attr_name = (
+            sub_name
+            if sub_name and sub_name != description.key
+            else description.key.upper()
         )
 
     @staticmethod
     def _to_map_key(processed_value: Any) -> int | None:
-        """
-        把处理后的值转成 event_value_map 的整数键。
-
-        Args:
-            processed_value: process_io_data 的返回值
-
-        Returns:
-            int | None: 整数键；None、布尔、非整数或不能转成整数时返回 None
-        """
+        """把处理后的 IO 值转成 event_value_map 的整数键，转不了返回 None。"""
+        # 设备推送值校验边界：值类型不固定
         if processed_value is None or isinstance(processed_value, bool):
             return None
         if isinstance(processed_value, int):
@@ -237,120 +159,24 @@ class LifeSmartEvent(LifeSmartEntity, EventEntity):
                 return None
         return None
 
-    def _handle_io_data(self, io_data: dict) -> None:
-        """
-        按 event_value_map 判定一条 IO 数据，命中则触发事件。
+    def _update_from_device(self, device: dict[str, Any]) -> None:
+        """初次加载与全局刷新不合成事件。"""
+        return
 
-        Args:
-            io_data: 本 sub_key 的 IO 数据（含 type、val 等字段）
-        """
-        event_value_map = self._event_config.get("event_value_map")
-        if not isinstance(event_value_map, dict):
-            _LOGGER.debug(
-                "No event_value_map for %s %s; event not triggered",
-                self._device.get(DEVICE_TYPE_KEY),
-                self._sub_key,
+    def _update_from_push(self, io_key: str, io: dict[str, Any]) -> None:
+        processed = self._io_value(io_key, io)
+        map_key = self._to_map_key(processed)
+        event_type = (
+            None
+            if map_key is None
+            else self.entity_description.event_value_map.get(map_key)
+        )
+        if event_type is not None:
+            self._trigger_event(
+                event_type,
+                {
+                    "value": processed,
+                    "device_type": self._devtype,
+                    "sub_key": io_key,
+                },
             )
-            return
-
-        processed_value = process_io_data(self._event_config, io_data)
-        map_key = self._to_map_key(processed_value)
-        event_type = event_value_map.get(map_key) if map_key is not None else None
-        if event_type is None:
-            _LOGGER.debug(
-                "Value %r of %s %s is not in event_value_map; event not triggered",
-                processed_value,
-                self._device.get(DEVICE_TYPE_KEY),
-                self._sub_key,
-            )
-            return
-
-        self._trigger_event(
-            event_type,
-            {
-                "value": processed_value,
-                "device_type": self._device.get(DEVICE_TYPE_KEY),
-                "sub_key": self._sub_key,
-            },
-        )
-        self.async_write_ha_state()
-
-    @callback
-    def _handle_update(self, new_data: dict) -> None:
-        """
-        处理逐实体实时推送。
-
-        载荷解析与 sensor 平台一致：有 msg 取 msg[sub_key]；有 sub_key 键取该键；
-        否则按平铺 IO 处理。每条推送判定一次，不按值去重。
-        """
-        if not new_data:
-            return
-
-        if "msg" in new_data and isinstance(new_data["msg"], dict):
-            io_data = new_data["msg"].get(self._sub_key, {})
-        elif self._sub_key in new_data:
-            io_data = new_data[self._sub_key]
-        else:
-            io_data = new_data
-
-        if not io_data:
-            return
-
-        self._handle_io_data(io_data)
-
-    @callback
-    def _handle_global_refresh(self) -> None:
-        """
-        处理全局刷新：只按 hub 当前设备表更新可用性，不触发事件。
-        """
-        hub = self.hass.config_entries.async_get_known_entry(
-            self._entry_id
-        ).runtime_data
-        current_device = next(
-            (
-                device
-                for device in hub.get_devices()
-                if device.get(HUB_ID_KEY) == self.agt
-                and device.get(DEVICE_ID_KEY) == self.me
-            ),
-            None,
-        )
-        self._attr_available = current_device is not None and self._sub_key in (
-            current_device.get(DEVICE_DATA_KEY) or {}
-        )
-        self.async_write_ha_state()
-
-    async def async_added_to_hass(self) -> None:
-        """
-        订阅逐实体实时推送与全局刷新。
-
-        初始数据不触发事件。
-        """
-        await super().async_added_to_hass()
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{self.unique_id}",
-                self._handle_update,
-            )
-        )
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                LIFESMART_SIGNAL_UPDATE_ENTITY,
-                self._handle_global_refresh,
-            )
-        )
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """
-        返回设备信息。
-        """
-        return DeviceInfo(
-            identifiers={(DOMAIN, self._device.get(DEVICE_ID_KEY))},
-            name=self._device.get(DEVICE_NAME_KEY),
-            manufacturer=MANUFACTURER,
-            model=self._device.get(DEVICE_TYPE_KEY),
-            via_device=(DOMAIN, self._device.get(HUB_ID_KEY)),
-        )

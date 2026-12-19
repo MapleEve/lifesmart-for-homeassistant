@@ -1,7 +1,7 @@
-"""Batch13 edge coverage for siren/air_quality/event platforms."""
+"""Batch13 edge coverage for siren/event platforms."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
@@ -25,6 +25,14 @@ def _device(devtype="BATCH13_DEV", me="dev1", data=None, name="Batch13 Device"):
         "ver": "1.0",
         DEVICE_DATA_KEY: data or {},
     }
+
+
+_EVENT_CFG = {
+    "processor_type": "direct_value",
+    "device_class": "button",
+    "event_types": ["button_press", "button_long_press"],
+    "event_value_map": {1: "button_press", 255: "button_long_press"},
+}
 
 
 def _ready(entity, hass=None, entity_id="test.batch13"):
@@ -117,170 +125,39 @@ class TestBatch13SirenEdges:
         assert siren.is_on is True
 
 
-class TestBatch13AirQualityEdges:
-    @pytest.mark.asyncio
-    async def test_air_quality_real_config_error_setup_skips_and_refresh_edges(
-        self, monkeypatch, hass, mock_config_entry
-    ):
-        import custom_components.lifesmart.air_quality as aq_module
-        from custom_components.lifesmart.air_quality import (
-            LifeSmartAirQuality,
-            async_setup_entry,
-        )
-
-        monkeypatch.setattr(
-            aq_module, "get_air_quality_subdevices", lambda device: ["P1"]
-        )
-        hub = create_mock_hub(
-            [
-                _device(me="excluded", data={"P1": {"val": 1}}),
-                _device(me="h", data={"P1": {"val": 1}}) | {HUB_ID_KEY: "excluded_hub"},
-                {
-                    HUB_ID_KEY: "hub1",
-                    DEVICE_ID_KEY: "missing_type",
-                    DEVICE_DATA_KEY: {},
-                },
-                _device(me="no_sub", data={}),
-            ],
-            MagicMock(),
-        )
-        hub.get_exclude_config.return_value = ({"excluded"}, {"excluded_hub"})
-        attach_hub(hass, hub, mock_config_entry)
-        add_entities = MagicMock()
-        await async_setup_entry(hass, mock_config_entry, add_entities)
-        add_entities.assert_not_called()
-
-        resolver = SimpleNamespace(
-            get_platform_config=MagicMock(
-                return_value={
-                    "P1": {
-                        "description": "Air Quality",
-                        "metric": "aqi",
-                        "processor_type": "direct_value",
-                        "scale_factor": 1,
-                        "unit": None,
-                    }
-                }
-            )
-        )
-        monkeypatch.setattr(aq_module, "get_device_resolver", lambda: resolver)
-        air = object.__new__(LifeSmartAirQuality)
-        air._raw_device = _device(devtype="SL_AIR")
-        air._sub_key = "P1"
-        assert air._get_io_config("aqi")["metric"] == "aqi"
-        assert air._get_io_config("pm25") is None
-
-        resolver.get_platform_config.return_value = None
-        with pytest.raises(aq_module.HomeAssistantError):
-            air._get_io_config("aqi")
-
-        monkeypatch.setattr(
-            LifeSmartAirQuality, "_get_io_config", lambda self, metric: None
-        )
-        entity = _ready(
-            LifeSmartAirQuality(
-                _device(devtype="SL_AIR", data={"P1": {"val": 125}}),
-                MagicMock(),
-                "entry13",
-                "P1",
-                {"val": 125},
-            ),
-            hass,
-            "air_quality.batch13",
-        )
-        assert entity.device_info["model"] == "SL_AIR"
-        assert entity._attr_air_quality is None
-        assert entity._attr_air_quality_index is None
-
-        entity.async_write_ha_state.reset_mock()
-        await entity._handle_update({})
-        await entity._handle_update({"msg": {"P1": {}}})
-        await entity._handle_update({"raw": 1})
-        entity.async_write_ha_state.assert_not_called()
-
-        entry = attach_hub(
-            hass,
-            create_mock_hub([_device(devtype="SL_AIR", data={})], MagicMock()),
-            entry_id=entity._entry_id,
-        )
-        entity._attr_available = True
-        await entity._handle_global_refresh()
-        assert entity.available is False
-
-        set_hub_devices(entry, [_device(devtype="SL_AIR", data={"P1": {"val": 10}})])
-        entity._attr_available = False
-        await entity._handle_global_refresh()
-        assert entity.available is True
-
-        def boom_safe_get(*args, **kwargs):
-            raise RuntimeError("refresh boom")
-
-        monkeypatch.setattr(aq_module, "safe_get", boom_safe_get)
-        await entity._handle_global_refresh()
-
-
 class TestBatch13EventEdges:
     @pytest.mark.asyncio
-    async def test_event_setup_no_event_invalid_class_and_added_to_hass(
-        self, monkeypatch, hass, mock_config_entry
-    ):
-        import custom_components.lifesmart.event as event_module
-        import custom_components.lifesmart.core.entity as entity_module
-        from custom_components.lifesmart.event import LifeSmartEvent, async_setup_entry
+    async def test_event_setup_no_event_invalid_class_and_added_to_hass(self, hass):
+        from custom_components.lifesmart.event import (
+            LifeSmartEvent,
+            async_setup_entry,
+            build_event_description,
+        )
 
-        monkeypatch.setattr(
-            event_module,
-            "get_device_platform_mapping",
-            lambda device: (
-                {} if device.get(DEVICE_ID_KEY) == "no_event" else {"event": ["P1"]}
-            ),
-        )
-        monkeypatch.setattr(
-            event_module,
-            "get_device_resolver",
-            lambda: SimpleNamespace(
-                get_platform_config=lambda device, platform: {"P1": {"enabled": True}}
-            ),
-        )
-        monkeypatch.setattr(
-            event_module, "LifeSmartEvent", lambda *args: SimpleNamespace(args=args)
-        )
-        hub = create_mock_hub(
-            [
-                _device(me="no_event", data={"P1": {"val": 1}}),
-                _device(me="yes_event", data={"P1": {"val": 1}}),
-            ],
-            MagicMock(),
-        )
-        attach_hub(hass, hub, mock_config_entry)
+        from ..utils.typed_factories import create_gen2_devices
+
+        # 没有 event 映射的设备不建实体。
+        no_event = create_gen2_devices(["SL_P_SW"])[0]
+        hub = create_mock_hub([no_event], MagicMock())
+        entry = attach_hub(hass, hub, entry_id="entry13")
         add_entities = MagicMock()
-        await async_setup_entry(hass, mock_config_entry, add_entities)
-        assert len(add_entities.call_args[0][0]) == 1
+        await async_setup_entry(hass, entry, add_entities)
+        add_entities.assert_called_once_with([])
 
-        monkeypatch.setattr(event_module, "LifeSmartEvent", LifeSmartEvent)
+        # device_class 不合法时构造描述抛 ValueError。
+        with pytest.raises(ValueError):
+            build_event_description("P1", {**_EVENT_CFG, "device_class": "not_real"})
 
-        class FakeEventDeviceClass:
-            GENERIC = "generic"
-
-            def __new__(cls, value):
-                if value == "button":
-                    return "button"
-                raise ValueError(value)
-
-        monkeypatch.setattr(event_module, "EventDeviceClass", FakeEventDeviceClass)
-        invalid = LifeSmartEvent(
-            _device(data={"P1": {"val": 1}}),
-            "P1",
-            {"device_class": "not_real"},
-            MagicMock(),
-            mock_config_entry.entry_id,
-        )
-        assert invalid._attr_device_class == "generic"
-        assert invalid._raw_device is invalid._device
-        assert invalid._sub_key == "P1"
-
-        monkeypatch.setattr(
-            entity_module.LifeSmartEntity, "async_added_to_hass", AsyncMock()
+        # 订阅：该 IO 的推送信号与全局刷新信号。
+        event = _ready(
+            LifeSmartEvent(
+                entry,
+                _device(data={"P1": {"val": 1}}),
+                "BATCH13_DEV",
+                build_event_description("P1", _EVENT_CFG),
+            ),
+            hass,
+            "event.batch13",
         )
         connected = []
 
@@ -288,18 +165,118 @@ class TestBatch13EventEdges:
             connected.append((hass_arg, signal, target))
             return "remove"
 
-        monkeypatch.setattr(
-            event_module, "async_dispatcher_connect", fake_dispatcher_connect
-        )
-        invalid.hass = hass
-        invalid.async_on_remove = MagicMock()
-        await invalid.async_added_to_hass()
-        assert connected == [
-            (
-                hass,
-                f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{invalid.unique_id}",
-                invalid._handle_update,
-            ),
-            (hass, LIFESMART_SIGNAL_UPDATE_ENTITY, invalid._handle_global_refresh),
+        event.async_on_remove = MagicMock()
+        with patch(
+            "custom_components.lifesmart.entity.async_dispatcher_connect",
+            fake_dispatcher_connect,
+        ):
+            await event.async_added_to_hass()
+        assert [(h, signal) for h, signal, _ in connected] == [
+            (hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{event.unique_id}"),
+            (hass, LIFESMART_SIGNAL_UPDATE_ENTITY),
         ]
-        assert invalid.async_on_remove.call_count == 2
+        push_target = connected[0][2]
+        assert push_target.func == event._handle_push
+        assert push_target.args == ("P1",)
+        assert connected[1][2] == event._handle_refresh
+        assert event.async_on_remove.call_count == 2
+
+    def test_event_description_requires_valid_config(self):
+        from homeassistant.components.event import EventDeviceClass
+
+        from custom_components.lifesmart.event import (
+            LifeSmartEventEntityDescription,
+            build_event_description,
+        )
+
+        description = build_event_description("P1", _EVENT_CFG)
+        assert isinstance(description, LifeSmartEventEntityDescription)
+        assert description.key == "P1"
+        assert description.device_class == EventDeviceClass.BUTTON
+        assert description.event_types == ["button_press", "button_long_press"]
+        assert dict(description.event_value_map) == {
+            1: "button_press",
+            255: "button_long_press",
+        }
+        assert description.ios["P1"].processor_type == "direct_value"
+        assert description.ios["P1"].commands == {}
+
+        cfg_no_class = {k: v for k, v in _EVENT_CFG.items() if k != "device_class"}
+        assert build_event_description("P1", cfg_no_class).device_class is None
+
+        def without(key):
+            return {k: v for k, v in _EVENT_CFG.items() if k != key}
+
+        with pytest.raises(ValueError, match="Missing processor_type"):
+            build_event_description("P1", without("processor_type"))
+        with pytest.raises(ValueError, match="event_types"):
+            build_event_description("P1", without("event_types"))
+        with pytest.raises(ValueError, match="event_types"):
+            build_event_description("P1", {**_EVENT_CFG, "event_types": []})
+        with pytest.raises(ValueError, match="event_types"):
+            build_event_description("P1", {**_EVENT_CFG, "event_types": ["", "x"]})
+        with pytest.raises(ValueError, match="event_value_map"):
+            build_event_description("P1", without("event_value_map"))
+        with pytest.raises(ValueError, match="event_value_map"):
+            build_event_description(
+                "P1", {**_EVENT_CFG, "event_value_map": {True: "button_press"}}
+            )
+        with pytest.raises(ValueError, match="event_value_map"):
+            build_event_description(
+                "P1", {**_EVENT_CFG, "event_value_map": {"1": "button_press"}}
+            )
+        with pytest.raises(ValueError, match="event_value_map"):
+            build_event_description(
+                "P1", {**_EVENT_CFG, "event_value_map": {1: "unknown_type"}}
+            )
+
+    @pytest.mark.asyncio
+    async def test_event_unmapped_push_values_and_refresh_only_update_availability(
+        self, hass
+    ):
+        from custom_components.lifesmart.event import (
+            LifeSmartEvent,
+            build_event_description,
+        )
+
+        device = _device(data={"P1": {"val": 1}})
+        hub = create_mock_hub([device], MagicMock())
+        entry = attach_hub(hass, hub, entry_id="entry13")
+        event = _ready(
+            LifeSmartEvent(
+                entry, device, "BATCH13_DEV", build_event_description("P1", _EVENT_CFG)
+            ),
+            hass,
+            "event.batch13",
+        )
+        event._trigger_event = MagicMock()
+
+        for value in (0, 2, 1.5, "pressed", True, None):
+            event._handle_push("P1", {"type": 129, "val": value})
+        event._handle_push("P1", {"msg": {"P1": {"type": 129, "val": 1}}})
+        event._trigger_event.assert_not_called()
+
+        # 整数值与整数型浮点按 event_value_map 映射。
+        event._handle_push("P1", {"type": 129, "val": 255})
+        event._handle_push("P1", {"type": 129, "val": 1.0})
+        assert event._trigger_event.call_args_list == [
+            call(
+                "button_long_press",
+                {"value": 255, "device_type": "BATCH13_DEV", "sub_key": "P1"},
+            ),
+            call(
+                "button_press",
+                {"value": 1.0, "device_type": "BATCH13_DEV", "sub_key": "P1"},
+            ),
+        ]
+
+        # 全局刷新只更新可用性，不触发事件。
+        event._trigger_event.reset_mock()
+        event.async_write_ha_state.reset_mock()
+        event._handle_refresh()
+        assert event.available is True
+        hub.get_devices.return_value = []
+        event._handle_refresh()
+        assert event.available is False
+        assert event.async_write_ha_state.call_count == 2
+        event._trigger_event.assert_not_called()
