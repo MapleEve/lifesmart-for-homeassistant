@@ -268,7 +268,6 @@ SUPPORTED_PLATFORMS: set[Platform] = {
     Platform.LIGHT,
     Platform.CLIMATE,
     Platform.BUTTON,  # 新增: 按钮平台
-    Platform.FAN,  # 新增: 风扇平台
     Platform.LOCK,  # 新增: 门锁平台
     Platform.CAMERA,  # 新增: 摄像头平台
     Platform.REMOTE,
@@ -277,7 +276,6 @@ SUPPORTED_PLATFORMS: set[Platform] = {
     Platform.SIREN,  # 新增: 警报平台
     Platform.SCENE,  # 新增: 场景平台
     Platform.EVENT,  # 新增: 事件平台
-    Platform.VALVE,  # 新增: 阀门平台
 }
 
 # ================= 新增平台相关常量 (New Platform Constants) =================

@@ -8,11 +8,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.lifesmart.core.const import (
     CMD_TYPE_OFF,
     CMD_TYPE_ON,
-    CMD_TYPE_SET_VAL,
     DEVICE_DATA_KEY,
     DEVICE_ID_KEY,
     DEVICE_NAME_KEY,
@@ -45,20 +45,6 @@ def _ready(entity, hass=None, entity_id="test.batch12"):
     return entity
 
 
-def _patch_io_command_resolver(monkeypatch, commands: dict):
-    """PURE UNIT/SYNTHETIC command resolver patch，不作为 release-positive 元数据。"""
-    resolver = SimpleNamespace(
-        get_io_config=MagicMock(
-            side_effect=lambda device, platform, io_key: {"commands": commands}
-        )
-    )
-    monkeypatch.setattr(
-        "custom_components.lifesmart.core.command_dispatch.get_device_resolver",
-        lambda: resolver,
-    )
-    return resolver
-
-
 def _expected_io_command_args(device, platform, io_key, command_name, *, value=None):
     """Return async_send_single_command args resolved from Gen2 command metadata."""
     if value is None:
@@ -78,182 +64,6 @@ def _expected_io_command_args(device, platform, io_key, command_name, *, value=N
         expected.command_type,
         expected.val,
     )
-
-
-class TestBatch12ValveRuntime:
-    @pytest.mark.asyncio
-    async def test_valve_setup_does_not_create_without_strict_valve_block(
-        self, hass, mock_config_entry
-    ):
-        from custom_components.lifesmart.valve import async_setup_entry
-
-        hub = create_mock_hub(
-            [
-                _device(
-                    devtype="SL_CP_AIR",
-                    data={"P1": {"val": 1}, "P2": {"type": CMD_TYPE_ON}},
-                )
-            ],
-            SimpleNamespace(async_send_single_command=AsyncMock()),
-        )
-        attach_hub(hass, hub, mock_config_entry)
-        add_entities = MagicMock()
-
-        await async_setup_entry(hass, mock_config_entry, add_entities)
-
-        add_entities.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_valve_setup_commands_updates_refresh_and_position_processing(
-        self, monkeypatch, hass, mock_config_entry
-    ):
-        import custom_components.lifesmart.valve as valve_module
-        import custom_components.lifesmart.core.entity as entity_module
-        from custom_components.lifesmart.valve import LifeSmartValve, async_setup_entry
-
-        monkeypatch.setattr(
-            LifeSmartValve,
-            "_get_io_config",
-            lambda self, metric: (
-                {
-                    "metric": "position",
-                    "processor_type": "direct_value",
-                }
-                if metric == "position"
-                else None
-            ),
-        )
-        monkeypatch.setattr(
-            valve_module, "get_valve_subdevices", lambda device: ["P1", "P2"]
-        )
-        _patch_io_command_resolver(
-            monkeypatch,
-            {
-                "on": {"type": CMD_TYPE_ON, "val": 1},
-                "off": {"type": CMD_TYPE_OFF, "val": 0},
-                "set_value": {"type": CMD_TYPE_SET_VAL},
-            },
-        )
-        client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
-        valve_device = _device(
-            data={"P1": {"type": CMD_TYPE_OFF, "val": 10, "name": "Valve"}}
-        )
-        hub = create_mock_hub(
-            [
-                valve_device,
-                _device(me="excluded", data={"P1": {"val": 1}}),
-                _device(me="excluded_hub", data={"P1": {"val": 1}})
-                | {HUB_ID_KEY: "excluded_hub"},
-                {
-                    HUB_ID_KEY: "hub1",
-                    DEVICE_ID_KEY: "missing_type",
-                    DEVICE_DATA_KEY: {},
-                },
-                _device(me="no_data", data={}),
-            ],
-            client,
-        )
-        hub.get_exclude_config.return_value = ({"excluded"}, {"excluded_hub"})
-        attach_hub(hass, hub, mock_config_entry)
-        add_entities = MagicMock()
-
-        await async_setup_entry(hass, mock_config_entry, add_entities)
-
-        add_entities.assert_called_once()
-        valve = _ready(add_entities.call_args[0][0][0], hass, "valve.batch12")
-        assert valve.name == "Batch12 Device Valve"
-        assert valve.is_closed is True
-        assert valve.current_valve_position == 10
-        assert valve.extra_state_attributes["valve_state"] == "closed"
-        assert valve.extra_state_attributes["position_percentage"] == 10
-
-        await valve.async_open_valve()
-        client.async_send_single_command.assert_awaited_with(
-            *_expected_io_command_args(valve_device, "valve", "P1", "on")
-        )
-        assert valve.is_closed is False
-        assert valve.current_valve_position == 100
-
-        await valve.async_close_valve()
-        client.async_send_single_command.assert_awaited_with(
-            *_expected_io_command_args(valve_device, "valve", "P1", "off")
-        )
-        assert valve.is_closed is True
-        assert valve.current_valve_position == 0
-
-        await valve.async_set_valve_position(150)
-        client.async_send_single_command.assert_awaited_with(
-            *_expected_io_command_args(
-                valve_device, "valve", "P1", "set_value", value=100
-            )
-        )
-        assert valve.is_closed is False
-        assert valve.current_valve_position == 100
-
-        valve.async_write_ha_state.reset_mock()
-        await valve._handle_update({"msg": {"P1": {"type": CMD_TYPE_ON, "val": 37}}})
-        assert valve.is_closed is False
-        assert valve.current_valve_position == 37
-        valve.async_write_ha_state.assert_called_once()
-
-        valve.async_write_ha_state.reset_mock()
-        await valve._handle_update({"P1": {"val": "bad"}})
-        valve.async_write_ha_state.assert_not_called()
-
-        set_hub_devices(
-            mock_config_entry,
-            [_device(data={"P1": {"type": CMD_TYPE_OFF, "val": 0}})],
-        )
-        await valve._handle_global_refresh()
-        assert valve.available is True
-        assert valve.is_closed is True
-        assert valve.current_valve_position == 0
-
-        valve._attr_available = True
-        set_hub_devices(mock_config_entry, [])
-        await valve._handle_global_refresh()
-        assert valve.available is False
-
-        # Configured position path uses the platform processor boundary.
-        monkeypatch.setattr(
-            LifeSmartValve,
-            "_get_io_config",
-            lambda self, metric: {"processor_type": "direct_value"},
-        )
-        monkeypatch.setattr(valve_module, "process_io_data", lambda cfg, data: 123)
-        processed = LifeSmartValve(
-            _device(data={"P9": {"type": CMD_TYPE_ON, "val": 77}}),
-            client,
-            "entry",
-            "P9",
-            {"type": CMD_TYPE_ON, "val": 77},
-        )
-        assert processed.current_valve_position == 100
-
-        monkeypatch.setattr(LifeSmartValve, "_get_io_config", lambda self, metric: None)
-        missing_metadata = LifeSmartValve(
-            _device(data={"P8": {"type": CMD_TYPE_ON, "val": 77}}),
-            client,
-            "entry",
-            "P8",
-            {"type": CMD_TYPE_ON, "val": 77},
-        )
-        assert missing_metadata.current_valve_position is None
-
-        client.async_send_single_command.side_effect = RuntimeError("boom")
-        with pytest.raises(RuntimeError, match="boom"):
-            await processed.async_open_valve()
-
-        monkeypatch.setattr(
-            entity_module.LifeSmartEntity, "async_added_to_hass", AsyncMock()
-        )
-        monkeypatch.setattr(
-            valve_module, "async_dispatcher_connect", lambda *args: "remove"
-        )
-        processed.hass = hass
-        processed.async_on_remove = MagicMock()
-        await processed.async_added_to_hass()
-        assert processed.async_on_remove.call_count == 2
 
 
 class TestBatch12SirenRuntime:
@@ -287,27 +97,17 @@ class TestBatch12SirenRuntime:
         entities = add_entities.call_args[0][0]
         assert len(entities) == 1
         assert entities[0]._devtype == "SL_DF_SR"
-        assert entities[0]._sub_key == "P1"
+        assert entities[0].entity_description.key == "P1"
 
     @pytest.mark.asyncio
     async def test_siren_setup_commands_updates_auto_off_and_refresh(
-        self, monkeypatch, hass, mock_config_entry
+        self, hass, mock_config_entry
     ):
-        import custom_components.lifesmart.siren as siren_module
-        import custom_components.lifesmart.core.entity as entity_module
+        """真实 SL_DF_SR：只有 on/off，推送与刷新按 IO 数据更新，失败原样抛出。"""
+        from homeassistant.components.siren import SirenEntityFeature
+
         from custom_components.lifesmart.siren import async_setup_entry
 
-        monkeypatch.setattr(
-            siren_module, "get_siren_subdevices", lambda device: ["P1", "P2"]
-        )
-        _patch_io_command_resolver(
-            monkeypatch,
-            {
-                "set_value": {"type": CMD_TYPE_SET_VAL},
-                "on": {"type": CMD_TYPE_ON, "val": 1},
-                "off": {"type": CMD_TYPE_OFF, "val": 0},
-            },
-        )
         client = SimpleNamespace(
             async_send_single_command=AsyncMock(return_value=0),
             async_send_command=AsyncMock(
@@ -315,16 +115,14 @@ class TestBatch12SirenRuntime:
             ),
         )
         siren_device = _device(
-            data={"P1": {"type": CMD_TYPE_ON, "val": 2, "name": "Alarm"}}
+            devtype="SL_DF_SR",
+            data={"P1": {"type": CMD_TYPE_ON, "val": 2, "name": "Alarm"}},
         )
         hub = create_mock_hub(
             [
                 siren_device,
-                _device(me="excluded_hub", data={"P1": {"val": 1}})
+                _device(devtype="SL_DF_SR", me="excluded_hub", data={"P1": {"val": 1}})
                 | {HUB_ID_KEY: "excluded_hub"},
-                _device(me="no_type", data={"P1": {"val": 1}})
-                | {DEVICE_TYPE_KEY: None},
-                _device(me="no_data", data={}),
             ],
             client,
         )
@@ -335,29 +133,22 @@ class TestBatch12SirenRuntime:
         await async_setup_entry(hass, mock_config_entry, add_entities)
 
         add_entities.assert_called_once()
+        assert len(add_entities.call_args[0][0]) == 1
         siren = _ready(add_entities.call_args[0][0][0], hass, "siren.batch12")
-        assert siren.name == "Batch12 Device Alarm"
+        assert siren.has_entity_name is True
+        assert siren.name == "Alarm"
         assert siren.is_on is True
-        assert siren.volume_level == 2
+        assert (
+            siren.supported_features
+            == SirenEntityFeature.TURN_ON | SirenEntityFeature.TURN_OFF
+        )
 
+        # 额外的 duration、volume_level 参数不再受支持，下发的仍是 on 命令本身。
         await siren.async_turn_on(duration=0, volume_level=4)
-        expected_volume_args = _expected_io_command_args(
-            siren_device, "siren", "P1", "set_value", value=4
+        client.async_send_single_command.assert_awaited_with(
+            *_expected_io_command_args(siren_device, "siren", "P1", "on")
         )
-        expected_on_args = _expected_io_command_args(siren_device, "siren", "P1", "on")
-        assert (
-            client.async_send_single_command.await_args_list[-2].args
-            == expected_volume_args
-        )
-        assert (
-            client.async_send_single_command.await_args_list[-1].args
-            == expected_on_args
-        )
-        assert siren.volume_level == 4
         assert siren.is_on is True
-
-        await siren.async_set_volume_level(99)
-        assert siren.volume_level == len(siren_module.SIREN_VOLUME_LEVELS)
         await siren.async_turn_off()
         client.async_send_single_command.assert_awaited_with(
             *_expected_io_command_args(siren_device, "siren", "P1", "off")
@@ -365,45 +156,48 @@ class TestBatch12SirenRuntime:
         client.async_send_command.assert_not_awaited()
         assert siren.is_on is False
 
-        monkeypatch.setattr("asyncio.sleep", AsyncMock())
-        siren._attr_is_on = True
-        await siren._auto_turn_off(1)
-        assert siren.is_on is False
-
         siren.async_write_ha_state.reset_mock()
-        await siren._handle_update({"msg": {"P1": {"type": CMD_TYPE_ON, "val": 1}}})
+        siren._handle_push("P1", {"type": CMD_TYPE_ON, "val": 1})
         assert siren.is_on is True
-        assert siren.volume_level == 1
         siren.async_write_ha_state.assert_called_once()
 
         set_hub_devices(
             mock_config_entry,
-            [_device(data={"P1": {"type": CMD_TYPE_OFF, "val": 3}})],
+            [
+                _device(
+                    devtype="SL_DF_SR", data={"P1": {"type": CMD_TYPE_OFF, "val": 3}}
+                )
+            ],
         )
-        await siren._handle_global_refresh()
+        siren._handle_refresh()
         assert siren.is_on is False
-        assert siren.volume_level == 3
+        assert siren.available is True
 
-        siren._attr_available = True
-        set_hub_devices(mock_config_entry, [_device(data={})])
-        await siren._handle_global_refresh()
+        set_hub_devices(mock_config_entry, [])
+        siren._handle_refresh()
         assert siren.available is False
 
+        set_hub_devices(
+            mock_config_entry,
+            [
+                _device(
+                    devtype="SL_DF_SR", data={"P1": {"type": CMD_TYPE_ON, "val": 1}}
+                )
+            ],
+        )
+        siren._handle_refresh()
+        assert siren.available is True
+        assert siren.is_on is True
+
+        client.async_send_single_command.return_value = 1
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await siren.async_turn_off()
+        assert exc_info.value.translation_key == "command_failed"
+        assert siren.is_on is True
         client.async_send_single_command.side_effect = RuntimeError("boom")
         with pytest.raises(RuntimeError, match="boom"):
             await siren.async_turn_off()
-        with pytest.raises(RuntimeError, match="boom"):
-            await siren.async_set_volume_level(2)
-
-        monkeypatch.setattr(
-            entity_module.LifeSmartEntity, "async_added_to_hass", AsyncMock()
-        )
-        monkeypatch.setattr(
-            siren_module, "async_dispatcher_connect", lambda *args: "remove"
-        )
-        siren.async_on_remove = MagicMock()
-        await siren.async_added_to_hass()
-        assert siren.async_on_remove.call_count == 2
+        assert siren.is_on is True
 
 
 class TestBatch12AirQualityRuntime:

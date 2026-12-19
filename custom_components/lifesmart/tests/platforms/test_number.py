@@ -1,34 +1,55 @@
-"""LifeSmart number platform Gen2 source_mapping tests."""
+"""LifeSmart number 平台测试：描述构造、实体创建、命令选择与错误映射。"""
 
-from types import SimpleNamespace
+import copy
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from homeassistant.components.number import NumberMode
+from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN, NumberMode
+from homeassistant.components.number.const import ATTR_VALUE, SERVICE_SET_VALUE
+from homeassistant.config_entries import SOURCE_REAUTH
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+import custom_components.lifesmart.number as number_module
 from custom_components.lifesmart.core.command_dispatch import (
     get_io_command_with_value,
 )
 from custom_components.lifesmart.core.config.device_specs import DEVICE_SPECS_DATA
-from custom_components.lifesmart.number import (
-    LifeSmartNumber,
-    _get_number_mapping,
-    async_setup_entry,
+from custom_components.lifesmart.core.const import (
+    DOMAIN,
+    LIFESMART_SIGNAL_UPDATE_ENTITY,
 )
-from custom_components.lifesmart.tests.utils.helpers import attach_hub, create_mock_hub
+from custom_components.lifesmart.core.exceptions import (
+    LifeSmartAPIError,
+    LifeSmartAuthError,
+)
+from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.number import (
+    LifeSmartNumberEntityDescription,
+    async_setup_entry,
+    build_number_description,
+)
+from custom_components.lifesmart.tests.utils.helpers import (
+    attach_hub,
+    create_mock_hub,
+    patched_hub_setup,
+)
+from custom_components.lifesmart.tests.utils.typed_factories import (
+    create_dimmer_motion_controller_v1,
+    create_gen2_devices,
+    create_mock_config_data,
+)
 
+# 规格基线 2.1.2 P4：使能并设门限 207（0xCF）、不使能并设门限 206（0xCE）。
+TYPE_ENABLE_AND_SET = 207
+TYPE_DISABLE_AND_SET = 206
 
-def _device_config(source_mapping):
-    return SimpleNamespace(source_mapping=source_mapping)
-
-
-def _resolution(source_mapping):
-    return SimpleNamespace(
-        success=True,
-        device_config=_device_config(source_mapping),
-        error_message=None,
-    )
+_A34_ENTRY_ID = "number_a34_entry"
 
 
 def _number_device(data=None):
@@ -43,13 +64,89 @@ def _number_device(data=None):
     }
 
 
+def _meter_plug(p4=None, name=None) -> dict:
+    """SL_OE_3C 工厂设备；p4 为 None 时去掉 P4 的数据。"""
+    device = create_gen2_devices(["SL_OE_3C"])[0]
+    if p4 is None:
+        del device["data"]["P4"]
+    else:
+        device["data"]["P4"] = dict(p4)
+        if name is not None:
+            device["data"]["P4"]["name"] = name
+    return device
+
+
+def _p4_config() -> dict:
+    return DEVICE_SPECS_DATA["SL_OE_3C"]["platforms"]["number"]["io_configs"]["P4"]
+
+
+def _a34_client(return_code: int = 0) -> MagicMock:
+    """各下发方法返回 return_code 的客户端替身。"""
+    client = MagicMock()
+    client.async_send_single_command = AsyncMock(return_value=return_code)
+    return client
+
+
+def _a34_entity_id(hass: HomeAssistant, device: dict, io_key: str) -> str | None:
+    """按 unique_id 取 number 实体的 entity_id，不存在时为 None。"""
+    return er.async_get(hass).async_get_entity_id(
+        NUMBER_DOMAIN,
+        DOMAIN,
+        generate_unique_id(device["devtype"], device["agt"], device["me"], io_key),
+    )
+
+
+def _a34_entity(hass: HomeAssistant, entity_id: str):
+    """取已加载的实体对象。"""
+    entity = hass.data["entity_components"][NUMBER_DOMAIN].get_entity(entity_id)
+    assert entity is not None
+    return entity
+
+
+@asynccontextmanager
+async def _a34_loaded_entry(hass, devices, client=None):
+    """经真实 async_setup_entry 加载 entry，期间 get_devices 可被测试改写。"""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=create_mock_config_data(), entry_id=_A34_ENTRY_ID
+    )
+    entry.add_to_hass(hass)
+    with patched_hub_setup(devices, client or _a34_client()) as (_, get_devices, _c):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        yield entry, get_devices
+
+
+async def _a34_refresh(hass: HomeAssistant) -> None:
+    """发全局刷新信号。"""
+    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    await hass.async_block_till_done()
+
+
+async def _a34_push(hass: HomeAssistant, device: dict, io_key: str, io: dict) -> None:
+    """发该 IO 的逐实体推送信号。"""
+    unique_id = generate_unique_id(
+        device["devtype"], device["agt"], device["me"], io_key
+    )
+    async_dispatcher_send(hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", io)
+    await hass.async_block_till_done()
+
+
+async def _a34_set_value(hass: HomeAssistant, entity_id: str, value: float) -> None:
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        SERVICE_SET_VALUE,
+        {ATTR_ENTITY_ID: entity_id, ATTR_VALUE: value},
+        blocking=True,
+    )
+
+
 @pytest.mark.asyncio
 async def test_number_setup_consumes_gen2_platform_io_configs(
     hass: HomeAssistant,
     mock_client,
     mock_config_entry,
 ):
-    """Release-positive setup consumes production Gen2 platform/resolver metadata."""
+    """setup 从 hub 已解析设备配置创建实体，范围、步长、模式与单位取自配置。"""
     device = _number_device(
         {
             "P2": {"val": 100},
@@ -65,7 +162,7 @@ async def test_number_setup_consumes_gen2_platform_io_configs(
 
     async_add_entities.assert_called_once()
     entities = async_add_entities.call_args[0][0]
-    entities_by_key = {entity._sub_key: entity for entity in entities}
+    entities_by_key = {entity.entity_description.key: entity for entity in entities}
 
     assert set(entities_by_key) == {"P2", "P4"}
 
@@ -83,193 +180,435 @@ async def test_number_setup_consumes_gen2_platform_io_configs(
     assert calibration.native_unit_of_measurement == "dB"
 
 
-def test_get_number_mapping_rejects_legacy_flat_shape():
-    """PURE UNIT guard: Gen2 number setup rejects legacy flat source_mapping['number']."""
-    legacy_mapping = {"number": {"P1": {"min": 5, "max": 10, "step": 0.5}}}
+@pytest.mark.asyncio
+async def test_number_setup_creates_entities_for_ios_missing_from_device_data(
+    hass: HomeAssistant, mock_client, mock_config_entry
+):
+    """D7b：设备数据里没有的 IO 也建实体，数值为 None。"""
+    device = _number_device({"P2": {"val": 100}})
+    attach_hub(hass, create_mock_hub([device], mock_client), mock_config_entry)
 
-    assert _get_number_mapping(legacy_mapping) == {}
+    async_add_entities = MagicMock()
+    await async_setup_entry(hass, mock_config_entry, async_add_entities)
 
-
-def test_get_number_mapping_prefers_gen2_platform_io_configs():
-    """PURE UNIT guard: current Gen2 io_configs take precedence over legacy data."""
-    gen2_mapping = {
-        "platforms": {
-            "number": {
-                "io_configs": {"P2": {"min_value": 0, "max_value": 255, "step": 1}}
-            }
-        },
-        "number": {"P1": {"min": 5, "max": 10}},
+    entities = {
+        entity.entity_description.key: entity
+        for entity in async_add_entities.call_args[0][0]
     }
-
-    assert _get_number_mapping(gen2_mapping) == {
-        "P2": {"min_value": 0, "max_value": 255, "step": 1}
-    }
+    assert set(entities) == {"P2", "P4"}
+    assert entities["P2"].native_value == 100
+    assert entities["P4"].native_value is None
 
 
 @pytest.mark.asyncio
-async def test_number_set_native_value_clamps_converts_and_uses_configured_command():
-    """Number writes should clamp HA values and send Gen2 metadata command type."""
-    client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
-    device = _number_device()
-    number_config = DEVICE_SPECS_DATA["SL_SC_CN"]["platforms"]["number"]["io_configs"][
-        "P2"
-    ]
-    entity = LifeSmartNumber(
-        device,
-        "P2",
-        {
-            **number_config,
-            "min_value": 0,
-            "max_value": 255,
-            "step": 1,
-            "conversion": "scale",
-            "scale": 2,
-        },
-        client,
-        "entry",
+async def test_number_setup_skips_devices_without_number_platform(
+    hass: HomeAssistant, mock_client, mock_config_entry
+):
+    """没有 number 平台配置的设备不创建实体，但仍调用 async_add_entities。"""
+    device = create_gen2_devices(["SL_OL"])[0]
+    attach_hub(hass, create_mock_hub([device], mock_client), mock_config_entry)
+
+    async_add_entities = MagicMock()
+    await async_setup_entry(hass, mock_config_entry, async_add_entities)
+
+    async_add_entities.assert_called_once_with([])
+
+
+class TestBuildNumberDescription:
+    """build_number_description 的校验与取值规则。"""
+
+    def test_defaults_when_config_declares_nothing(self):
+        description = build_number_description("P1", {"processor_type": "direct_value"})
+
+        assert isinstance(description, LifeSmartNumberEntityDescription)
+        assert description.key == "P1"
+        assert description.native_min_value == 0
+        assert description.native_max_value == 100
+        assert description.native_step == 1
+        assert description.mode == NumberMode.SLIDER
+        assert description.device_class is None
+        assert description.device_value_type is None
+        assert description.set_command_by_state is None
+        assert description.set_command_name is None
+        assert set(description.ios) == {"P1"}
+
+    def test_min_max_aliases_and_explicit_fields(self):
+        description = build_number_description(
+            "P1",
+            {
+                "processor_type": "direct_value",
+                "min": 5,
+                "max": 10,
+                "step": 0.5,
+                "mode": "box",
+                "unit_of_measurement": "dB",
+            },
+        )
+
+        assert description.native_min_value == 5
+        assert description.native_max_value == 10
+        assert description.native_step == 0.5
+        assert description.mode == NumberMode.BOX
+        assert description.native_unit_of_measurement == "dB"
+
+    @pytest.mark.parametrize(
+        ("extra", "message"),
+        [
+            ({"processor_type": None}, "Missing processor_type"),
+            ({}, "Missing processor_type"),
+        ],
+        ids=["none", "absent"],
     )
+    def test_missing_processor_type_raises(self, extra, message):
+        with pytest.raises(ValueError, match=message):
+            build_number_description("P1", extra)
 
-    await entity.async_set_native_value(300)
+    def test_invalid_mode_raises(self):
+        with pytest.raises(ValueError):
+            build_number_description(
+                "P1", {"processor_type": "direct_value", "mode": "bad"}
+            )
 
-    expected_set = get_io_command_with_value(device, "number", "P2", "set_value", 510)
-    client.async_send_single_command.assert_awaited_once_with(
-        "hub_number",
-        "noise_sensor",
-        expected_set.idx,
-        expected_set.command_type,
-        expected_set.val,
+    def test_invalid_device_class_raises(self):
+        with pytest.raises(ValueError):
+            build_number_description(
+                "P1", {"processor_type": "direct_value", "device_class": "bad"}
+            )
+
+    def test_invalid_device_value_type_raises(self):
+        with pytest.raises(ValueError, match="Unsupported device_value_type"):
+            build_number_description(
+                "P1", {"processor_type": "direct_value", "device_value_type": "float"}
+            )
+
+    def test_ambiguous_val_less_commands_raise(self):
+        with pytest.raises(ValueError, match="Ambiguous number set commands"):
+            build_number_description(
+                "P1",
+                {
+                    "processor_type": "direct_value",
+                    "commands": {
+                        "set_value": {"type": 0xCF},
+                        "set_config": {"type": 0xCE},
+                    },
+                },
+            )
+
+    def test_sole_val_less_command_is_the_set_command(self):
+        description = build_number_description(
+            "P1",
+            {
+                "processor_type": "direct_value",
+                "commands": {
+                    "on": {"type": 0x81, "val": 1},
+                    "off": {"type": 0x80, "val": 0},
+                    "set_brightness": {"type": 0xCF},
+                },
+            },
+        )
+
+        assert description.set_command_name == "set_brightness"
+        assert set(description.ios["P1"].commands) == {"on", "off", "set_brightness"}
+
+    def test_no_val_less_command_leaves_set_command_unset(self):
+        description = build_number_description(
+            "P1",
+            {
+                "processor_type": "direct_value",
+                "commands": {"on": {"type": 0x81, "val": 1}},
+            },
+        )
+
+        assert description.set_command_name is None
+
+    def test_state_rule_from_real_threshold_config(self):
+        description = build_number_description("P4", _p4_config())
+
+        assert description.device_value_type == "int"
+        assert dict(description.set_command_by_state) == {
+            "state_processor_type": "type_bit_0_switch",
+            "on": "enable_and_set",
+            "off": "disable_and_set",
+        }
+        assert description.set_command_name is None
+
+    @pytest.mark.parametrize(
+        "rule",
+        [
+            "not-a-mapping",
+            {"on": "enable_and_set", "off": "disable_and_set"},
+            {
+                "state_processor_type": "type_bit_0_switch",
+                "on": "",
+                "off": "disable_and_set",
+            },
+            {"state_processor_type": "type_bit_0_switch", "on": "enable_and_set"},
+            {
+                "state_processor_type": "type_bit_0_switch",
+                "on": "enable_and_set",
+                "off": "missing_command",
+            },
+        ],
+        ids=["not-mapping", "no-processor", "empty-on", "no-off", "unknown-command"],
     )
+    def test_invalid_state_rule_raises(self, rule):
+        with pytest.raises(ValueError):
+            build_number_description(
+                "P4",
+                {
+                    "processor_type": "direct_value",
+                    "set_command_by_state": rule,
+                    "commands": {
+                        "enable_and_set": {"type": 0xCF},
+                        "disable_and_set": {"type": 0xCE},
+                    },
+                },
+            )
 
 
-@pytest.mark.asyncio
-async def test_number_set_native_value_uses_resolver_metadata_when_entity_config_has_no_set_command():
-    """Number command dispatch must resolve Gen2 metadata when entity config omits set command."""
-    client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
-    device = _number_device()
-    entity = LifeSmartNumber(
-        device,
-        "P4",
-        {
-            "description": "threshold",
-            "min": 10,
-            "max": 20,
-            "step": 1,
-            "conversion": "inverse",
-            "commands": {"read": {"type": 0x10}},
-        },
-        client,
-        "entry",
+class TestNumberA34Contracts:
+    """A3-4：number 平台迁移到 LifeSmartDeviceEntity 后的合同。"""
+
+    @pytest.fixture(autouse=True)
+    def _patch_unload(self, mock_hub_for_testing):
+        """teardown 卸载 entry 时不走真实 hub 卸载。"""
+
+    @pytest.mark.asyncio
+    async def test_dimmer_indicator_brightness_uses_sole_val_less_command(
+        self, hass: HomeAssistant
+    ):
+        """SL_SW_DM1 V1 的 P2 有固定值的 on/off 与无固定值的 set_brightness。"""
+        device = create_dimmer_motion_controller_v1()
+        client = _a34_client()
+
+        async with _a34_loaded_entry(hass, [device], client):
+            entity_id = _a34_entity_id(hass, device, "P2")
+            assert entity_id is not None
+            entity = _a34_entity(hass, entity_id)
+            assert entity.entity_description.set_command_name == "set_brightness"
+
+            await _a34_set_value(hass, entity_id, 5000)
+
+            expected = get_io_command_with_value(
+                device, "number", "P2", "set_brightness", 5000
+            )
+            client.async_send_single_command.assert_called_once_with(
+                device["agt"],
+                device["me"],
+                expected.idx,
+                expected.command_type,
+                expected.val,
+            )
+
+    @pytest.mark.parametrize(
+        ("current_type", "expected_type"),
+        [(0x81, TYPE_ENABLE_AND_SET), (0x80, TYPE_DISABLE_AND_SET)],
+        ids=["enabled-207", "disabled-206"],
     )
+    @pytest.mark.asyncio
+    async def test_threshold_command_follows_reported_type(
+        self, hass: HomeAssistant, current_type, expected_type
+    ):
+        """SL_OE_3C P4：按当前上报 type 的奇偶选 207/206，val 为 int。"""
+        device = _meter_plug({"type": current_type, "val": 3000})
+        client = _a34_client()
 
-    await entity.async_set_native_value(12)
+        async with _a34_loaded_entry(hass, [device], client):
+            entity_id = _a34_entity_id(hass, device, "P4")
+            assert float(hass.states.get(entity_id).state) == 3000
 
-    expected_set = get_io_command_with_value(device, "number", "P4", "set_value", 18)
-    client.async_send_single_command.assert_awaited_once_with(
-        "hub_number",
-        "noise_sensor",
-        expected_set.idx,
-        expected_set.command_type,
-        expected_set.val,
+            await _a34_set_value(hass, entity_id, 1500)
+
+            client.async_send_single_command.assert_called_once_with(
+                device["agt"], device["me"], "P4", expected_type, 1500
+            )
+            sent_val = client.async_send_single_command.call_args.args[4]
+            assert type(sent_val) is int
+
+    @pytest.mark.asyncio
+    async def test_threshold_without_reported_type_is_not_sent(
+        self, hass: HomeAssistant
+    ):
+        device = _meter_plug({"val": 3000})
+        client = _a34_client()
+
+        async with _a34_loaded_entry(hass, [device], client):
+            entity_id = _a34_entity_id(hass, device, "P4")
+
+            with pytest.raises(HomeAssistantError, match="no reported type"):
+                await _a34_set_value(hass, entity_id, 1500)
+
+            client.async_send_single_command.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_threshold_non_integer_is_not_sent(self, hass: HomeAssistant):
+        device = _meter_plug({"type": 0x81, "val": 3000})
+        client = _a34_client()
+
+        async with _a34_loaded_entry(hass, [device], client):
+            entity_id = _a34_entity_id(hass, device, "P4")
+
+            with pytest.raises(HomeAssistantError, match="not an integer"):
+                await _a34_set_value(hass, entity_id, 1500.5)
+
+            client.async_send_single_command.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_threshold_is_clamped_to_configured_maximum(
+        self, hass: HomeAssistant
+    ):
+        """HA 的 set_value 服务会先拒绝越界值，所以直接调实体方法验证夹取。"""
+        device = _meter_plug({"type": 0x81, "val": 3000})
+        client = _a34_client()
+
+        async with _a34_loaded_entry(hass, [device], client):
+            entity = _a34_entity(hass, _a34_entity_id(hass, device, "P4"))
+
+            await entity.async_set_native_value(4000)
+
+            client.async_send_single_command.assert_called_once_with(
+                device["agt"], device["me"], "P4", TYPE_ENABLE_AND_SET, 3500
+            )
+
+    @pytest.mark.asyncio
+    async def test_parallel_updates_and_entity_naming(self, hass: HomeAssistant):
+        """T1：PARALLEL_UPDATES 为 0；名称按 has_entity_name 取 IO 名称或键。"""
+        assert number_module.PARALLEL_UPDATES == 0
+        named = _meter_plug({"type": 0x81, "val": 3000}, name="Threshold")
+        unnamed = _meter_plug({"type": 0x81, "val": 3000})
+        unnamed.update({"me": "meter_unnamed", "name": "Unnamed Plug"})
+        same_as_key = _meter_plug({"type": 0x81, "val": 3000}, name="P4")
+        same_as_key.update({"me": "meter_keyname", "name": "Keyname Plug"})
+
+        async with _a34_loaded_entry(hass, [named, unnamed, same_as_key]):
+            registry = er.async_get(hass)
+            for device, expected_name in (
+                (named, "Threshold"),
+                (unnamed, "P4"),
+                (same_as_key, "P4"),
+            ):
+                entity_id = _a34_entity_id(hass, device, "P4")
+                entry = registry.async_get(entity_id)
+                assert entry.has_entity_name is True
+                assert entry.original_name == expected_name
+                assert _a34_entity(hass, entity_id).has_entity_name is True
+
+    @pytest.mark.parametrize(
+        ("error", "translation_key", "reauth", "placeholders"),
+        [
+            (5, "command_failed", False, {"code": "5"}),
+            (LifeSmartAuthError("expired", 10005), "auth_error", True, None),
+            (LifeSmartAPIError("boom", 10008), "api_error", False, None),
+            (ConnectionResetError("lost"), "communication_error", False, None),
+        ],
+        ids=["command_failed", "auth_error", "api_error", "communication_error"],
     )
+    @pytest.mark.asyncio
+    async def test_set_value_command_error_mapping(
+        self, hass: HomeAssistant, error, translation_key, reauth, placeholders
+    ):
+        """T2：命令错误按类型映射；失败时状态不变，仅凭据错误发起 reauth。"""
+        device = _meter_plug({"type": 0x81, "val": 3000})
+        client = _a34_client()
+        if isinstance(error, int):
+            client.async_send_single_command.return_value = error
+        else:
+            client.async_send_single_command.side_effect = error
+
+        async with _a34_loaded_entry(hass, [device], client) as (entry, _):
+            entity_id = _a34_entity_id(hass, device, "P4")
+            before = hass.states.get(entity_id).state
+
+            with pytest.raises(HomeAssistantError) as exc_info:
+                await _a34_set_value(hass, entity_id, 1500)
+
+            assert exc_info.value.translation_domain == DOMAIN
+            assert exc_info.value.translation_key == translation_key
+            if placeholders is not None:
+                assert exc_info.value.translation_placeholders == placeholders
+            await hass.async_block_till_done()
+            flows = list(entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+            assert len(flows) == (1 if reauth else 0)
+            assert hass.states.get(entity_id).state == before
+
+    @pytest.mark.asyncio
+    async def test_missing_device_is_unavailable_and_push_restores(
+        self, hass: HomeAssistant
+    ):
+        """T3：设备缺失致不可用；该 IO 的推送让实体恢复可用并带上新值。"""
+        device = _meter_plug({"type": 0x81, "val": 3000})
+
+        async with _a34_loaded_entry(hass, [device]) as (_, get_devices):
+            entity_id = _a34_entity_id(hass, device, "P4")
+            get_devices.return_value = []
+            await _a34_refresh(hass)
+            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+            await _a34_push(hass, device, "P4", {"type": 0x81, "val": 2000})
+            assert float(hass.states.get(entity_id).state) == 2000
+
+    @pytest.mark.asyncio
+    async def test_missing_io_is_unknown_and_stays_available(
+        self, hass: HomeAssistant
+    ):
+        """T3：设备数据里没有 P4 时实体照常创建，状态未知而非不可用。"""
+        device = _meter_plug(None)
+
+        async with _a34_loaded_entry(hass, [device]) as (_, get_devices):
+            entity_id = _a34_entity_id(hass, device, "P4")
+            assert entity_id is not None
+            assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+            with_io = copy.deepcopy(device)
+            with_io["data"]["P4"] = {"type": 0x81, "val": 2500}
+            get_devices.return_value = [with_io]
+            await _a34_refresh(hass)
+            assert float(hass.states.get(entity_id).state) == 2500
+
+            get_devices.return_value = [device]
+            await _a34_refresh(hass)
+            assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+    @pytest.mark.asyncio
+    async def test_non_numeric_io_value_is_unknown(self, hass: HomeAssistant):
+        """val 无法转成数值（或为布尔）时数值为 None。"""
+        device = _meter_plug({"type": 0x81, "val": 3000})
+
+        async with _a34_loaded_entry(hass, [device]):
+            entity_id = _a34_entity_id(hass, device, "P4")
+
+            await _a34_push(hass, device, "P4", {"type": 0x81, "val": "bad"})
+            assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+            await _a34_push(hass, device, "P4", {"type": 0x81, "val": 1500})
+            assert float(hass.states.get(entity_id).state) == 1500
+
+            await _a34_push(hass, device, "P4", {"type": 0x81, "val": True})
+            assert hass.states.get(entity_id).state == STATE_UNKNOWN
 
 
-def test_number_conversion_modes_and_invalid_device_values_are_deterministic():
-    """Number entity conversion helpers should cover supported real config modes."""
-    direct = LifeSmartNumber(
-        _number_device(),
-        "P1",
-        {"description": "direct", "min": 0, "max": 100},
-        SimpleNamespace(async_send_command=AsyncMock()),
-        "entry",
-    )
-    percentage = LifeSmartNumber(
-        _number_device(),
-        "P2",
-        {"description": "percent", "min": 10, "max": 30, "conversion": "percentage"},
-        SimpleNamespace(async_send_command=AsyncMock()),
-        "entry",
-    )
-    scaled = LifeSmartNumber(
-        _number_device(),
-        "P3",
-        {
-            "description": "scaled",
-            "min": 0,
-            "max": 100,
-            "conversion": "scale",
-            "scale": 4,
-        },
-        SimpleNamespace(async_send_command=AsyncMock()),
-        "entry",
-    )
-    inverse = LifeSmartNumber(
-        _number_device(),
-        "P4",
-        {"description": "inverse", "min": 10, "max": 20, "conversion": "inverse"},
-        SimpleNamespace(async_send_command=AsyncMock()),
-        "entry",
-    )
-
-    assert direct._convert_to_device_value(12.5) == 12.5
-    assert direct._convert_from_device_value("12.5") == 12.5
-    assert percentage._convert_to_device_value(20) == 50
-    assert percentage._convert_from_device_value(75) == 25
-    assert scaled._convert_to_device_value(6.5) == 26
-    assert scaled._convert_from_device_value(26) == 6.5
-    assert inverse._convert_to_device_value(12) == 18
-    assert inverse._convert_from_device_value(18) == 12
-    assert direct._convert_from_device_value(None) is None
-    assert direct._convert_from_device_value("not-a-number") is None
+def _declared_number_io_configs():
+    """静态设备规格里声明的全部 number IO 配置（含各版本模式）。"""
+    for devtype, spec in DEVICE_SPECS_DATA.items():
+        for container in (spec, *spec.get("version_modes", {}).values()):
+            number = container.get("platforms", {}).get("number")
+            if number:
+                for io_key, io_config in number["io_configs"].items():
+                    yield devtype, io_key, io_config
 
 
-async def test_number_update_processes_io_data_and_writes_ha_state(hass, monkeypatch):
-    """Global refresh should process IO payload before storing native value."""
-    device = _number_device({"P3": {"val": 26}})
-    entity = LifeSmartNumber(
-        device,
-        "P3",
-        {
-            "description": "scaled",
-            "min": 0,
-            "max": 100,
-            "conversion": "scale",
-            "scale": 2,
-            "processor_type": "direct_value",
-        },
-        SimpleNamespace(async_send_command=AsyncMock()),
-        "entry",
-    )
-    writes = []
-    monkeypatch.setattr(entity, "async_write_ha_state", lambda: writes.append(True))
-    hub = create_mock_hub([], MagicMock())
-    attach_hub(hass, hub, entry_id="entry")
-    hub.get_devices.return_value = [device]
-    entity.hass = hass
+def test_every_declared_number_io_config_builds_a_description():
+    """静态规格里的 number IO 都能构造描述，setup 不会因配置抛 ValueError。"""
+    declared = list(_declared_number_io_configs())
 
-    entity._handle_global_refresh()
-
-    assert entity.native_value == 13
-    assert writes == [True]
+    assert declared
+    for devtype, io_key, io_config in declared:
+        description = build_number_description(io_key, io_config)
+        assert description.key == io_key, devtype
+        assert description.ios[io_key].processor_type, devtype
 
 
-async def test_number_update_ignores_missing_io_data(hass, monkeypatch):
-    """Missing IO payload should not force unavailable or write stale HA state."""
-    device = _number_device({})
-    entity = LifeSmartNumber(
-        device,
-        "missing",
-        {"description": "missing", "min": 0, "max": 100},
-        SimpleNamespace(async_send_command=AsyncMock()),
-        "entry",
-    )
-    writes = []
-    monkeypatch.setattr(entity, "async_write_ha_state", lambda: writes.append(True))
-    hub = create_mock_hub([], MagicMock())
-    attach_hub(hass, hub, entry_id="entry")
-    hub.get_devices.return_value = [device]
-    entity.hass = hass
-
-    entity._handle_global_refresh()
-
-    assert entity.native_value is None
-    assert writes == []
+def test_removed_number_mapping_helpers_are_gone():
+    """旧的 number 映射辅助函数已删除。"""
+    assert not hasattr(number_module, "_get_number_mapping")
+    assert not hasattr(number_module, "_get_number_platform_config")

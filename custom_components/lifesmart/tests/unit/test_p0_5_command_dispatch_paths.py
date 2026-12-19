@@ -17,7 +17,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.lifesmart.button import LifeSmartButton
+from custom_components.lifesmart.button import (
+    LifeSmartButton,
+    build_button_description,
+)
 from custom_components.lifesmart.core.command_dispatch import (
     _raise_for_command,
     async_run_command,
@@ -30,19 +33,23 @@ from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
     LifeSmartAuthError,
 )
-from custom_components.lifesmart.fan import LifeSmartFan
 from custom_components.lifesmart.light import (
     LifeSmartBrightnessLight,
     LifeSmartDualIORGBWLight,
 )
-from custom_components.lifesmart.number import LifeSmartNumber
-from custom_components.lifesmart.siren import LifeSmartSiren
+from custom_components.lifesmart.number import (
+    LifeSmartNumber,
+    build_number_description,
+)
+from custom_components.lifesmart.siren import (
+    LifeSmartSiren,
+    build_siren_description,
+)
 from custom_components.lifesmart.core.resolver import get_device_resolver
 from custom_components.lifesmart.switch import (
     LifeSmartSwitch,
     build_switch_description,
 )
-from custom_components.lifesmart.valve import LifeSmartValve
 from custom_components.lifesmart.core.config.effect_mappings import DYN_EFFECT_MAP
 from custom_components.lifesmart.tests.utils.helpers import (
     attach_hub,
@@ -55,18 +62,19 @@ from custom_components.lifesmart.tests.utils.typed_factories import (
 
 
 @pytest.mark.asyncio
-async def test_sl_p_sw_button_p1_press_uses_resolved_command_metadata():
+async def test_sl_p_sw_button_p1_press_uses_resolved_command_metadata(hass):
     """SL_P_SW button P1 press must dispatch device_specs/resolver command metadata."""
     device = create_gen2_devices(["SL_P_SW"])[0]
     client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
+    entry = attach_hub(hass, create_mock_hub([device], client), entry_id="entry-p0-5")
+    resolver = get_device_resolver()
+    config = resolver.resolve_device_config(device).device_config
+    io_config = resolver.get_io_config(device, "button", "P1")
     button = LifeSmartButton(
-        raw_device=device,
-        client=client,
-        entry_id="entry-p0-5",
-        sub_device_key="P1",
-        sub_device_data=device["data"]["P1"],
-        button_config={},
+        entry, device, config.model, build_button_description("P1", io_config)
     )
+    button.hass = hass
+    button.entity_id = "button.p0_5_sl_p_sw_p1"
 
     await button.async_press()
 
@@ -295,89 +303,29 @@ def _client_base_with_send_spy(monkeypatch) -> LifeSmartClientBase:
 
 
 @pytest.mark.asyncio
-async def test_synthetic_fan_boundary_turn_on_uses_resolved_command_metadata(
-    monkeypatch,
-):
-    """PURE UNIT/SYNTHETIC boundary; not release-positive metadata evidence."""
-    import custom_components.lifesmart.fan as fan_module
-
-    device = _command_device("P0_5_FAN")
-    resolver = _patch_command_resolver(
-        monkeypatch,
-        {"on": {"idx": "FAN_META", "type": 901, "val": 77}},
-    )
-    monkeypatch.setattr(
-        fan_module,
-        "_get_enhanced_io_config",
-        lambda device, sub_key: {"description": "Fan", "data_type": "fan", "rw": "rw"},
-    )
-    monkeypatch.setattr(
-        fan_module,
-        "process_io_data",
-        lambda io_config, data: {"is_on": False, "speed_level": 1},
-    )
-    client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
-    fan = LifeSmartFan(device, client, "entry-p0-5", "P1", device["data"]["P1"])
-
-    await fan.async_turn_on()
-
-    expected_val = fan_module.FAN_SPEED_LEVELS[len(fan_module.FAN_SPEED_LEVELS) // 2]
-    resolver.get_io_config.assert_called_with(device, "fan", "P1")
-    client.async_send_single_command.assert_awaited_once_with(
-        "hub-p0-5", "device-p0-5", "FAN_META", 901, expected_val
-    )
-
-
-@pytest.mark.asyncio
-async def test_synthetic_valve_boundary_open_uses_resolved_command_metadata(
-    monkeypatch, hass
-):
-    """PURE UNIT/SYNTHETIC boundary; not release-positive metadata evidence."""
-    device = _command_device("P0_5_VALVE")
-    resolver = _patch_command_resolver(
-        monkeypatch,
-        {"on": {"idx": "VALVE_META", "type": 902, "val": 88}},
-    )
-    monkeypatch.setattr(LifeSmartValve, "_get_io_config", lambda self, metric: None)
-    client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
-    valve = LifeSmartValve(device, client, "entry-p0-5", "P1", device["data"]["P1"])
-    valve.hass = hass
-    valve.entity_id = "valve.p0_5"
-    valve.async_write_ha_state = MagicMock()
-
-    await valve.async_open_valve()
-
-    resolver.get_io_config.assert_any_call(device, "valve", "P1")
-    client.async_send_single_command.assert_awaited_once_with(
-        "hub-p0-5", "device-p0-5", "VALVE_META", 902, 88
-    )
-    assert valve.is_closed is False
-
-
-@pytest.mark.asyncio
-async def test_synthetic_siren_boundary_turn_off_uses_resolved_command_metadata(
-    monkeypatch, hass
-):
+async def test_synthetic_siren_boundary_turn_off_uses_resolved_command_metadata(hass):
     """PURE UNIT/SYNTHETIC boundary; not release-positive metadata evidence."""
     device = _command_device("P0_5_SIREN")
-    resolver = _patch_command_resolver(
-        monkeypatch,
-        {"off": {"idx": "SIREN_META", "type": 903, "val": 99}},
-    )
     client = SimpleNamespace(
         async_send_single_command=AsyncMock(return_value=0),
         async_send_command=AsyncMock(
             side_effect=AssertionError("legacy siren send used")
         ),
     )
-    siren = LifeSmartSiren(device, client, "entry-p0-5", "P1", device["data"]["P1"])
+    entry = attach_hub(hass, create_mock_hub([device], client), entry_id="entry-p0-5")
+    io_config = {
+        "processor_type": "type_bit_0_switch",
+        "commands": {"off": {"idx": "SIREN_META", "type": 903, "val": 99}},
+    }
+    siren = LifeSmartSiren(
+        entry, device, "P0_5_SIREN", build_siren_description("P1", io_config)
+    )
     siren.hass = hass
     siren.entity_id = "siren.p0_5"
     siren.async_write_ha_state = MagicMock()
 
     await siren.async_turn_off()
 
-    resolver.get_io_config.assert_any_call(device, "siren", "P1")
     client.async_send_single_command.assert_awaited_once_with(
         "hub-p0-5", "device-p0-5", "SIREN_META", 903, 99
     )
@@ -464,36 +412,31 @@ async def test_climate_set_hvac_mode_uses_resolved_command_metadata(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_number_set_value_uses_resolved_command_metadata(monkeypatch):
+async def test_number_set_value_uses_resolved_command_metadata(hass):
     """Number set_value must dispatch through command metadata, not async_send_command."""
     device = _command_device("P0_5_NUMBER")
-    resolver = _patch_command_resolver(
-        monkeypatch,
-        {"set_value": {"idx": "NUMBER_META", "type": 931}},
-    )
     client = SimpleNamespace(
         async_send_single_command=AsyncMock(return_value=0),
         async_send_command=AsyncMock(
             side_effect=AssertionError("legacy number send used")
         ),
     )
+    entry = attach_hub(hass, create_mock_hub([device], client), entry_id="entry-p0-5")
+    io_config = {
+        "processor_type": "direct_value",
+        "min_value": 0,
+        "max_value": 100,
+        "step": 1,
+        "commands": {"set_value": {"idx": "NUMBER_META", "type": 931}},
+    }
     number = LifeSmartNumber(
-        device,
-        "P1",
-        {
-            "name": "Number",
-            "min_value": 0,
-            "max_value": 100,
-            "step": 1,
-            "commands": {"set_value": {"type": 931}},
-        },
-        client,
-        "entry",
+        entry, device, "P0_5_NUMBER", build_number_description("P1", io_config)
     )
+    number.hass = hass
+    number.entity_id = "number.p0_5"
 
     await number.async_set_native_value(62)
 
-    resolver.get_io_config.assert_any_call(device, "number", "P1")
     client.async_send_single_command.assert_awaited_once_with(
         "hub-p0-5", "device-p0-5", "NUMBER_META", 931, 62
     )
@@ -565,7 +508,7 @@ async def test_missing_fan_valve_siren_command_metadata_does_not_send(monkeypatc
         lambda: resolver,
     )
 
-    for platform in ("fan", "valve", "siren"):
+    for platform in ("siren",):
         with pytest.raises(HomeAssistantError, match="command metadata"):
             await async_send_io_command(client, device, platform, "P1", "on")
 
