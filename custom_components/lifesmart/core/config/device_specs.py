@@ -7572,17 +7572,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                             },
                         },
                     },
-                    "MODE": {
-                        "description": "mode",
-                        "data_type": "mode_config",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "commands": {
-                            "set_mode": {
-                                "type": CMD_TYPE_SET_VAL,
-                            },
-                        },
-                    },
                 }
             },
             "sensor": {
@@ -8178,6 +8167,14 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                         "conversion": "type_bit_0",
                         "processor_type": "type_bit_0_switch",
                         "commands": {
+                            "on": {
+                                "type": CMD_TYPE_ON,
+                                "val": 1,
+                            },
+                            "off": {
+                                "type": CMD_TYPE_OFF,
+                                "val": 0,
+                            },
                             "unmute": {
                                 "type": CMD_TYPE_ON,
                                 "val": 1,

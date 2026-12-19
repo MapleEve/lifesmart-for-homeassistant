@@ -47,6 +47,7 @@ async def async_setup_entry(
     """建立 hub，按设备表转发平台。"""
     hub = LifeSmartHub(hass, config_entry)
     await hub.async_setup()
+    hub.resolve_devices()
     hub.platforms = _get_active_platforms(hub.get_devices())
     config_entry.runtime_data = hub
     config_entry.async_on_unload(

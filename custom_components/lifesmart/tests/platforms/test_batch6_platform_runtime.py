@@ -440,10 +440,14 @@ class TestBatch6NumberAndSwitchRuntimeBranches:
         assert inverse.available is True
 
     @pytest.mark.asyncio
-    async def test_开关resolver错误会刷新并使用元数据命令(self, monkeypatch, hass):
-        from custom_components.lifesmart.switch import LifeSmartSwitch
+    async def test_开关resolver错误会刷新并使用元数据命令(self, hass):
         from custom_components.lifesmart.core.command_dispatch import (
             get_io_command,
+        )
+        from custom_components.lifesmart.core.resolver import get_device_resolver
+        from custom_components.lifesmart.switch import (
+            LifeSmartSwitch,
+            build_switch_description,
         )
 
         client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
@@ -453,8 +457,16 @@ class TestBatch6NumberAndSwitchRuntimeBranches:
             data={"P1": {"type": CMD_TYPE_ON, "val": 1}},
             name="Nine Switch",
         )
+        hub = create_mock_hub([switch_device], client)
+        entry = attach_hub(hass, hub, entry_id="entry")
+        resolver = get_device_resolver()
+        config = resolver.resolve_device_config(switch_device).device_config
+        io_config = resolver.get_io_config(switch_device, "switch", "P1")
         switch = LifeSmartSwitch(
-            switch_device, "P1", client, "entry", {"type": CMD_TYPE_ON, "val": 1}
+            entry,
+            switch_device,
+            config.model,
+            build_switch_description("P1", io_config),
         )
         expected_on = get_io_command(switch_device, "switch", "P1", "on")
         expected_off = get_io_command(switch_device, "switch", "P1", "off")
@@ -464,7 +476,7 @@ class TestBatch6NumberAndSwitchRuntimeBranches:
         assert switch.device_class == SwitchDeviceClass.SWITCH
         assert switch.is_on is True
 
-        switch._handle_update({"type": CMD_TYPE_OFF, "val": 0})
+        switch._handle_push("P1", {"type": CMD_TYPE_OFF, "val": 0})
         assert switch.is_on is False
         await switch.async_turn_on()
         client.async_send_single_command.assert_awaited_with(
@@ -486,8 +498,6 @@ class TestBatch6NumberAndSwitchRuntimeBranches:
         assert switch.is_on is False
 
         # 全局刷新读 hub 当前设备表（hub.get_devices()），不读装载时交给 hub 的设备列表。
-        hub = create_mock_hub([], MagicMock())
-        attach_hub(hass, hub, entry_id="entry")
         hub.get_devices.return_value = [
             _device(
                 "SL_P_SW",
@@ -495,8 +505,9 @@ class TestBatch6NumberAndSwitchRuntimeBranches:
                 data={"P1": {"type": CMD_TYPE_ON, "val": 1}},
             )
         ]
-        await switch._handle_global_refresh()
+        switch._handle_refresh()
         assert switch.is_on is True
+        assert switch.available is True
 
         switch._attr_is_on = False
         hub.get_devices.return_value = [
@@ -506,32 +517,13 @@ class TestBatch6NumberAndSwitchRuntimeBranches:
                 data={"P1": {"type": CMD_TYPE_ON, "val": 1}},
             )
         ]
-        await switch._handle_global_refresh()
+        switch._handle_refresh()
         assert switch.is_on is False
+        assert switch.available is False
 
-        _fake_resolver(
-            monkeypatch,
-            io_config=None,
-            result=SimpleNamespace(success=True, device_config=None, error_message=""),
-        )
-        with pytest.raises(HomeAssistantError, match="No switch configuration"):
-            switch._parse_state({"type": CMD_TYPE_ON, "val": 1})
-
-        bad_io = {"processor_type": None, "conversion": None, "device_class": None}
-        _fake_resolver(
-            monkeypatch,
-            io_config=bad_io,
-            result=SimpleNamespace(success=True, device_config=None, error_message=""),
-        )
-        with pytest.raises(HomeAssistantError, match="Missing processor_type"):
-            switch._parse_state({"type": CMD_TYPE_ON, "val": 1})
-
-        _fake_resolver(
-            monkeypatch,
-            io_config=bad_io,
-            result=SimpleNamespace(
-                success=False, device_config=None, error_message="resolver failed"
-            ),
-        )
-        with pytest.raises(HomeAssistantError, match="resolver failed"):
-            switch._parse_state({"type": CMD_TYPE_ON, "val": 1})
+        with pytest.raises(ValueError):
+            build_switch_description(
+                "P1", {"processor_type": "type_bit_0_switch", "device_class": "bad"}
+            )
+        with pytest.raises(ValueError, match="Missing processor_type"):
+            build_switch_description("P1", {"processor_type": None})

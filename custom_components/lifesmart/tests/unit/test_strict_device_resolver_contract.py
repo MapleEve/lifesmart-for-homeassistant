@@ -301,7 +301,7 @@ def test_production_platform_io_processor_type_migration_ledger_is_exact():
                     elif not processor_registry.get_processor(processor_type):
                         pending_registry_types.add(processor_type)
 
-    assert scanned == 623
+    assert scanned == 622
     assert missing == EXPECTED_PLATFORM_IO_PROCESSOR_TYPE_MISSING
     assert pending_registry_types == PENDING_PROCESSOR_REGISTRY_TYPES
 

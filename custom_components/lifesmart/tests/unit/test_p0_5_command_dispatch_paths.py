@@ -37,9 +37,17 @@ from custom_components.lifesmart.light import (
 )
 from custom_components.lifesmart.number import LifeSmartNumber
 from custom_components.lifesmart.siren import LifeSmartSiren
-from custom_components.lifesmart.switch import LifeSmartSwitch
+from custom_components.lifesmart.core.resolver import get_device_resolver
+from custom_components.lifesmart.switch import (
+    LifeSmartSwitch,
+    build_switch_description,
+)
 from custom_components.lifesmart.valve import LifeSmartValve
 from custom_components.lifesmart.core.config.effect_mappings import DYN_EFFECT_MAP
+from custom_components.lifesmart.tests.utils.helpers import (
+    attach_hub,
+    create_mock_hub,
+)
 from custom_components.lifesmart.tests.utils.typed_factories import (
     create_gen2_devices,
     create_mock_config_data,
@@ -72,6 +80,21 @@ async def test_sl_p_sw_button_p1_press_uses_resolved_command_metadata():
     )
 
 
+def _build_p1_switch(hass, device, client) -> LifeSmartSwitch:
+    """按真实 SL_P_SW 配置经新签名构造 P1 开关实体。"""
+    entry = attach_hub(hass, create_mock_hub([device], client), entry_id="entry-p0-5")
+    resolver = get_device_resolver()
+    config = resolver.resolve_device_config(device).device_config
+    io_config = resolver.get_io_config(device, "switch", "P1")
+    switch = LifeSmartSwitch(
+        entry, device, config.model, build_switch_description("P1", io_config)
+    )
+    switch.hass = hass
+    switch.entity_id = "switch.p0_5_sl_p_sw_p1"
+    switch.async_write_ha_state = MagicMock()
+    return switch
+
+
 @pytest.mark.asyncio
 async def test_sl_p_sw_switch_turn_on_uses_commands_not_light_switch_helper(hass):
     """Switch writes must consume Gen2 commands and not legacy light helper calls."""
@@ -85,16 +108,7 @@ async def test_sl_p_sw_switch_turn_on_uses_commands_not_light_switch_helper(hass
             side_effect=AssertionError("legacy helper used")
         ),
     )
-    switch = LifeSmartSwitch(
-        raw_device=device,
-        sub_device_key="P1",
-        client=client,
-        entry_id="entry-p0-5",
-        sub_device_data=device["data"]["P1"],
-    )
-    switch.hass = hass
-    switch.entity_id = "switch.p0_5_sl_p_sw_p1"
-    switch.async_write_ha_state = MagicMock()
+    switch = _build_p1_switch(hass, device, client)
 
     await switch.async_turn_on()
 
@@ -175,19 +189,14 @@ async def test_sl_p_sw_switch_nonzero_dispatch_result_does_not_mark_on(hass):
     device = create_gen2_devices(["SL_P_SW"])[0]
     device["data"]["P1"]["type"] = 0
     client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=23))
-    switch = LifeSmartSwitch(
-        raw_device=device,
-        sub_device_key="P1",
-        client=client,
-        entry_id="entry-p0-5",
-        sub_device_data=device["data"]["P1"],
-    )
-    switch.hass = hass
-    switch.entity_id = "switch.p0_5_sl_p_sw_p1"
-    switch.async_write_ha_state = MagicMock()
+    switch = _build_p1_switch(hass, device, client)
 
-    with pytest.raises(HomeAssistantError, match="result=23"):
+    with pytest.raises(HomeAssistantError) as exc_info:
         await switch.async_turn_on()
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "command_failed"
+    assert exc_info.value.translation_placeholders == {"code": "23"}
 
     expected = get_io_command(device, "switch", "P1", "on")
     client.async_send_single_command.assert_awaited_once_with(
