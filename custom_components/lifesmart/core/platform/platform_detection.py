@@ -12,7 +12,6 @@ LifeSmart 平台检测工具模块。
 - 动态分类设备处理
 - 多平台设备支持
 - 子设备检测和过滤
-- Bitmask多设备生成支持
 """
 
 from typing import Any
@@ -162,21 +161,8 @@ def is_switch(device: dict) -> bool:
 
 
 def get_binary_sensor_subdevices(device: dict) -> list[str]:
-    """
-    获取设备的binary_sensor子设备列表。
-
-    增强版本：支持bitmask多设备生成。
-    """
-    # 获取基础平台映射
-    platforms = get_device_platform_mapping(device)
-    basic_subdevices = platforms.get("binary_sensor", [])
-
-    # 获取bitmask扩展的子设备
-    expanded_mapping = expand_bitmask_subdevices(device, "binary_sensor")
-    expanded_subdevices = expanded_mapping.get("binary_sensor", [])
-
-    # 合并并去重既有基础子设备（优先使用扩展版本）
-    return expanded_subdevices if expanded_subdevices else basic_subdevices
+    """获取设备的binary_sensor子设备列表。"""
+    return get_device_platform_mapping(device).get("binary_sensor", [])
 
 
 def get_climate_subdevices(device: dict) -> list[str]:
@@ -468,22 +454,16 @@ def get_binary_sensor_io_config(device: dict, sub_key: str) -> dict:
     """
     获取binary_sensor IO口的配置信息。
 
-    增强版本：支持bitmask虚拟子设备配置获取。
-
     从 Gen2 设备规格中提取指定IO口的binary_sensor配置。
 
     Args:
         device: 设备字典
-        sub_key: IO口键名，可能是虚拟子设备键
+        sub_key: IO口键名
 
     Returns:
         IO口的配置字典，包含device_class等信息
     """
-    # 检查是否为bitmask虚拟子设备
-    if is_bitmask_virtual_subdevice(sub_key):
-        return get_bitmask_virtual_subdevice_config(device, sub_key)
-
-    # 原始逻辑：从映射引擎获取配置
+    # 从映射引擎获取配置
     resolver = get_device_resolver()
     binary_sensor_config = resolver.get_platform_config(device, "binary_sensor")
 
@@ -513,92 +493,6 @@ def get_binary_sensor_io_config(device: dict, sub_key: str) -> dict:
         "value_template": io_config.get("value_template"),
         "state_mapping": io_config.get("state_mapping"),
     }
-
-
-def expand_bitmask_subdevices(
-    device: dict, platform: str = "binary_sensor"
-) -> dict[str, list[str]]:
-    """
-    扩展ALM类型的IO口为多个虚拟子设备。
-
-    使用新的ALM数据处理器架构，基于配置驱动的原则。
-    例如：ALM字段生成ALM_bit0, ALM_bit1, ALM_bit2等子设备。
-
-    Args:
-        device: 设备字典，包含设备信息和数据
-        platform: 目标平台名称
-
-    Returns:
-        扩展后的平台映射，格式: {"平台名": ["io1", "虚拟io1", "虚拟io2", ...]}
-    """
-    from ..data.processors.data_processors import is_alm_io_port, get_alm_subdevices
-    from ..resolver import get_device_resolver
-
-    device_data = device.get("data", {})
-
-    # 获取 Gen2 resolver 产出的原生平台 IO 配置。不要读取旧 top-level
-    # device_specs[platform] shape；当前生产规格在 platforms.<platform>.io_configs
-    # 下声明 IO，并由 resolver 规范化为平台 -> IO 字典。
-    platform_config = get_device_resolver().get_platform_config(device, platform)
-
-    if not platform_config:
-        return {}
-
-    expanded_mapping = {platform: []}
-
-    # 检查每个IO口是否为ALM类型
-    for io_port, io_config in platform_config.items():
-        if not isinstance(io_config, dict):
-            continue
-
-        # 检查是否存在实际数据
-        if io_port not in device_data:
-            continue
-
-        # 添加原始IO口
-        expanded_mapping[platform].append(io_port)
-
-        # 检查是否为ALM IO口
-        if is_alm_io_port(io_port):
-            # 获取ALM虚拟子设备
-            virtual_subdevices = get_alm_subdevices()
-
-            # 添加虚拟子设备到映射中
-            for virtual_key in virtual_subdevices.keys():
-                expanded_mapping[platform].append(virtual_key)
-
-    return expanded_mapping
-
-
-def get_bitmask_virtual_subdevice_config(device: dict, virtual_key: str) -> dict:
-    """
-    获取ALM虚拟子设备的配置。
-
-    使用新的ALM数据处理器架构，基于配置驱动的原则。
-
-    Args:
-        device: 设备字典
-        virtual_key: 虚拟子设备键，如"ALM_bit0"
-
-    Returns:
-        虚拟子设备的配置字典
-    """
-    from ..data.processors.data_processors import is_alm_io_port, get_alm_subdevices
-
-    # 解析虚拟键格式: {IO口}_bit{位号}
-    if "_bit" not in virtual_key:
-        return {}
-
-    source_io_port = virtual_key.split("_bit")[0]
-
-    # 检查是否为ALM IO口
-    if not is_alm_io_port(source_io_port):
-        return {}
-
-    # 获取ALM虚拟子设备配置
-    virtual_subdevices = get_alm_subdevices()
-
-    return virtual_subdevices.get(virtual_key, {})
 
 
 def is_switch_subdevice(device_type: str, sub_key: str) -> bool:
@@ -698,16 +592,3 @@ def is_sensor_subdevice(device_type: str, sub_key: str) -> bool:
     subdevices = get_sensor_subdevices(mock_device)
 
     return normalized_sub_key in subdevices
-
-
-def is_bitmask_virtual_subdevice(sub_key: str) -> bool:
-    """
-    判断是否为bitmask虚拟子设备。
-
-    Args:
-        sub_key: 子设备键名
-
-    Returns:
-        是否为虚拟子设备
-    """
-    return "_bit" in sub_key and sub_key.split("_bit")[-1].isdigit()

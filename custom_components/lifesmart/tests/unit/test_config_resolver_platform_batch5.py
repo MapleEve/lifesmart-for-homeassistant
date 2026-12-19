@@ -217,7 +217,6 @@ def test_strict_specs_without_fan_valve_siren_blocks_do_not_claim_support():
 
 def test_production_gen2_lock_alm_bitmask_expands_from_resolver_schema():
     """Real Gen2 lock specs expose ALM under platforms.*.io_configs via resolver."""
-    from custom_components.lifesmart.core.data.processors.data_processors import get_alm_subdevices
     from custom_components.lifesmart.core.resolver import get_device_resolver
 
     devtype = "SL_LK_LS"
@@ -239,10 +238,7 @@ def test_production_gen2_lock_alm_bitmask_expands_from_resolver_schema():
     assert platform_config is not None
     assert platform_config["ALM"]["data_type"] == "alarm_status"
 
-    expanded = pd.expand_bitmask_subdevices(device, "binary_sensor")
-    expected_virtual_bits = list(get_alm_subdevices().keys())
-    assert expanded == {"binary_sensor": ["ALM", *expected_virtual_bits]}
-    assert pd.get_binary_sensor_subdevices(device) == ["ALM", *expected_virtual_bits]
+    assert pd.get_binary_sensor_subdevices(device) == ["ALM"]
 
 
 def test_platform_detection_mapping_subdevices_and_io_config(monkeypatch):
@@ -346,10 +342,6 @@ def test_platform_detection_edge_cases_and_bitmask_helpers(monkeypatch):
     assert pd.get_device_effective_type({"devtype": "SL_SW", "fullCls": "root.sl_sw_v1"}) == "SL_SW_V1"
     assert pd.get_device_effective_type({"devtype": "SL_SW", "fullCls": "root.sl_sw_v2"}) == "SL_SW_V2"
     assert pd.get_device_effective_type({"devtype": "SL_SW", "fullCls": "root.sl_sw"}) == "SL_SW"
-    assert pd.is_bitmask_virtual_subdevice("ALM_bit0") is True
-    assert pd.is_bitmask_virtual_subdevice("ALM_bitx") is False
-    assert pd.get_bitmask_virtual_subdevice_config({}, "plain") == {}
-    assert pd.get_bitmask_virtual_subdevice_config({}, "NOPE_bit1") == {}
 
     slp_resolver = DummyResolver(platforms={"sensor": {"P1": {}}})
     monkeypatch.setattr(pd, "get_device_resolver", lambda: slp_resolver)
@@ -519,31 +511,6 @@ def test_batch5_remaining_pure_branch_edges(monkeypatch):
     no_light_config = DummyResolver(platforms={"light": {"L1": {}}}, platform_configs={"light": None})
     monkeypatch.setattr(pd, "get_device_resolver", lambda: no_light_config)
     assert pd.get_light_subdevices({"devtype": "LIGHT", "data": {}}) == ["L1"]
-
-    assert isinstance(pd.get_binary_sensor_io_config({"devtype": "ANY", "data": {}}, "ALM_bit0"), dict)
-
-    from custom_components.lifesmart.core import resolver as resolver_module
-
-    bitmask_resolver = DummyResolver(
-        platform_configs={
-            "binary_sensor": {
-                "BAD": "skip-me",
-                "MISS": {"description": "missing data"},
-                "ALM": {"description": "alarm", "data_type": "alarm_status"},
-            }
-        }
-    )
-    monkeypatch.setattr(resolver_module, "get_device_resolver", lambda: bitmask_resolver)
-    expanded = pd.expand_bitmask_subdevices({"devtype": "IGNORED", "data": {"ALM": {"val": 1}}}, "binary_sensor")
-    assert "ALM" in expanded["binary_sensor"]
-    assert "ALM_bit0" in expanded["binary_sensor"]
-    assert bitmask_resolver.platform_config_requests[-1][1] == "binary_sensor"
-    missing_metadata_resolver = DummyResolver(
-        platform_configs={"binary_sensor": {"ALM": {"description": "missing data_type"}}}
-    )
-    monkeypatch.setattr(resolver_module, "get_device_resolver", lambda: missing_metadata_resolver)
-    assert pd.expand_bitmask_subdevices({"devtype": "IGNORED", "data": {}}, "binary_sensor") == {"binary_sensor": []}
-    assert pd.expand_bitmask_subdevices({"devtype": "IGNORED", "data": {}}, "sensor") == {}
 
     resolver = DummyResolver(platforms={"cover": {"O": {}}}, source_mapping={"cover_features": {}})
     monkeypatch.setattr(pd, "get_device_resolver", lambda: resolver)
