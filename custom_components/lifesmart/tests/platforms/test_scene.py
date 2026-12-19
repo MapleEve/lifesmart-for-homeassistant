@@ -146,6 +146,31 @@ async def _a35_turn_on(hass: HomeAssistant, entity_id: str) -> None:
     )
 
 
+class TestSceneSetupFailure:
+    """不经 mock_hub_for_testing，直接验证 async_setup_entry 的失败语义。"""
+
+    @pytest.mark.parametrize(
+        "error",
+        [LifeSmartAPIError("boom", 10008), ConnectionResetError("lost")],
+        ids=["api_error", "os_error"],
+    )
+    @pytest.mark.asyncio
+    async def test_scene_list_failure_raises_platform_not_ready(
+        self, hass: HomeAssistant, error
+    ):
+        """SceneGet 失败时抛 PlatformNotReady，原因保留为 __cause__。"""
+        client = _a35_client()
+        client.async_get_scene_list.side_effect = error
+        entry = attach_hub(hass, _a35_hub(client), entry_id=_A35_ENTRY_ID)
+        add_entities = MagicMock()
+
+        with pytest.raises(PlatformNotReady, match=_HUB_A) as exc_info:
+            await scene_module.async_setup_entry(hass, entry, add_entities)
+
+        assert exc_info.value.__cause__ is error
+        add_entities.assert_not_called()
+
+
 class TestSceneA35Contracts:
     """A3-5：scene 平台重建为云端 SceneGet/SceneSet 后的合同。"""
 
@@ -198,27 +223,6 @@ class TestSceneA35Contracts:
         ):
             client.async_get_scene_list.assert_not_awaited()
             assert _a35_scene_entries(hass) == []
-
-    @pytest.mark.parametrize(
-        "error",
-        [LifeSmartAPIError("boom", 10008), ConnectionResetError("lost")],
-        ids=["api_error", "os_error"],
-    )
-    @pytest.mark.asyncio
-    async def test_scene_list_failure_raises_platform_not_ready(
-        self, hass: HomeAssistant, error
-    ):
-        """SceneGet 失败时抛 PlatformNotReady，原因保留为 __cause__。"""
-        client = _a35_client()
-        client.async_get_scene_list.side_effect = error
-        entry = attach_hub(hass, _a35_hub(client), entry_id=_A35_ENTRY_ID)
-        add_entities = MagicMock()
-
-        with pytest.raises(PlatformNotReady, match=_HUB_A) as exc_info:
-            await scene_module.async_setup_entry(hass, entry, add_entities)
-
-        assert exc_info.value.__cause__ is error
-        add_entities.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_turn_on_sets_scene_by_name(self, hass: HomeAssistant):
