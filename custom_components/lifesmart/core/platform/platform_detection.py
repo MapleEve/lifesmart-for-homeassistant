@@ -484,11 +484,8 @@ def get_binary_sensor_io_config(device: dict, sub_key: str) -> dict:
         return get_bitmask_virtual_subdevice_config(device, sub_key)
 
     # 原始逻辑：从映射引擎获取配置
-    device_type = get_device_effective_type(device)
     resolver = get_device_resolver()
-    binary_sensor_config = resolver.get_platform_config(
-        {"devtype": device_type, "data": device.get("data", {})}, "binary_sensor"
-    )
+    binary_sensor_config = resolver.get_platform_config(device, "binary_sensor")
 
     # 获取binary_sensor平台的原生Gen2 IO配置。
     if not binary_sensor_config:

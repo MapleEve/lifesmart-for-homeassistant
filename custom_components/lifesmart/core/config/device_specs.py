@@ -898,6 +898,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                                 "description": "motion",
                                 "data_type": "motion_status",
                                 "conversion": "direct_value",
+                                "processor_type": "motion_sensor",
                                 "device_class": "motion",
                             },
                         },
@@ -908,6 +909,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                                 "description": "illuminance",
                                 "data_type": "illuminance",
                                 "conversion": "direct_value",
+                                "processor_type": "direct_value",
                                 "device_class": "illuminance",
                                 "unit_of_measurement": "lx",
                                 "state_class": "measurement",
@@ -920,6 +922,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                                 "description": "indicator_brightness",
                                 "data_type": "indicator_brightness",
                                 "conversion": "direct_value",
+                                "processor_type": "direct_value",
                                 "min_value": 0,
                                 "max_value": 65535,
                                 "commands": {
@@ -940,6 +943,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                                 "description": "dimming_control",
                                 "data_type": "dimming_config",
                                 "conversion": "direct_value",
+                                "processor_type": "direct_value",
                                 "commands": {
                                     "set_config": {
                                         "type": CMD_TYPE_SET_CONFIG,
@@ -951,6 +955,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                                 "description": "dynamic_control",
                                 "data_type": "dynamic_config",
                                 "conversion": "direct_value",
+                                "processor_type": "direct_value",
                                 "commands": {
                                     "set_config": {
                                         "type": CMD_TYPE_SET_CONFIG,
@@ -1003,6 +1008,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                                 "description": "indicator_brightness",
                                 "data_type": "indicator_brightness",
                                 "conversion": "direct_value",
+                                "processor_type": "direct_value",
                                 "min_value": 0,
                                 "max_value": 65535,
                                 "commands": {
@@ -6694,6 +6700,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                             "description": "open_curtain",
                             "data_type": "binary_switch",
                             "conversion": "type_bit_0",
+                            "processor_type": "type_bit_0_switch",
                             "commands": {
                                 "open": {
                                     "type": CMD_TYPE_ON,
@@ -6705,6 +6712,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                             "description": "close_curtain",
                             "data_type": "binary_switch",
                             "conversion": "type_bit_0",
+                            "processor_type": "type_bit_0_switch",
                             "commands": {
                                 "close": {
                                     "type": CMD_TYPE_ON,
@@ -6716,6 +6724,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                             "description": "curtain",
                             "data_type": "binary_switch",
                             "conversion": "type_bit_0",
+                            "processor_type": "type_bit_0_switch",
                             "commands": {
                                 "stop": {
                                     "type": CMD_TYPE_ON,
@@ -6958,6 +6967,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                             "description": "curtain",
                             "data_type": "binary_switch",
                             "conversion": "type_bit_0",
+                            "processor_type": "type_bit_0_switch",
                             "commands": {
                                 "open": {
                                     "type": CMD_TYPE_ON,
@@ -6969,6 +6979,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                             "description": "curtain",
                             "data_type": "binary_switch",
                             "conversion": "type_bit_0",
+                            "processor_type": "type_bit_0_switch",
                             "commands": {
                                 "close": {
                                     "type": CMD_TYPE_ON,
@@ -6980,6 +6991,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                             "description": "curtain",
                             "data_type": "binary_switch",
                             "conversion": "type_bit_0",
+                            "processor_type": "type_bit_0_switch",
                             "commands": {
                                 "stop": {
                                     "type": CMD_TYPE_ON,
@@ -8271,18 +8283,11 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                 },
             },
             "sensor": {
-                "P4": {
-                    "description": "temperature",
-                    "data_type": "temperature",
-                    "conversion": "v_field",
-                    "device_class": "temperature",
-                    "unit_of_measurement": "°C",
-                    "state_class": "measurement",
-                },
                 "P5": {
                     "description": "switch",
                     "data_type": "device_type",
                     "conversion": "direct_value",
+                    "processor_type": "direct_value",
                 },
             },
         },
@@ -8293,6 +8298,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                     "description": "switch",
                     "data_type": "binary_switch",
                     "conversion": "type_bit_0",
+                    "processor_type": "type_bit_0_switch",
                     "commands": {
                         "on": {
                             "type": CMD_TYPE_ON,
@@ -8308,6 +8314,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                     "description": "temperature",
                     "data_type": "temperature",
                     "conversion": "v_field",
+                    "processor_type": "v_field",
                     "device_class": "temperature",
                     "unit_of_measurement": "°C",
                     "state_class": "measurement",
@@ -8316,11 +8323,13 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                     "description": "switch",
                     "data_type": "device_type",
                     "conversion": "direct_value",
+                    "processor_type": "direct_value",
                 },
                 "P6": {
                     "description": "switch",
                     "data_type": "config_bitmask",
                     "conversion": "direct_value",
+                    "processor_type": "direct_value",
                     "commands": {
                         "set_config": {
                             "type": CMD_TYPE_SET_RAW_ON,
@@ -8331,6 +8340,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                     "description": "mode",
                     "data_type": "hvac_mode",
                     "conversion": "direct_value",
+                    "processor_type": "direct_value",
                     "commands": {
                         "set_config": {
                             "type": CMD_TYPE_SET_CONFIG,
@@ -8341,6 +8351,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                     "description": "target_temperature",
                     "data_type": "temperature",
                     "conversion": "v_field",
+                    "processor_type": "v_field",
                     "device_class": "temperature",
                     "unit_of_measurement": "°C",
                     "commands": {
@@ -8353,6 +8364,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                     "description": "target_fan_speed",
                     "data_type": "fan_speed",
                     "conversion": "direct_value",
+                    "processor_type": "direct_value",
                     "commands": {
                         "set_config": {
                             "type": CMD_TYPE_SET_CONFIG,
@@ -8369,6 +8381,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                     "description": "fan_speed",
                     "data_type": "fan_speed",
                     "conversion": "direct_value",
+                    "processor_type": "direct_value",
                 },
             },
             "binary_sensor": {
@@ -8376,12 +8389,14 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                     "description": "valve",
                     "data_type": "valve_status",
                     "conversion": "direct_value",
+                    "processor_type": "type_bit_0_switch",
                     "device_class": "opening",
                 },
                 "P3": {
                     "description": "valve",
                     "data_type": "valve_status",
                     "conversion": "direct_value",
+                    "processor_type": "type_bit_0_switch",
                     "device_class": "opening",
                 },
             },

@@ -7,6 +7,7 @@ examples such as cam are intentionally outside this resolver contract.
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 import custom_components.lifesmart.core.resolver as resolver_module
@@ -264,25 +265,43 @@ def test_production_device_specs_data_excludes_virtual_test_and_matches_strict_c
 
 
 def test_production_platform_io_processor_type_migration_ledger_is_exact():
-    """Production platform IO state processors must be explicit or ledgered.
+    """Every preprocessed production platform IO must declare a processor_type.
 
-    This is a read-only strict coverage probe for the device_specs mechanical
-    migration. It intentionally allows only the unresolved SL_P_SW write-only
-    button IOs that had no old conversion value to migrate.
+    Scans the preprocessor output the resolver consumes: (devtype, source,
+    platform, io) over root ``platforms``, ``_version_configs[v].platforms`` and
+    ``_mode_configs[m].platforms``, wildcard IOs included.
     """
+    static_configs = preprocessor_module.ExtendedStaticConfigPreprocessor(
+        copy.deepcopy(DEVICE_SPECS_DATA)
+    ).generate_static_configs()
     missing: set[tuple[str, str, str, str]] = set()
     pending_registry_types: set[str] = set()
     processor_registry = get_processor_registry()
+    scanned = 0
 
-    for device_type, spec in DEVICE_SPECS_DATA.items():
-        for platform, platform_config in spec.get("platforms", {}).items():
-            for io_key, io_config in _platform_ios(platform_config).items():
-                processor_type = io_config.get("processor_type")
-                if not processor_type:
-                    missing.add((device_type, "platforms", platform, io_key))
-                elif not processor_registry.get_processor(processor_type):
-                    pending_registry_types.add(processor_type)
+    for device_type, static_config in static_configs.items():
+        sources = [("platforms", static_config["platforms"])]
+        sources += [
+            (f"version:{version}", version_config["platforms"])
+            for version, version_config in static_config.get(
+                "_version_configs", {}
+            ).items()
+        ]
+        sources += [
+            (f"mode:{mode}", mode_config["platforms"])
+            for mode, mode_config in static_config.get("_mode_configs", {}).items()
+        ]
+        for source, platforms in sources:
+            for platform, io_configs in platforms.items():
+                for io_key, io_config in io_configs.items():
+                    scanned += 1
+                    processor_type = io_config.get("processor_type")
+                    if not processor_type:
+                        missing.add((device_type, source, platform, io_key))
+                    elif not processor_registry.get_processor(processor_type):
+                        pending_registry_types.add(processor_type)
 
+    assert scanned == 623
     assert missing == EXPECTED_PLATFORM_IO_PROCESSOR_TYPE_MISSING
     assert pending_registry_types == PENDING_PROCESSOR_REGISTRY_TYPES
 

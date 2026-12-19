@@ -35,6 +35,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -59,9 +60,12 @@ from custom_components.lifesmart.core.exceptions import (
 from custom_components.lifesmart.core.helpers import generate_unique_id
 from custom_components.lifesmart.core.hub import LifeSmartHub, LifeSmartStateManager
 from ..utils.typed_factories import (
+    GEN2_DEVICE_FACTORIES,
+    create_dimmer_motion_controller_v1,
     create_gen2_devices,
     create_mock_config_data,
     create_mock_failed_oapi_client,
+    create_nature_switch_panel,
     create_mock_config_data_with_validation,
     create_virtual_test_devices,
 )
@@ -1724,3 +1728,91 @@ class TestEntryLifecycleContracts:
         assert received == {name: [msg] for name, (msg, _uid) in packets.items()}
 
         assert await hass.config_entries.async_unload(mock_local_config_entry.entry_id)
+
+
+# ==================== 规格 processor_type 补键后的平台装载测试类 ====================
+
+class TestSpecProcessorTypePlatformLoading:
+    """A3a-0：规格补齐 processor_type 后，binary_sensor / sensor 平台能装载。"""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("device_factory", "platform", "expected_ios"),
+        [
+            # SL_NATURE climate_mode：p72 阀门 P2/P3（PM 裁决保留为 type_bit_0_switch）
+            (GEN2_DEVICE_FACTORIES["SL_NATURE"], "binary_sensor", {"P2", "P3"}),
+            # SL_NATURE switch_mode：p74（2.14.2）只有 P5，sensor P4 已删除
+            (create_nature_switch_panel, "sensor", {"P5"}),
+        ],
+        ids=["climate_mode", "switch_mode"],
+    )
+    async def test_sl_nature_modes_load_binary_sensor_and_sensor_platforms(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+        mock_client: MagicMock,
+        mock_hub_for_testing,
+        caplog,
+        device_factory,
+        platform,
+        expected_ios,
+    ):
+        """补键后平台装载不报错，且注册的实体 IO 集合与规格一致。"""
+        device = device_factory()
+        mock_config_entry.add_to_hass(hass)
+
+        with patched_hub_setup([device], mock_client):
+            assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
+
+        assert (
+            f"Error while setting up lifesmart platform for {platform}"
+            not in caplog.text
+        )
+        registered_unique_ids = {
+            reg_entry.unique_id
+            for reg_entry in er.async_entries_for_config_entry(
+                er.async_get(hass), mock_config_entry.entry_id
+            )
+            if reg_entry.domain == platform
+        }
+        assert registered_unique_ids == {
+            generate_unique_id(device["devtype"], device["agt"], device["me"], io_key)
+            for io_key in expected_ios
+        }
+
+    @pytest.mark.asyncio
+    async def test_dimmer_motion_controller_v1_motion_sensor_is_on(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+        mock_client: MagicMock,
+        mock_hub_for_testing,
+        caplog,
+    ):
+        """SL_SW_DM1 V1 的 binary_sensor P3 建出，val=1 时状态为 on（p14）。"""
+        device = create_dimmer_motion_controller_v1()
+        mock_config_entry.add_to_hass(hass)
+
+        with patched_hub_setup([device], mock_client):
+            assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
+
+        assert (
+            "Error while setting up lifesmart platform for binary_sensor"
+            not in caplog.text
+        )
+        by_unique_id = {
+            reg_entry.unique_id: reg_entry.entity_id
+            for reg_entry in er.async_entries_for_config_entry(
+                er.async_get(hass), mock_config_entry.entry_id
+            )
+            if reg_entry.domain == "binary_sensor"
+        }
+        expected_uid = generate_unique_id(
+            device["devtype"], device["agt"], device["me"], "P3"
+        )
+        assert expected_uid in by_unique_id
+        state = hass.states.get(by_unique_id[expected_uid])
+        assert state is not None
+        assert state.state == "on"

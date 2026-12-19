@@ -242,6 +242,31 @@ def create_nature_switch_panel() -> Dict[str, Any]:
     }
 
 
+def create_dimmer_motion_controller_v1() -> Dict[str, Any]:
+    """
+    创建 SL_SW_DM1 V1 动态调光开关（Dimmer Motion Controller）。
+    取值依据规格基线 PDF p14-16；P4 在 PDF 中无示例值，仅取定义域内的 0 lux。
+    未登记进 GEN2_DEVICE_FACTORIES。
+    """
+    return {
+        "agt": get_hub_id(9),
+        "me": "dm1_v1",
+        "devtype": "SL_SW_DM1",
+        "fullCls": "SL_SW_DM1_V1",
+        "name": "Dimmer Motion Controller",
+        "data": {
+            "P1": {"type": CMD_TYPE_ON, "val": 255},  # p14: 打开状态、255 最亮
+            "P2": {"type": CMD_TYPE_ON, "val": 12825},  # p14: 开 50、关 25
+            "P3": {"val": 1},  # p14: 1 有检测到移动
+            "P4": {"val": 0},  # p14: 仅给单位 lux，无示例值
+            "P5": {"val": (150 << 24) | (50 << 16)},  # p15-16: 最大 150、最小 50
+            "P6": {"val": 60},  # p16: bit0-7 动态锁定时间 60
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
 # 10. SL_LK_LS - 智能门锁 (Lock平台，安全设备)
 def create_smart_lock() -> Dict[str, Any]:
     """
