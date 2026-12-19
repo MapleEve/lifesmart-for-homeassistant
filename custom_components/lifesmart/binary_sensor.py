@@ -22,7 +22,7 @@ LifeSmart二元传感器平台集成模块 - 智能家居感应器设备支持
     - 异常处理和错误恢复机制
 
 作者: @MapleEve
-版本: 支持HA 2026.2+ / Python 3.13+ 和 LifeSmart 云端/本地API
+版本: 支持HA 2026.8+ / Python 3.14+ 和 LifeSmart 云端/本地API
 """
 
 import logging
