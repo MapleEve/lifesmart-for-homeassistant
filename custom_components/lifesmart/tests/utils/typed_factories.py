@@ -1413,6 +1413,189 @@ def create_thermostat_sl_dn() -> Dict[str, Any]:
     )
 
 
+# ============================================================================
+# === 2.10–2.12 控制器、电量计量、车库门与报警器（规格基线 B11 命名工厂） ===
+# ============================================================================
+
+
+def create_general_controller_sl_p_free() -> Dict[str, Any]:
+    """创建 SL_P 通用控制器（规格基线 2.10.1，自由模式，P5 无触发、P6 触发）。"""
+    return _device(
+        "controller_sl_p_free",
+        "SL_P",
+        "General Controller",
+        {
+            "P1": {"type": CMD_TYPE_SET_CONFIG, "val": 0},
+            "P5": {"type": CMD_TYPE_OFF, "val": 0},
+            "P6": {"type": CMD_TYPE_ON, "val": 1},
+            "P7": {"type": CMD_TYPE_OFF, "val": 0},
+        },
+    )
+
+
+def create_general_controller_sl_p_cover() -> Dict[str, Any]:
+    """创建 SL_P 通用控制器（规格基线 2.10.1，二线窗帘模式，窗帘 IO 全部停止）。"""
+    return _device(
+        "controller_sl_p_cover",
+        "SL_P",
+        "General Controller",
+        {
+            "P1": {"type": CMD_TYPE_SET_CONFIG, "val": 2 << 24},
+            "P2": {"type": CMD_TYPE_OFF, "val": 0},
+            "P3": {"type": CMD_TYPE_OFF, "val": 0},
+            "P4": {"type": CMD_TYPE_OFF, "val": 0},
+        },
+    )
+
+
+def create_general_controller_sl_p_switch() -> Dict[str, Any]:
+    """创建 SL_P 通用控制器（规格基线 2.10.1，三路开关模式，第 1、3 路打开）。"""
+    return _device(
+        "controller_sl_p_switch",
+        "SL_P",
+        "General Controller",
+        {
+            "P1": {"type": CMD_TYPE_SET_CONFIG, "val": 8 << 24},
+            "P2": {"type": CMD_TYPE_ON, "val": 1},
+            "P3": {"type": CMD_TYPE_OFF, "val": 0},
+            "P4": {"type": CMD_TYPE_ON, "val": 1},
+        },
+    )
+
+
+def create_general_controller_sl_jema_free() -> Dict[str, Any]:
+    """创建 SL_JEMA 通用控制器(HA)（规格基线 2.10.2，自由模式，HA 开关 P8、P10 打开）。"""
+    return _device(
+        "controller_sl_jema_free",
+        "SL_JEMA",
+        "HA Interface Adapter",
+        {
+            "P1": {"type": CMD_TYPE_SET_CONFIG, "val": 1 << 31},
+            "P5": {"type": CMD_TYPE_OFF, "val": 0},
+            "P6": {"type": CMD_TYPE_ON, "val": 1},
+            "P7": {"type": CMD_TYPE_OFF, "val": 0},
+            "P8": {"type": CMD_TYPE_ON, "val": 1},
+            "P9": {"type": CMD_TYPE_OFF, "val": 0},
+            "P10": {"type": CMD_TYPE_ON, "val": 1},
+        },
+    )
+
+
+def create_general_controller_sl_jema_cover() -> Dict[str, Any]:
+    """创建 SL_JEMA 通用控制器(HA)（规格基线 2.10.2，二线窗帘模式）。"""
+    return _device(
+        "controller_sl_jema_cover",
+        "SL_JEMA",
+        "HA Interface Adapter",
+        {
+            "P1": {"type": CMD_TYPE_SET_CONFIG, "val": (1 << 31) | (2 << 24)},
+            "P2": {"type": CMD_TYPE_OFF, "val": 0},
+            "P3": {"type": CMD_TYPE_OFF, "val": 0},
+            "P4": {"type": CMD_TYPE_OFF, "val": 0},
+            "P8": {"type": CMD_TYPE_ON, "val": 1},
+            "P9": {"type": CMD_TYPE_OFF, "val": 0},
+            "P10": {"type": CMD_TYPE_ON, "val": 1},
+        },
+    )
+
+
+def create_general_controller_sl_jema_switch() -> Dict[str, Any]:
+    """创建 SL_JEMA 通用控制器(HA)（规格基线 2.10.2，三路开关模式）。"""
+    return _device(
+        "controller_sl_jema_switch",
+        "SL_JEMA",
+        "HA Interface Adapter",
+        {
+            "P1": {"type": CMD_TYPE_SET_CONFIG, "val": (1 << 31) | (8 << 24)},
+            "P2": {"type": CMD_TYPE_ON, "val": 1},
+            "P3": {"type": CMD_TYPE_OFF, "val": 0},
+            "P4": {"type": CMD_TYPE_ON, "val": 1},
+            "P8": {"type": CMD_TYPE_ON, "val": 1},
+            "P9": {"type": CMD_TYPE_OFF, "val": 0},
+            "P10": {"type": CMD_TYPE_ON, "val": 1},
+        },
+    )
+
+
+def create_meter_v_dlt645_p() -> Dict[str, Any]:
+    """创建 V_DLT645_P DLT电量计量器（规格基线 2.10.3，累计电量与功率）。"""
+    return _device(
+        "meter_v_dlt645_p",
+        "V_DLT645_P",
+        "DLT Meter",
+        {
+            # PDF p65 与附录 3.4 的 IEEE754 例值：1024913643 对应 0.03685085
+            "EE": {"val": 1024913643, "v": 0.03685085},
+            "EP": {"val": 1120403456, "v": 100.0},
+        },
+    )
+
+
+def create_controller_v_485_p() -> Dict[str, Any]:
+    """创建 V_485_P 485控制器（规格基线 2.10.4，开关、浮点与实际值 IO 各一份）。"""
+    return _device(
+        "controller_v_485_p",
+        "V_485_P",
+        "485 Controller",
+        {
+            "O": {"type": CMD_TYPE_ON, "val": 1},
+            "L1": {"type": CMD_TYPE_OFF, "val": 0},
+            "P1": {"val": 1095237632, "v": 12.5},
+            "EE": {"val": 1024913643, "v": 0.03685085},
+            "EE1": {"val": 1103626240, "v": 25.0},
+            "EP": {"val": 1120403456, "v": 100.0},
+            "EPF": {"v": 0.95},
+            "EPF1": {"v": 0.92},
+            "EF": {"v": 50.0},
+            "EF1": {"v": 50.1},
+            "EI": {"v": 2.5},
+            "EI1": {"v": 1.8},
+            "EV": {"v": 220.5},
+            "EV1": {"v": 221.0},
+            "T": {"v": 24.5},
+            "H": {"v": 55.0},
+            "PM": {"v": 35},
+            "PMx": {"v": 48},
+            "COPPM": {"v": 2},
+            "CO2PPM": {"v": 650},
+            "CH2OPPM": {"v": 0.04},
+            "O2VOL": {"v": 20.9},
+            "NH3PPM": {"v": 1.2},
+            "H2SPPM": {"v": 0.5},
+            "TVOC": {"v": 0.15},
+            "PHM": {"v": 42.5},
+            "SMOKE": {"v": 0},
+        },
+    )
+
+
+def create_garage_door_sl_etdoor() -> Dict[str, Any]:
+    """创建 SL_ETDOOR 车库门（规格基线 2.11，灯关、车库门静止在位置 0）。"""
+    return _device(
+        "garage_door_sl_etdoor",
+        "SL_ETDOOR",
+        "Garage Door",
+        {
+            "P1": {"type": CMD_TYPE_OFF, "val": 0},
+            "P2": {"type": CMD_TYPE_OFF, "val": 0},
+            "P3": {"type": CMD_TYPE_SET_CONFIG, "val": 0},
+        },
+    )
+
+
+def create_smart_alarm_sl_alm() -> Dict[str, Any]:
+    """创建 SL_ALM 智能报警器（规格基线 2.12，未播放、正常模式音量 0x50）。"""
+    return _device(
+        "smart_alarm_sl_alm",
+        "SL_ALM",
+        "Smart Alarm",
+        {
+            "P1": {"type": CMD_TYPE_OFF, "val": 0x000A5001},
+            "P2": {"type": CMD_TYPE_ON, "val": 0x50},
+        },
+    )
+
+
 # 10. SL_LK_LS - 智能门锁 (Lock平台，安全设备)
 def create_smart_lock() -> Dict[str, Any]:
     """
