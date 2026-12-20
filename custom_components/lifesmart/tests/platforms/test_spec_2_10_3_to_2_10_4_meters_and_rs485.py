@@ -21,14 +21,21 @@ p85（附录 3.4 IEEE754 例值 1024913643 → 0.03685085102915764）、p86-p88�
 - 下发断言 mock_client.async_send_single_command 的 (agt, me, idx, type, val)；
 - 〔配置〕V_485_P 的 Lx 在设备配置里是字面 IO 键 "L*"：switch 不展开通配符，数据里的
   L1 不出实体，switch.L* 没有对应数据，状态为 unknown（switch.py:98）；
-- 〔配置〕sensor 的 EE*、EPF*、EF*、EI*、EV* 只按设备数据里实际存在的 IO 展开，
-  展开会同时匹配精确的 EE 等；unique_id 去掉非字母数字后字面通配符与精确键相同，
-  重复的实体由 HA 忽略，所以注册表里只有精确与展开的实体，共 25 个 sensor；
+- 〔配置〕sensor 的 EE*、EPF*、EF*、EI*、EV* 只按设备数据里实际存在的 IO 展开
+  （sensor.py:121-125、platform_detection.py:360-388）：展开先于 generate_unique_id，
+  例如 "EE*" 会先展开出 ["EE", "EE1"]，其中的 "EE" 与精确键 "EE" 重复，HA 忽略重复实体，
+  因此注册表里只有精确与展开的实体，共 25 个 sensor；
+- 〔配置〕PDF p67 列出 EP/EPx（x 取值为数字），但 section_2_10_4.py 仅有 EP、缺 EP*
+  （既有缺口，报 PM 跟踪）；
 - 〔配置〕sensor 的 PMx 含小写 x 而不按通配符处理，设备数据没有 PMx 时不出实体
   （sensor.py:121）；
-- 〔配置〕IEEE754 处理器（P1、EE、EE1、EP）val 存在时只取 val，缺 val 时取 v；
-  友好值处理器（其余 21 个）type 与 val 都存在时按 type 换算，否则取 v，再取 val，
-  其精度取 (type >> 8)，与附录 3.5.1 p88 的 (type & 0x78) == 0x08 不同（既有缺口）。
+- 〔配置〕IEEE754 处理器（P1、EE、EE1、EP）val 存在时只取 val（非有限 val 也不退回 v），
+  缺 val 时才取 v，与 PDF p65-p67「v值可以直接使用，若不存在v值，则需要手动转换」相反
+  （既有缺口）；
+- 〔配置〕友好值处理器（其余 21 个）在 type 与 val 都存在时先按 type 换算，换不出才退回
+  v，再退回 val，与附录 3.5.1 p87「只有IO数据中IO.v的值不存在时需要进行转换」相反；且精度
+  取 (type >> 8)（conversion.py:64，超出 p86 的 8 位 TYPE 范围），与 p88 的
+  (type & 0x78) == 0x08 不同（既有缺口，报 PM 裁定）。
 """
 
 from __future__ import annotations
@@ -152,8 +159,8 @@ FRIENDLY_IDS = [io_key.lower() for _, io_key, _ in FRIENDLY_ROWS]
 SENSOR_ROWS = [(me, io_key, factory) for me, io_key, _, _, _, _, factory in SENSOR_META]
 
 # IEEE754 处理器逐实体信号 (IO 数据, 期望值)。〔附录〕3.4 val 为 IEEE754 浮点数的 32 位
-# 整数表示；〔基线〕p65 例 1024913643 为 0.03685085；val 存在时只取 val，缺 val 取 v
-# 〔配置〕。
+# 整数表示；〔基线〕p65 例 1024913643 为 0.03685085；〔配置〕val 存在时只取 val、缺 val
+# 取 v，与 PDF p65-p67 的 v 优先相反（既有缺口）。
 IEEE_PUSH_CASES: list[tuple[dict[str, Any], float]] = [
     ({"val": 1103626240, "v": 99.0}, 25.0),
     ({"val": 1095237632}, 12.5),
@@ -162,16 +169,17 @@ IEEE_PUSH_CASES: list[tuple[dict[str, Any], float]] = [
 ]
 IEEE_PUSH_IDS = ["val-wins-over-v", "val-only", "pdf-example", "v-only"]
 # 非有限值：0x7F800000 为正无穷、0x7FC00000 为 NaN。〔附录〕p85 例码对 0xFF 指数的处理；
-# 数值型 sensor 过滤为 unknown〔配置〕。
+# 数值型 sensor 过滤为 unknown 且不退回 v〔配置〕（与 p65-p67 v 优先相反，既有缺口）。
 NON_FINITE_CASES = [
     {"val": 0x7F800000, "v": 1.0},
     {"val": 0x7FC00000, "v": 1.0},
 ]
 NON_FINITE_IDS = ["positive-infinity", "nan"]
 
-# 友好值处理器 type 与 val 同在时的换算 (IO 数据, 期望值)。〔配置〕精度取 (type >> 8)：
-# 0x100 除以 10、0x200 除以 100、0x300 除以 1000；0x02 为 IEEE754 浮点；0x1E 为异常
-# 数据，退回 v，再退回 val。
+# 友好值处理器 type 与 val 同在时的换算 (IO 数据, 期望值)。〔配置〕（既有缺口）：
+# logic_processors.py:242-248 先按 type+val 换算再退回 v，与 PDF p87 相反；且精度取
+# (type >> 8)（0x100/0x200/0x300 超出 p86 的 8 位 TYPE 范围）；0x02 为 IEEE754 浮点；
+# 0x1E 为异常数据，退回 v，再退回 val。
 FRIENDLY_TYPE_CASES: list[tuple[dict[str, Any], float]] = [
     ({"type": 0x100, "val": 255}, 25.5),
     ({"type": 0x200, "val": 255}, 2.55),
@@ -180,6 +188,14 @@ FRIENDLY_TYPE_CASES: list[tuple[dict[str, Any], float]] = [
     ({"type": 0x1E, "val": 77, "v": 5.5}, 5.5),
     ({"type": 0x1E, "val": 77}, 77.0),
 ]
+# PDF 附录 3.5.1 p87 的 V_485_P 原始载荷样例 (IO 键, 载荷, 现状输出)。
+# 〔配置〕既有缺口（报 PM 裁定）：p87 预期取 v（0.05 / 0.23），现状先按 type=10 换算
+# 得到 5.0 / 23.0。
+PDF_P87_GAP_CASES: list[tuple[str, dict[str, Any], float]] = [
+    ("H2SPPM", {"type": 10, "val": 5, "v": 0.05}, 5.0),
+    ("TVOC", {"type": 10, "val": 23, "v": 0.23}, 23.0),
+]
+PDF_P87_GAP_IDS = ["h2sppm-pdf-p87-sample", "tvoc-pdf-p87-sample"]
 # 友好值处理器的非数值与布尔：数值型 sensor 过滤为 unknown。〔配置〕_coerce_numeric_value。
 FRIENDLY_INVALID_CASES: list[dict[str, Any]] = [
     {"v": "abc"},
@@ -560,8 +576,8 @@ class TestSensorDescriptions:
 
 @pytest.mark.usefixtures("setup_integration_controllers_2_10_to_2_12")
 class TestIeee754Sensors:
-    """val 为 IEEE754 浮点数的 32 位整数表示，v 为浮点数；v 可直接使用，缺 v 时手动
-    转换（p65）。"""
+    """PDF p65-p67 规定 v 可直接使用、缺 v 时手动转换；现状 ieee754_or_friendly 优先取
+    val，缺 val 才退回 v（〔配置〕既有缺口）。"""
 
     @pytest.mark.parametrize(
         ("io_data", "expected"), IEEE_PUSH_CASES, ids=IEEE_PUSH_IDS
@@ -581,7 +597,8 @@ class TestIeee754Sensors:
         1024913643 → 0.03685085），缺 val 时取 v。
 
         先推送 v 1.0 使状态与工厂值和期望都不同，确保每条用例都观察到一次变化。
-        〔基线〕p65 例 1024913643 为 0.03685085；〔附录〕3.4；val 优先〔配置〕。
+        〔基线〕p65 例 1024913643 为 0.03685085；〔附录〕3.4；val 优先〔配置〕（与 p65-p67
+        v 优先相反，既有缺口）。
         """
         device = _find_device(devices, me)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
@@ -609,7 +626,8 @@ class TestIeee754Sensors:
         """I2 逐实体信号 val 为 0x7F800000（正无穷）或 0x7FC00000（NaN）：数值型
         sensor 为 unknown，实体保持可用，不退回 v。
 
-        〔配置〕_coerce_numeric_value 过滤非有限值；P1 不要求数值，不在此列。
+        〔配置〕_coerce_numeric_value 过滤非有限值；不退回 v 与 p65-p67 v 优先相反
+        （既有缺口）；P1 不要求数值，不在此列。
         """
         device = _find_device(devices, me)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
@@ -648,7 +666,8 @@ class TestIeee754Sensors:
 
 @pytest.mark.usefixtures("setup_integration_controllers_2_10_to_2_12")
 class TestFriendlySensors:
-    """v 为实际值，可直接使用；缺 v 时按附录 3.5 由 type 与 val 换算。"""
+    """PDF p87 附录 3.5.1 规定仅缺 v 时按 type 与 val 换算；现状 friendly_value 先按
+    type 与 val 换算再退回 v，且精度取 (type >> 8)（〔配置〕既有缺口）。"""
 
     @pytest.mark.parametrize(
         ("me", "io_key", "factory"), FRIENDLY_ROWS, ids=FRIENDLY_IDS
@@ -691,7 +710,8 @@ class TestFriendlySensors:
         type 0x1E 为异常数据，退回 v（5.5），没有 v 时退回 val（77）。
 
         每条前先推送 v 3.0，确保观察到一次变化。〔附录〕3.5.1 type 0x1E 为异常数据，
-        0x02 为浮点；精度取 (type >> 8)〔配置〕，与附录 p88 不同（既有缺口）。
+        0x02 为浮点；〔配置〕（既有缺口，报 PM 裁定）：type+val 优先于 v（违背 p87），且
+        精度取 (type >> 8)（0x100/0x200/0x300 超出 p86 的 8 位 TYPE 范围，与 p88 不同）。
         """
         device = _find_device(devices, me)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
@@ -732,6 +752,35 @@ class TestFriendlySensors:
         await _push_entity_update(hass, device, io_key, io_data)
 
         assert _state(hass, entity_id).state == STATE_UNKNOWN
+
+    @pytest.mark.parametrize(
+        ("io_key", "io_data", "expected"),
+        PDF_P87_GAP_CASES,
+        ids=PDF_P87_GAP_IDS,
+    )
+    async def test_f4_pdf_p87_sample_documents_type_priority_gap(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        io_key: str,
+        io_data: dict[str, Any],
+        expected: float,
+    ):
+        """F4 PDF p87 原始载荷样例：先推 v 3.0 再推 {type:10, val, v}，现状按 type=10
+        与 val 换算返回 5.0 / 23.0，而非 p87 的 v 值 0.05 / 0.23。
+
+        〔配置〕既有缺口（报 PM 裁定，本批不改生产）：logic_processors.py:242-248 先按
+        type+val 换算，违背 PDF 附录 3.5.1 p87「只有IO数据中IO.v的值不存在时需要进行
+        转换」，且 conversion.py:64 按 (type >> 8) 取精度，违背 p88。
+        """
+        device = _find_device(devices, RS485)
+        entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
+        await _push_entity_update(hass, device, io_key, {"v": 3.0})
+        _assert_state_matches(hass, entity_id, 3.0)
+
+        await _push_entity_update(hass, device, io_key, io_data)
+
+        _assert_state_matches(hass, entity_id, expected)
 
 
 # ============================================================================

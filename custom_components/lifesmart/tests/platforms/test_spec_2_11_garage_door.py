@@ -85,15 +85,16 @@ TYPE_SET_VAL = 0xCF
 TYPE_SET_CONFIG = 0xCE
 STOP_VAL = 0x80
 
-# P2 车库门状态：type%2==1 正在运行，val&0x80==0x80 正在开，否则正在关；
-# val&0x7F 为打开百分比 [0,100]，大于 100 为取不到位置。〔基线〕p69
+# P2 车库门状态：type%2==1 正在运行，val&0x80==0x80 正在开，否则正在关，
+# val&0x7F 为打开百分比 [0,100]〔基线〕p69；大于 100 视为取不到位置 → unknown
+# （cover.py:143-147）与静止时 0 为 closed、其余为 open（cover.py:242）为〔配置〕/〔推论〕。
 # (P2 上报, 期望状态, 期望位置)
 STATUS_CASES: list[tuple[dict[str, int], str, int | None]] = [
-    # 静止（type%2==0）：位置 0 为 closed，其余为 open
+    # 静止（type%2==0）：位置 0 为 closed，其余为 open〔配置〕/〔推论〕（cover.py:242）
     ({"type": 0x80, "val": 0}, CoverState.CLOSED, 0),
     ({"type": 0x80, "val": 60}, CoverState.OPEN, 60),
     ({"type": 0x80, "val": 100}, CoverState.OPEN, 100),
-    # 静止时位置大于 100：取不到位置，状态未知
+    # 静止时位置大于 100：取不到位置，状态未知〔配置〕（cover.py:143-147）
     ({"type": 0x80, "val": 101}, STATE_UNKNOWN, None),
     ({"type": 0x80, "val": 127}, STATE_UNKNOWN, None),
     # 运行（type%2==1）：val 最高位为 1 正在开，为 0 正在关
@@ -562,7 +563,8 @@ class TestGarageStatus:
         两个实体一致。
 
         先推送一个与期望不同的静止值（位置 30），确保每条用例都观察到一次变化。
-        〔基线〕p69。
+        〔基线〕p69（type%2、val&0x80、val&0x7F∈[0,100]）；大于 100 → unknown 与静止
+        0/非 0 映射为〔配置〕/〔推论〕（cover.py:143-147,242）。
         """
         entity_id = _entity_id(hass, COVER_DOMAIN, garage, sub_key)
         await _push_entity_update(hass, garage, "P2", {"type": 0x80, "val": 30})
@@ -593,7 +595,8 @@ class TestGarageStatus:
         """P2 全局刷新：hub 整表替换，P2 按 STATUS_CASES 解码，cover.P2 与 cover.P3
         一致；装载时交给 hub 的设备列表（夹具对象）不变（仍为 {0x80, 0}）。
 
-        〔基线〕p69。
+        〔基线〕p69（type%2、val&0x80、val&0x7F∈[0,100]）；大于 100 → unknown 与静止
+        0/非 0 映射为〔配置〕/〔推论〕（cover.py:143-147,242）。
         """
         entity_id = _entity_id(hass, COVER_DOMAIN, garage, sub_key)
 

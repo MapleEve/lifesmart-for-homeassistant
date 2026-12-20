@@ -338,7 +338,7 @@ class TestAlarmDeviceLevel:
 
         〔基线〕p70 播放 type=0x81,val=1，停止 type=0x80,val=0，设置值并播放
         type=0xff，设置值并停止 type=0xfe；〔配置〕p70 的「设置值并保持当前播放状态」
-        在设备配置里没有声明。
+        在设备配置里没有声明（既有缺口）。
         """
         entity_id = _entity_id(hass, alarm, "P1")
         commands = _entity_object(hass, entity_id).entity_description.ios["P1"].commands
