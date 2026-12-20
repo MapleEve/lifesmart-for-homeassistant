@@ -366,7 +366,7 @@ class TestBuildClimateDescription:
         assert commands[("P1", "off")] == CMD_TYPE_OFF
         assert commands[("P7", "set_config")] == CMD_TYPE_SET_VAL
         assert commands[("P8", "set_temperature")] == CMD_TYPE_SET_TEMP_FCU == 0x89
-        assert commands[("P9", "set_config")] == CMD_TYPE_SET_CONFIG == 206
+        assert commands[("P9", "set_config")] == CMD_TYPE_SET_VAL == 0xCF
         assert description.reverse_hvac_mode_map[HVACMode.HEAT] == 4
         assert description.reverse_hvac_mode_map[HVACMode.HEAT_COOL] == 8
         assert (description.fan_io, description.fan_status_io) == ("P9", "P10")
@@ -782,7 +782,7 @@ class TestClimateCommands:
 
         assert client.async_send_single_command.await_args_list == [
             _sent(device, "P8", 0x89, 235),
-            _sent(device, "P9", 206, 45),
+            _sent(device, "P9", 0xCF, 45),
             _sent(device, "P1", 0x81, 1),
             _sent(device, "P7", 0xCF, 4),
         ]

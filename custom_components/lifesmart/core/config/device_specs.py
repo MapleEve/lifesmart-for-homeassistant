@@ -8469,7 +8469,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                                       "processor_type": "direct_value",
                         "commands": {
                             "set_config": {
-                                "type": CMD_TYPE_SET_CONFIG,
+                                "type": CMD_TYPE_SET_VAL,
                                 "fan_modes": {
                                     "low": 15,
                                     "medium": 45,
