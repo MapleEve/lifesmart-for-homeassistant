@@ -11,6 +11,7 @@ from typing import List, Dict, Any
 from custom_components.lifesmart.core.const import (
     CMD_TYPE_ON,
     CMD_TYPE_OFF,
+    CMD_TYPE_SET_RAW_ON,
 )
 from .helpers import get_hub_id
 
@@ -452,6 +453,144 @@ def create_switch_sc_bb_v2() -> Dict[str, Any]:
         {
             "P1": {"type": 1, "val": 1},
             "P2": {"type": 0, "val": 3000, "v": 90},
+        },
+    )
+
+
+# ============================================================================
+# === 2.2.8–2.2.14 开关系列工厂（B4，不登记进 GEN2_DEVICE_FACTORIES） ===
+#
+# 取值依据规格基线 PDF p18-24：开关口按 type%2 判开关并忽略 val，故奇数口取
+# 0x81+val 0、偶数口取 0x80+val 1；指示灯 dark*/bright* 取 W=0 的静态 RGB 值
+# （dark 为蓝、bright 为绿，type 分别取偶数、奇数）。agt 沿用 _device，me 各不相同。
+# ============================================================================
+
+
+def create_switch_ns3() -> Dict[str, Any]:
+    """创建 SL_SW_NS3 星玉开关三键（规格基线 2.2.8，L1-L3 开关、6 个指示灯）。"""
+    return _device(
+        "sw_ns3",
+        "SL_SW_NS3",
+        "Nature Switch 3",
+        {
+            "L1": {"type": CMD_TYPE_ON, "val": 0},
+            "L2": {"type": CMD_TYPE_OFF, "val": 1},
+            "L3": {"type": CMD_TYPE_ON, "val": 0},
+            "dark1": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "dark2": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "dark3": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "bright1": {"type": CMD_TYPE_ON, "val": 0x0000FF00},
+            "bright2": {"type": CMD_TYPE_ON, "val": 0x0000FF00},
+            "bright3": {"type": CMD_TYPE_ON, "val": 0x0000FF00},
+        },
+    )
+
+
+def create_switch_ns2() -> Dict[str, Any]:
+    """创建 SL_SW_NS2 星玉开关二键（规格基线 2.2.8，L1-L2 开关、4 个指示灯）。"""
+    return _device(
+        "sw_ns2",
+        "SL_SW_NS2",
+        "Nature Switch 2",
+        {
+            "L1": {"type": CMD_TYPE_ON, "val": 0},
+            "L2": {"type": CMD_TYPE_OFF, "val": 1},
+            "dark1": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "dark2": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "bright1": {"type": CMD_TYPE_ON, "val": 0x0000FF00},
+            "bright2": {"type": CMD_TYPE_ON, "val": 0x0000FF00},
+        },
+    )
+
+
+def create_switch_ns1() -> Dict[str, Any]:
+    """创建 SL_SW_NS1 星玉开关一键（规格基线 2.2.8，L1 开关、2 个指示灯）。"""
+    return _device(
+        "sw_ns1",
+        "SL_SW_NS1",
+        "Nature Switch 1",
+        {
+            "L1": {"type": CMD_TYPE_ON, "val": 0},
+            "dark": {"type": CMD_TYPE_OFF, "val": 0x000000FF},
+            "bright": {"type": CMD_TYPE_ON, "val": 0x0000FF00},
+        },
+    )
+
+
+def create_switch_bs3() -> Dict[str, Any]:
+    """创建 SL_SW_BS3 极星开关（120零火版）三键（规格基线 2.2.11，P1-P3 开关）。"""
+    return _device(
+        "sw_bs3",
+        "SL_SW_BS3",
+        "Star Switch 120 3",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 0},
+            "P2": {"type": CMD_TYPE_OFF, "val": 1},
+            "P3": {"type": CMD_TYPE_ON, "val": 0},
+        },
+    )
+
+
+def create_switch_bs2() -> Dict[str, Any]:
+    """创建 SL_SW_BS2 极星开关（120零火版）二键（规格基线 2.2.11，P1-P2 开关）。"""
+    return _device(
+        "sw_bs2",
+        "SL_SW_BS2",
+        "Star Switch 120 2",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 0},
+            "P2": {"type": CMD_TYPE_OFF, "val": 1},
+        },
+    )
+
+
+def create_switch_bs1() -> Dict[str, Any]:
+    """创建 SL_SW_BS1 极星开关（120零火版）一键（规格基线 2.2.11，P1 开关）。"""
+    return _device(
+        "sw_bs1",
+        "SL_SW_BS1",
+        "Star Switch 120 1",
+        {"P1": {"type": CMD_TYPE_ON, "val": 0}},
+    )
+
+
+def create_switch_ww() -> Dict[str, Any]:
+    """
+    创建 SL_SW_WW 星玉调光开关（0-10V，规格基线 2.2.12）。
+
+    基础码不带 fullCls；P1 亮度取中间值 128，P2 色温取中间值 128（PDF 无示例值，
+    取 [0,255] 定义域内值，推论）。
+    """
+    return _device(
+        "sw_ww",
+        "SL_SW_WW",
+        "Dimmer Switch 0-10V",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 128},
+            "P2": {"type": CMD_TYPE_ON, "val": 128},
+        },
+    )
+
+
+def create_switch_ns6() -> Dict[str, Any]:
+    """
+    创建 SL_SW_NS6 星玉情景面板（规格基线 2.2.14，P1-P6 开关、P7 按键功能配置）。
+
+    P7 取 0x00F43210：P1-P6 的 4 位配置依次为 0、1、2、3、4、15，覆盖自复位 5s、
+    绑定继电器 L1-L3、自定义延迟关与通用开关（p24，推论）。
+    """
+    return _device(
+        "sw_ns6",
+        "SL_SW_NS6",
+        "Nature Scene Panel",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 0},
+            "P2": {"type": CMD_TYPE_OFF, "val": 1},
+            "P3": {"type": CMD_TYPE_ON, "val": 0},
+            "P4": {"type": CMD_TYPE_OFF, "val": 1},
+            "P5": {"type": CMD_TYPE_ON, "val": 0},
+            "P6": {"type": CMD_TYPE_OFF, "val": 1},
+            "P7": {"type": CMD_TYPE_SET_RAW_ON, "val": 0x00F43210},
         },
     )
 

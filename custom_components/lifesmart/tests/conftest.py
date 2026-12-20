@@ -358,6 +358,63 @@ def mock_switch_version_devices_2_2_2_to_2_2_7():
     return devices
 
 
+@pytest.fixture
+def mock_switch_devices_2_2_8_to_2_2_14():
+    """
+    创建规格基线 2.2.8、2.2.11、2.2.12、2.2.14 的 8 个型号各一台模拟数据列表。
+
+    按规格基线章节顺序：2.2.8 星玉开关 SL_SW_NS3/NS2/NS1、2.2.11 极星开关
+    （120零火版）SL_SW_BS3/BS2/BS1、2.2.12 星玉调光开关（0-10V）SL_SW_WW、
+    2.2.14 星玉情景面板 SL_SW_NS6。全部取 B4 命名工厂，每次返回新列表。
+    """
+    from .utils.typed_factories import (
+        create_switch_bs1,
+        create_switch_bs2,
+        create_switch_bs3,
+        create_switch_ns1,
+        create_switch_ns2,
+        create_switch_ns3,
+        create_switch_ns6,
+        create_switch_ww,
+    )
+
+    return [
+        create_switch_ns3(),
+        create_switch_ns2(),
+        create_switch_ns1(),
+        create_switch_bs3(),
+        create_switch_bs2(),
+        create_switch_bs1(),
+        create_switch_ww(),
+        create_switch_ns6(),
+    ]
+
+
+@pytest.fixture
+def mock_switch_version_devices_2_2_8_to_2_2_14():
+    """
+    创建 2.2.12 SL_SW_WW 的版本变体模拟数据列表，共 2 台。
+
+    base（删除 fullCls）与 V1（fullCls 为 SL_SW_WW_V1）。设备取自工厂的深拷贝，
+    只改 me（加 `_base`/`_v1` 后缀）与 fullCls，IO 数据不变。
+    """
+    from copy import deepcopy
+
+    from .utils.typed_factories import create_switch_ww
+
+    factory_device = create_switch_ww()
+    devices = []
+    for variant in ("base", "V1"):
+        device = deepcopy(factory_device)
+        device["me"] = f"{factory_device['me']}_{variant.lower()}"
+        if variant == "base":
+            device.pop("fullCls", None)
+        else:
+            device["fullCls"] = f"{factory_device['devtype']}_{variant}"
+        devices.append(device)
+    return devices
+
+
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations):
     """
@@ -901,6 +958,55 @@ async def setup_integration_switches_2_2_2_to_2_2_7_versions(
         mock_hub_class,
         mock_switch_version_devices_2_2_2_to_2_2_7,
         "switches_2_2_2_to_2_2_7_versions",
+    ):
+        yield result
+
+
+@pytest.fixture
+async def setup_integration_switches_2_2_8_to_2_2_14(
+    hass: HomeAssistant,
+    mock_config_entry: ConfigEntry,
+    mock_client: AsyncMock,
+    mock_hub_class: MagicMock,
+    mock_switch_devices_2_2_8_to_2_2_14: list,
+):
+    """
+    专用的 setup fixture，仅加载规格基线 2.2.8、2.2.11、2.2.12、2.2.14 的 8 个型号各一台。
+
+    用于逐 IO 验证星玉开关、极星开关（120零火版）、星玉调光开关（0-10V）
+    与星玉情景面板的各平台实体。
+    """
+    async for result in _setup_integration_platform_generic(
+        hass,
+        mock_config_entry,
+        mock_client,
+        mock_hub_class,
+        mock_switch_devices_2_2_8_to_2_2_14,
+        "switches_2_2_8_to_2_2_14",
+    ):
+        yield result
+
+
+@pytest.fixture
+async def setup_integration_switches_2_2_8_to_2_2_14_versions(
+    hass: HomeAssistant,
+    mock_config_entry: ConfigEntry,
+    mock_client: AsyncMock,
+    mock_hub_class: MagicMock,
+    mock_switch_version_devices_2_2_8_to_2_2_14: list,
+):
+    """
+    专用的 setup fixture，仅加载 2.2.12 SL_SW_WW 的 2 台版本变体。
+
+    用于验证版本变体的实体集合、设备注册表 model 与解析后的名称。
+    """
+    async for result in _setup_integration_platform_generic(
+        hass,
+        mock_config_entry,
+        mock_client,
+        mock_hub_class,
+        mock_switch_version_devices_2_2_8_to_2_2_14,
+        "switches_2_2_8_to_2_2_14_versions",
     ):
         yield result
 
