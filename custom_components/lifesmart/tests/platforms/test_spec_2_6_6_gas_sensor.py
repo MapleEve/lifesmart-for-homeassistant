@@ -368,14 +368,17 @@ class TestGasConcentration:
         assert _float_state(hass, entity_id) == val
 
     @pytest.mark.parametrize(
-        "io_data", [{"val": None}, {"type": 0}], ids=["none", "no-val"]
+        "io_data",
+        [{"val": "bad"}, {"val": True}, {"val": None}, {"type": 0}],
+        ids=["string", "bool", "none", "no-val"],
     )
     async def test_c3_missing_val_is_unknown(
         self, hass: HomeAssistant, device: dict[str, Any], io_data: dict[str, Any]
     ):
-        """C3 逐实体信号 P1 的 val 为 None 或缺失：状态为 unknown，不当作 0。
+        """C3 逐实体信号 P1 的 val 为非数值（字符串、bool）、None 或缺失：状态为
+        unknown，不当作 0。
 
-        〔推论〕缺值不伪造为 0。
+        〔推论〕非数值与缺值不伪造为 0。
         """
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P1")
         await _push_entity_update(hass, device, "P1", {"val": 30})

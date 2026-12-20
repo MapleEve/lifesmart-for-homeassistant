@@ -641,7 +641,9 @@ class TestCmUsbVoltage:
         assert _float_state(hass, entity_id) == val
 
     @pytest.mark.parametrize(
-        "io_data", [{"val": None}, {"type": 0}], ids=["none", "no-val"]
+        "io_data",
+        [{"val": "bad"}, {"val": True}, {"val": None}, {"type": 0}],
+        ids=["string", "bool", "none", "no-val"],
     )
     async def test_u3_missing_val_is_unknown(
         self,
@@ -649,9 +651,10 @@ class TestCmUsbVoltage:
         devices: list[dict[str, Any]],
         io_data: dict[str, Any],
     ):
-        """U3 逐实体信号 P4 的 val 为 None 或缺失：状态为 unknown，不当作 0。
+        """U3 逐实体信号 P4 的 val 为非数值（字符串、bool）、None 或缺失：状态为
+        unknown，不当作 0。
 
-        〔推论〕缺值不伪造为 0。
+        〔推论〕非数值与缺值不伪造为 0。
         """
         device = _find_device(devices, CM_DEVTYPE)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P4")

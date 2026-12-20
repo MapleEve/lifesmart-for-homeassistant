@@ -3,10 +3,15 @@
 import copy
 import logging
 from contextlib import ExitStack, asynccontextmanager
+from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntityDescription,
+    SensorStateClass,
+)
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     CONCENTRATION_PARTS_PER_MILLION,
@@ -27,7 +32,11 @@ from custom_components.lifesmart.core import const as lifesmart_const
 from custom_components.lifesmart.core.data.processors import process_io_data
 from custom_components.lifesmart.core.helpers import generate_unique_id
 from custom_components.lifesmart.core.hub import LifeSmartHub
-from custom_components.lifesmart.sensor import build_sensor_description
+from custom_components.lifesmart.sensor import (
+    _coerce_numeric_value,
+    _expects_numeric,
+    build_sensor_description,
+)
 
 from ..utils.constants import TEST_HUB_IDS
 from ..utils.helpers import (
@@ -707,3 +716,129 @@ class TestSensorA33Contracts:
             assert {"EE1", "EV2", "EE", "EV"} <= names
             assert not any("*" in (name or "") or name == "PMX" for name in names)
             assert len(names) == 21
+
+    def test_expects_numeric_and_coerce_numeric_value_boundaries(self):
+        """按 HA SensorEntity 规则判定数值型 sensor，并过滤非数值、bool 与非有限值。"""
+        assert not _expects_numeric(SensorEntityDescription(key="X"))
+        for dc in (
+            SensorDeviceClass.DATE,
+            SensorDeviceClass.ENUM,
+            SensorDeviceClass.TIMESTAMP,
+            SensorDeviceClass.UPTIME,
+        ):
+            assert not _expects_numeric(
+                SensorEntityDescription(key="X", device_class=dc)
+            )
+            assert not _expects_numeric(
+                SensorEntityDescription(
+                    key="X",
+                    device_class=dc,
+                    state_class=SensorStateClass.MEASUREMENT,
+                )
+            )
+
+        assert _expects_numeric(
+            SensorEntityDescription(key="X", device_class=SensorDeviceClass.TEMPERATURE)
+        )
+        assert _expects_numeric(
+            SensorEntityDescription(key="X", state_class=SensorStateClass.MEASUREMENT)
+        )
+        assert _expects_numeric(
+            SensorEntityDescription(key="X", native_unit_of_measurement="V")
+        )
+        assert _expects_numeric(
+            SensorEntityDescription(key="X", suggested_display_precision=1)
+        )
+
+        for bad in (
+            None,
+            True,
+            False,
+            "bad",
+            "",
+            "nan",
+            "inf",
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            Decimal("NaN"),
+            Decimal("sNaN"),
+            10**400,
+            {},
+            [],
+        ):
+            assert _coerce_numeric_value(bad) is None
+
+        assert _coerce_numeric_value(0) == 0
+        assert _coerce_numeric_value(42) == 42
+        assert _coerce_numeric_value(3.14) == 3.14
+        assert _coerce_numeric_value(Decimal("1.5")) == Decimal("1.5")
+        assert _coerce_numeric_value("25") == "25"
+        assert _coerce_numeric_value("12.5") == "12.5"
+
+    @pytest.mark.asyncio
+    async def test_numeric_direct_value_sensor_rejects_invalid_and_preserves_valid(
+        self, hass: HomeAssistant
+    ):
+        """direct_value 数值型 sensor 拒绝非数值/bool/非有限值且保留有效数值。"""
+        device = {
+            "agt": get_hub_id(1),
+            "me": "cp_guard_r2",
+            "devtype": "SL_SC_CP",
+            "name": "Gas Guard",
+            "data": {
+                "P1": {"val": 12},
+                "P2": {"val": 100},
+                "P3": {"type": 0, "val": 0},
+            },
+            "stat": 1,
+        }
+        uid = generate_unique_id(device["devtype"], device["agt"], device["me"], "P1")
+        signal = f"{lifesmart_const.LIFESMART_SIGNAL_UPDATE_ENTITY}_{uid}"
+
+        async with _a33_loaded_entry(hass, [device]) as (_, get_devices):
+            entity_id = _a33_entity_id(hass, device, "P1")
+            assert entity_id is not None
+            assert float(hass.states.get(entity_id).state) == 12.0
+
+            for bad in ("bad", True, False, float("nan"), float("inf"), "nan", {}):
+                async_dispatcher_send(hass, signal, {"val": 12})
+                await hass.async_block_till_done()
+                assert float(hass.states.get(entity_id).state) == 12.0
+
+                async_dispatcher_send(hass, signal, {"val": bad})
+                await hass.async_block_till_done()
+                assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+            async_dispatcher_send(hass, signal, {"val": "25"})
+            await hass.async_block_till_done()
+            assert float(hass.states.get(entity_id).state) == 25.0
+
+            async_dispatcher_send(hass, signal, {"val": 30})
+            await hass.async_block_till_done()
+            assert float(hass.states.get(entity_id).state) == 30.0
+
+            new_device = copy.deepcopy(device)
+            new_device["data"]["P1"] = {"val": "bad"}
+            get_devices.return_value = [new_device]
+            await _a33_refresh(hass)
+            assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+    @pytest.mark.asyncio
+    async def test_non_numeric_sensor_preserves_string_value(
+        self, hass: HomeAssistant
+    ):
+        """无 device_class/state_class/unit 的非数值型 sensor 保留字符串状态。"""
+        device = _device_by_me("SL_LK_LS")
+        signal = (
+            f"{lifesmart_const.LIFESMART_SIGNAL_UPDATE_ENTITY}_"
+            f"{_unique_id_for('SL_LK_LS', 'ALM')}"
+        )
+
+        async with _a33_loaded_entry(hass, [device]):
+            entity_id = _a33_entity_id(hass, device, "ALM")
+            assert entity_id is not None
+
+            async_dispatcher_send(hass, signal, {"val": "tamper"})
+            await hass.async_block_till_done()
+            assert hass.states.get(entity_id).state == "tamper"
