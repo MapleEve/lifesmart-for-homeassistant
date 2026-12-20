@@ -218,66 +218,9 @@ class TestRemoteContracts:
 
     @pytest.mark.asyncio
     async def test_empty_options_create_no_entities(self, hass: HomeAssistant):
-        """未配置遥控器时不创建实体，也不调用 async_add_entities。"""
+        """未配置遥控器时不创建实体。"""
         async with _loaded_remote_entry(hass, _client(), {}):
             assert _remote_entries(hass) == []
-
-        entry = attach_hub(hass, create_mock_hub([], _client()), entry_id="empty")
-        add_entities = MagicMock()
-        await async_setup_entry(hass, entry, add_entities)
-        add_entities.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_setup_adds_entities_without_update_before_add(
-        self, hass: HomeAssistant
-    ):
-        """async_add_entities 只收到实体列表，不再传 update_before_add。"""
-        entry = MockConfigEntry(
-            domain=DOMAIN,
-            entry_id=_DIRECT_ENTRY_ID,
-            options={"remotes": {"r1": _config("tv"), "r2": _config("ac")}},
-        )
-        attach_hub(hass, create_mock_hub([], _client()), entry)
-        add_entities = MagicMock()
-
-        await async_setup_entry(hass, entry, add_entities)
-
-        add_entities.assert_called_once()
-        assert len(add_entities.call_args.args) == 1
-        assert add_entities.call_args.kwargs == {}
-        added = add_entities.call_args.args[0]
-        assert [e.unique_id for e in added] == [
-            f"{_DIRECT_ENTRY_ID}_remote_r1",
-            f"{_DIRECT_ENTRY_ID}_remote_r2",
-        ]
-
-    @pytest.mark.parametrize(
-        ("hub_id", "gateway", "expected"),
-        [
-            (_HUB, "gw_dev_1", {"via_device_id": "gw_dev_1"}),
-            (_UNREGISTERED_HUB, None, {}),
-            (None, None, {}),
-        ],
-        ids=["registered", "unregistered", "no_hub_id"],
-    )
-    @pytest.mark.asyncio
-    async def test_device_info_via_device_id(
-        self, hass: HomeAssistant, hub_id, gateway, expected
-    ):
-        """仅在网关设备已注册时写 via_device_id；无 hub_id 时不查询网关。"""
-        hub = create_mock_hub([], _client())
-        hub.gateway_device_id.return_value = gateway
-        entity = _direct_remote(hass, hub.get_client(), _config(hub_id=hub_id), hub=hub)
-
-        info = entity.device_info
-        assert info.get("via_device_id") == expected.get("via_device_id")
-        assert ("via_device_id" in info) == bool(expected)
-        assert "via_device" not in info
-        assert info["identifiers"] == {(DOMAIN, f"{_DIRECT_ENTRY_ID}_remote_r1")}
-        if hub_id is None:
-            hub.gateway_device_id.assert_not_called()
-        else:
-            hub.gateway_device_id.assert_called_once_with(hub_id)
 
     @pytest.mark.parametrize("category", ["tv", "ac"])
     @pytest.mark.parametrize(
@@ -365,12 +308,72 @@ class TestRemoteContracts:
             assert flows == []
 
 
+class TestRemoteSetupDirect:
+    """不经 HA entry 加载的 async_setup_entry 与 DeviceInfo 单元校验。"""
+
+    @pytest.mark.asyncio
+    async def test_empty_options_skip_add_entities(self, hass: HomeAssistant):
+        """未配置遥控器时不调用 async_add_entities。"""
+        entry = attach_hub(hass, create_mock_hub([], _client()), entry_id="empty")
+        add_entities = MagicMock()
+        await async_setup_entry(hass, entry, add_entities)
+        add_entities.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_setup_adds_entities_without_update_before_add(
+        self, hass: HomeAssistant
+    ):
+        """async_add_entities 只收到实体列表，不再传 update_before_add。"""
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            entry_id=_DIRECT_ENTRY_ID,
+            options={"remotes": {"r1": _config("tv"), "r2": _config("ac")}},
+        )
+        attach_hub(hass, create_mock_hub([], _client()), entry)
+        add_entities = MagicMock()
+
+        await async_setup_entry(hass, entry, add_entities)
+
+        add_entities.assert_called_once()
+        assert len(add_entities.call_args.args) == 1
+        assert add_entities.call_args.kwargs == {}
+        added = add_entities.call_args.args[0]
+        assert [e.unique_id for e in added] == [
+            f"{_DIRECT_ENTRY_ID}_remote_r1",
+            f"{_DIRECT_ENTRY_ID}_remote_r2",
+        ]
+
+    @pytest.mark.parametrize(
+        ("hub_id", "gateway", "expected"),
+        [
+            (_HUB, "gw_dev_1", {"via_device_id": "gw_dev_1"}),
+            (_UNREGISTERED_HUB, None, {}),
+            (None, None, {}),
+        ],
+        ids=["registered", "unregistered", "no_hub_id"],
+    )
+    @pytest.mark.asyncio
+    async def test_device_info_via_device_id(
+        self, hass: HomeAssistant, hub_id, gateway, expected
+    ):
+        """仅在网关设备已注册时写 via_device_id；无 hub_id 时不查询网关。"""
+        hub = create_mock_hub([], _client())
+        hub.gateway_device_id.return_value = gateway
+        entity = _direct_remote(hass, hub.get_client(), _config(hub_id=hub_id), hub=hub)
+
+        info = entity.device_info
+        assert info.get("via_device_id") == expected.get("via_device_id")
+        assert ("via_device_id" in info) == bool(expected)
+        assert "via_device" not in info
+        assert info["identifiers"] == {(DOMAIN, f"{_DIRECT_ENTRY_ID}_remote_r1")}
+        if hub_id is None:
+            hub.gateway_device_id.assert_not_called()
+        else:
+            hub.gateway_device_id.assert_called_once_with(hub_id)
+
+
 class TestRemoteFeatureFetch:
     """async_added_to_hass 取按键列表的边界。"""
-
-    @pytest.fixture(autouse=True)
-    def _patch_unload(self, mock_hub_for_testing):
-        """teardown 卸载 entry 时不走真实 hub 卸载。"""
 
     @pytest.mark.asyncio
     async def test_client_without_feature_api_declares_no_keys(
@@ -434,10 +437,6 @@ class TestRemoteFeatureFetch:
 
 class TestRemoteSendCommand:
     """async_send_command 的直接行为。"""
-
-    @pytest.fixture(autouse=True)
-    def _patch_unload(self, mock_hub_for_testing):
-        """teardown 卸载 entry 时不走真实 hub 卸载。"""
 
     @pytest.mark.asyncio
     async def test_tuple_command_with_idx(self, hass: HomeAssistant):
