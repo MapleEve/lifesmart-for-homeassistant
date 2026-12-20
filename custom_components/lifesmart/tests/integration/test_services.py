@@ -55,6 +55,7 @@ EXCEPTION_KEYS = {
     "auth_failed": (),
     "cannot_connect": ("error",),
     "auth_error": ("error",),
+    "non_volatile_unsupported": (),
 }
 TRANSLATIONS_DIR = Path(__file__).parents[2] / "translations"
 

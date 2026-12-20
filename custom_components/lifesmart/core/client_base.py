@@ -372,7 +372,14 @@ class LifeSmartClientBase(ABC):
         return await self._async_get_all_devices()
 
     async def async_send_single_command(
-        self, agt: str, me: str, idx: str, command_type: int, val: Any
+        self,
+        agt: str,
+        me: str,
+        idx: str,
+        command_type: int,
+        val: Any,
+        *,
+        non_volatile: bool = False,
     ) -> int:
         """
         发送单个IO口命令的公共接口 - 设备控制的核心方法
@@ -431,6 +438,10 @@ class LifeSmartClientBase(ABC):
                       - 数值设置: 0-100 (百分比) 或其他范围
                       - 模式设置: 特定的模式代码
 
+            non_volatile (bool): 仅关键字参数，默认 False。为 True 时要求设备
+                      掉电保存该配置（EpSet 的 nonVolatile）；不支持的通道
+                      会拒绝而不是静默忽略。
+
         Returns:
             int: 操作状态码。遵循以下约定：
                 - 0: 操作成功
@@ -475,6 +486,10 @@ class LifeSmartClientBase(ABC):
             command metadata 后最终调用此方法。具体的通信实现由子类的
             _async_send_single_command 方法完成。
         """
+        if non_volatile:
+            return await self._async_send_single_command(
+                agt, me, idx, command_type, val, non_volatile=True
+            )
         return await self._async_send_single_command(agt, me, idx, command_type, val)
 
     async def async_send_multi_command(
@@ -740,7 +755,14 @@ class LifeSmartClientBase(ABC):
 
     @abstractmethod
     async def _async_send_single_command(
-        self, agt: str, me: str, idx: str, command_type: int, val: Any
+        self,
+        agt: str,
+        me: str,
+        idx: str,
+        command_type: int,
+        val: Any,
+        *,
+        non_volatile: bool = False,
     ) -> int:
         """
         [抽象方法] 发送单个IO口命令的底层实现
@@ -838,6 +860,8 @@ class LifeSmartClientBase(ABC):
             idx (str): IO口标识，用于标识设备的具体控制端口
             command_type (int): 命令类型，必须是有效的 CMD_TYPE_* 常量
             val (Any): 命令参数，类型和范围取决于具体的命令类型
+            non_volatile (bool): 仅关键字参数；基类仅在为 True 时才传入。
+                为 True 时通道须掉电保存该配置，做不到则须拒绝。
 
         Returns:
             int: 操作状态码，0表示成功，非零值表示各种错误情况

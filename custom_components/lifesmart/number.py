@@ -19,6 +19,7 @@ from homeassistant.components.number import (
     NumberEntityDescription,
     NumberMode,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -80,13 +81,39 @@ def _build_state_rule(
     return MappingProxyType(dict(raw_rule))
 
 
+def _build_command(
+    io_key: str, cmd_name: str, cmd_meta: Mapping[str, Any]
+) -> LifeSmartCommand:
+    """由命令配置构造命令；type_from_state 命令不得同时声明 type。"""
+    type_from_state = bool(cmd_meta.get("type_from_state", False))
+    non_volatile = bool(cmd_meta.get("non_volatile", False))
+    cmd_type: int | None
+    if type_from_state:
+        if "type" in cmd_meta:
+            raise ValueError(
+                f"Command {cmd_name} for {io_key} declares both type and "
+                "type_from_state"
+            )
+        cmd_type = None
+    else:
+        cmd_type = resolve_command_type(cmd_meta["type"])
+    return LifeSmartCommand(
+        idx=cmd_meta.get("idx", io_key),
+        cmd_type=cmd_type,
+        val=cmd_meta.get("val"),
+        type_from_state=type_from_state,
+        non_volatile=non_volatile,
+    )
+
+
 def build_number_description(
     io_key: str, io_config: Mapping[str, Any]
 ) -> LifeSmartNumberEntityDescription:
     """由 number IO 配置构造实体描述。
 
-    缺 processor_type、mode 或 device_class 不合法、device_value_type 不受
-    支持、set_command_by_state 不合法、存在多条无固定值命令时抛 ValueError。
+    缺 processor_type、mode、device_class 或 entity_category 不合法、
+    device_value_type 不受支持、set_command_by_state 不合法、命令同时声明
+    type 与 type_from_state、存在多条无固定值命令时抛 ValueError。
     """
     processor_type = io_config.get("processor_type")
     if not processor_type:
@@ -95,17 +122,15 @@ def build_number_description(
     mode = NumberMode(declared_mode) if declared_mode else NumberMode.SLIDER
     declared_class = io_config.get("device_class")
     device_class = NumberDeviceClass(declared_class) if declared_class else None
+    declared_ec = io_config.get("entity_category")
+    entity_category = EntityCategory(declared_ec) if declared_ec else None
     device_value_type = io_config.get("device_value_type")
     if device_value_type is not None and device_value_type != "int":
         raise ValueError(
             f"Unsupported device_value_type {device_value_type!r} for {io_key}"
         )
     commands = {
-        cmd_name: LifeSmartCommand(
-            idx=cmd_meta.get("idx", io_key),
-            cmd_type=resolve_command_type(cmd_meta["type"]),
-            val=cmd_meta.get("val"),
-        )
+        cmd_name: _build_command(io_key, cmd_name, cmd_meta)
         for cmd_name, cmd_meta in io_config.get("commands", {}).items()
     }
     raw_rule = io_config.get("set_command_by_state")
@@ -130,6 +155,7 @@ def build_number_description(
         native_step=io_config.get("step", NUMBER_STEP),
         mode=mode,
         device_class=device_class,
+        entity_category=entity_category,
         native_unit_of_measurement=io_config.get("unit_of_measurement"),
         device_value_type=device_value_type,
         set_command_by_state=state_rule,
@@ -242,4 +268,19 @@ class LifeSmartNumber(LifeSmartDeviceEntity, NumberEntity):
             command_name = rule["on"] if is_on else rule["off"]
         else:
             command_name = description.set_command_name or "set_value"
+        command = description.ios[io_key].commands.get(command_name)
+        if command is not None and command.type_from_state:
+            # type_from_state 命令取该 IO 当前上报的 type 下发；缺失则不下发。
+            if (
+                not isinstance(self._io_data, dict)
+                or type(self._io_data.get("type")) is not int
+            ):
+                raise HomeAssistantError(
+                    f"Number {io_key} on device {self._me} has no reported int "
+                    "type; command not sent"
+                )
+            await self._async_send(
+                io_key, command_name, send_val, cmd_type=self._io_data["type"]
+            )
+            return
         await self._async_send(io_key, command_name, send_val)

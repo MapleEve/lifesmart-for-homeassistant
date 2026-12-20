@@ -301,7 +301,7 @@ def test_production_platform_io_processor_type_migration_ledger_is_exact():
                     elif not processor_registry.get_processor(processor_type):
                         pending_registry_types.add(processor_type)
 
-    assert scanned == 622
+    assert scanned == 672
     assert missing == EXPECTED_PLATFORM_IO_PROCESSOR_TYPE_MISSING
     assert pending_registry_types == PENDING_PROCESSOR_REGISTRY_TYPES
 
@@ -517,6 +517,13 @@ def test_strict_write_capable_command_metadata_is_complete_and_button_events_are
             for command_name, command in commands.items():
                 if not isinstance(command, dict):
                     failures.append(f"{label}.{command_name}: command is not a dict")
+                    continue
+                if command.get("type_from_state") is True:
+                    # 类型取自该 IO 当前上报的 type，不声明静态 type。
+                    if "type" in command:
+                        failures.append(
+                            f"{label}.{command_name}: both type and type_from_state"
+                        )
                     continue
                 if "type" not in command:
                     failures.append(f"{label}.{command_name}: missing type")

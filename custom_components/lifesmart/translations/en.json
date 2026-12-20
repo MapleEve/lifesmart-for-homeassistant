@@ -164,6 +164,9 @@
     },
     "auth_error": {
       "message": "LifeSmart credentials are invalid or expired; re-authentication has been started: {error}"
+    },
+    "non_volatile_unsupported": {
+      "message": "This configuration requires non-volatile storage, which is not supported over local TCP connection."
     }
   }
 }

@@ -22,6 +22,7 @@ from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchDevic
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF, STATE_ON, STATE_OFF
 from homeassistant.const import SERVICE_TURN_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -41,7 +42,10 @@ from custom_components.lifesmart.core.exceptions import (
     LifeSmartAuthError,
 )
 from custom_components.lifesmart.core.helpers import generate_unique_id
-from custom_components.lifesmart.switch import async_setup_entry
+from custom_components.lifesmart.switch import (
+    async_setup_entry,
+    build_switch_description,
+)
 
 # Gen2-only static resolver imports
 from custom_components.lifesmart.core.resolver import (
@@ -54,6 +58,7 @@ from ..utils.constants import (
 )
 from ..utils.typed_factories import create_gen2_devices, create_mock_config_data
 from ..utils.typed_factories import (
+    create_dimmer_motion_controller_v1,
     create_traditional_switch_devices,
     create_smart_plug_devices,
     create_nature_switch_panel,
@@ -795,3 +800,72 @@ class TestSwitchA32Contracts:
         async with _a32_loaded_entry(hass, [device]):
             assert _a32_entity_id(hass, device, "O") is not None
             assert _a32_entity_id(hass, device, "MODE") is None
+
+    @pytest.mark.asyncio
+    async def test_dimmer_indicator_switch_is_config_entity_with_on_off(
+        self, hass: HomeAssistant
+    ):
+        """SL_SW_DM1 V1 P2（p14 指示灯）：配置类开关，开 0x81/1、关 0x80/0。"""
+        device = create_dimmer_motion_controller_v1()
+        agt, me = device["agt"], device["me"]
+        client = _a32_client()
+
+        async with _a32_loaded_entry(hass, [device], client):
+            entity_id = _a32_entity_id(hass, device, "P2")
+            assert entity_id is not None
+            entity_entry = er.async_get(hass).async_get(entity_id)
+            assert entity_entry.entity_category is EntityCategory.CONFIG
+
+            await hass.services.async_call(
+                SWITCH_DOMAIN,
+                SERVICE_TURN_ON,
+                {ATTR_ENTITY_ID: entity_id},
+                blocking=True,
+            )
+            client.async_send_single_command.assert_called_with(agt, me, "P2", 0x81, 1)
+
+            await hass.services.async_call(
+                SWITCH_DOMAIN,
+                SERVICE_TURN_OFF,
+                {ATTR_ENTITY_ID: entity_id},
+                blocking=True,
+            )
+            client.async_send_single_command.assert_called_with(agt, me, "P2", 0x80, 0)
+
+
+class TestBuildSwitchDescriptionEntityCategory:
+    """build_switch_description 的 entity_category 取值规则。"""
+
+    def test_declared_config_category_is_wired(self):
+        description = build_switch_description(
+            "P2",
+            {"processor_type": "type_bit_0_switch", "entity_category": "config"},
+        )
+
+        assert description.entity_category is EntityCategory.CONFIG
+
+    def test_undeclared_category_is_none(self):
+        description = build_switch_description(
+            "P1", {"processor_type": "type_bit_0_switch"}
+        )
+
+        assert description.entity_category is None
+
+    def test_invalid_category_raises(self):
+        with pytest.raises(ValueError):
+            build_switch_description(
+                "P2",
+                {"processor_type": "type_bit_0_switch", "entity_category": "bad"},
+            )
+
+    def test_dimmer_spec_p2_declares_config_category(self):
+        """规格里 SL_SW_DM1 的 switch.P2 声明 entity_category=config。"""
+        io_config = get_device_resolver().get_io_config(
+            create_dimmer_motion_controller_v1(), "switch", "P2"
+        )
+
+        assert io_config["entity_category"] == "config"
+        assert (
+            build_switch_description("P2", io_config).entity_category
+            is EntityCategory.CONFIG
+        )

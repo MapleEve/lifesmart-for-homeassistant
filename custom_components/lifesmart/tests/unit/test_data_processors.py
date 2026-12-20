@@ -19,6 +19,7 @@ from custom_components.lifesmart.core.data.processors.logic_processors import (
 )
 
 V_FIELD_CONFIG = {"processor_type": "v_field"}
+GATED_CONFIG = {"processor_type": "type_bit_0_gated_value"}
 
 
 def test_processor_module_registries_expose_expected_singletons():
@@ -200,3 +201,37 @@ def test_v_field_reads_type_from_io_dict_not_type_value_argument():
     assert processor.process_value({"type": 136, "val": 250}, 0) == 25.0
     assert processor.process_value({"val": 42}, 136) == 42
     assert processor.process_value(250, 136) is None
+
+
+def test_type_bit_0_gated_value_is_registered():
+    """type_bit_0_gated_value 已注册，且不读取整份 IO dict。"""
+    processor = get_processor_registry().get_processor("type_bit_0_gated_value")
+
+    assert processor is not None
+    assert processor.get_processor_type() == "type_bit_0_gated_value"
+    assert getattr(processor, "use_raw_data", False) is False
+
+
+def test_type_bit_0_gated_value_returns_val_for_odd_type():
+    """p17 SL_SC_BB_V2 P1：type%2==1 时 val 才有效（1 单击、2 双击、255 长按）。"""
+    assert process_io_data(GATED_CONFIG, {"type": 1, "val": 1}) == 1
+    assert process_io_data(GATED_CONFIG, {"type": 129, "val": 2}) == 2
+    assert process_io_data(GATED_CONFIG, {"type": 129, "val": 255}) == 255
+
+
+def test_type_bit_0_gated_value_returns_none_for_even_type():
+    """p17 SL_SC_BB_V2 P1：type%2==0 表示按键事件消失，val 无效。"""
+    assert process_io_data(GATED_CONFIG, {"type": 0, "val": 1}) is None
+    assert process_io_data(GATED_CONFIG, {"type": 128, "val": 255}) is None
+    assert process_io_data(GATED_CONFIG, {"val": 1}) is None
+
+
+def test_type_bit_0_gated_value_returns_none_for_bool_or_non_int_type():
+    """type 不是 int（含 bool）时不放行 val。"""
+    processor = get_processor_registry().get_processor("type_bit_0_gated_value")
+
+    assert processor.process_value(1, True) is None
+    assert processor.process_value(1, 1.0) is None
+    assert processor.process_value(1, "1") is None
+    assert processor.process_value(1, None) is None
+    assert processor.process_value(1, 1) == 1

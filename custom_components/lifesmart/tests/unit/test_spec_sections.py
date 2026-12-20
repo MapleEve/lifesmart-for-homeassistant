@@ -253,13 +253,24 @@ def check_processor_references(io_config: Spec) -> None:
 
 
 def check_commands(io_config: Spec) -> None:
-    """6. 命令类型取自 core/const.py 的 CMD_TYPE_*，set_command_by_state 指向本 IO 命令。"""
+    """6. 命令类型取自 core/const.py 的 CMD_TYPE_*，或声明 type_from_state 且不带
+    type；set_command_by_state 指向本 IO 命令。"""
     commands = io_config.get("commands", {})
     for command_name, command in commands.items():
-        command_type = command["type"]
-        assert (
-            type(command_type) is int and command_type in _CMD_TYPE_VALUES
-        ), f"命令 {command_name} 的 type 不是 CMD_TYPE_* 取值：{command_type!r}"
+        for flag in ("type_from_state", "non_volatile"):
+            if flag in command:
+                assert (
+                    type(command[flag]) is bool
+                ), f"命令 {command_name} 的 {flag} 须为 bool：{command[flag]!r}"
+        if command.get("type_from_state") is True:
+            assert (
+                "type" not in command
+            ), f"命令 {command_name} 同时声明 type 与 type_from_state"
+        else:
+            command_type = command.get("type")
+            assert (
+                type(command_type) is int and command_type in _CMD_TYPE_VALUES
+            ), f"命令 {command_name} 的 type 不是 CMD_TYPE_* 取值：{command_type!r}"
         if "val" in command:
             assert (
                 type(command["val"]) is int
@@ -427,7 +438,7 @@ def check_version_resolution(
         {"devtype": devtype, "fullCls": f"{devtype}_V99"}
     )
     if spec["version_required"]:
-        # static_device_resolver.py:241-243、:255-258 的严格报错。
+        # static_device_resolver.py:231-233、:245-248 的严格报错。
         assert not no_evidence.success
         assert no_evidence.error_message.startswith("Missing explicit version evidence")
         assert not undeclared.success
@@ -481,7 +492,29 @@ def _io(devtype: str, platform: str, io_key: str) -> Spec:
     )
 
 
+def _version_io(devtype: str, version: str, platform: str, io_key: str) -> Spec:
+    """取一份版本项中的 IO 副本，供反例改坏。"""
+    return copy.deepcopy(
+        SECTION_DEVICES[devtype]["version_modes"][version]["platforms"][platform][
+            "io_configs"
+        ][io_key]
+    )
+
+
 _MISSING = object()
+
+
+def _corrupt_dm1_p5(field_path: tuple[str, ...], value: Any) -> Spec:
+    """SL_SW_DM1 V1 number.P5（type_from_state 命令）副本中改写或删除一个字段。"""
+    io_config = _version_io("SL_SW_DM1", "V1", "number", "P5")
+    target = io_config
+    for key in field_path[:-1]:
+        target = target[key]
+    if value is _MISSING:
+        del target[field_path[-1]]
+    else:
+        target[field_path[-1]] = value
+    return io_config
 
 
 def _corrupt_io(
@@ -761,6 +794,28 @@ def test_commands(platform: str, io_config: Spec) -> None:
                 "SL_OE_3C", "number", "P4", ("set_command_by_state", "on"), "set_value"
             ),
             id="state-rule-unknown-command",
+        ),
+        pytest.param(
+            _corrupt_dm1_p5(
+                ("commands", "set_config", "type"), command_types.CMD_TYPE_SET_CONFIG
+            ),
+            id="type-and-type-from-state",
+        ),
+        pytest.param(
+            _corrupt_dm1_p5(("commands", "set_config", "type_from_state"), _MISSING),
+            id="neither-type-nor-type-from-state",
+        ),
+        pytest.param(
+            _corrupt_dm1_p5(("commands", "set_config", "non_volatile"), 1),
+            id="non-bool-non-volatile",
+        ),
+        pytest.param(
+            _corrupt_dm1_p5(("commands", "set_config", "type_from_state"), 1),
+            id="non-bool-type-from-state",
+        ),
+        pytest.param(
+            _corrupt_dm1_p5(("commands", "set_config", "type_from_state"), False),
+            id="type-from-state-false-without-type",
         ),
     ],
 )

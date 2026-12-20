@@ -338,6 +338,118 @@ async def test_send_command_without_value_raises_service_validation_error(
     )
 
 
+def test_command_defaults_and_type_from_state_flags():
+    """LifeSmartCommand 的 type_from_state、non_volatile 缺省为 False，可声明无静态类型。"""
+    plain = LifeSmartCommand(idx="P2", cmd_type=CMD_TYPE_ON, val=1)
+    runtime_typed = LifeSmartCommand(
+        idx="P5", cmd_type=None, val=None, type_from_state=True, non_volatile=True
+    )
+
+    assert plain.type_from_state is False
+    assert plain.non_volatile is False
+    assert runtime_typed.cmd_type is None
+    assert runtime_typed.type_from_state is True
+    assert runtime_typed.non_volatile is True
+
+
+@pytest.mark.asyncio
+async def test_send_uses_caller_cmd_type_for_type_from_state_command(
+    hass: HomeAssistant, entry, client
+):
+    """type_from_state 命令没有静态类型，由调用方的 cmd_type 下发；非掉电保存仍是 5 参调用。"""
+    command = LifeSmartCommand(idx="P5", cmd_type=None, val=None, type_from_state=True)
+    entity = _TestEntity(
+        entry, _device(), _description("P2", ("P2",), {"P2": {"set_config": command}})
+    )
+    await _add(hass, entry, entity)
+
+    await entity._async_send("P2", "set_config", 12, cmd_type=129)
+
+    client.async_send_single_command.assert_awaited_once_with(HUB, ME, "P5", 129, 12)
+
+
+@pytest.mark.asyncio
+async def test_send_forwards_non_volatile_only_when_command_requires_it(
+    hass: HomeAssistant, entry, client
+):
+    """non_volatile 命令带 non_volatile=True 下发；普通命令保持 5 参调用。"""
+    persistent = LifeSmartCommand(
+        idx="P5",
+        cmd_type=None,
+        val=None,
+        type_from_state=True,
+        non_volatile=True,
+    )
+    plain = LifeSmartCommand(idx="P2", cmd_type=CMD_TYPE_ON, val=1)
+    entity = _TestEntity(
+        entry,
+        _device(),
+        _description("P2", ("P2",), {"P2": {"set_config": persistent, "on": plain}}),
+    )
+    await _add(hass, entry, entity)
+
+    await entity._async_send("P2", "set_config", 12, cmd_type=129)
+    await entity._async_send("P2", "on")
+
+    assert client.async_send_single_command.await_args_list[0].args == (
+        HUB,
+        ME,
+        "P5",
+        129,
+        12,
+    )
+    assert client.async_send_single_command.await_args_list[0].kwargs == {
+        "non_volatile": True
+    }
+    assert client.async_send_single_command.await_args_list[1].args == (
+        HUB,
+        ME,
+        "P2",
+        CMD_TYPE_ON,
+        1,
+    )
+    assert client.async_send_single_command.await_args_list[1].kwargs == {}
+
+
+@pytest.mark.asyncio
+async def test_send_cmd_type_overrides_static_command_type(
+    hass: HomeAssistant, entry, client
+):
+    """调用方给出 cmd_type 时覆盖命令自带的 cmd_type。"""
+    command = LifeSmartCommand(idx="P2", cmd_type=CMD_TYPE_ON, val=1)
+    entity = _TestEntity(
+        entry, _device(), _description("P2", ("P2",), {"P2": {"on": command}})
+    )
+    await _add(hass, entry, entity)
+
+    await entity._async_send("P2", "on", cmd_type=CMD_TYPE_SET_CONFIG)
+
+    client.async_send_single_command.assert_awaited_once_with(
+        HUB, ME, "P2", CMD_TYPE_SET_CONFIG, 1
+    )
+
+
+@pytest.mark.asyncio
+async def test_send_type_from_state_command_without_type_raises_not_supported(
+    hass: HomeAssistant, entry, client
+):
+    """type_from_state 命令调用方未给 cmd_type（解析不出类型）→ command_not_supported，不下发。"""
+    command = LifeSmartCommand(
+        idx="P5", cmd_type=None, val=None, type_from_state=True, non_volatile=True
+    )
+    entity = _TestEntity(
+        entry, _device(), _description("P2", ("P2",), {"P2": {"set_config": command}})
+    )
+    await _add(hass, entry, entity)
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await entity._async_send("P2", "set_config", 12)
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "command_not_supported"
+    client.async_send_single_command.assert_not_called()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("with_name", [True, False], ids=["with_name", "without_name"])
 async def test_device_registry_entry_fields(

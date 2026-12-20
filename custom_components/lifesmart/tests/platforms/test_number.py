@@ -8,7 +8,12 @@ import pytest
 from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN, NumberMode
 from homeassistant.components.number.const import ATTR_VALUE, SERVICE_SET_VALUE
 from homeassistant.config_entries import SOURCE_REAUTH
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    EntityCategory,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -26,6 +31,7 @@ from custom_components.lifesmart.core.exceptions import (
     LifeSmartAuthError,
 )
 from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.resolver import get_device_resolver
 from custom_components.lifesmart.number import (
     LifeSmartNumberEntityDescription,
     async_setup_entry,
@@ -76,6 +82,17 @@ def _meter_plug(p4=None, name=None) -> dict:
 
 def _p4_config() -> dict:
     return DEVICE_SPECS_DATA["SL_OE_3C"]["platforms"]["number"]["io_configs"]["P4"]
+
+
+def _dimmer_with_config_types(**current_types) -> dict:
+    """SL_SW_DM1 V1 工厂设备；current_types 给 P5/P6 当前上报的 type（None 为去掉）。"""
+    device = copy.deepcopy(create_dimmer_motion_controller_v1())
+    for io_key, io_type in current_types.items():
+        if io_type is None:
+            device["data"][io_key].pop("type", None)
+        else:
+            device["data"][io_key]["type"] = io_type
+    return device
 
 
 def _a34_client(return_code: int = 0) -> MagicMock:
@@ -364,6 +381,85 @@ class TestBuildNumberDescription:
             )
 
 
+    def test_entity_category_is_wired(self):
+        description = build_number_description(
+            "P2", {"processor_type": "direct_value", "entity_category": "config"}
+        )
+
+        assert description.entity_category is EntityCategory.CONFIG
+
+    def test_entity_category_defaults_to_none(self):
+        description = build_number_description("P2", {"processor_type": "direct_value"})
+
+        assert description.entity_category is None
+
+    def test_invalid_entity_category_raises(self):
+        with pytest.raises(ValueError):
+            build_number_description(
+                "P2", {"processor_type": "direct_value", "entity_category": "bad"}
+            )
+
+    def test_type_from_state_and_non_volatile_command(self):
+        description = build_number_description(
+            "P5",
+            {
+                "processor_type": "direct_value",
+                "commands": {
+                    "set_config": {"type_from_state": True, "non_volatile": True}
+                },
+            },
+        )
+
+        command = description.ios["P5"].commands["set_config"]
+        assert command.cmd_type is None
+        assert command.type_from_state is True
+        assert command.non_volatile is True
+        assert command.val is None
+        assert command.idx == "P5"
+        assert description.set_command_name == "set_config"
+
+    def test_command_flags_default_to_false(self):
+        description = build_number_description(
+            "P1",
+            {
+                "processor_type": "direct_value",
+                "commands": {"set_value": {"type": 0xCF}},
+            },
+        )
+
+        command = description.ios["P1"].commands["set_value"]
+        assert command.cmd_type == 0xCF
+        assert command.type_from_state is False
+        assert command.non_volatile is False
+
+    def test_command_with_both_type_and_type_from_state_raises(self):
+        with pytest.raises(ValueError, match="type_from_state"):
+            build_number_description(
+                "P5",
+                {
+                    "processor_type": "direct_value",
+                    "commands": {"set_config": {"type": 0xCE, "type_from_state": True}},
+                },
+            )
+
+    def test_dimmer_spec_p5_p6_build_type_from_state_commands(self):
+        """规格里 SL_SW_DM1 V1 的 P5/P6：类型取自当前 type，且要求掉电保存。"""
+        device = create_dimmer_motion_controller_v1()
+        resolver = get_device_resolver()
+
+        for io_key in ("P5", "P6"):
+            io_config = resolver.get_io_config(device, "number", io_key)
+            description = build_number_description(io_key, io_config)
+            command = description.ios[io_key].commands["set_config"]
+
+            assert description.entity_category is EntityCategory.CONFIG
+            assert description.native_max_value == 4294967295
+            assert description.mode == NumberMode.BOX
+            assert command.cmd_type is None
+            assert command.type_from_state is True
+            assert command.non_volatile is True
+
+
 class TestNumberA34Contracts:
     """A3-4：number 平台迁移到 LifeSmartDeviceEntity 后的合同。"""
 
@@ -590,6 +686,85 @@ class TestNumberA34Contracts:
 
             entity._handle_push("P4", {"type": 0x81, "val": True})
             assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+
+    @pytest.mark.parametrize(
+        ("io_key", "current_type"),
+        [("P5", 0x80), ("P5", 0x81), ("P6", 0x80), ("P6", 0x81)],
+        ids=["P5-0x80", "P5-0x81", "P6-0x80", "P6-0x81"],
+    )
+    @pytest.mark.asyncio
+    async def test_dimmer_config_numbers_send_current_type_and_non_volatile(
+        self, hass: HomeAssistant, io_key, current_type
+    ):
+        """p17：EpSet 改 P5/P6 时 type 取该 IO 当前 type，nonVolatile 需为 1。"""
+        device = _dimmer_with_config_types(**{io_key: current_type})
+        client = _a34_client()
+
+        async with _a34_loaded_entry(hass, [device], client):
+            entity_id = _a34_entity_id(hass, device, io_key)
+            assert entity_id is not None
+            assert (
+                er.async_get(hass).async_get(entity_id).entity_category
+                is EntityCategory.CONFIG
+            )
+
+            await _a34_set_value(hass, entity_id, 1234)
+
+            client.async_send_single_command.assert_called_once_with(
+                device["agt"],
+                device["me"],
+                io_key,
+                current_type,
+                1234,
+                non_volatile=True,
+            )
+            assert type(client.async_send_single_command.call_args.args[4]) is int
+
+    @pytest.mark.parametrize(
+        "bad_type",
+        [None, "129", True, 129.0],
+        ids=["missing", "str", "bool", "float"],
+    )
+    @pytest.mark.asyncio
+    async def test_dimmer_config_number_without_int_type_is_not_sent(
+        self, hass: HomeAssistant, bad_type
+    ):
+        """P5/P6 当前上报缺 type 或 type 不是 int 时不下发，避免写错类型。"""
+        device = _dimmer_with_config_types(P5=bad_type)
+        client = _a34_client()
+
+        async with _a34_loaded_entry(hass, [device], client):
+            entity_id = _a34_entity_id(hass, device, "P5")
+
+            with pytest.raises(HomeAssistantError, match="no reported int type"):
+                await _a34_set_value(hass, entity_id, 1234)
+
+            client.async_send_single_command.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_dimmer_config_number_local_tcp_rejection_propagates(
+        self, hass: HomeAssistant
+    ):
+        """本地 TCP 不支持 nonVolatile：原样抛出该错误，不映射为 api_error 也不发起 reauth。"""
+        device = _dimmer_with_config_types(P6=0x81)
+        client = _a34_client()
+        client.async_send_single_command.side_effect = HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="non_volatile_unsupported"
+        )
+
+        async with _a34_loaded_entry(hass, [device], client) as (entry, _):
+            entity_id = _a34_entity_id(hass, device, "P6")
+            before = hass.states.get(entity_id).state
+
+            with pytest.raises(HomeAssistantError) as exc_info:
+                await _a34_set_value(hass, entity_id, 60)
+
+            assert exc_info.value.translation_domain == DOMAIN
+            assert exc_info.value.translation_key == "non_volatile_unsupported"
+            await hass.async_block_till_done()
+            assert not list(entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+            assert hass.states.get(entity_id).state == before
 
 
 def _declared_number_io_configs():

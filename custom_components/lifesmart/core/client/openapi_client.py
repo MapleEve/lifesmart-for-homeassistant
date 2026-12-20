@@ -353,7 +353,14 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         return message if isinstance(message, list) else []
 
     async def set_single_ep_async(
-        self, agt: str, me: str, idx: str, command_type: int, val: Any
+        self,
+        agt: str,
+        me: str,
+        idx: str,
+        command_type: int,
+        val: Any,
+        *,
+        non_volatile: bool = False,
     ) -> int:
         params = {
             HUB_ID_KEY: agt,
@@ -362,6 +369,8 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
             "type": command_type,
             "val": val,
         }
+        if non_volatile:
+            params["nonVolatile"] = 1
         response = await self._async_call_api("EpSet", params, api_path="/api")
         return self._get_code_from_response(response, "EpSet")
 
@@ -538,12 +547,23 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         return []
 
     async def _async_send_single_command(
-        self, agt: str, me: str, idx: str, command_type: int, val: Any
+        self,
+        agt: str,
+        me: str,
+        idx: str,
+        command_type: int,
+        val: Any,
+        *,
+        non_volatile: bool = False,
     ) -> int:
         """
         [云端实现] 发送单个IO口命令。
         此方法通过调用 set_single_ep_async 来实现基类的抽象方法。
         """
+        if non_volatile:
+            return await self.set_single_ep_async(
+                agt, me, idx, command_type, val, non_volatile=True
+            )
         return await self.set_single_ep_async(agt, me, idx, command_type, val)
 
     async def _async_send_multi_command(

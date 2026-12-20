@@ -10,9 +10,11 @@ import logging
 import re
 from typing import Callable, Any
 
+from homeassistant.exceptions import HomeAssistantError
+
 from .protocol import LifeSmartPacketFactory, LifeSmartProtocol
 from ..client_base import LifeSmartClientBase
-from ..const import TCP_CONNECT_TIMEOUT, TCP_READ_TIMEOUT, TCP_DEFAULT_TIMEOUT
+from ..const import DOMAIN, TCP_CONNECT_TIMEOUT, TCP_READ_TIMEOUT, TCP_DEFAULT_TIMEOUT
 from ..data.conversion import normalize_device_names
 from ..platform.platform_detection import safe_get
 
@@ -384,12 +386,25 @@ class LifeSmartTCPClient(LifeSmartClientBase):
             return []
 
     async def _async_send_single_command(
-        self, agt: str, me: str, idx: str, command_type: int, val: Any
+        self,
+        agt: str,
+        me: str,
+        idx: str,
+        command_type: int,
+        val: Any,
+        *,
+        non_volatile: bool = False,
     ) -> int:
         """
         [本地实现] 发送单个IO口命令。
         此方法通过调用包工厂构建二进制包，并发送到TCP Socket。
+        本地 TCP 协议没有掉电保存参数，non_volatile 为真时不构造也不发送任何包。
         """
+        if non_volatile:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="non_volatile_unsupported",
+            )
         pkt = self._factory.build_epset_packet(me, idx, command_type, val)
         return await self._send_packet(pkt)
 

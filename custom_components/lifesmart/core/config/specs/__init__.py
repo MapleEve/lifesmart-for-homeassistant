@@ -7,9 +7,29 @@
 
 from typing import Any, Final
 
-from . import section_2_1_1, section_2_1_2, section_2_2_1
+from . import (
+    section_2_1_1,
+    section_2_1_2,
+    section_2_2_1,
+    section_2_2_2,
+    section_2_2_3,
+    section_2_2_4,
+    section_2_2_5,
+    section_2_2_6,
+    section_2_2_7,
+)
 
-SECTIONS: Final = (section_2_1_1, section_2_1_2, section_2_2_1)
+SECTIONS: Final = (
+    section_2_1_1,
+    section_2_1_2,
+    section_2_2_1,
+    section_2_2_2,
+    section_2_2_3,
+    section_2_2_4,
+    section_2_2_5,
+    section_2_2_6,
+    section_2_2_7,
+)
 SECTION_DEVICES: Final[dict[str, dict[str, Any]]] = {
     devtype: spec for section in SECTIONS for devtype, spec in section.DEVICES.items()
 }

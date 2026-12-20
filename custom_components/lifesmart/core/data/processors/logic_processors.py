@@ -66,6 +66,19 @@ class TypeBit0Processor(DirectProcessor):
         return "type_bit_0_switch"
 
 
+class TypeBit0GatedValueProcessor(DirectProcessor):
+    """type&1 门控取值处理器：仅 type&1==1 时 val 才有效，否则为 None"""
+
+    def process_value(self, raw_value: Any, type_value: int = 0) -> Any:
+        """type 为 int 且 type&1==1 时返回 val，否则返回 None"""
+        if type(type_value) is int and (type_value & 1) == 1:
+            return raw_value
+        return None
+
+    def get_processor_type(self) -> str:
+        return "type_bit_0_gated_value"
+
+
 class RGBWProcessor(DirectProcessor):
     """RGBW颜色处理器 - O(1)实现"""
 
@@ -622,6 +635,7 @@ class ProcessorRegistry:
         processors = [
             # 基础处理器
             TypeBit0Processor(),
+            TypeBit0GatedValueProcessor(),
             RGBWProcessor(),
             HVACModeProcessor(),
             TemperatureProcessor(),
