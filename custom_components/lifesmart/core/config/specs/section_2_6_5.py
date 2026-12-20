@@ -23,7 +23,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "data_type": "formaldehyde_concentration",
                         "processor_type": "v_field",
                         "device_class": "volatile_organic_compounds",
-                        "unit_of_measurement": "µg/m³",
+                        "unit_of_measurement": "μg/m³",
                         "state_class": "measurement",
                     },
                 },
@@ -38,7 +38,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "max_value": 5000,
                         "step": 1,
                         "mode": "box",
-                        "unit_of_measurement": "µg/m³",
+                        "unit_of_measurement": "μg/m³",
                         "commands": {
                             "set_sensitivity": {
                                 "type": CMD_TYPE_SET_SENSITIVITY_CH2O,
