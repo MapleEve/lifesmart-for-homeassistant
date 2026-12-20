@@ -165,6 +165,8 @@ CMD_TYPE_SET_RAW_OFF = 0xFE  # 关灯亮度设置/配置设置停止（颜色、
 
 # 语义化命令码
 CMD_TYPE_SET_INDICATOR_BRIGHTNESS = 0xDF  # SL_SW_DM1 指示灯亮度控制
+CMD_TYPE_SET_SENSITIVITY_CH2O = 0x8D  # 甲醛气体感应器告警门限设置（SL_SC_CH P2，PDF p.38）
+CMD_TYPE_SET_SENSITIVITY = 0xDF  # 感应器告警门限/参数设置（SL_SC_CP/SL_P_RM P2，PDF p.39/p.42）
 
 # 注意: CMD_TYPE_UNKNOWN_144 (0x90) 和 CMD_TYPE_UNKNOWN_999 (0x3E7) 已删除
 # 原因: 基于ZEN专家评审，这些不是有效的命令码
