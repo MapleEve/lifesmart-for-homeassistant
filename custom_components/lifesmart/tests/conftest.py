@@ -639,6 +639,39 @@ def mock_lock_devices_2_8():
     ]
 
 
+@pytest.fixture
+def mock_thermostat_devices_2_9():
+    """
+    创建规格基线 2.9 的 8 个温控器型号各一台的模拟数据列表
+    （每次返回新列表，8 个型号均无版本变体）。
+
+    按规格基线章节顺序：2.9.1 V_AIR_P、2.9.2 SL_TR_ACIPM、2.9.3 SL_CP_DN、
+    2.9.4 SL_CP_AIR、2.9.5 SL_UACCB、2.9.6 SL_CP_VL、2.9.7 V_FRESH_P、
+    2.9.8 SL_DN。全部取 B10 命名工厂。
+    """
+    from .utils.typed_factories import (
+        create_thermostat_sl_cp_air,
+        create_thermostat_sl_cp_dn,
+        create_thermostat_sl_cp_vl,
+        create_thermostat_sl_dn,
+        create_thermostat_sl_tr_acipm,
+        create_thermostat_sl_uaccb,
+        create_thermostat_v_air_p,
+        create_thermostat_v_fresh_p,
+    )
+
+    return [
+        create_thermostat_v_air_p(),
+        create_thermostat_sl_tr_acipm(),
+        create_thermostat_sl_cp_dn(),
+        create_thermostat_sl_cp_air(),
+        create_thermostat_sl_uaccb(),
+        create_thermostat_sl_cp_vl(),
+        create_thermostat_v_fresh_p(),
+        create_thermostat_sl_dn(),
+    ]
+
+
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations):
     """
@@ -1401,6 +1434,30 @@ async def setup_integration_locks_2_8(
         mock_hub_class,
         mock_lock_devices_2_8,
         "locks_2_8",
+    ):
+        yield result
+
+
+@pytest.fixture
+async def setup_integration_thermostats_2_9(
+    hass: HomeAssistant,
+    mock_config_entry: ConfigEntry,
+    mock_client: AsyncMock,
+    mock_hub_class: MagicMock,
+    mock_thermostat_devices_2_9: list,
+):
+    """
+    专用的 setup fixture，仅加载规格基线 2.9 的 8 个温控器型号各一台。
+
+    用于逐 IO 验证温控器的 climate、switch、binary_sensor、sensor 实体。
+    """
+    async for result in _setup_integration_platform_generic(
+        hass,
+        mock_config_entry,
+        mock_client,
+        mock_hub_class,
+        mock_thermostat_devices_2_9,
+        "thermostats_2_9",
     ):
         yield result
 

@@ -12,6 +12,8 @@ from custom_components.lifesmart.core.const import (
     CMD_TYPE_ON,
     CMD_TYPE_OFF,
     CMD_TYPE_SET_RAW_ON,
+    CMD_TYPE_SET_CONFIG,
+    CMD_TYPE_SET_TEMP_DECIMAL,
 )
 from .helpers import get_hub_id
 
@@ -1272,6 +1274,141 @@ def create_lock_sl_lk_dj() -> Dict[str, Any]:
             "EVTLO": {"type": 0, "val": 4121},
             "EVTBELL": {"type": 1, "val": 0},
             "HISLK": {"type": 1, "val": 4101},
+        },
+    )
+
+
+# ============================================================================
+# === 2.9 温控器系列（规格基线 B10 命名工厂，每次调用返回全新的 dict） ===
+# ============================================================================
+
+
+def create_thermostat_v_air_p() -> Dict[str, Any]:
+    """创建 V_AIR_P 智控器空调面板（规格基线 2.9.1，制冷、中档风、目标 24 度）。"""
+    return _device(
+        "thermostat_v_air_p",
+        "V_AIR_P",
+        "Central AIR Board",
+        {
+            "O": {"type": CMD_TYPE_ON, "val": 1},
+            "MODE": {"type": CMD_TYPE_SET_CONFIG, "val": 3},
+            "F": {"type": CMD_TYPE_SET_CONFIG, "val": 45},
+            "tT": {"type": CMD_TYPE_SET_TEMP_DECIMAL, "val": 240, "v": 24.0},
+            "T": {"type": 0x08, "val": 265, "v": 26.5},
+        },
+    )
+
+
+def create_thermostat_sl_tr_acipm() -> Dict[str, Any]:
+    """创建 SL_TR_ACIPM 新风系统（规格基线 2.9.2，自动模式、2 档风）。"""
+    return _device(
+        "thermostat_sl_tr_acipm",
+        "SL_TR_ACIPM",
+        "Fresh Air System",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 1 << 13},
+            "P2": {"type": CMD_TYPE_SET_CONFIG, "val": 2},
+            "P3": {"type": CMD_TYPE_SET_CONFIG, "val": 100, "v": 10.0},
+            "P4": {"type": 0x08, "val": 35, "v": 3.5},
+            "P5": {"type": 0, "val": 42, "v": 42},
+            "P6": {"type": 0x08, "val": 235, "v": 23.5},
+        },
+    )
+
+
+def create_thermostat_sl_cp_dn() -> Dict[str, Any]:
+    """创建 SL_CP_DN 地暖温控器（规格基线 2.9.3，自动模式、继电器开）。"""
+    return _device(
+        "thermostat_sl_cp_dn",
+        "SL_CP_DN",
+        "Floor Thermostat",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": (1 << 31) | 0x05},
+            "P2": {"type": CMD_TYPE_ON, "val": 1},
+            "P3": {"type": CMD_TYPE_SET_CONFIG, "val": 235, "v": 23.5},
+            "P4": {"type": 0x08, "val": 215, "v": 21.5},
+            "P5": {"type": 0x08, "val": 245, "v": 24.5},
+        },
+    )
+
+
+def create_thermostat_sl_cp_air() -> Dict[str, Any]:
+    """创建 SL_CP_AIR 风机盘管（规格基线 2.9.4，制热、低速风、阀门开）。"""
+    return _device(
+        "thermostat_sl_cp_air",
+        "SL_CP_AIR",
+        "Fan Coil Unit",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": (1 << 15) | (1 << 13) | 0x03},
+            "P2": {"type": CMD_TYPE_ON, "val": 1},
+            "P3": {"val": 1},
+            "P4": {"type": CMD_TYPE_SET_CONFIG, "val": 250, "v": 25.0},
+            "P5": {"type": 0x08, "val": 225, "v": 22.5},
+        },
+    )
+
+
+def create_thermostat_sl_uaccb() -> Dict[str, Any]:
+    """创建 SL_UACCB 空调控制面板（规格基线 2.9.5，关机、制冷、目标 24 度）。"""
+    return _device(
+        "thermostat_sl_uaccb",
+        "SL_UACCB",
+        "AIR Board",
+        {
+            "P1": {"type": CMD_TYPE_OFF, "val": 0},
+            "P2": {"type": CMD_TYPE_SET_CONFIG, "val": 3},
+            "P3": {"type": CMD_TYPE_SET_TEMP_DECIMAL, "val": 240, "v": 24.0},
+            "P4": {"type": CMD_TYPE_SET_CONFIG, "val": 45},
+            "P6": {"type": 0x08, "val": 230, "v": 23.0},
+        },
+    )
+
+
+def create_thermostat_sl_cp_vl() -> Dict[str, Any]:
+    """创建 SL_CP_VL 温控阀门（规格基线 2.9.6，关机、无告警、剩余电量 85%）。"""
+    return _device(
+        "thermostat_sl_cp_vl",
+        "SL_CP_VL",
+        "Thermostat Valve",
+        {
+            "P1": {"type": CMD_TYPE_OFF, "val": 0},
+            "P3": {"type": CMD_TYPE_SET_TEMP_DECIMAL, "val": 220, "v": 22.0},
+            "P4": {"type": 0x08, "val": 205, "v": 20.5},
+            "P5": {"val": 0},
+            "P6": {"type": 0x08, "val": 3000, "v": 85},
+        },
+    )
+
+
+def create_thermostat_v_fresh_p() -> Dict[str, Any]:
+    """创建 V_FRESH_P 艾弗纳 KV11（规格基线 2.9.7，关机、送风 45、排风 15）。"""
+    return _device(
+        "thermostat_v_fresh_p",
+        "V_FRESH_P",
+        "EFFNER KV11",
+        {
+            "O": {"type": CMD_TYPE_OFF, "val": 0},
+            "MODE": {"val": 0x05},
+            "F1": {"val": 45},
+            "F2": {"val": 15},
+            "T": {"type": 0x08, "val": 220, "v": 22.0},
+        },
+    )
+
+
+def create_thermostat_sl_dn() -> Dict[str, Any]:
+    """创建 SL_DN 星玉地暖（规格基线 2.9.8，关机、阀门开、室温 21 度）。"""
+    return _device(
+        "thermostat_sl_dn",
+        "SL_DN",
+        "Smart Controller",
+        {
+            "P1": {"type": CMD_TYPE_OFF, "val": 0},
+            "P2": {"type": CMD_TYPE_SET_CONFIG, "val": 0x0408},
+            "P3": {"type": CMD_TYPE_ON, "val": 1},
+            "P4": {"type": 0x08, "val": 210, "v": 21.0},
+            "P9": {"type": 0x08, "val": 240, "v": 24.0},
+            "P8": {"type": CMD_TYPE_SET_CONFIG, "val": 230, "v": 23.0},
         },
     )
 
