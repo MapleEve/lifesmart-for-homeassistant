@@ -1028,6 +1028,171 @@ def create_sensor_sc_cp() -> Dict[str, Any]:
     )
 
 
+def create_sensor_sc_cq() -> Dict[str, Any]:
+    """创建 SL_SC_CQ 环境感应器（规格基线 2.6.7，P1-P5 带实际值 v，P6 为 USB 电压）。"""
+    return _device(
+        "sensor_sc_cq",
+        "SL_SC_CQ",
+        "TVOC CO2 Sensor",
+        {
+            "P1": {"val": 235, "v": 23.5},
+            "P2": {"val": 605, "v": 60.5},
+            "P3": {"type": 0, "val": 620, "v": 620},
+            "P4": {"type": 0, "val": 280, "v": 0.28},
+            "P5": {"type": 0, "val": 3000, "v": 85},
+            "P6": {"val": 420},
+        },
+    )
+
+
+def create_sensor_eliq_em() -> Dict[str, Any]:
+    """创建 ELIQ_EM 电量计量器（规格基线 2.6.8，EPA 为平均功率）。"""
+    return _device(
+        "sensor_eliq_em",
+        "ELIQ_EM",
+        "ELIQ Meter",
+        {"EPA": {"val": 350}},
+    )
+
+
+def create_sensor_p_a() -> Dict[str, Any]:
+    """创建 SL_P_A 烟雾感应器（规格基线 2.6.9，P1 无烟雾告警，P2 带电量 v）。"""
+    return _device(
+        "sensor_p_a",
+        "SL_P_A",
+        "Smoke Sensor",
+        {
+            "P1": {"val": 0},
+            "P2": {"type": 0, "val": 300, "v": 90},
+        },
+    )
+
+
+def create_sensor_sc_ca() -> Dict[str, Any]:
+    """创建 SL_SC_CA 环境感应器（规格基线 2.6.10，P3 为 CO2，P5 为 USB 电压）。"""
+    return _device(
+        "sensor_sc_ca",
+        "SL_SC_CA",
+        "CO2 Sensor",
+        {
+            "P1": {"val": 220, "v": 22.0},
+            "P2": {"val": 500, "v": 50.0},
+            "P3": {"type": 0, "val": 80, "v": 800},
+            "P4": {"type": 0, "val": 3000, "v": 88},
+            "P5": {"val": 500},
+        },
+    )
+
+
+def create_sensor_p_rm() -> Dict[str, Any]:
+    """创建 SL_P_RM 人体存在感应器（规格基线 2.6.11，P2 取默认配置 4 与 16 的组合）。"""
+    return _device(
+        "sensor_p_rm",
+        "SL_P_RM",
+        "Radar Motion Sensor",
+        {
+            "P1": {"val": 0},
+            "P2": {"val": 1040},
+        },
+    )
+
+
+def create_sensor_df_gg() -> Dict[str, Any]:
+    """创建 SL_DF_GG 云防门窗感应器（规格基线 2.6.12，门窗吸合、无防拆）。"""
+    return _device(
+        "sensor_df_gg",
+        "SL_DF_GG",
+        "DEFED Window Door",
+        {
+            "A": {"type": 0, "val": 0},
+            "A2": {"type": 1, "val": 0},
+            "TR": {"type": 0, "val": 0},
+            "T": {"val": 240, "v": 24.0},
+            "V": {"type": 0, "val": 3000, "v": 91},
+        },
+    )
+
+
+def create_sensor_df_mm() -> Dict[str, Any]:
+    """创建 SL_DF_MM 云防动态感应器（规格基线 2.6.13，无人移动、无防拆）。"""
+    return _device(
+        "sensor_df_mm",
+        "SL_DF_MM",
+        "DEFED Motion",
+        {
+            "M": {"type": 0, "val": 0},
+            "TR": {"type": 0, "val": 0},
+            "T": {"val": 230, "v": 23.0},
+            "V": {"type": 0, "val": 3000, "v": 87},
+        },
+    )
+
+
+def create_sensor_df_sr() -> Dict[str, Any]:
+    """创建 SL_DF_SR 云防室内警铃（规格基线 2.6.14，警铃未播放、无防拆）。"""
+    return _device(
+        "sensor_df_sr",
+        "SL_DF_SR",
+        "DEFED Indoor Siren",
+        {
+            "SR": {"type": 0, "val": 0},
+            "TR": {"type": 0, "val": 0},
+            "T": {"val": 225, "v": 22.5},
+            "V": {"type": 0, "val": 3000, "v": 84},
+            "P1": {"type": CMD_TYPE_OFF, "val": 0},
+        },
+    )
+
+
+def create_sensor_df_bb() -> Dict[str, Any]:
+    """创建 SL_DF_BB 云防遥控器（规格基线 2.6.15，四个按键均松开）。"""
+    return _device(
+        "sensor_df_bb",
+        "SL_DF_BB",
+        "DEFED Key Fob",
+        {
+            "eB1": {"type": 0, "val": 0},
+            "eB2": {"type": 0, "val": 0},
+            "eB3": {"type": 0, "val": 0},
+            "eB4": {"type": 0, "val": 0},
+            "V": {"type": 0, "val": 3000, "v": 93},
+        },
+    )
+
+
+def create_sensor_sc_cn() -> Dict[str, Any]:
+    """创建 SL_SC_CN 噪音感应器（规格基线 2.6.16，P2 取缺省门限 0x140A0646）。"""
+    return _device(
+        "sensor_sc_cn",
+        "SL_SC_CN",
+        "Noise Sensor",
+        {
+            "P1": {"type": 0, "val": 45},
+            "P2": {"val": 0x140A0646},
+            "P3": {"type": CMD_TYPE_OFF, "val": 0},
+            "P4": {"val": 0},
+        },
+    )
+
+
+def create_air_purifier_mfresh() -> Dict[str, Any]:
+    """创建 OD_MFRESH_M8088 空气净化器（规格基线 2.7，关机、自动模式）。"""
+    return _device(
+        "air_purifier_mfresh",
+        "OD_MFRESH_M8088",
+        "Air Purifier",
+        {
+            "O": {"type": CMD_TYPE_OFF, "val": 0},
+            "RM": {"val": 0},
+            "T": {"val": 235, "v": 23.5},
+            "H": {"val": 550, "v": 55.0},
+            "PM": {"type": 0, "val": 35, "v": 35},
+            "FL": {"val": 3200},
+            "UV": {"val": 2},
+        },
+    )
+
+
 # 10. SL_LK_LS - 智能门锁 (Lock平台，安全设备)
 def create_smart_lock() -> Dict[str, Any]:
     """
