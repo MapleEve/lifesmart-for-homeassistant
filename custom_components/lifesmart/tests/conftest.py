@@ -415,6 +415,57 @@ def mock_switch_version_devices_2_2_8_to_2_2_14():
     return devices
 
 
+@pytest.fixture
+def mock_curtain_devices_2_3():
+    """
+    创建规格基线 2.3 窗帘控制系列 5 个型号各一台的模拟数据列表（每次返回新列表）。
+
+    按规格基线章节顺序：2.3.1 窗帘控制开关 SL_SW_WIN/SL_CN_IF/SL_CN_FE、
+    2.3.2 DOOYA 窗帘电机 SL_DOOYA、2.3.3 智界窗帘电机智控器 SL_P_V2。
+    全部取 B5 命名工厂。
+    """
+    from .utils.typed_factories import (
+        create_curtain_cn_fe,
+        create_curtain_cn_if,
+        create_curtain_dooya,
+        create_curtain_p_v2,
+        create_curtain_sw_win,
+    )
+
+    return [
+        create_curtain_sw_win(),
+        create_curtain_cn_if(),
+        create_curtain_cn_fe(),
+        create_curtain_dooya(),
+        create_curtain_p_v2(),
+    ]
+
+
+@pytest.fixture
+def mock_curtain_version_devices_2_3():
+    """
+    创建 2.3.2 SL_DOOYA 的版本变体模拟数据列表，共 9 台。
+
+    base（无 fullCls）与 V2–V9（fullCls 为 SL_DOOYA_V2–SL_DOOYA_V9）。设备取自
+    工厂的深拷贝，只改 me（加 `_base`/`_v2`…`_v9` 后缀）与 fullCls，IO 数据不变。
+    """
+    from copy import deepcopy
+
+    from .utils.typed_factories import create_curtain_dooya
+
+    factory_device = create_curtain_dooya()
+    devices = []
+    for variant in ("base", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9"):
+        device = deepcopy(factory_device)
+        device["me"] = f"{factory_device['me']}_{variant.lower()}"
+        if variant == "base":
+            device.pop("fullCls", None)
+        else:
+            device["fullCls"] = f"{factory_device['devtype']}_{variant}"
+        devices.append(device)
+    return devices
+
+
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations):
     """
@@ -1007,6 +1058,55 @@ async def setup_integration_switches_2_2_8_to_2_2_14_versions(
         mock_hub_class,
         mock_switch_version_devices_2_2_8_to_2_2_14,
         "switches_2_2_8_to_2_2_14_versions",
+    ):
+        yield result
+
+
+@pytest.fixture
+async def setup_integration_curtains_2_3(
+    hass: HomeAssistant,
+    mock_config_entry: ConfigEntry,
+    mock_client: AsyncMock,
+    mock_hub_class: MagicMock,
+    mock_curtain_devices_2_3: list,
+):
+    """
+    专用的 setup fixture，仅加载规格基线 2.3 窗帘控制系列 5 个型号各一台。
+
+    用于逐 IO 验证窗帘控制开关、DOOYA 窗帘电机与智界窗帘电机智控器的
+    cover、light、sensor 实体。
+    """
+    async for result in _setup_integration_platform_generic(
+        hass,
+        mock_config_entry,
+        mock_client,
+        mock_hub_class,
+        mock_curtain_devices_2_3,
+        "curtains_2_3",
+    ):
+        yield result
+
+
+@pytest.fixture
+async def setup_integration_curtains_2_3_versions(
+    hass: HomeAssistant,
+    mock_config_entry: ConfigEntry,
+    mock_client: AsyncMock,
+    mock_hub_class: MagicMock,
+    mock_curtain_version_devices_2_3: list,
+):
+    """
+    专用的 setup fixture，仅加载 2.3.2 SL_DOOYA 的 9 台版本变体。
+
+    用于验证版本变体的实体集合与设备注册表 model。
+    """
+    async for result in _setup_integration_platform_generic(
+        hass,
+        mock_config_entry,
+        mock_client,
+        mock_hub_class,
+        mock_curtain_version_devices_2_3,
+        "curtains_2_3_versions",
     ):
         yield result
 
