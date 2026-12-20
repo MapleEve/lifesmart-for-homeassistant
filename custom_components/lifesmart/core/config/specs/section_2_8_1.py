@@ -235,22 +235,4 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
         "lock_features": build_lock_features(),
         "platforms": {"sensor": {"io_configs": _lock_sensor_ios()}},
     },
-    "SL_LK_SWIFTE": {
-        "name": "SWIFTE智能门锁",
-        "category": "lock",
-        "lock_features": build_lock_features(),
-        "platforms": {"sensor": {"io_configs": _lock_sensor_ios()}},
-    },
-    "OD_JIUWANLI_LOCK1": {
-        "name": "久万里智能门锁",
-        "category": "lock",
-        "lock_features": build_lock_features(),
-        "platforms": {"sensor": {"io_configs": _lock_sensor_ios()}},
-    },
-    "SL_P_BDLK": {
-        "name": "百度智能门锁",
-        "category": "lock",
-        "lock_features": build_lock_features(),
-        "platforms": {"sensor": {"io_configs": _lock_sensor_ios()}},
-    },
 }
