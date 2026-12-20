@@ -442,6 +442,23 @@ class TestBuildNumberDescription:
                 },
             )
 
+    @pytest.mark.parametrize("flag", ["type_from_state", "non_volatile"])
+    @pytest.mark.parametrize("bad_value", [1, "true"], ids=["int-1", "str-true"])
+    def test_non_bool_command_flag_raises(self, flag, bad_value):
+        """type_from_state、non_volatile 必须是严格 bool，不做 bool() 隐式转换。"""
+        cmd_meta = {flag: bad_value}
+        if flag != "type_from_state":
+            cmd_meta["type"] = 0xCE
+
+        with pytest.raises(ValueError, match=f"non-bool {flag}"):
+            build_number_description(
+                "P5",
+                {
+                    "processor_type": "direct_value",
+                    "commands": {"set_config": cmd_meta},
+                },
+            )
+
     def test_dimmer_spec_p5_p6_build_type_from_state_commands(self):
         """规格里 SL_SW_DM1 V1 的 P5/P6：类型取自当前 type，且要求掉电保存。"""
         device = create_dimmer_motion_controller_v1()
@@ -471,7 +488,10 @@ class TestNumberA34Contracts:
     async def test_dimmer_indicator_brightness_uses_sole_val_less_command(
         self, hass: HomeAssistant
     ):
-        """SL_SW_DM1 V1 的 P2 有固定值的 on/off 与无固定值的 set_brightness。"""
+        """SL_SW_DM1 V1 的 number.P2 只有一条无固定值的 set_brightness 命令。
+
+        on/off 已移到 switch.P2，number.P2 不再声明 on/off。
+        """
         device = create_dimmer_motion_controller_v1()
         client = _a34_client()
 

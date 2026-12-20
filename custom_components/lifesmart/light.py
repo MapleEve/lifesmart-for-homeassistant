@@ -438,7 +438,7 @@ class LifeSmartCoverLight(LifeSmartLight):
 
 
 class LifeSmartBrightnessLight(LifeSmartBaseLight):
-    """亮度灯（SL_LI_GD1，规格书 p31）：P1 val 为亮度 [0,255]。"""
+    """亮度灯（SL_LI_GD1 p31、SL_SPWM p13、SL_SW_DM1 p14）：val 为亮度 [0,255]。"""
 
     _attr_color_mode = ColorMode.BRIGHTNESS
     _attr_supported_color_modes = {ColorMode.BRIGHTNESS}
@@ -455,6 +455,17 @@ class LifeSmartBrightnessLight(LifeSmartBaseLight):
         brightness = kwargs[ATTR_BRIGHTNESS]
         name = await self._async_send_first(io_key, _BRIGHTNESS_SET, brightness)
         self._apply_io(io_key, self._cmd_type(io_key, name), brightness)
+        self._commit()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        io_key = self.entity_description.primary_io
+        raw = _byte(self._val(io_key))
+        off_cmd = self._first_command(io_key, ("set_brightness_off",))
+        if raw is None or off_cmd is None:
+            await self._async_power("off")
+            return
+        await self._async_send(io_key, off_cmd, raw)
+        self._apply_io(io_key, self._cmd_type(io_key, off_cmd), raw)
         self._commit()
 
 
