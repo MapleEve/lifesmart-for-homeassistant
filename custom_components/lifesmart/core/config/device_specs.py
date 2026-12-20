@@ -19,6 +19,7 @@ from .specs.command_types import (
     CMD_TYPE_SET_RAW_OFF,
     CMD_TYPE_SET_RAW_ON,
     CMD_TYPE_SET_TEMP_DECIMAL,
+    CMD_TYPE_SET_TEMP_FCU,
     CMD_TYPE_SET_VAL,
 )
 
@@ -2272,7 +2273,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                         "conversion": "type_bit_0",
                                       "processor_type": "type_bit_0_switch",
                         "commands": {
-                            "on": {
+                            "open": {
                                 "type": CMD_TYPE_ON,
                                 "val": 1,
                             },
@@ -6112,11 +6113,11 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
             "template": "fan_hvac",
             "hvac_modes": {
                 "io_field": "P1",
+                "bit_shift": 13,
+                "bit_mask": 3,
                 "modes": {
                     1: "auto",  # 自动模式
                     2: "fan_only",  # 仅送风模式
-                    3: "cool",  # 制冷模式
-                    4: "heat",  # 制热模式
                 },
             },
             "fan_modes": {
@@ -6223,9 +6224,11 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
             "template": "floor_heating",
             "hvac_modes": {
                 "io_field": "P1",
+                "bit_shift": 31,
+                "bit_mask": 1,
                 "modes": {
-                    1: "heat",
-                    2: "auto",
+                    0: "heat",
+                    1: "auto",
                 },
             },
             "temperature": {
@@ -6316,15 +6319,18 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
             "template": "fan_coil",
             "hvac_modes": {
                 "io_field": "P1",
+                "bit_shift": 13,
+                "bit_mask": 3,
                 "modes": {
                     0: "cool",  # 制冷模式
                     1: "heat",  # 制热模式
                     2: "fan_only",  # 仅送风模式
-                    3: "auto",  # 自动模式
                 },
             },
             "fan_modes": {
                 "io_field": "P1",
+                "bit_shift": 15,
+                "bit_mask": 3,
                 "modes": {
                     0: "auto",  # 自动风速
                     1: "low",  # 低速档
@@ -8069,6 +8075,8 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "official_name": "车库门",
         "category": "cover",
         "manufacturer": "lifesmart",
+        # 规格书 p69：P2 车库门状态带开合百分比，是位置反馈来源
+        "cover_features": {"position_feedback": True},
         "platforms": {
             "light": {
                 "io_configs": {
@@ -8100,13 +8108,15 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                         "description": "status",
                         "data_type": "garage_door_status",
                         "conversion": "direct_value",
-                                      "processor_type": "direct_value",
+                        "processor_type": "dooya_cover_position",
+                        "device_class": "garage",
                     },
                     "P3": {
                         "description": "control",
                         "data_type": "garage_door_control",
                         "conversion": "direct_value",
-                                      "processor_type": "direct_value",
+                        "processor_type": "direct_value",
+                        "device_class": "garage",
                         "commands": {
                             "open": {
                                 "type": CMD_TYPE_SET_VAL,
@@ -8205,14 +8215,17 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
             "hvac_modes": {
                 "io_field": "P7",
                 "modes": {
-                    0: "auto",
+                    1: "auto",
+                    2: "fan_only",
                     3: "cool",
                     4: "heat",
-                    5: "fan_only",
+                    7: "heat",
+                    8: "heat_cool",
                 },
             },
             "fan_modes": {
-                "io_field": "P10",
+                "io_field": "P9",
+                "status_io": "P10",
                 "modes": {
                     15: "low",
                     45: "medium",
@@ -8366,8 +8379,8 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                         "set_config": {
                             "type": CMD_TYPE_SET_CONFIG,
                             "fan_modes": {
-                                "low": 25,
-                                "medium": 50,
+                                "low": 15,
+                                "medium": 45,
                                 "high": 75,
                                 "auto": 101,
                             },
@@ -8417,11 +8430,11 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                                       "processor_type": "direct_value",
                         "commands": {
                             "on": {
-                                "type": "CMD_TYPE_ON",
+                                "type": CMD_TYPE_ON,
                                 "val": 1,
                             },
                             "off": {
-                                "type": "CMD_TYPE_OFF",
+                                "type": CMD_TYPE_OFF,
                                 "val": 0,
                             },
                         },
@@ -8433,7 +8446,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                                       "processor_type": "direct_value",
                         "commands": {
                             "set_config": {
-                                "type": "CMD_TYPE_SET_VAL",
+                                "type": CMD_TYPE_SET_VAL,
                             }
                         },
                     },
@@ -8445,7 +8458,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                         "unit_of_measurement": "°C",
                         "commands": {
                             "set_temperature": {
-                                "type": "CMD_TYPE_SET_TEMP_FCU",
+                                "type": CMD_TYPE_SET_TEMP_FCU,
                             }
                         },
                     },
@@ -8456,7 +8469,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                                       "processor_type": "direct_value",
                         "commands": {
                             "set_config": {
-                                "type": "CMD_TYPE_SET_CONFIG",
+                                "type": CMD_TYPE_SET_CONFIG,
                                 "fan_modes": {
                                     "low": 15,
                                     "medium": 45,
@@ -8700,15 +8713,12 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
             "hvac_modes": {
                 "io_field": "P7",
                 "modes": {
-                    1: "heat",  # 制热
-                    2: "cool",  # 制冷
-                    3: "fan_only",  # 通风
-                    4: "dry",  # 除湿
-                    5: "dry",  # 加湿 (HA中合并到dry模式)
-                    6: "fan_only",  # 应急通风 (合并到fan_only)
-                    7: "heat",  # 应急加热 (合并到heat)
-                    8: "cool",  # 应急制冷 (合并到cool)
-                    16: "auto",  # 自动
+                    1: "auto",
+                    2: "fan_only",
+                    3: "cool",
+                    4: "heat",
+                    7: "heat",
+                    8: "heat_cool",
                 },
             },
             "temperature": {
@@ -8720,6 +8730,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
             },
             "fan_modes": {
                 "io_field": "P9",
+                "status_io": "P10",
                 "modes": {
                     15: "low",  # 低档
                     45: "medium",  # 中档

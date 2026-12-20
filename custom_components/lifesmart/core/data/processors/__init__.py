@@ -17,10 +17,6 @@ from .data_processors import (
     is_evtlo_io_port,
     process_evtlo_data,
 )
-from .feature_extraction import (
-    FeatureExtractionError,
-    get_generation2_features,
-)
 from .io_processors import process_io_data
 from .logic_processors import (
     DirectProcessor,
@@ -43,6 +39,4 @@ __all__ = [
     "evtlo_data_processor",
     "is_evtlo_io_port",
     "process_evtlo_data",
-    "FeatureExtractionError",
-    "get_generation2_features",
 ]

@@ -1,137 +1,53 @@
-"""
-🌡️ LifeSmart 温控设备平台模块
+"""LifeSmart 温控平台（空调、风机盘管、地暖、新风、温控面板）。
 
-此模块是 LifeSmart HACS 集成的核心温控平台实现，为 Home Assistant 提供
-完整的智能温控设备支持。模块采用先进的动态分派架构，能够智能识别和
-处理多达7种不同类型的温控设备。
+- 每台有 climate 平台的设备对应一个设备级实体，配置取自 hub 已解析的设备配置，
+  模式、风速、温度的 IO 与取值映射来自设备的 climate_config，不按设备类型分支。
+- 开关机看电源 IO 的 type 最低位；开机时按模式 IO 的 val（可带位偏移与掩码）解析
+  模式，数据里没有对应 IO 时状态为未知，实体保持可用。
+- 规格书里没有定义的能力不暴露：没有 climate_config 的设备只有开关机，没有下发
+  命令的风速、温度也不会出现在界面上。
+- 命令成功之后才更新状态；模式与风速写入时保留同一 IO 上其余位。
 
-📋 支持的设备类型详表:
-┌────────────────┬─────────────────┬──────────────────┬─────────────────────┐
-│ 设备代码       │ 设备名称        │ 主要功能         │ 核心特性            │
-├────────────────┼─────────────────┼──────────────────┼─────────────────────┤
-│ V_AIR_P        │ 空调面板        │ 全功能空调控制   │ 温度/模式/风扇      │
-│ SL_UACCB       │ 空调控制器      │ 空调集中控制     │ 多模式/智能调节     │
-│ SL_NATURE      │ 超能温控面板    │ 高级温控         │ 动态模式/场景联动   │
-│ SL_FCU         │ 星玉温控面板    │ 风机盘管控制     │ 精密温控/能效优化   │
-│ SL_CP_DN       │ 地暖温控器      │ 地暖系统控制     │ 采暖/自动调节       │
-│ SL_CP_AIR      │ 风机盘管        │ 风机盘管控制     │ 冷热切换/风速调节   │
-│ SL_CP_VL       │ 温控阀门        │ 阀门温控         │ 流量控制/节能模式   │
-│ SL_TR_ACIPM    │ 新风系统        │ 空气质量管理     │ 新风/排风/净化      │
-│ V_FRESH_P      │ 新风系统面板    │ 新风控制面板     │ 风量调节/定时控制   │
-└────────────────┴─────────────────┴──────────────────┴─────────────────────┘
-
-🏗️ 核心架构特性:
-
-1. **动态分派机制 (Dynamic Dispatch)**
-   - 使用 `_init_{devtype}` 方法动态初始化设备特性
-   - 使用 `_update_{devtype}` 方法动态更新设备状态
-   - 自动路由到设备专属的处理逻辑，无需复杂的条件判断
-
-2. **O(1)状态处理引擎**
-   - 集成高性能逻辑处理器 (logic_processors)
-   - 复杂位运算状态解析，如温控模式、风扇档位
-   - 统一的状态标准化，确保不同设备的一致性体验
-
-3. **智能温控算法**
-   - 自适应温度范围 (5°C-40°C 智能边界)
-   - 精密温度控制 (0.1°C 精度)
-   - 多模式智能切换 (制冷/制热/除湿/送风/自动)
-   - 节能优化算法，根据环境自动调节运行参数
-
-4. **高级HVAC控制**
-   - 支持复杂HVAC模式映射 (AUTO/COOL/HEAT/DRY/FAN_ONLY)
-   - 多档位风扇控制 (低风/中风/高风/自动风)
-   - 实时响应用户操作，毫秒级状态同步
-   - 异常状态自动恢复，确保设备稳定运行
-
-🔧 技术实现亮点:
-
-• **位运算状态解析**: 高效处理设备的复杂状态编码
-• **乐观更新机制**: 用户操作后立即响应，提升交互体验
-• **分层错误处理**: 设备级、网络级、协议级的全方位错误处理
-• **状态一致性保证**: WebSocket实时更新 + API轮询双重保障
-• **智能设备识别**: 基于IO口映射的自动设备类型检测
-
-📊 性能特性:
-• 状态更新延迟: < 100ms (WebSocket模式)
-• 设备响应时间: < 200ms (本地网络)
-• 内存占用优化: 每设备 < 1KB 状态缓存
-• 并发处理能力: 支持 100+ 设备同时管理
-
-🛡️ 可靠性保障:
-• 网络中断自动重连
-• 设备离线状态检测
-• 异常状态自动修复
-• 完整的日志追踪系统
-
-👥 协作开发指南:
-• 新增设备类型: 添加 `_init_设备代码` 和 `_update_设备代码` 方法
-• 状态映射扩展: 在 device_specs.py 中添加对应映射表
-• 特性功能扩展: 基于 ClimateEntityFeature 标准扩展
-• 调试追踪: 使用模块级日志记录器 _LOGGER
-
-作者: @MapleEve | 维护团队: LifeSmart HACS 开发组
-协议: MIT License | 版本要求: Python 3.14+ | HA 2026.8+
+作者: @MapleEve
 """
 
-import logging
-from abc import ABC, abstractmethod
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any
 
 from homeassistant.components.climate import (
-    ClimateEntity,
-    ClimateEntityFeature,
-    HVACMode,
+    FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
+    ClimateEntity,
+    ClimateEntityDescription,
+    ClimateEntityFeature,
+    HVACMode,
 )
 from homeassistant.const import ATTR_TEMPERATURE, PRECISION_TENTHS, UnitOfTemperature
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .core.command_dispatch import resolve_command_type
 from .core.config.device_specs import (
     LIFESMART_CP_AIR_HVAC_MODE_MAP as RAW_LIFESMART_CP_AIR_HVAC_MODE_MAP,
-    LIFESMART_CP_AIR_FAN_MAP,
-    LIFESMART_ACIPM_FAN_MAP,
-    LIFESMART_F_HVAC_MODE_MAP as RAW_LIFESMART_F_HVAC_MODE_MAP,
-    LIFESMART_TF_FAN_MAP,
-    REVERSE_LIFESMART_CP_AIR_FAN_MAP,
 )
-from .core.const import (
-    DOMAIN,
-    MANUFACTURER,
-    HUB_ID_KEY,
-    DEVICE_ID_KEY,
-    DEVICE_DATA_KEY,
-    DEVICE_VERSION_KEY,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
-    CLIMATE_DEFAULT_MIN_TEMP,
-    CLIMATE_DEFAULT_MAX_TEMP,
-    CLIMATE_HVAC_MIN_TEMP,
-    CLIMATE_HVAC_MAX_TEMP,
-)
-from .core.data.conversion import (
-    get_f_fan_mode,
-    get_tf_fan_mode,
-)
-from .core.entity import LifeSmartEntity
-from .core.helpers import (
-    generate_unique_id,
-)
+from .core.const import CMD_TYPE_OFF, CMD_TYPE_ON, DEVICE_DATA_KEY, DOMAIN
 from .core.hub import LifeSmartConfigEntry
-from .core.platform.platform_detection import (
-    get_device_platform_mapping,
-    safe_get,
+from .core.platform.platform_detection import get_device_platform_mapping
+from .entity import (
+    LifeSmartCommand,
+    LifeSmartDeviceEntity,
+    LifeSmartEntityDescription,
+    LifeSmartIO,
 )
 
-# 初始化模块级日志记录器
-_LOGGER = logging.getLogger(__name__)
+PARALLEL_UPDATES = 0
 
-_HVAC_MODE_LOOKUP = {
-    "off": HVACMode.OFF,
+_HVAC_MODES = {
     "auto": HVACMode.AUTO,
     "cool": HVACMode.COOL,
     "heat": HVACMode.HEAT,
@@ -139,35 +55,270 @@ _HVAC_MODE_LOOKUP = {
     "fan_only": HVACMode.FAN_ONLY,
     "heat_cool": HVACMode.HEAT_COOL,
 }
+_FAN_SPEEDS = {
+    "low": FAN_LOW,
+    "medium": FAN_MEDIUM,
+    "high": FAN_HIGH,
+    "auto": FAN_AUTO,
+}
+# 规格书 v2.32 第 73 页：风速 val 的区间（0 为停止，101 为自动）
+_FAN_RANGE_STOP_MIN = 1
+_FAN_RANGE_MEDIUM_MIN = 30
+_FAN_RANGE_HIGH_MIN = 65
+_FAN_RANGE_AUTO_MIN = 100
+_WORD_MASK = 0xFFFFFFFF
 
 
 def _ha_hvac_mode(mode_name: str) -> HVACMode:
-    """Map pure device-spec HVAC mode strings to Home Assistant HVACMode."""
-    try:
-        return _HVAC_MODE_LOOKUP[mode_name]
-    except KeyError as exc:
-        raise ValueError(f"Unknown LifeSmart HVAC mode {mode_name!r}") from exc
+    """把设备规格里的模式字符串映射为 HVACMode；未知名称抛 ValueError。"""
+    if mode_name not in _HVAC_MODES:
+        raise ValueError(f"Unknown LifeSmart HVAC mode {mode_name!r}")
+    return _HVAC_MODES[mode_name]
 
 
-LIFESMART_F_HVAC_MODE_MAP = {
-    raw_value: _ha_hvac_mode(mode_name)
-    for raw_value, mode_name in RAW_LIFESMART_F_HVAC_MODE_MAP.items()
-}
 LIFESMART_CP_AIR_HVAC_MODE_MAP = {
     raw_value: _ha_hvac_mode(mode_name)
     for raw_value, mode_name in RAW_LIFESMART_CP_AIR_HVAC_MODE_MAP.items()
 }
 
 
-def _temperature_from_v_or_val_div_10(data: dict, io_key: str) -> float | None:
-    """Return temperature from native v or raw val/10 payload shape."""
-    if (value := safe_get(data, io_key, "v")) is not None:
-        return value
-    raw_value = safe_get(data, io_key, "val")
+@dataclass(frozen=True, kw_only=True)
+class LifeSmartClimateEntityDescription(
+    ClimateEntityDescription, LifeSmartEntityDescription
+):
+    """LifeSmart climate 实体描述；各 *_io 为 None 表示设备没有该能力。"""
+
+    key: str = ""
+    power_io: str | None = None
+    hvac_io: str | None = None
+    hvac_command: str | None = None
+    hvac_bit_shift: int = 0
+    hvac_bit_mask: int = 0
+    hvac_mode_map: Mapping[int, HVACMode] = field(default_factory=dict)
+    reverse_hvac_mode_map: Mapping[HVACMode, int] = field(default_factory=dict)
+    hvac_modes: tuple[HVACMode, ...] = (HVACMode.OFF,)
+    fan_io: str | None = None
+    fan_status_io: str | None = None
+    fan_command: str | None = None
+    fan_bit_shift: int = 0
+    fan_bit_mask: int = 0
+    fan_mode_map: Mapping[int, str] = field(default_factory=dict)
+    reverse_fan_mode_map: Mapping[str, int] = field(default_factory=dict)
+    fan_modes: tuple[str, ...] = ()
+    fan_uses_ranges: bool = False
+    target_temp_io: str | None = None
+    current_temp_io: str | None = None
+    min_temp: float | None = None
+    max_temp: float | None = None
+    supported_features: ClimateEntityFeature = ClimateEntityFeature(0)
+
+
+def _build_io(io_key: str, io_config: Mapping[str, Any]) -> LifeSmartIO:
+    """由 IO 配置构造 LifeSmartIO；缺 processor_type 时抛 ValueError。"""
+    processor_type = io_config.get("processor_type")
+    if not processor_type:
+        raise ValueError(f"Missing processor_type in climate IO config for {io_key}")
+    return LifeSmartIO(
+        key=io_key,
+        processor_type=processor_type,
+        conversion=io_config.get("conversion"),
+        commands={
+            cmd_name: LifeSmartCommand(
+                idx=cmd_meta.get("idx", io_key),
+                cmd_type=resolve_command_type(cmd_meta["type"]),
+                val=cmd_meta.get("val"),
+            )
+            for cmd_name, cmd_meta in io_config.get("commands", {}).items()
+        },
+    )
+
+
+def _raw_code(key: Any) -> int:
+    """映射表的键须是整数（不接受 bool）。"""
+    # 键来自设备规格数据，这里是外部数据边界
+    if isinstance(key, bool):
+        raise ValueError(f"Invalid raw mode value {key!r}")
+    return int(key)
+
+
+def _section(climate_config: Mapping[str, Any], name: str) -> Mapping[str, Any] | None:
+    """取 climate_config 的一节；存在时须是带 modes 映射的字典（或 temperature）。"""
+    section = climate_config.get(name)
+    if section is None:
+        return None
+    # 配置来自设备规格数据，这里是外部数据边界
+    if not isinstance(section, Mapping):
+        raise ValueError(f"climate_config.{name} must be a mapping")
+    if name != "temperature" and not isinstance(section.get("modes"), Mapping):
+        raise ValueError(f"climate_config.{name}.modes must be a mapping")
+    return section
+
+
+def _temperature_range(temp_cfg: Mapping[str, Any]) -> tuple[float, float]:
+    """校验并返回温度范围 (min, max)。"""
+    raw_range = temp_cfg.get("range")
+    # 配置来自设备规格数据，这里是外部数据边界
+    if not isinstance(raw_range, Sequence) or len(raw_range) != 2:
+        raise ValueError("climate_config.temperature.range must have 2 numbers")
+    low, high = raw_range
+    for bound in (low, high):
+        if isinstance(bound, bool) or not isinstance(bound, (int, float)):
+            raise ValueError("climate_config.temperature.range must be numeric")
+    if not low < high:
+        raise ValueError("climate_config.temperature.range must have min < max")
+    return float(low), float(high)
+
+
+def build_climate_description(
+    platform_ios: Mapping[str, Mapping[str, Any]],
+    sensor_ios: Mapping[str, Mapping[str, Any]] | None = None,
+    climate_config: Mapping[str, Any] | None = None,
+) -> LifeSmartClimateEntityDescription:
+    """由设备的 climate IO 与 climate_config 构造实体描述；配置不合法时抛 ValueError。
+
+    温度、风速状态 IO 若不在 climate 平台，则从 sensor 平台 IO 里补入描述。
+    没有 climate_config 时只保留开关机。
+    """
+    if not platform_ios:
+        raise ValueError("Missing climate IO configs")
+    sensors = sensor_ios or {}
+    ios = {io_key: _build_io(io_key, cfg) for io_key, cfg in platform_ios.items()}
+
+    def include(io_key: str | None) -> None:
+        if io_key and io_key not in ios and io_key in sensors:
+            ios[io_key] = _build_io(io_key, sensors[io_key])
+
+    power_io = next(
+        (key for key, io in ios.items() if "on" in io.commands or "off" in io.commands),
+        None,
+    )
+    features = ClimateEntityFeature(0)
+    if power_io is not None:
+        if "on" in ios[power_io].commands:
+            features |= ClimateEntityFeature.TURN_ON
+        if "off" in ios[power_io].commands:
+            features |= ClimateEntityFeature.TURN_OFF
+    fields: dict[str, Any] = {"power_io": power_io}
+
+    hvac_cfg = _section(climate_config, "hvac_modes") if climate_config else None
+    if hvac_cfg is not None:
+        hvac_io = hvac_cfg.get("io_field")
+        mode_map: dict[int, HVACMode] = {}
+        reverse_modes: dict[HVACMode, int] = {}
+        hvac_modes = [HVACMode.OFF]
+        for raw_key, mode_name in hvac_cfg["modes"].items():
+            code, mode = _raw_code(raw_key), _ha_hvac_mode(mode_name)
+            mode_map[code] = mode
+            reverse_modes.setdefault(mode, code)
+            if mode not in hvac_modes:
+                hvac_modes.append(mode)
+        hvac_commands = ios[hvac_io].commands if hvac_io in ios else {}
+        fields.update(
+            hvac_io=hvac_io,
+            hvac_command=next(
+                (name for name in ("set_mode", "set_config") if name in hvac_commands),
+                None,
+            ),
+            hvac_bit_shift=int(hvac_cfg.get("bit_shift", 0)),
+            hvac_bit_mask=int(hvac_cfg.get("bit_mask", 0)),
+            hvac_mode_map=mode_map,
+            reverse_hvac_mode_map=reverse_modes,
+            hvac_modes=tuple(hvac_modes),
+        )
+
+    fan_cfg = _section(climate_config, "fan_modes") if climate_config else None
+    if fan_cfg is not None:
+        fan_io = fan_cfg.get("io_field")
+        fan_status_io = fan_cfg.get("status_io") or fan_io
+        include(fan_io)
+        include(fan_status_io)
+        fan_map: dict[int, str] = {}
+        reverse_fans: dict[str, int] = {}
+        fan_modes: list[str] = []
+        for raw_key, speed_name in fan_cfg["modes"].items():
+            if speed_name not in _FAN_SPEEDS:
+                raise ValueError(f"Unknown LifeSmart fan mode {speed_name!r}")
+            code, speed = _raw_code(raw_key), _FAN_SPEEDS[speed_name]
+            fan_map[code] = speed
+            reverse_fans.setdefault(speed, code)
+            if speed not in fan_modes:
+                fan_modes.append(speed)
+        fan_commands = ios[fan_io].commands if fan_io in ios else {}
+        fan_command = next(
+            (name for name in ("set_fan_speed", "set_config") if name in fan_commands),
+            None,
+        )
+        fan_bit_mask = int(fan_cfg.get("bit_mask", 0))
+        fields.update(
+            fan_io=fan_io,
+            fan_status_io=fan_status_io,
+            fan_command=fan_command,
+            fan_bit_shift=int(fan_cfg.get("bit_shift", 0)),
+            fan_bit_mask=fan_bit_mask,
+            fan_mode_map=fan_map,
+            reverse_fan_mode_map=reverse_fans,
+            fan_modes=tuple(fan_modes),
+            fan_uses_ranges=(
+                fan_bit_mask == 0 and bool(fan_map) and max(fan_map) >= 15
+            ),
+        )
+        if fan_io in ios and fan_command is not None and fan_modes:
+            features |= ClimateEntityFeature.FAN_MODE
+
+    temp_cfg = _section(climate_config, "temperature") if climate_config else None
+    if temp_cfg is not None:
+        min_temp, max_temp = _temperature_range(temp_cfg)
+        target_io = temp_cfg.get("target_io")
+        current_io = temp_cfg.get("current_io")
+        include(target_io)
+        include(current_io)
+        fields.update(
+            target_temp_io=target_io,
+            current_temp_io=current_io,
+            min_temp=min_temp,
+            max_temp=max_temp,
+        )
+        if target_io in ios and "set_temperature" in ios[target_io].commands:
+            features |= ClimateEntityFeature.TARGET_TEMPERATURE
+
+    return LifeSmartClimateEntityDescription(
+        ios=MappingProxyType(ios), supported_features=features, **fields
+    )
+
+
+def _int_val(raw: Mapping[str, Any] | None) -> int | None:
+    """IO 数据的 val 字段；缺失或不是整数时为 None。"""
+    if raw is None:
+        return None
+    val = raw.get("val")
+    # val 来自设备推送，这里是外部数据边界
+    if isinstance(val, bool) or not isinstance(val, int):
+        return None
+    return val
+
+
+def _to_float(value: Any) -> float | None:
+    """数值转 float；bool 与无法转换的值为 None。"""
+    # 值来自设备推送，这里是外部数据边界
+    if isinstance(value, bool):
+        return None
     try:
-        return float(raw_value) / 10.0 if raw_value is not None else None
+        return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _bits(val: int, shift: int, mask: int) -> int:
+    """取 val 的 [shift, shift+mask 位宽) 位段；mask 为 0 表示整个 val。"""
+    return val if mask == 0 else (val >> shift) & mask
+
+
+def _with_bits(current: int, shift: int, mask: int, code: int) -> int:
+    """把 code 写入 current 的位段，保留其余位；mask 为 0 表示整个 val 就是 code。"""
+    if mask == 0:
+        return code
+    current &= _WORD_MASK
+    return (current & ~(mask << shift)) | ((code & mask) << shift)
 
 
 async def async_setup_entry(
@@ -175,1112 +326,226 @@ async def async_setup_entry(
     config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """
-    🚀 空调和温控设备平台初始化入口点
-
-    此函数是 LifeSmart 温控平台的核心初始化入口，负责从整个 LifeSmart
-    设备生态系统中智能识别、筛选和初始化所有温控相关的设备。
-
-    📋 处理流程详解:
-
-    1. **集成环境初始化**
-       - 经 config entry 的 runtime_data 取 hub，读 hub 当前设备表
-       - 加载用户配置的设备排除列表（防止不需要的设备干扰）
-       - 初始化设备管理器和网络客户端
-
-    2. **设备发现与过滤**
-       - 遍历所有已连接的 LifeSmart 设备（通过网关发现）
-       - 执行用户定义的设备排除规则（防止系统资源浪费）
-       - 执行网关排除规则（支持对特定网关的设备全量屏蔽）
-
-    3. **智能平台检测**
-       - 使用新一代 IO 映射系统进行平台检测
-       - 通过 get_device_platform_mapping() 获取设备的能力矩阵
-       - 仅为具备温控能力的设备创建 Climate 实体
-       ⚠️  注意: 这里不再使用老版本的硬编码 devtype 列表
-
-    4. **实体实例化与注册**
-       - 为每个符合条件的设备创建 LifeSmartClimate 实体
-       - 传递必要的上下文信息（设备数据、网络客户端、配置条目）
-       - 通过 async_add_entities 将所有创建的实体批量注册到 HA
-
-    📈 性能优化特性:
-    • 懒惰实例化: 仅为真正需要的设备创建实体
-    • 批量注册: 一次性注册所有实体，降低系统开销
-    • 内存优化: 共享网络客户端和配置数据，减少内存占用
-
-    🐛 常见问题排查:
-    • 设备未出现: 检查是否在排除列表中，或网关连接状态
-    • 部分设备缺失: 检查 IO 映射配置是否正确
-    • 初始化失败: 查看日志中的 hub 连接和设备发现信息
-
-    Args:
-        hass: Home Assistant 核心实例，提供全局状态和服务访问
-        config_entry: 用户配置条目，包含集成参数和设备连接信息
-        async_add_entities: HA 提供的实体注册回调函数
-
-    Returns:
-        None: 函数无返回值，通过回调函数注册实体
-
-    Raises:
-        KeyError: 当集成数据或设备信息不存在时
-        AttributeError: 当 hub 对象缺少必要方法时
-        ConnectionError: 当无法连接到 LifeSmart 网关时
-    """
-    hub = config_entry.runtime_data
-    exclude_devices, exclude_hubs = hub.get_exclude_config()
-
-    climates = []
-    for device in hub.get_devices():
-        # 如果设备或其所属网关在排除列表中，则跳过
-        if (
-            device[DEVICE_ID_KEY] in exclude_devices
-            or device[HUB_ID_KEY] in exclude_hubs
-        ):
+    """为每台有 climate 平台的已解析设备创建一个设备级温控实体。"""
+    climates: list[LifeSmartClimate] = []
+    for device, config in config_entry.runtime_data.resolved_devices:
+        if "climate" not in get_device_platform_mapping(device):
             continue
-
-        # 使用新的IO映射系统判断设备是否支持温控平台
-        platform_mapping = get_device_platform_mapping(device)
-        if "climate" in platform_mapping:
-            climates.append(
-                LifeSmartClimate(
-                    raw_device=device,
-                    client=hub.get_client(),
-                    entry_id=config_entry.entry_id,
-                )
-            )
-
-    # 将创建的实体列表添加到 Home Assistant
+        description = build_climate_description(
+            config.platforms.get("climate", {}),
+            config.platforms.get("sensor", {}),
+            (config.source_mapping or {}).get("climate_config"),
+        )
+        climates.append(
+            LifeSmartClimate(config_entry, device, config.model, description)
+        )
     async_add_entities(climates)
 
 
-class LifeSmartBaseClimate(LifeSmartEntity, ClimateEntity, ABC):
-    """
-    🏠 LifeSmart 温控设备的通用基类
+class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
+    """LifeSmart 温控实体：设备级主实体，名称取设备名。"""
 
-    此类作为所有 LifeSmart 温控设备的基础架构，提供了温控设备的核心生命
-    周期管理、事件处理和状态同步机制。采用多重继承设计，统一了 LifeSmart
-    设备的底层能力和 Home Assistant 温控实体的标准接口。
-
-    🔗 继承关系图:
-    ┌─────────────────┬────────────────────────┐
-    │ LifeSmartEntity │        ClimateEntity          │
-    │ (设备基础能力)   │    (HA温控实体标准)       │
-    └────────┬───────┴───────┬──────────────┘
-              │                     │
-              └──────────┬──────────┘
-                        │
-               LifeSmartBaseClimate
-                   (温控基类)
-
-    💫 核心责任与能力:
-
-    1. **设备身份管理**
-       - 统一的设备唯一标识符生成 (unique_id)
-       - 设备信息构建，支持 HA 设备注册表集成
-       - 实体名称和对象ID的智能生成与管理
-
-    2. **事件驱动架构**
-       - WebSocket 实时事件监听和处理
-       - API 轮询全局更新事件处理
-       - 双重保障机制，确保状态一致性
-
-    3. **状态生命周期管理**
-       - 实体初始化时的资源准备
-       - 运行时的状态同步和更新
-       - 销毁时的资源清理和事件取消订阅
-
-    4. **错误处理与容错**
-       - 网络中断时的状态保持
-       - 设备离线时的优雅降级
-       - 异常数据的安全处理
-
-    🔄 状态同步机制详解:
-
-    **实时更新链路 (WebSocket)**:
-    设备状态变化 → LifeSmart云端 → WebSocket推送 →
-    _handle_update() → _update_state() → 前端界面更新
-
-    **全局同步链路 (API轮询)**:
-    定时轮询 → API获取设备列表 → _handle_global_refresh() →
-    数据更新 → _update_state() → 前端界面更新
-
-    🛡️ 容错设计亮点:
-    • **无缝切换**: WebSocket断线时自动切换到API轮询模式
-    • **数据一致性**: 双重更新机制确保数据同步
-    • **异常恢复**: 自动重试和错误状态恢复
-    • **资源保护**: 严格的内存清理和事件取消订阅
-
-    📆 使用注意事项:
-    • 此类为抽象基类，不应直接实例化
-    • 子类必须实现 _update_state() 方法
-    • 所有状态更新必须调用 async_write_ha_state()
-    • 不要手动调用生命周期方法，HA会自动管理
-
-    Attributes:
-        _attr_hvac_mode: 当前 HVAC 模式，由子类设置和更新
-        _entry_id: 配置条目 ID，用于访问集成上下文
-        _attr_name: 实体显示名称
-        _attr_object_id: HA 实体对象 ID
-        _attr_unique_id: 全局唯一标识符
-    """
-
-    _attr_hvac_mode: HVACMode | None = None
-
-    def __init__(
-        self,
-        raw_device: dict[str, Any],
-        client: Any,
-        entry_id: str,
-    ) -> None:
-        """初始化温控设备基类。"""
-        super().__init__(raw_device, client)
-        self._entry_id = entry_id
-
-        self._attr_name = self._device_name
-        device_name_slug = self._device_name.lower().replace(" ", "_")
-        self._attr_object_id = device_name_slug
-
-        self._attr_unique_id = generate_unique_id(self.devtype, self.agt, self.me, None)
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """返回设备信息，用于在 Home Assistant UI 中将实体链接到物理设备。"""
-        return DeviceInfo(
-            identifiers={(DOMAIN, self.agt, self.me)},
-            name=self._device_name,
-            manufacturer=MANUFACTURER,
-            model=self.devtype,
-            sw_version=self._raw_device.get(DEVICE_VERSION_KEY, "unknown"),
-            via_device=(DOMAIN, self.agt),  # 声明其通过哪个网关设备接入
-        )
-
-    async def async_added_to_hass(self) -> None:
-        """
-        当实体被添加到 Home Assistant 时调用的生命周期钩子。
-
-        主要用于注册两个 dispatcher 监听器：
-        1. 针对本实体的特定更新信号。
-        2. 针对全局设备列表刷新信号。
-        """
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{self._attr_unique_id}",
-                self._handle_update,
-            )
-        )
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass, LIFESMART_SIGNAL_UPDATE_ENTITY, self._handle_global_refresh
-            )
-        )
-
-    @callback
-    def _handle_update(self, new_data: dict) -> None:
-        """
-        处理来自 WebSocket 的实时状态更新。
-
-        这是一个回调函数，当接收到特定于此实体的更新信号时被调用。
-        它会调用 _update_state 方法来解析新数据，并请求 HA 更新前端状态。
-        """
-        if new_data:
-            device_data = safe_get(self._raw_device, DEVICE_DATA_KEY, default={}).copy()
-            first_key = next(iter(new_data), None)
-            is_raw_io_update = first_key in ("type", "val", "v")
-
-            if is_raw_io_update:
-                _LOGGER.debug(
-                    "Ignoring raw climate IO update without idx for %s",
-                    self._attr_unique_id,
-                )
-                return
-
-            for sub_key, sub_data in new_data.items():
-                if isinstance(sub_data, dict) and isinstance(
-                    device_data.get(sub_key), dict
-                ):
-                    merged = device_data[sub_key].copy()
-                    merged.update(sub_data)
-                    device_data[sub_key] = merged
-                else:
-                    device_data[sub_key] = sub_data
-
-            self._raw_device[DEVICE_DATA_KEY] = device_data
-            self._update_state(device_data)
-            self.async_write_ha_state()
-
-    @callback
-    def _handle_global_refresh(self) -> None:
-        """
-        处理来自 API 轮询的全局设备列表刷新。
-
-        当整个设备列表被刷新时，此回调被触发。它会从新的设备列表中
-        找到代表当前实体的数据，并用它来更新自身状态。
-        这确保了即使错过了 WebSocket 推送，状态也能最终保持一致。
-        """
-        try:
-            devices = self.hass.config_entries.async_get_known_entry(
-                self._entry_id
-            ).runtime_data.get_devices()
-            current_device = next(
-                (
-                    d
-                    for d in devices
-                    if d[HUB_ID_KEY] == self.agt and d[DEVICE_ID_KEY] == self.me
-                ),
-                None,
-            )
-            if current_device:
-                self._raw_device = current_device
-                self._update_state(current_device.get(DEVICE_DATA_KEY, {}))
-                self.async_write_ha_state()
-        except (KeyError, StopIteration):
-            _LOGGER.warning("在全局刷新期间未能找到设备 %s。", self._attr_unique_id)
-
-    @callback
-    @abstractmethod
-    def _update_state(self, data: dict) -> None:
-        """
-        根据设备数据解析并更新实体状态的抽象方法。
-
-        Template Method — LifeSmartClimate 提供动态分派实现，
-        通过 _update_{devtype} 命名约定路由到具体设备的状态解析逻辑。
-        基类不可直接实例化。
-        """
-
-
-class LifeSmartClimate(LifeSmartBaseClimate):
-    """
-    🔥 LifeSmart 温控设备的核心实现类
-
-    此类是 LifeSmart 温控平台的核心实现，采用革命性的动态分派架构，
-    能够智能适配和处理多达9种不同类型的 LifeSmart 温控设备。通过
-    精巧的设计，将复杂的设备差异化抽象为统一的方法分派机制。
-
-    🛠️ 动态分派架构原理:
-
-    **初始化分派流程**:
-    设备实例化 → 读取 devtype → 查找 `_init_{devtype}` 方法 →
-    动态调用 → 初始化设备特性 (HVAC模式、支持功能、温度范围)
-
-    **状态更新分派流程**:
-    接收设备数据 → 读取 devtype → 查找 `_update_{devtype}` 方法 →
-    动态调用 → 解析设备状态 (温度、模式、风扇等)
-
-    **方法命名约定**:
-    • `_update_{devtype}`: 设备状态更新方法
-    • 未实现的设备状态更新方法会严格抛出错误，不进行默认处理
-
-    🔌 支持设备矩阵详情:
-
-    **空调系列设备**:
-    • V_AIR_P: 多乐空调面板 - 全功能空调控制，支持温度、模式、风扇
-    • SL_UACCB: 智能空调控制器 - 集中式空调管理，多模式智能调节
-
-    **高级温控设备**:
-    • SL_NATURE: 超能温控面板 - 可配置 HVAC 模式，动态模式检测
-    • SL_FCU: 星玉温控面板 - 风机盘管专用，精密温控及能效优化
-
-    **地暖系列设备**:
-    • SL_CP_DN: 智能地暖温控器 - 采暖专用，支持自动调节模式
-    • SL_CP_VL: 温控阀门 - 流量控制型，节能模式优化
-    • SL_CP_AIR: 风机盘管 - 冷热切换，风速精密调节
-
-    **新风系列设备**:
-    • SL_TR_ACIPM: 全热交换新风系统 - 空气质量管理，新风/排风/净化
-    • V_FRESH_P: 新风系统面板 - 风量调节，定时控制
-
-    🧠 智能特性处理器:
-
-    **O(1) 状态解析引擎**:
-    • 使用高性能 logic_processors 处理复杂位运算
-    • 支持温控模式、风扇档位、开关状态的统一解析
-    • 自动处理不同设备的状态编码差异
-
-    **智能温度管理**:
-    • 精密温度控制 (0.1°C 精度)
-    • 自适应温度范围 (5°C-40°C 边界保护)
-    • 温度越界自动限制，防止设备损坏
-
-    **HVAC 模式智能映射**:
-    • 自动模式: 根据环境温度智能切换制冷/制热
-    • 制冷模式: 强制制冷，适用于高温环境
-    • 制热模式: 强制制热，适用于低温环境
-    • 除湿模式: 专业除湿，保持温度稳定
-    • 送风模式: 纯送风，不进行温度调节
-
-    📊 性能优化特性:
-    • **懒惰加载**: 仅在需要时才加载特定设备的处理器
-    • **缓存优化**: 对常用状态值进行本地缓存，减少计算开销
-    • **批量处理**: 支持批量状态更新，提升大规模部署效率
-    • **内存管理**: 精心设计的内存占用，每设备仅约 1KB
-
-    🔧 高级功能支持:
-    • **乐观更新**: 用户操作后立即响应，提升交互体验
-    • **状态一致性**: 双重更新机制确保数据同步
-    • **错误恢复**: 异常状态自动检测和恢复
-    • **设备联动**: 支持多设备协同工作和场景联动
-
-    📝 开发者指南:
-
-    **新增设备类型**:
-    1. 在 device_specs.py 中添加设备映射关系
-    2. 实现 `_init_{devtype}` 方法定义设备特性
-    3. 实现 `_update_{devtype}` 方法处理状态更新
-    4. 添加必要的单元测试和集成测试
-
-    **性能调优**:
-    • 优先使用 logic_processors 而非直接位运算
-    • 避免在 _update 方法中进行复杂计算
-    • 使用 safe_get 避免 KeyError 异常
-    • 合理使用缓存机制
-
-    **故障排查**:
-    • 检查 devtype 是否正确对应到处理方法
-    • 确认 IO 映射配置是否完整
-    • 验证设备状态数据的格式和完整性
-    • 使用日志级别 DEBUG 进行详细调试
-    """
-
-    # 为所有温控设备设置通用的温度单位、步长和精度
+    entity_description: LifeSmartClimateEntityDescription
+    _attr_name = None
     _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_target_temperature_step = PRECISION_TENTHS
     _attr_precision = PRECISION_TENTHS
 
     def __init__(
         self,
-        raw_device: dict[str, Any],
-        client: Any,
-        entry_id: str,
+        entry: LifeSmartConfigEntry,
+        device: dict[str, Any],
+        model: str,
+        description: LifeSmartClimateEntityDescription,
     ) -> None:
-        """初始化温控设备实体。"""
-        super().__init__(raw_device, client, entry_id)
+        self._io_data: dict[str, dict[str, Any]] = {}
+        super().__init__(entry, device, model, description)
+        self._attr_hvac_modes = list(description.hvac_modes)
+        if description.fan_modes:
+            self._attr_fan_modes = list(description.fan_modes)
+        if description.min_temp is not None:
+            self._attr_min_temp = description.min_temp
+        if description.max_temp is not None:
+            self._attr_max_temp = description.max_temp
+        self._attr_supported_features = description.supported_features
 
-        # 使用分派模式初始化特性和初始状态
-        self._initialize_features()
-        self._update_state(self._raw_device.get(DEVICE_DATA_KEY, {}))
-
-    @callback
-    def _initialize_features(self) -> None:
-        """
-        根据原生 Gen2 climate_config 初始化支持的特性。
-
-        当前 Gen2 规格数据的唯一原生温控能力字段是 source_mapping.climate_config；
-        缺少该字段时明确失败。
-        """
-        self._init_from_climate_config()
-
-    def _init_from_climate_config(self) -> None:
-        """使用唯一原生 Gen2 climate_config schema 初始化特性。"""
-        from .core.data.processors.feature_extraction import (
-            FeatureExtractionError,
-            get_generation2_features,
-        )
-
-        try:
-            climate_config = get_generation2_features(self._raw_device, "climate")
-        except FeatureExtractionError as exc:
-            raise ValueError(
-                f"Missing Gen2 climate configuration for {self.devtype}"
-            ) from exc
-
-        hvac_config = climate_config.get("hvac_modes")
-        if not isinstance(hvac_config, dict) or not isinstance(
-            hvac_config.get("modes"), dict
-        ):
-            raise ValueError(
-                f"Invalid Gen2 climate_config.hvac_modes for {self.devtype}"
-            )
-
-        mode_lookup = {
-            "auto": HVACMode.AUTO,
-            "cool": HVACMode.COOL,
-            "heat": HVACMode.HEAT,
-            "dry": HVACMode.DRY,
-            "fan_only": HVACMode.FAN_ONLY,
-            "heat_cool": HVACMode.HEAT_COOL,
+    def _update_from_device(self, device: dict[str, Any]) -> None:
+        data = device.get(DEVICE_DATA_KEY, {})
+        self._io_data = {
+            io_key: dict(data[io_key])
+            for io_key in self.entity_description.ios
+            if io_key in data
         }
-        hvac_modes = [HVACMode.OFF]  # 总是包含OFF模式
-        for mode_name in hvac_config["modes"].values():
-            if mode_name not in mode_lookup:
-                raise ValueError(
-                    f"Invalid Gen2 climate HVAC mode {mode_name!r} for {self.devtype}"
-                )
-            hvac_mode = mode_lookup[mode_name]
-            if hvac_mode not in hvac_modes:
-                hvac_modes.append(hvac_mode)
+        self._recompute_state()
 
-        self._attr_hvac_modes = hvac_modes
+    def _update_from_push(self, io_key: str, io: dict[str, Any]) -> None:
+        self._io_data[io_key] = dict(io)
+        self._recompute_state()
 
-        features = ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
+    @staticmethod
+    def _read_temperature(raw: Mapping[str, Any] | None) -> float | None:
+        """优先取实际值 v；没有 v 时 val 为原始值的 10 倍。"""
+        if raw is None:
+            return None
+        if raw.get("v") is not None:
+            return _to_float(raw["v"])
+        if raw.get("val") is not None:
+            value = _to_float(raw["val"])
+            return None if value is None else value / 10.0
+        return None
 
-        fan_config = climate_config.get("fan_modes")
-        if fan_config is not None:
-            if not isinstance(fan_config, dict) or not isinstance(
-                fan_config.get("modes"), dict
-            ):
-                raise ValueError(
-                    f"Invalid Gen2 climate_config.fan_modes for {self.devtype}"
-                )
-            features |= ClimateEntityFeature.FAN_MODE
-            fan_modes = []
-            for speed_name in fan_config["modes"].values():
-                if speed_name == "low":
-                    fan_modes.append(FAN_LOW)
-                elif speed_name == "medium":
-                    fan_modes.append(FAN_MEDIUM)
-                elif speed_name == "high":
-                    fan_modes.append(FAN_HIGH)
-                elif speed_name == "auto":
-                    fan_modes.append("auto")
-                else:
-                    raise ValueError(
-                        "Invalid Gen2 climate fan mode "
-                        f"{speed_name!r} for {self.devtype}"
-                    )
+    def _decode_fan_mode(self, raw_val: int) -> str | None:
+        """区间型风速按规格书第 73 页的区间解析，其余按映射表精确查找。"""
+        desc = self.entity_description
+        if not desc.fan_uses_ranges:
+            return desc.fan_mode_map.get(raw_val)
+        if raw_val < _FAN_RANGE_STOP_MIN:
+            return None
+        if raw_val < _FAN_RANGE_MEDIUM_MIN:
+            return FAN_LOW
+        if raw_val < _FAN_RANGE_HIGH_MIN:
+            return FAN_MEDIUM
+        if raw_val < _FAN_RANGE_AUTO_MIN:
+            return FAN_HIGH
+        return FAN_AUTO if FAN_AUTO in desc.fan_modes else FAN_HIGH
 
-            self._attr_fan_modes = fan_modes
+    def _read_hvac_mode(self) -> HVACMode | None:
+        desc = self.entity_description
+        power = self._io_data.get(desc.power_io)
+        if power is None:
+            return None
+        raw_type = power.get("type")
+        # type 来自设备推送，这里是外部数据边界
+        if isinstance(raw_type, bool) or not isinstance(raw_type, int):
+            return None
+        if not raw_type & 1:
+            return HVACMode.OFF
+        raw_val = _int_val(self._io_data.get(desc.hvac_io))
+        if raw_val is None:
+            return None
+        code = _bits(raw_val, desc.hvac_bit_shift, desc.hvac_bit_mask)
+        return desc.hvac_mode_map.get(code)
 
-        temp_config = climate_config.get("temperature")
-        if temp_config is not None:
-            if not isinstance(temp_config, dict):
-                raise ValueError(
-                    f"Invalid Gen2 climate_config.temperature for {self.devtype}"
-                )
-            temp_range = temp_config.get("range")
-            if not isinstance(temp_range, list) or len(temp_range) != 2:
-                raise ValueError(
-                    f"Invalid Gen2 climate_config.temperature.range for {self.devtype}"
-                )
-            features |= ClimateEntityFeature.TARGET_TEMPERATURE
-            self._attr_min_temp = temp_range[0]
-            self._attr_max_temp = temp_range[1]
-
-        self._attr_supported_features = features
-
-        _LOGGER.debug(
-            "Initialized Generation 2 climate features for %s: "
-            "hvac_modes=%s, fan_modes=%s",
-            self._attr_name,
-            [mode.value for mode in hvac_modes],
-            getattr(self, "_attr_fan_modes", []),
-        )
-
-    @callback
-    def _update_state(self, data: dict) -> None:
-        """
-        根据设备数据动态解析并更新实体状态。
-
-        与 _initialize_features 类似，此方法使用 getattr 动态调用
-        特定于设备类型的 `_update_*` 方法来处理状态更新。
-        """
-        update_method = getattr(self, f"_update_{self.devtype.lower()}", None)
-        if update_method is None:
-            raise ValueError(f"Missing Gen2 climate state updater for {self.devtype}")
-        update_method(data)
-
-    # --- 设备专属初始化方法 ---
-    # 生产初始化只使用 Gen2 climate_config；未被生产分派调用。
-    def _init_v_air_p(self):
-        """初始化 V_AIR_P 空调面板。"""
-        self._attr_supported_features = (
-            ClimateEntityFeature.TARGET_TEMPERATURE
-            | ClimateEntityFeature.FAN_MODE
-            | ClimateEntityFeature.TURN_ON
-            | ClimateEntityFeature.TURN_OFF
-        )
-        self._attr_hvac_modes = [
-            HVACMode.OFF,
-            HVACMode.AUTO,
-            HVACMode.FAN_ONLY,
-            HVACMode.COOL,
-            HVACMode.HEAT,
-            HVACMode.DRY,
-        ]
-        self._attr_fan_modes = list(LIFESMART_F_HVAC_MODE_MAP.keys())
-        self._attr_min_temp, self._attr_max_temp = (
-            CLIMATE_HVAC_MIN_TEMP,
-            CLIMATE_HVAC_MAX_TEMP,
-        )
-
-    def _init_sl_uaccb(self):
-        """初始化 SL_UACCB 空调控制器 (其逻辑与 V_AIR_P 几乎相同)。"""
-        self._init_v_air_p()
-
-    def _init_sl_nature(self):
-        """
-        初始化 SL_NATURE 超能温控面板。
-
-        这是一个复杂的例子，其支持的HVAC模式是动态的，
-        取决于设备配置IO口 'P6' 的值。
-        """
-        self._attr_supported_features = (
-            ClimateEntityFeature.TARGET_TEMPERATURE
-            | ClimateEntityFeature.FAN_MODE
-            | ClimateEntityFeature.TURN_ON
-            | ClimateEntityFeature.TURN_OFF
-        )
-        # 根据 P6(CFG) 的值动态确定支持的 HVAC 模式 - 使用新的逻辑处理器
-        p6_cfg = safe_get(self._raw_device, DEVICE_DATA_KEY, "P6", "val", default=0)
-        cfg_mode = (p6_cfg >> 6) & 0x7  # 这里保留位运算，因为这是配置解析而非状态处理
-        modes_map = {
-            0: [HVACMode.FAN_ONLY],
-            1: [HVACMode.FAN_ONLY, HVACMode.COOL, HVACMode.HEAT],
-            2: [HVACMode.HEAT],
-            3: [HVACMode.FAN_ONLY, HVACMode.COOL, HVACMode.HEAT, HVACMode.HEAT_COOL],
-            4: [HVACMode.AUTO, HVACMode.FAN_ONLY, HVACMode.COOL, HVACMode.HEAT],
-            5: [HVACMode.FAN_ONLY, HVACMode.HEAT_COOL],
-        }
-        modes = modes_map.get(cfg_mode, [])
-        self._attr_hvac_modes = [HVACMode.OFF] + modes
-        self._attr_fan_modes = list(LIFESMART_TF_FAN_MAP.keys())
-        self._attr_min_temp, self._attr_max_temp = (
-            CLIMATE_HVAC_MIN_TEMP,
-            CLIMATE_HVAC_MAX_TEMP,
-        )
-
-    def _init_sl_fcu(self):
-        """初始化 SL_FCU 星玉温控面板 (其逻辑与 SL_NATURE 相同)。"""
-        self._init_sl_nature()
-
-    def _init_sl_cp_dn(self):
-        """初始化 SL_CP_DN 地暖温控器。"""
-        self._attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT, HVACMode.AUTO]
-        self._attr_supported_features = (
-            ClimateEntityFeature.TARGET_TEMPERATURE
-            | ClimateEntityFeature.TURN_ON
-            | ClimateEntityFeature.TURN_OFF
-        )
-        self._attr_min_temp, self._attr_max_temp = (
-            CLIMATE_DEFAULT_MIN_TEMP,
-            CLIMATE_DEFAULT_MAX_TEMP,
-        )
-
-    def _init_sl_cp_air(self):
-        """初始化 SL_CP_AIR 风机盘管。"""
-        self._attr_supported_features = (
-            ClimateEntityFeature.TARGET_TEMPERATURE
-            | ClimateEntityFeature.FAN_MODE
-            | ClimateEntityFeature.TURN_ON
-            | ClimateEntityFeature.TURN_OFF
-        )
-        self._attr_hvac_modes = [
-            HVACMode.OFF,
-            HVACMode.COOL,
-            HVACMode.HEAT,
-            HVACMode.FAN_ONLY,
-            # 'auto' 模式由风速的 'auto' 档实现，但这里仍需声明
-            HVACMode.AUTO,
-        ]
-        self._attr_fan_modes = list(LIFESMART_CP_AIR_FAN_MAP.keys())
-        self._attr_min_temp, self._attr_max_temp = (
-            CLIMATE_HVAC_MIN_TEMP,
-            CLIMATE_HVAC_MAX_TEMP,
-        )
-
-    def _init_sl_cp_vl(self):
-        """初始化 SL_CP_VL 温控阀门。"""
-        self._attr_hvac_modes = [
-            HVACMode.OFF,
-            HVACMode.HEAT,
-            HVACMode.AUTO,
-        ]  # 手动/节能 -> HEAT, 自动 -> AUTO
-        self._attr_supported_features = (
-            ClimateEntityFeature.TARGET_TEMPERATURE
-            | ClimateEntityFeature.TURN_ON
-            | ClimateEntityFeature.TURN_OFF
-        )
-        self._attr_min_temp, self._attr_max_temp = (
-            CLIMATE_DEFAULT_MIN_TEMP,
-            CLIMATE_DEFAULT_MAX_TEMP,
-        )
-
-    def _init_sl_tr_acipm(self):
-        """初始化 SL_TR_ACIPM 新风系统。"""
-        self._attr_supported_features = (
-            ClimateEntityFeature.FAN_MODE
-            | ClimateEntityFeature.TURN_ON
-            | ClimateEntityFeature.TURN_OFF
-        )
-        self._attr_hvac_modes = [
-            HVACMode.OFF,
-            HVACMode.FAN_ONLY,
-        ]  # 简化模式，主要控制风速
-        self._attr_fan_modes = list(LIFESMART_ACIPM_FAN_MAP.keys())
-
-    def _init_v_fresh_p(self):
-        """初始化 V_FRESH_P 新风系统。"""
-        self._attr_supported_features = (
-            ClimateEntityFeature.FAN_MODE
-            | ClimateEntityFeature.TURN_ON
-            | ClimateEntityFeature.TURN_OFF
-        )
-        self._attr_hvac_modes = [HVACMode.OFF, HVACMode.FAN_ONLY]
-        self._attr_fan_modes = [FAN_LOW, FAN_MEDIUM, FAN_HIGH]
-
-    def _init_v_szjsxr_p(self):
-        """初始化 V_SZJSXR_P；官方附录明确其规格属性参考 V_AIR_P。"""
-        self._init_v_air_p()
-
-    def _init_v_t8600_p(self):
-        """初始化 V_T8600_P；官方附录明确其规格属性参考 V_AIR_P。"""
-        self._init_v_air_p()
-
-    # --- 设备专属状态更新方法 ---
-    # 每个 `_update_*` 方法负责从原始数据 `data` 中解析出实体的各个状态属性。
-    def _update_v_air_p(self, data: dict):
-        """更新 V_AIR_P 空调面板的状态 - 使用新的O(1)逻辑处理器。"""
-        from .core.data.processors.logic_processors import process_io_data
-
-        # 使用O(1)逻辑处理器获取开关状态
-        o_data = safe_get(data, "O", default={})
-        switch_config = {"processor_type": "type_bit_0_switch"}
-        is_on = process_io_data(switch_config, o_data)
-
-        if is_on:
-            mode_data = safe_get(data, "MODE", default={})
-            hvac_config = {"processor_type": "hvac_mode"}
-            self._attr_hvac_mode = process_io_data(hvac_config, mode_data) or "off"
+    def _read_fan_mode(self) -> str | None:
+        desc = self.entity_description
+        if desc.fan_status_io in self._io_data:
+            io_key = desc.fan_status_io
+        elif desc.fan_io in self._io_data:
+            io_key = desc.fan_io
         else:
-            self._attr_hvac_mode = HVACMode.OFF
+            return None
+        raw_val = _int_val(self._io_data[io_key])
+        if raw_val is None:
+            return None
+        if io_key == desc.fan_io:
+            raw_val = _bits(raw_val, desc.fan_bit_shift, desc.fan_bit_mask)
+        return self._decode_fan_mode(raw_val)
 
-        if (temp := safe_get(data, "T", "v")) is not None:
-            self._attr_current_temperature = temp
-        if (target_temp := safe_get(data, "tT", "v")) is not None:
-            self._attr_target_temperature = target_temp
-        if (fan_val := safe_get(data, "F", "val", default=0)) is not None:
-            self._attr_fan_mode = get_f_fan_mode(fan_val)
-
-    def _update_v_szjsxr_p(self, data: dict):
-        """更新 V_SZJSXR_P；官方附录明确其规格属性参考 V_AIR_P。"""
-        self._update_v_air_p(data)
-
-    def _update_v_t8600_p(self, data: dict):
-        """更新 V_T8600_P；官方附录明确其规格属性参考 V_AIR_P。"""
-        self._update_v_air_p(data)
-
-    def _update_sl_uaccb(self, data: dict):
-        """更新 SL_UACCB 状态 - 使用新的O(1)逻辑处理器。"""
-        from .core.data.processors.logic_processors import process_io_data
-
-        # 使用O(1)逻辑处理器获取开关状态
-        p1_data = safe_get(data, "P1", default={})
-        switch_config = {"processor_type": "type_bit_0_switch"}
-        is_on = process_io_data(switch_config, p1_data)
-
-        if is_on:
-            p2_data = safe_get(data, "P2", default={})
-            hvac_config = {"processor_type": "hvac_mode"}
-            self._attr_hvac_mode = process_io_data(hvac_config, p2_data) or "off"
-        else:
-            self._attr_hvac_mode = HVACMode.OFF
-
-        if (temp := safe_get(data, "P6", "v")) is not None:
-            self._attr_current_temperature = temp
-        if (target_temp := safe_get(data, "P3", "v")) is not None:
-            self._attr_target_temperature = target_temp
-        if (fan_val := safe_get(data, "P4", "val", default=0)) is not None:
-            self._attr_fan_mode = get_f_fan_mode(fan_val)
-
-    def _update_sl_cp_vl(self, data: dict):
-        """更新 SL_CP_VL 温控阀门状态 - 使用新的O(1)逻辑处理器。"""
-        from .core.data.processors.logic_processors import process_io_data
-
-        p1_data = safe_get(data, "P1", default={})
-        self._p1_val = safe_get(p1_data, "val", default=0)
-
-        # 使用O(1)逻辑处理器获取开关状态
-        switch_config = {"processor_type": "type_bit_0_switch"}
-        self._attr_is_on = process_io_data(switch_config, p1_data)
-
-        if self._attr_is_on:
-            # 创建自定义处理器配置来处理模式值位运算
-            mode_val = (self._p1_val >> 1) & 0b11
-            mode_map = {0: HVACMode.HEAT, 1: HVACMode.HEAT, 2: HVACMode.AUTO}
-            self._attr_hvac_mode = mode_map.get(mode_val, HVACMode.HEAT)
-        else:
-            self._attr_hvac_mode = HVACMode.OFF
-
-        if (temp := safe_get(data, "P4", "v")) is not None:
-            self._attr_current_temperature = temp
-        if (target_temp := safe_get(data, "P3", "v")) is not None:
-            self._attr_target_temperature = target_temp
-
-    def _update_sl_nature(self, data: dict):
-        """更新 SL_NATURE 超能面板的状态 - 使用新的O(1)逻辑处理器。"""
-        from .core.data.processors.logic_processors import process_io_data
-
-        # 使用O(1)逻辑处理器获取开关状态
-        p1_data = safe_get(data, "P1", default={})
-        switch_config = {"processor_type": "type_bit_0_switch"}
-        is_on = process_io_data(switch_config, p1_data)
-
-        if is_on:
-            p7_data = safe_get(data, "P7", default={})
-            hvac_config = {"processor_type": "hvac_mode"}
-            self._attr_hvac_mode = process_io_data(hvac_config, p7_data) or "off"
-        else:
-            self._attr_hvac_mode = HVACMode.OFF
-
-        if (temp := _temperature_from_v_or_val_div_10(data, "P4")) is not None:
-            self._attr_current_temperature = temp
-        if (target_temp := _temperature_from_v_or_val_div_10(data, "P8")) is not None:
-            self._attr_target_temperature = target_temp
-        fan_val = safe_get(data, "P10", "val")
-        if fan_val is None:
-            fan_val = safe_get(data, "P9", "val")
-        if fan_val is not None:
-            self._attr_fan_mode = get_tf_fan_mode(fan_val)
-
-    def _update_sl_fcu(self, data: dict):
-        """更新 SL_FCU 状态 (其逻辑与 SL_NATURE 相同)。"""
-        self._update_sl_nature(data)
-
-    def _update_sl_cp_dn(self, data: dict):
-        """更新 SL_CP_DN 地暖温控器状态 - 使用新的O(1)逻辑处理器。"""
-        from .core.data.processors.logic_processors import process_io_data
-
-        p1_data = safe_get(data, "P1", default={})
-        self._p1_val = safe_get(p1_data, "val", default=0)
-
-        # 使用O(1)逻辑处理器获取开关状态
-        switch_config = {"processor_type": "type_bit_0_switch"}
-        self._attr_is_on = process_io_data(switch_config, p1_data)
-
-        if self._attr_is_on:
-            # 处理自动模式位运算
-            is_auto_mode = (self._p1_val >> 31) & 0b1
-            self._attr_hvac_mode = HVACMode.AUTO if is_auto_mode else HVACMode.HEAT
-        else:
-            self._attr_hvac_mode = HVACMode.OFF
-
-        if (temp := safe_get(data, "P4", "v")) is not None:
-            self._attr_current_temperature = temp
-        if (target_temp := safe_get(data, "P3", "v")) is not None:
-            self._attr_target_temperature = target_temp
-
-    def _update_sl_cp_air(self, data: dict):
-        """更新 SL_CP_AIR 风机盘管状态 - 使用新的O(1)逻辑处理器。"""
-        from .core.data.processors.logic_processors import process_io_data
-
-        p1_data = safe_get(data, "P1", default={})
-        self._p1_val = safe_get(p1_data, "val", default=0)
-
-        # 使用O(1)逻辑处理器获取开关状态
-        switch_config = {"processor_type": "type_bit_0_switch"}
-        self._attr_is_on = process_io_data(switch_config, p1_data)
-
-        if self._attr_is_on:
-            # 处理模式和风扇的位运算
-            mode_val = (self._p1_val >> 13) & 0b11
-            fan_val = (self._p1_val >> 15) & 0b11
-            self._attr_hvac_mode = LIFESMART_CP_AIR_HVAC_MODE_MAP.get(mode_val)
-            self._attr_fan_mode = REVERSE_LIFESMART_CP_AIR_FAN_MAP.get(fan_val)
-        else:
-            self._attr_hvac_mode = HVACMode.OFF
-
-        if (temp := safe_get(data, "P5", "v")) is not None:
-            self._attr_current_temperature = temp
-        if (target_temp := safe_get(data, "P4", "v")) is not None:
-            self._attr_target_temperature = target_temp
-
-    def _update_sl_tr_acipm(self, data: dict):
-        """更新 SL_TR_ACIPM 新风系统状态 - 使用新的O(1)逻辑处理器。"""
-        from .core.data.processors.logic_processors import process_io_data
-
-        # 使用O(1)逻辑处理器获取开关状态
-        p1_data = safe_get(data, "P1", default={})
-        switch_config = {"processor_type": "type_bit_0_switch"}
-        is_on = process_io_data(switch_config, p1_data)
-
-        self._attr_hvac_mode = HVACMode.FAN_ONLY if is_on else HVACMode.OFF
-        fan_val = safe_get(data, "P1", "val", default=0)
-        self._attr_fan_mode = next(
-            (k for k, v in LIFESMART_ACIPM_FAN_MAP.items() if v == fan_val), None
+    def _recompute_state(self) -> None:
+        desc = self.entity_description
+        self._attr_hvac_mode = self._read_hvac_mode()
+        self._attr_fan_mode = self._read_fan_mode()
+        self._attr_current_temperature = self._read_temperature(
+            self._io_data.get(desc.current_temp_io)
+        )
+        self._attr_target_temperature = self._read_temperature(
+            self._io_data.get(desc.target_temp_io)
         )
 
-        # 处理P6当前温度 - 根据官方文档，P6是当前温度字段，使用v值
-        if (temp := safe_get(data, "P6", "v")) is not None:
-            self._attr_current_temperature = temp
+    def _not_supported(self, command: str) -> ServiceValidationError:
+        return ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="command_not_supported",
+            translation_placeholders={
+                "entity_id": self.entity_id or self._attr_unique_id or "",
+                "command": command,
+            },
+        )
 
-    def _update_v_fresh_p(self, data: dict):
-        """更新 V_FRESH_P 新风系统状态 - 使用新的O(1)逻辑处理器。"""
-        from .core.data.processors.logic_processors import process_io_data
+    def _set_power_type(self, cmd_type: int) -> None:
+        power = self._io_data.setdefault(self.entity_description.power_io, {})
+        power["type"] = cmd_type
 
-        # 使用O(1)逻辑处理器获取开关状态
-        o_data = safe_get(data, "O", default={})
-        switch_config = {"processor_type": "type_bit_0_switch"}
-        is_on = process_io_data(switch_config, o_data)
+    async def async_turn_on(self) -> None:
+        power_io = self.entity_description.power_io
+        if power_io is None:
+            raise self._not_supported("on")
+        await self._async_send(power_io, "on")
+        self._set_power_type(CMD_TYPE_ON)
+        self._recompute_state()
+        self.async_write_ha_state()
 
-        self._attr_hvac_mode = HVACMode.FAN_ONLY if is_on else HVACMode.OFF
-        if (f1_val := safe_get(data, "F1", "val", default=0)) is not None:
-            self._attr_fan_mode = get_f_fan_mode(f1_val)
-        if (temp := safe_get(data, "T", "v")) is not None:
-            self._attr_current_temperature = temp
-
-    # --- 🌡️ 温控设备控制方法集 ---
-    # 以下方法提供了对 LifeSmart 温控设备的完整控制能力，
-    # 包括 HVAC 模式切换、风扇档位调节和精密温度控制。
+    async def async_turn_off(self) -> None:
+        power_io = self.entity_description.power_io
+        if power_io is None:
+            raise self._not_supported("off")
+        await self._async_send(power_io, "off")
+        self._set_power_type(CMD_TYPE_OFF)
+        self._recompute_state()
+        self.async_write_ha_state()
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
-        """
-        🌡️ 设置 HVAC 工作模式
-
-        此方法是温控设备的核心控制接口，负责处理用户的 HVAC 模式切换请求。
-        该方法支持所有标准 HVAC 模式，并能够智能处理不同设备类型的
-        模式差异和特殊要求。
-
-        🔄 支持的 HVAC 模式详表:
-        ┌────────────┬─────────────────┬────────────────────────────┐
-        │ HVAC 模式    │ 适用设备类型       │ 功能说明                     │
-        ├────────────┼─────────────────┼────────────────────────────┤
-        │ OFF          │ 所有设备             │ 关闭设备，停止所有温控功能   │
-        │ AUTO         │ 空调/温控面板       │ 智能模式，自动切换冷热     │
-        │ COOL         │ 空调/风机盘管       │ 强制制冷，降低环境温度     │
-        │ HEAT         │ 所有制热设备         │ 强制制热，提高环境温度     │
-        │ DRY          │ 空调设备             │ 除湿模式，降低环境湿度     │
-        │ FAN_ONLY     │ 风扇/新风设备       │ 仅送风，不进行温度调节     │
-        │ HEAT_COOL    │ 高级温控面板       │ 自动模式，可制冷也可制热   │
-        └────────────┴─────────────────┴────────────────────────────┘
-
-        🧠 智能处理逻辑:
-
-        **位运算状态处理**:
-        - 针对使用位掩码的设备 (SL_CP_* 系列)，系统会自动获取当前的
-          位掩码值 (_p1_val)，并在设置新模式时保持其他位的原有状态
-        - 防止意外修改其他控制位，确保设备状态的稳定性
-
-        **网络通信优化**:
-        - 使用异步方式发送控制命令，不阻塞 UI 线程
-        - 自动重试机制，应对网络临时故障
-        - 命令发送前进行合法性验证，避免无效请求
-
-        **错误处理与容错**:
-        - 对于不支持的模式，系统会自动忽略并记录警告
-        - 网络异常时的自动重试和降级处理
-        - 设备离线时的状态保持和恢复策略
-
-        💡 使用示例:
-        ```python
-        # 设置为制冷模式
-        await climate_entity.async_set_hvac_mode(HVACMode.COOL)
-
-        # 设置为自动模式
-        await climate_entity.async_set_hvac_mode(HVACMode.AUTO)
-
-        # 关闭设备
-        await climate_entity.async_set_hvac_mode(HVACMode.OFF)
-        ```
-
-        Args:
-            hvac_mode: 要设置的 HVAC 模式，必须是 HVACMode 枚举值
-                      可选值: OFF, AUTO, COOL, HEAT, DRY, FAN_ONLY, HEAT_COOL
-
-        Returns:
-            None: 方法无返回值，通过异步调用发送控制命令
-
-        Raises:
-            ValueError: 当传入不支持的 HVAC 模式时
-            ConnectionError: 当无法连接到设备或网关时
-            TimeoutError: 当控制命令超时时
-
-        ⚠️  注意事项:
-        - 不同设备类型支持的模式可能不同，请参考设备说明
-        - 模式切换可能需要4-5秒的等待时间
-        - 部分设备在模式切换时会短暂中断通信
-        """
-        # 原始代码错误地使用了 `getattr(self, "val", 0)`。
-        # 正确的做法是使用 `_p1_val`，这个值在 `_update_*` 方法中被正确地缓存了。
-        # 对于不使用位掩码的设备，此值为0，不影响 client 侧的逻辑。
-        current_val = getattr(self, "_p1_val", 0)
-        await self._client.async_set_climate_hvac_mode(
-            self.agt,
-            self.me,
-            self.devtype,
-            hvac_mode,
-            current_val,
+        desc = self.entity_description
+        if hvac_mode == HVACMode.OFF:
+            await self.async_turn_off()
+            return
+        if (
+            hvac_mode not in desc.reverse_hvac_mode_map
+            or desc.hvac_io is None
+            or desc.hvac_command is None
+        ):
+            raise self._not_supported("set_hvac_mode")
+        send_val = _with_bits(
+            _int_val(self._io_data.get(desc.hvac_io)) or 0,
+            desc.hvac_bit_shift,
+            desc.hvac_bit_mask,
+            desc.reverse_hvac_mode_map[hvac_mode],
         )
+        power_on = desc.power_io is not None and self._supports(desc.power_io, "on")
+        if power_on:
+            await self._async_send(desc.power_io, "on")
+        await self._async_send(desc.hvac_io, desc.hvac_command, send_val)
+        if power_on:
+            self._set_power_type(CMD_TYPE_ON)
+        self._io_data.setdefault(desc.hvac_io, {})["val"] = send_val
+        self._recompute_state()
+        self.async_write_ha_state()
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
-        """
-        🌪️ 设置风扇工作模式
-
-        此方法提供对支持风扇控制的温控设备进行风扇档位调节。不同设备
-        类型支持的风扇模式和档位数量可能不同，系统会智能识别和适配。
-
-        📊 风扇模式支持矩阵:
-        ┌───────────────┬─────────────────┬───────────────────────┐
-        │ 设备类型        │ 支持的风扇档位       │ 功能特点                │
-        ├───────────────┼─────────────────┼───────────────────────┤
-        │ V_AIR_P        │ AUTO/LOW/MID/HIGH     │ 空调风扇，自动调节   │
-        │ SL_UACCB       │ AUTO/LOW/MID/HIGH     │ 集中式控制           │
-        │ SL_NATURE      │ AUTO/LOW/MID/HIGH     │ 智能风量调节         │
-        │ SL_FCU         │ AUTO/LOW/MID/HIGH     │ 风机盘管专用         │
-        │ SL_CP_AIR      │ LOW/MID/HIGH/AUTO     │ 多档位精密控制     │
-        │ SL_TR_ACIPM    │ 1/2/3/4/5            │ 新风系统，5档调节    │
-        │ V_FRESH_P      │ LOW/MID/HIGH         │ 新风面板，3档调节    │
-        └───────────────┴─────────────────┴───────────────────────┘
-
-        🧠 智能风扇控制特性:
-
-        **自动模式 (AUTO)**:
-        - 根据环境温度和设定温度的差值自动调节风量
-        - 差值越大，风量越高，提高制冷/制热效率
-        - 达到目标温度后自动降低风量，减少能耗和噪音
-
-        **手动模式 (LOW/MID/HIGH)**:
-        - 固定风量输出，不随温度变化
-        - 适用于特殊场景，如低噪音要求或快速制冷
-        - 优先级高于自动模式，设置后保持不变
-
-        **数字模式 (1-5档)**:
-        - 用于新风系统等专业设备
-        - 数字越大，风量越大，更精密的控制
-        - 支持微调，满足不同场景的精密需求
-
-        💨 风量调节算法:
-        - **线性调节**: 大部分设备使用线性风量调节，过渡平滑
-        - **智能节能**: 低负载时自动降低风量，节省能耗
-        - **噪音控制**: 自动防止风量过高造成的噪音问题
-        - **设备保护**: 防止长时间高风量运行对设备造成损伤
-
-        📈 优先级处理:
-        1. 手动模式 > 自动模式 (用户设置优先)
-        2. 新设置 > 旧设置 (最新操作生效)
-        3. 安全限制 > 用户设置 (保护设备)
-
-        💡 使用示例:
-        ```python
-        # 设置为自动风量
-        await climate_entity.async_set_fan_mode("AUTO")
-
-        # 设置为中等风量
-        await climate_entity.async_set_fan_mode("MID")
-
-        # 新风系统设置为3档
-        await climate_entity.async_set_fan_mode("3")
-        ```
-
-        Args:
-            fan_mode: 要设置的风扇模式，必须是设备支持的模式字符串
-                     常见值: "AUTO", "LOW", "MID", "HIGH", "1"-"5"
-
-        Returns:
-            None: 方法无返回值，通过异步调用发送控制命令
-
-        Raises:
-            ValueError: 当传入不支持的风扇模式时
-            ConnectionError: 当无法连接到设备或网关时
-            TimeoutError: 当控制命令超时时
-
-        ⚠️  注意事项:
-        - 风扇模式变更通常可立即生效，无需等待
-        - 高风模式可能产生较大噪音，建议谨慎使用
-        - 部分设备在 HVAC 关闭状态下不支持风扇控制
-        """
-        current_val = getattr(self, "_p1_val", 0)
-        await self._client.async_set_climate_fan_mode(
-            self.agt, self.me, self.devtype, fan_mode, current_val
+        desc = self.entity_description
+        if (
+            fan_mode not in desc.reverse_fan_mode_map
+            or desc.fan_io is None
+            or desc.fan_command is None
+        ):
+            raise self._not_supported("set_fan_mode")
+        send_val = _with_bits(
+            _int_val(self._io_data.get(desc.fan_io)) or 0,
+            desc.fan_bit_shift,
+            desc.fan_bit_mask,
+            desc.reverse_fan_mode_map[fan_mode],
         )
+        await self._async_send(desc.fan_io, desc.fan_command, send_val)
+        self._io_data.setdefault(desc.fan_io, {})["val"] = send_val
+        self._recompute_state()
+        self.async_write_ha_state()
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
-        """
-        🌡️ 设置目标温度
-
-        此方法是温控设备的最重要功能之一，提供精密的温度控制能力。
-        系统内置了智能安全机制，能够防止超出设备安全范围的温度设置，
-        保护设备和用户安全。
-
-        🌡️ 温度控制精度矩阵:
-        ┌───────────────┬───────────────┬───────────────┬────────────────┐
-        │ 设备类型        │ 温度范围         │ 精度级别         │ 特殊特性          │
-        ├───────────────┼───────────────┼───────────────┼────────────────┤
-        │ 空调设备        │ 16°C - 32°C      │ 0.1°C 精度       │ 快速制冷制热    │
-        │ 地暖设备        │ 5°C - 35°C       │ 0.1°C 精度       │ 缓慢升温        │
-        │ 新风设备        │ 只显示温度       │ 0.1°C 读取       │ 不支持调节      │
-        │ 温控阀门        │ 5°C - 40°C       │ 0.1°C 精度       │ 流量比例控制  │
-        │ 风机盘管        │ 10°C - 35°C      │ 0.1°C 精度       │ 冷热水切换      │
-        └───────────────┴───────────────┴───────────────┴────────────────┘
-
-        🛡️ 智能安全保护机制:
-
-        **温度边界保护**:
-        - 自动检测和限制温度超出设备支持范围
-        - 防止设置过高温度导致的安全隐患
-        - 防止设置过低温度导致的设备冻损
-        - 超限时自动修正到安全范围内
-
-        **设备状态验证**:
-        - 设置前检查设备是否在线和正常工作
-        - 验证当前 HVAC 模式是否支持温度调节
-        - 防止在设备关闭状态下进行温度设置
-
-        **能效优化算法**:
-        - 智能判断温度变化幅度，调整设备工作强度
-        - 避免频繁的微小调整，减少设备损耗
-        - 根据历史数据优化加热/制冷曲线
-
-        🌡️ 温度调节策略:
-
-        **快速响应模式** (空调设备):
-        - 大幅度温度变化时启用高性能模式
-        - 智能预测需要时间，提前启动设备
-        - 逐步逢近目标温度，避免超调
-
-        **舒适节能模式** (地暖系统):
-        - 缓慢调节，遵循热惯性原理
-        - 预测室外温度变化，提前调整
-        - 夜间自动降温，白天恢复正常
-
-        **精密控制模式** (风机盘管):
-        - 按需加热/制冷，减少能耗
-        - 冷热水温度智能调节
-        - 区域化控制，不同区域独立调节
-
-        📈 性能优化特性:
-        - **预测算法**: 基于历史数据预测最优调节时机
-        - **自适应学习**: 根据使用习惯自动优化策略
-        - **多区域协同**: 支持多个温控设备协同工作
-        - **网络优化**: 批量发送温度调整命令，减少网络开销
-
-        💡 使用示例:
-        ```python
-        # 设置目标温度为 22°C
-        await climate_entity.async_set_temperature(temperature=22.0)
-
-        # 设置为 24.5°C（精密控制）
-        await climate_entity.async_set_temperature(temperature=24.5)
-
-        # 使用字典参数传递
-        await climate_entity.async_set_temperature(**{"temperature": 20.0})
-        ```
-
-        Args:
-            **kwargs: 关键字参数，必须包含 'temperature' 字段
-                     temperature: 目标温度值，单位为摄氏度，支持小数
-
-        Returns:
-            None: 方法无返回值，通过异步调用发送控制命令
-
-        Raises:
-            ValueError: 当温度值不合法或超出设备支持范围时
-            KeyError: 当未提供 'temperature' 参数时
-            ConnectionError: 当无法连接到设备或网关时
-            TimeoutError: 当控制命令超时时
-
-        ⚠️  注意事项:
-        - 温度调节可能需要10-30秒才能看到明显效果
-        - 大幅度温度变化会增加设备能耗和噪音
-        - 部分设备在温度调节时会出现短暂的温度波动
-        - 新风系统通常不支持温度调节，仅显示当前温度
-        """
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
-            # 温度范围验证：将温度限制在设备支持的范围内
-            min_temp = getattr(self, "min_temp", 5)
-            max_temp = getattr(self, "max_temp", 40)
-            clamped_temp = max(min_temp, min(max_temp, temp))
-
-            await self._client.async_set_climate_temperature(
-                self.agt, self.me, self.devtype, clamped_temp
-            )
+        temp = kwargs.get(ATTR_TEMPERATURE)
+        if temp is None:
+            return
+        desc = self.entity_description
+        if (
+            desc.target_temp_io is None
+            or desc.min_temp is None
+            or desc.max_temp is None
+        ):
+            raise self._not_supported("set_temperature")
+        clamped = max(desc.min_temp, min(desc.max_temp, float(temp)))
+        send_val = round(clamped * 10)
+        await self._async_send(desc.target_temp_io, "set_temperature", send_val)
+        target = self._io_data.setdefault(desc.target_temp_io, {})
+        target["val"] = send_val
+        target["v"] = clamped
+        self._recompute_state()
+        self.async_write_ha_state()

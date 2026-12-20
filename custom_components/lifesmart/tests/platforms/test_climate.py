@@ -1,90 +1,80 @@
-"""
-针对 LifeSmart 温控 (Climate) 平台的单元和集成测试。
+"""LifeSmart climate 平台测试：描述构造、状态解析、命令下发与错误映射。
 
-此测试套件旨在全面验证 LifeSmartClimate 实体的行为。它被设计为在单个文件中
-运行，包含了两种类型的测试：
-
-1.  通用集成测试 (使用平台专用 `setup_integration_climate_only` Fixture):
-    这些测试在一个加载了所有模拟设备（温控器、开关等）的"完整"环境中运行。
-    它们旨在验证平台的基本功能，如正确的实体创建、多设备环境下的服务调用
-    和状态更新。
-
-2.  隔离场景测试 (使用本文件中定义的专用 `setup_*_only` Fixtures):
-    这些测试是为特定设备或特定复杂场景设计的。它们在一个"纯净"的环境中运行，
-    该环境只加载当前测试所必需的一个设备。这通过为每个场景定义一个独立的
-    setup fixture 来实现，确保了测试的精确性和稳定性，避免了其他设备状态的干扰。
-    这种方法对于测试复杂的状态机（如风机盘管的模式切换）至关重要。
+设备依据规格书 v2.32：SL_TR_ACIPM（第 54-55 页）、SL_CP_DN（第 56 页）、
+SL_CP_AIR（第 57 页）、SL_NATURE（第 72-73 页）、SL_FCU（第 74-76 页）。
 """
 
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+import copy
+from contextlib import ExitStack, asynccontextmanager
+from types import MappingProxyType, SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
+    FAN_AUTO,
+    FAN_HIGH,
+    FAN_LOW,
+    FAN_MEDIUM,
     SERVICE_SET_FAN_MODE,
     SERVICE_SET_HVAC_MODE,
     SERVICE_SET_TEMPERATURE,
-    HVACMode,
-    FAN_LOW,
-    FAN_MEDIUM,
-    FAN_HIGH,
-    FAN_AUTO,
     ClimateEntityFeature,
+    HVACMode,
 )
-from homeassistant.components.climate.const import (
-    # ATTR_* 常量位于 homeassistant.components.climate.const 中
-    ATTR_FAN_MODE,
-    ATTR_HVAC_MODE,
+from homeassistant.components.climate.const import ATTR_FAN_MODE, ATTR_HVAC_MODE
+from homeassistant.config_entries import SOURCE_REAUTH
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    ATTR_TEMPERATURE,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
 )
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.lifesmart.core.const import (
-    DEVICE_ID_KEY,
-    DEVICE_TYPE_KEY,
-    DOMAIN,
-    HUB_ID_KEY,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
-)
+import custom_components.lifesmart.climate as climate_module
 from custom_components.lifesmart.climate import (
     LIFESMART_CP_AIR_HVAC_MODE_MAP as HA_CP_AIR_HVAC_MODE_MAP,
+    LifeSmartClimate,
+    LifeSmartClimateEntityDescription,
+    build_climate_description,
 )
 from custom_components.lifesmart.core.config.device_specs import (
     LIFESMART_CP_AIR_HVAC_MODE_MAP as RAW_CP_AIR_HVAC_MODE_MAP,
 )
-from ..utils.helpers import (
-    find_test_device,
-    create_mock_hub,
-    assert_platform_entity_count_matches_devices,
-    verify_platform_entity_count,
-    get_platform_device_types_for_testing,
-    find_device_by_friendly_name,
-    filter_devices_by_hub,
-    group_devices_by_hub,
-    get_all_hub_ids,
-    validate_device_data,
+from custom_components.lifesmart.core.const import (
+    CMD_TYPE_OFF,
+    CMD_TYPE_ON,
+    CMD_TYPE_SET_CONFIG,
+    CMD_TYPE_SET_TEMP_DECIMAL,
+    CMD_TYPE_SET_TEMP_FCU,
+    CMD_TYPE_SET_VAL,
+    DEVICE_DATA_KEY,
+    DOMAIN,
+    LIFESMART_SIGNAL_UPDATE_ENTITY,
+    MANUFACTURER,
 )
-from ..utils.constants import (
-    FRIENDLY_DEVICE_NAMES,
+from custom_components.lifesmart.core.exceptions import (
+    LifeSmartAPIError,
+    LifeSmartAuthError,
 )
+from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.resolver import get_device_resolver
+from ..utils.helpers import get_hub_id, patched_hub_setup
 from ..utils.typed_factories import (
-    create_mock_device_climate_fancoil,
+    create_gen2_devices,
+    create_mock_config_data,
+    create_nature_switch_panel,
 )
-from ..utils.typed_factories import create_gen2_devices
-from ..utils.constants import MOCK_CLOUD_CREDENTIALS
 
-
-def get_entity_unique_id(device: dict) -> str:
-    """一个辅助函数，用于根据设备信息生成实体在 Home Assistant 中的唯一ID。"""
-    from custom_components.lifesmart.core.helpers import generate_unique_id
-
-    return generate_unique_id(
-        device[DEVICE_TYPE_KEY], device[HUB_ID_KEY], device[DEVICE_ID_KEY], None
-    )
+_ENTRY_ID = "climate_a36_entry"
+_ON = {"type": CMD_TYPE_ON, "val": 1}
 
 
 def test_climate_adapter_maps_pure_device_spec_hvac_strings_to_ha_modes():
@@ -101,868 +91,1007 @@ def test_climate_adapter_maps_pure_device_spec_hvac_strings_to_ha_modes():
     }
 
 
-# ============================================================================
-# === 隔离测试专用的 Setup Fixtures ===
-# 设计说明:
-# 以下 Fixtures 是为本文件中的隔离测试场景专门创建的。
-# 每个 Fixture 都只加载一个特定的设备，从而创建一个纯净的测试环境。
-# 这种方法取代了之前所有复杂的、有问题的参数化方案，是更健壮、更清晰的实践。
-# ============================================================================
+# ==================== 测试辅助 ====================
 
 
-@pytest.fixture
-async def setup_integration_fancoil_only(
-    hass: HomeAssistant,
-    mock_client: AsyncMock,
-):
-    """一个专用的 setup fixture，只加载风机盘管这一个设备。"""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+def _client(return_code: int = 0) -> MagicMock:
+    """各下发方法返回 return_code 的客户端替身。"""
+    client = MagicMock()
+    client.async_send_single_command = AsyncMock(return_value=return_code)
+    return client
 
-    # 使用工厂函数创建风机盘管设备
-    devices = create_gen2_devices(["SL_CP_AIR"])
-    fancoil_device = find_test_device(devices, "fancoil_single")  # SL_CP_AIR 风机盘管
-    assert fancoil_device is not None, "应该找到风机盘管测试设备"
 
-    mock_config_entry = MockConfigEntry(
-        domain=DOMAIN, data=MOCK_CLOUD_CREDENTIALS, entry_id="fancoil_test_entry"
-    )
-    mock_config_entry.add_to_hass(hass)
-
-    # 使用新的辅助函数创建Mock Hub
-    mock_hub = create_mock_hub([fancoil_device], mock_client)
-
-    with patch("custom_components.lifesmart.LifeSmartHub", return_value=mock_hub):
-        await hass.config_entries.async_setup(mock_config_entry.entry_id)
-        await hass.async_block_till_done()
-    assert mock_config_entry.state == ConfigEntryState.LOADED
-    yield mock_config_entry, fancoil_device
-
-
-@pytest.fixture
-async def setup_integration_floorheat_only(
-    hass: HomeAssistant,
-    mock_client: AsyncMock,
-):
-    """一个专用的 setup fixture，只加载地暖这一个设备。"""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
-
-    # 使用工厂函数创建地暖设备
-    devices = create_gen2_devices(["SL_CP_DN"])
-    floor_device = find_test_device(devices, "SL_CP_DN")  # SL_CP_DN 地暖
-    assert floor_device is not None, "应该找到地暖测试设备"
-
-    mock_config_entry = MockConfigEntry(
-        domain=DOMAIN, data=MOCK_CLOUD_CREDENTIALS, entry_id="floor_heat_test_entry"
-    )
-    mock_config_entry.add_to_hass(hass)
-
-    # 使用新的辅助函数创建Mock Hub
-    mock_hub = create_mock_hub([floor_device], mock_client)
-
-    with patch("custom_components.lifesmart.LifeSmartHub", return_value=mock_hub):
-        await hass.config_entries.async_setup(mock_config_entry.entry_id)
-        await hass.async_block_till_done()
-    assert mock_config_entry.state == ConfigEntryState.LOADED
-    yield mock_config_entry, floor_device
-
-
-@pytest.fixture
-async def setup_integration_nature_fancoil_mode(
-    hass: HomeAssistant,
-    mock_client: AsyncMock,
-):
-    """一个专用的 setup fixture，只加载配置为"风机盘管模式"的 Nature Panel。"""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
-
-    # 使用工厂函数创建超能面板温控版设备
-    devices = create_gen2_devices(["SL_NATURE"])
-    nature_device = find_test_device(
-        devices, "climate_nature_thermo"
-    )  # SL_NATURE 超能面板
-    assert nature_device is not None, "应该找到超能面板测试设备"
-
-    mock_config_entry = MockConfigEntry(
-        domain=DOMAIN, data=MOCK_CLOUD_CREDENTIALS, entry_id="nature_fancoil_test_entry"
-    )
-    mock_config_entry.add_to_hass(hass)
-
-    # 使用新的辅助函数创建Mock Hub
-    mock_hub = create_mock_hub([nature_device], mock_client)
-
-    with patch("custom_components.lifesmart.LifeSmartHub", return_value=mock_hub):
-        await hass.config_entries.async_setup(mock_config_entry.entry_id)
-        await hass.async_block_till_done()
-    assert mock_config_entry.state == ConfigEntryState.LOADED
-    yield mock_config_entry, nature_device
-
-
-# ==================== 通用集成测试 (在完整环境中运行) ====================
-
-
-class TestClimateSetup:
-    """
-    测试温控平台的设置逻辑。
-
-    此类别的测试专注于验证 `async_setup_entry` 函数和相关的设备识别逻辑
-    是否按预期工作。它们使用平台专用的 `setup_integration_climate_only` Fixture，该 Fixture
-    会加载 `conftest.py` 中定义的所有设备。
-    """
-
-    @pytest.mark.asyncio
-    async def test_setup_entry_creates_correct_entities(
-        self,
-        hass: HomeAssistant,
-        setup_integration_climate_only: ConfigEntry,  # 使用气候平台专用 setup，只加载气候设备
-    ):
-        """
-        测试 async_setup_entry 是否能正确识别并创建所有预期的温控实体。
-
-        这是一个“快乐路径”测试，确保在标准配置下，所有在模拟设备列表中
-        定义的温控设备都被成功加载为 Home Assistant 中的 climate 实体。
-        """
-        # 使用专用函数获取气候平台设备类型并验证实体计数
-        from ..utils.typed_factories import create_gen2_devices
-
-        climate_device_types = [
-            devtype
-            for devtype in get_platform_device_types_for_testing("climate")
-            if devtype in {"SL_NATURE", "SL_CP_DN", "SL_CP_AIR"}
-        ]
-        devices_list = create_gen2_devices(climate_device_types)
-
-        # 验证设备计数和平台实体数量一致性
-        verify_platform_entity_count(hass, CLIMATE_DOMAIN, devices_list)
-        assert_platform_entity_count_matches_devices(hass, CLIMATE_DOMAIN, devices_list)
-        # 使用FRIENDLY_DEVICE_NAMES常量获取气候设备名称
-        climate_friendly_names = [
-            name
-            for name, device_type in FRIENDLY_DEVICE_NAMES.items()
-            if device_type in climate_device_types
-        ]
-
-        # 验证设备数据完整性和专用气候设备创建
-        for device in devices_list:
-            validate_device_data(device)
-
-        # 使用专用风机盘管设备创建函数
-        fancoil_device = create_mock_device_climate_fancoil()
-        validate_device_data(fancoil_device)
-
-        # 验证Hub管理和设备分组
-        get_all_hub_ids()
-        grouped_devices = group_devices_by_hub(devices_list)
-        assert len(grouped_devices) > 0, "应该有设备按Hub分组"
-
-        # 测试Hub过滤功能
-        first_hub_devices = filter_devices_by_hub(devices_list, 0)
-        assert len(first_hub_devices) >= 0, "Hub过滤应该正常工作"
-
-        # 验证友好名称设备查找
-        for friendly_name in climate_friendly_names:
-            device = find_device_by_friendly_name(devices_list, friendly_name)
-            if device:
-                assert device is not None, f"{friendly_name}设备应该存在于设备列表中"
-
-        # 继续原有的entity_id检查逻辑
-        assert (
-            hass.states.get("climate.nature_panel_thermo") is not None
-        ), "超能面板温控实体应存在"
-        assert hass.states.get("climate.floor_heat") is not None, "地暖实体应存在"
-        assert (
-            hass.states.get("climate.fan_coil_thermostat") is not None
-        ), "风机盘管实体应存在"
-
-    @pytest.mark.asyncio
-    async def test_nature_panel_is_not_climate_after_reload(
-        self,
-        hass: HomeAssistant,
-        mock_client: AsyncMock,
-        setup_integration_climate_only: ConfigEntry,  # 使用气候平台专用 setup
-    ):
-        """
-        边界测试：验证在重载后，非温控版的 SL_NATURE 面板不再作为 climate 实体活动。
-        """
-        assert (
-            hass.states.get("climate.nature_panel_thermo") is not None
-        ), "超能面板温控实体初始应存在"
-        # 使用工厂函数获取测试设备
-        from ..utils.typed_factories import create_gen2_devices
-
-        devices_list = create_gen2_devices(["SL_NATURE", "SL_CP_DN", "SL_CP_AIR"])
-        assert_platform_entity_count_matches_devices(hass, CLIMATE_DOMAIN, devices_list)
-
-        # 模拟将 Nature Panel 的模式从温控(P5=3)改为开关(P5=1)
-        nature_switch = find_test_device(devices_list, "climate_nature_thermo")
-        nature_switch["data"]["P5"]["val"] = 1
-
-        # 模拟重载过程 - 使用新的 Hub 架构
-        with patch("custom_components.lifesmart.LifeSmartHub") as MockHubClass:
-            # 使用新的辅助函数创建Mock Hub
-            mock_hub_instance = create_mock_hub(devices_list, mock_client)
-            MockHubClass.return_value = mock_hub_instance
-
-            assert await hass.config_entries.async_reload(
-                setup_integration_climate_only.entry_id
-            )
-            await hass.async_block_till_done()
-
-        # 验证结果
-        reloaded_state = hass.states.get("climate.nature_panel_thermo")
-        assert reloaded_state is not None
-        assert reloaded_state.state == "unavailable"
-
-
-class TestClimateEntity:
-    """
-    测试 LifeSmartClimate 实体的核心行为。
-
-    此类别的测试覆盖了实体的属性、状态、服务调用和状态更新逻辑，
-    它们同样在加载了所有设备的“完整”环境中运行。
-    """
-
-    @pytest.mark.parametrize(
-        "entity_id, entity_name, me, devtype, expected_state, "
-        "expected_attrs, expected_features",
-        [
-            (
-                "climate.nature_panel_thermo",
-                "Nature Panel Thermo",
-                "climate_nature_thermo",
-                "SL_NATURE",
-                HVACMode.COOL,
-                {"current_temperature": 22.5, "temperature": 24.0, "fan_mode": FAN_LOW},
-                ClimateEntityFeature.TARGET_TEMPERATURE
-                | ClimateEntityFeature.FAN_MODE
-                | ClimateEntityFeature.TURN_ON
-                | ClimateEntityFeature.TURN_OFF,
-            ),
-            (
-                "climate.floor_heat",
-                "Floor Heat",
-                "SL_CP_DN",
-                "SL_CP_DN",
-                HVACMode.AUTO,
-                {"current_temperature": 21.5, "temperature": 23.0},
-                ClimateEntityFeature.TARGET_TEMPERATURE
-                | ClimateEntityFeature.TURN_ON
-                | ClimateEntityFeature.TURN_OFF,
-            ),
-            (
-                "climate.fan_coil_thermostat",
-                "Fan Coil Thermostat",
-                "fancoil_single",
-                "SL_CP_AIR",
-                HVACMode.HEAT,
-                {"fan_mode": FAN_LOW, "temperature": 25.0, "current_temperature": 23.5},
-                ClimateEntityFeature.TARGET_TEMPERATURE
-                | ClimateEntityFeature.FAN_MODE
-                | ClimateEntityFeature.TURN_ON
-                | ClimateEntityFeature.TURN_OFF,
-            ),
-        ],
-        ids=[
-            "NatureThermostaat",
-            "FloorHeatingSystem",
-            "FanCoilUnit",
-        ],
-    )
-    @pytest.mark.asyncio
-    async def test_entity_state_and_attributes(
-        self,
-        hass: HomeAssistant,
-        setup_integration_climate_only: ConfigEntry,
-        entity_id: str,
-        entity_name: str,
-        me: str,
-        devtype: str,
-        expected_state: HVACMode,
-        expected_attrs: dict,
-        expected_features: int,
-    ):
-        """
-        参数化测试：验证不同设备类型在初始化后的实体状态和属性是否正确。
-
-        此测试是实体功能的基础，确保从原始设备数据到 Home Assistant 状态属性的
-        初始映射是准确无误的。
-        """
-        state = hass.states.get(entity_id)
-        assert state is not None, f"实体 {entity_id} 未找到"
-        assert state.name == entity_name
-        assert state.state == expected_state
-        assert state.attributes.get("supported_features") == expected_features
-        for attr, val in expected_attrs.items():
-            assert (
-                state.attributes.get(attr) == val
-            ), f"实体 {entity_id} 的属性 '{attr}' 不匹配"
-
-    @pytest.mark.parametrize(
-        "entity_id, service, service_data, expected_client_method, expected_call_args",
-        [
-            (
-                "climate.nature_panel_thermo",
-                SERVICE_SET_TEMPERATURE,
-                {ATTR_TEMPERATURE: 22.0},
-                "async_set_climate_temperature",
-                ("H0LHHHInGL3XYzTVTqm8UH", "climate_nature_thermo", "SL_NATURE", 22.0),
-            ),
-            (
-                "climate.nature_panel_thermo",
-                SERVICE_SET_HVAC_MODE,
-                {ATTR_HVAC_MODE: HVACMode.COOL},
-                "async_set_climate_hvac_mode",
-                (
-                    "H0LHHHInGL3XYzTVTqm8UH",
-                    "climate_nature_thermo",
-                    "SL_NATURE",
-                    HVACMode.COOL,
-                    0,
-                ),
-            ),
-            (
-                "climate.floor_heat",
-                SERVICE_SET_HVAC_MODE,
-                {ATTR_HVAC_MODE: HVACMode.HEAT},
-                "async_set_climate_hvac_mode",
-                (
-                    "A3EAAABgAEwQRzMONjg1NA",
-                    "SL_CP_DN",
-                    "SL_CP_DN",
-                    HVACMode.HEAT,
-                    2147483649,
-                ),
-            ),
-            (
-                "climate.fan_coil_thermostat",
-                SERVICE_SET_FAN_MODE,
-                {ATTR_FAN_MODE: FAN_HIGH},
-                "async_set_climate_fan_mode",
-                (
-                    "A3EAAABgAEwQRzMONjg1NA",
-                    "fancoil_single",
-                    "SL_CP_AIR",
-                    FAN_HIGH,
-                    (1 << 15) | (1 << 13),
-                ),
-            ),
-        ],
-        ids=[
-            "SetTemperatureService",
-            "SetSimpleHvacMode",
-            "SetBitmaskHvacMode",
-            "SetFanModeService",
-        ],
-    )
-    @pytest.mark.asyncio
-    async def test_service_calls(
-        self,
-        hass: HomeAssistant,
-        mock_client: AsyncMock,
-        setup_integration_climate_only: ConfigEntry,
-        entity_id: str,
-        service: str,
-        service_data: dict,
-        expected_client_method: str,
-        expected_call_args: tuple,
-    ):
-        """
-        参数化测试：验证各类服务调用是否能正确触发底层的 client 方法。
-
-        此测试至关重要，它确保了用户在 Home Assistant UI 上的操作能够被正确地
-        转换为对 LifeSmart API 的调用，特别是验证了 `current_val` 参数。
-        """
-        await hass.services.async_call(
-            CLIMATE_DOMAIN,
-            service,
-            {ATTR_ENTITY_ID: entity_id, **service_data},
-            blocking=True,
-        )
-        method_to_check = getattr(mock_client, expected_client_method)
-        method_to_check.assert_awaited_once_with(*expected_call_args)
-
-    @pytest.mark.parametrize(
-        "me, new_data, expected_state, expected_attrs",
-        [
-            (
-                "fancoil_single",
-                {"P1": {"type": 1, "val": (2 << 15) | (0 << 13)}},
-                HVACMode.COOL,
-                {"fan_mode": FAN_MEDIUM},
-            ),
-            ("SL_CP_DN", {"P1": {"type": 0, "val": 0}}, HVACMode.OFF, {}),
-        ],
-        ids=[
-            "FanCoilStateUpdate",
-            "FloorHeatStateUpdate",
-        ],
-    )
-    @pytest.mark.asyncio
-    async def test_entity_update_from_dispatcher(
-        self,
-        hass: HomeAssistant,
-        setup_integration_climate_only: ConfigEntry,
-        me: str,
-        new_data: dict,
-        expected_state: str,
-        expected_attrs: dict,
-    ):
-        """
-        参数化测试：验证实体在收到 dispatcher 更新信号后的状态变化。
-
-        此测试模拟了从 WebSocket 接收到实时数据的场景，验证了 `_update_state`
-        方法能否正确解析各种复杂数据（特别是位掩码），并更新实体的状态。
-        同时，它也测试了代码在面对不完整数据时的容错能力。
-        """
-        # 使用工厂函数获取测试设备
-        mock_lifesmart_devices = create_gen2_devices(
-            ["SL_CP_AIR", "SL_CP_DN", "SL_NATURE"]
-        )
-        device = find_test_device(mock_lifesmart_devices, me)
-        assert device is not None
-        entity_id = f"climate.{device['name'].lower().replace(' ', '_')}"
-        unique_id = get_entity_unique_id(device)
-        async_dispatcher_send(
-            hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", new_data
-        )
-        await hass.async_block_till_done()
-        state = hass.states.get(entity_id)
-        assert state.state == expected_state
-        for attr, val in expected_attrs.items():
-            assert state.attributes.get(attr) == val
-
-
-# ==================== 隔离场景测试 (在纯净环境中运行) ====================
-
-
-class TestComplexClimateScenarios:
-    """
-    专注于联合测试、复杂状态机和边缘场景。
-    这里的每个测试都使用本文件中定义的专用 `setup_*_only` Fixture 来创建一个
-    只包含当前测试所需设备的纯净环境。
-    """
-
-    @pytest.mark.asyncio
-    async def test_fancoil_state_machine_transition(
-        self,
-        hass: HomeAssistant,
-        mock_client: AsyncMock,
-        setup_integration_fancoil_only: ConfigEntry,
-    ):
-        """
-        隔离联合测试：模拟风机盘管 (SL_CP_AIR) 从 '制热/低风' -> '制冷/高风' -> '关机' 的完整状态迁移。
-
-        此测试在一个只加载了单个风机盘管设备的环境中运行，以确保：
-        1. 状态计算的精确性：对 `current_val` (位掩码) 的计算不会受到其他设备的影响。
-        2. API 调用的准确性：验证每次服务调用都向底层 client 发送了正确的参数。
-        3. 状态更新的响应：模拟设备状态更新后，HA 实体能正确反映变化。
-        """
-        # 从 setup fixture 中获取设备数据
-        _, device = setup_integration_fancoil_only
-        entity_id = "climate.fan_coil_thermostat"
-        hub_id, me, devtype = device["agt"], device["me"], device["devtype"]
-
-        initial_val = (1 << 15) | (1 << 13)
-        state = hass.states.get(entity_id)
-        assert state.state == HVACMode.HEAT
-        assert state.attributes.get("fan_mode") == FAN_LOW
-
-        await hass.services.async_call(
-            CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: HVACMode.COOL},
-            blocking=True,
-        )
-        mock_client.async_set_climate_hvac_mode.assert_awaited_with(
-            hub_id, me, devtype, HVACMode.COOL, initial_val
-        )
-
-        unique_id = get_entity_unique_id(device)
-        val_after_mode_change = (1 << 15) | (0 << 13)
-        async_dispatcher_send(
-            hass,
-            f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}",
-            {"P1": {"type": 1, "val": val_after_mode_change}},
-        )
-        await hass.async_block_till_done()
-
-        state_after_mode_change = hass.states.get(entity_id)
-        assert state_after_mode_change.state == HVACMode.COOL
-        assert state_after_mode_change.attributes.get("fan_mode") == FAN_LOW
-
-        await hass.services.async_call(
-            CLIMATE_DOMAIN,
-            SERVICE_SET_FAN_MODE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_FAN_MODE: FAN_HIGH},
-            blocking=True,
-        )
-        mock_client.async_set_climate_fan_mode.assert_awaited_with(
-            hub_id, me, devtype, FAN_HIGH, val_after_mode_change
-        )
-
-        val_after_fan_change = (3 << 15) | (0 << 13)
-        async_dispatcher_send(
-            hass,
-            f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}",
-            {"P1": {"type": 1, "val": val_after_fan_change}},
-        )
-        await hass.async_block_till_done()
-
-        state_after_fan_change = hass.states.get(entity_id)
-        assert state_after_fan_change.state == HVACMode.COOL
-        assert state_after_fan_change.attributes.get("fan_mode") == FAN_HIGH
-
-        await hass.services.async_call(
-            CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: HVACMode.OFF},
-            blocking=True,
-        )
-        mock_client.async_set_climate_hvac_mode.assert_awaited_with(
-            hub_id, me, devtype, HVACMode.OFF, val_after_fan_change
-        )
-
-    @pytest.mark.asyncio
-    async def test_nature_panel_dynamic_features(
-        self,
-        hass: HomeAssistant,
-        setup_integration_nature_fancoil_mode: ConfigEntry,
-    ):
-        """
-        隔离联合测试：验证 SL_NATURE 面板根据 P6 配置动态生成支持的 HVAC 和风扇模式。
-        """
-        entity_id = "climate.nature_panel_thermo"
-        state = hass.states.get(entity_id)
-        assert state is not None, "Nature Panel climate entity should be created"
-
-        expected_hvac_modes = [
-            HVACMode.OFF,
-            HVACMode.AUTO,
-            HVACMode.COOL,
-            HVACMode.HEAT,
-            HVACMode.FAN_ONLY,
-        ]
-        expected_fan_modes = [FAN_LOW, FAN_MEDIUM, FAN_HIGH, FAN_AUTO]
-
-        assert sorted(state.attributes.get("hvac_modes")) == sorted(expected_hvac_modes)
-        assert sorted(state.attributes.get("fan_modes")) == sorted(expected_fan_modes)
-
-    @pytest.mark.asyncio
-    async def test_floor_heating_turn_on_from_off(
-        self,
-        hass: HomeAssistant,
-        mock_client: AsyncMock,
-        setup_integration_floorheat_only: ConfigEntry,
-    ):
-        """
-        隔离边界测试：验证地暖 (SL_CP_DN) 从关机状态开机时，默认进入制热模式。
-        """
-        # 从 setup fixture 中获取设备数据
-        _, device = setup_integration_floorheat_only
-        entity_id = "climate.floor_heat"
-        hub_id, me, devtype = device["agt"], device["me"], device["devtype"]
-        unique_id = get_entity_unique_id(device)
-
-        async_dispatcher_send(
-            hass,
-            f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}",
-            {"P1": {"type": 0, "val": 0}},
-        )
-        await hass.async_block_till_done()
-        assert hass.states.get(entity_id).state == HVACMode.OFF
-
-        await hass.services.async_call(
-            CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: HVACMode.HEAT},
-            blocking=True,
-        )
-        mock_client.async_set_climate_hvac_mode.assert_awaited_with(
-            hub_id, me, devtype, HVACMode.HEAT, 0
-        )
-
-
-# ==================== 共享的错误处理测试 Fixtures ====================
-
-
-@pytest.fixture
-def climate_error_test_devices():
-    """提供用于错误处理测试的设备数据。"""
+def _inline(devtype: str, data: dict, me: str | None = None) -> dict:
+    """不在工厂里的设备，直接构造。"""
     return {
-        "valid_climate_device": {
-            "agt": "test_hub_001",
-            "me": "climate_device_001",
-            "devtype": "SL_CP_DN",
-            "data": {"P1": {"type": 1, "val": 1}, "P2": {"type": 1, "val": 25}},
-            "idx": 0,
-            "name": "climate_device_001",
-        },
-        "empty_data_device": {
-            "agt": "test_hub_001",
-            "me": "empty_device_001",
-            "devtype": "SL_CP_DN",
-            "data": {},
-            "idx": 0,
-            "name": "empty_device_001",
-        },
-        "unsupported_device": {
-            "agt": "test_hub_001",
-            "me": "unsupported_device_001",
-            "devtype": "UNSUPPORTED_CLIMATE_TYPE",
-            "data": {},
-            "idx": 0,
-        },
+        "agt": get_hub_id(0),
+        "me": me or f"{devtype.lower()}_a36",
+        "devtype": devtype,
+        "name": f"{devtype} Test",
+        "data": data,
+        "stat": 1,
+        "ver": "0.0.0.7",
     }
 
 
-@pytest.fixture
-async def setup_climate_entity_for_errors(
-    hass: HomeAssistant, mock_client, climate_error_test_devices
-):
-    """设置用于错误处理测试的气候实体。"""
-
-    async def _setup_entity(device_key: str):
-        device = climate_error_test_devices[device_key]
-        setup_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CLOUD_CREDENTIALS)
-        setup_entry.add_to_hass(hass)
-
-        # 使用新的辅助函数创建Mock Hub
-        mock_hub = create_mock_hub([device], mock_client)
-
-        with (
-            patch(
-                "custom_components.lifesmart.core.client.openapi_client."
-                "LifeSmartOpenAPIClient",
-                return_value=mock_client,
-            ),
-            patch(
-                "custom_components.lifesmart.LifeSmartHub",
-                return_value=mock_hub,
-            ),
-        ):
-            await hass.config_entries.async_setup(setup_entry.entry_id)
-            await hass.async_block_till_done()
-
-        return device, setup_entry
-
-    return _setup_entity
+def _factory(devtype: str, data: dict | None = None) -> dict:
+    """工厂设备；给 data 时整体替换其数据。"""
+    device = create_gen2_devices([devtype])[0]
+    if data is not None:
+        device["data"] = data
+    return device
 
 
-class TestClimateEntityErrorHandling:
-    """测试气候实体的错误处理和边界情况。"""
+def _fcu(data: dict | None = None) -> dict:
+    """SL_FCU：开机、制冷、中档目标风速、当前风速低档。"""
+    return _inline(
+        "SL_FCU",
+        data
+        or {
+            "P1": dict(_ON),
+            "P4": {"v": 20.5, "val": 205},
+            "P7": {"val": 3},
+            "P8": {"v": 23.5, "val": 235},
+            "P9": {"val": 45},
+            "P10": {"val": 15},
+        },
+    )
 
-    def test_unknown_climate_devtype_requires_explicit_state_updater(self, monkeypatch):
-        """PURE UNIT strict guard: unknown devtype must not use a default updater."""
-        from custom_components.lifesmart.climate import LifeSmartClimate
 
-        class FakeResolver:
-            def resolve_device_config(self, _device):
-                return SimpleNamespace(
-                    source_mapping={
-                        "climate_config": {
-                            "hvac_modes": {"modes": {"1": "heat"}},
-                            "temperature": {"range": [5, 35]},
-                        },
-                    }
+def _acipm(data: dict | None = None) -> dict:
+    """SL_TR_ACIPM：开机、自动模式（val 位 13-14 为 1）、中速风。"""
+    return _inline(
+        "SL_TR_ACIPM",
+        data or {"P1": {"type": CMD_TYPE_ON, "val": 1 << 13}, "P2": {"val": 2}},
+    )
+
+
+def _config(device: dict):
+    return get_device_resolver().resolve_device_config(device).device_config
+
+
+def _description_for(device: dict) -> LifeSmartClimateEntityDescription:
+    """用真实解析器的设备配置构造描述。"""
+    config = _config(device)
+    return build_climate_description(
+        config.platforms["climate"],
+        config.platforms.get("sensor", {}),
+        (config.source_mapping or {}).get("climate_config"),
+    )
+
+
+def _unit_climate(device: dict, client: MagicMock | None = None):
+    """不经 hass 直接构造实体，写状态改为 MagicMock；返回实体与客户端。"""
+    client = client or _client()
+    hub = SimpleNamespace(
+        get_client=lambda: client,
+        gateway_device_id=lambda agt: None,
+        get_device=lambda agt, me: device,
+    )
+    climate = LifeSmartClimate(
+        SimpleNamespace(runtime_data=hub),
+        device,
+        device["devtype"],
+        _description_for(device),
+    )
+    climate.async_write_ha_state = MagicMock()
+    return climate, client
+
+
+def _entity_id(hass: HomeAssistant, device: dict) -> str | None:
+    """climate 是设备级实体，unique_id 不带 IO 键。"""
+    return er.async_get(hass).async_get_entity_id(
+        CLIMATE_DOMAIN,
+        DOMAIN,
+        generate_unique_id(device["devtype"], device["agt"], device["me"], None),
+    )
+
+
+async def _register_gateways(hub) -> bool:
+    """替代 async_setup：只执行真实的网关设备注册。"""
+    hub.devices = hub.get_devices()
+    await hub._async_register_hubs()
+    return True
+
+
+@asynccontextmanager
+async def _loaded_entry(hass, devices, client=None, *, register_gateways=False):
+    """经真实 async_setup_entry 加载 entry，期间 get_devices 可被测试改写。"""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=create_mock_config_data(), entry_id=_ENTRY_ID
+    )
+    entry.add_to_hass(hass)
+    with patched_hub_setup(devices, client or _client()) as (_, get_devices, _c):
+        with ExitStack() as stack:
+            if register_gateways:
+                stack.enter_context(
+                    patch(
+                        "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
+                        new=_register_gateways,
+                    )
                 )
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+            yield entry, get_devices
 
-        monkeypatch.setattr(
-            "custom_components.lifesmart.core.resolver.get_device_resolver",
-            lambda: FakeResolver(),
+
+async def _refresh(hass: HomeAssistant) -> None:
+    """发全局刷新信号。"""
+    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    await hass.async_block_till_done()
+
+
+async def _push(hass: HomeAssistant, device: dict, io_key: str, payload: dict) -> None:
+    """向某个 IO 的单实体信号推送一条数据。"""
+    unique_id = generate_unique_id(
+        device["devtype"], device["agt"], device["me"], io_key
+    )
+    async_dispatcher_send(
+        hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", payload
+    )
+    await hass.async_block_till_done()
+
+
+async def _call(hass: HomeAssistant, service: str, entity_id: str, **data) -> None:
+    await hass.services.async_call(
+        CLIMATE_DOMAIN, service, {ATTR_ENTITY_ID: entity_id, **data}, blocking=True
+    )
+
+
+def _sent(device: dict, io_key: str, cmd_type: int, val: int):
+    """一次 async_send_single_command 的期望调用。"""
+    return call(device["agt"], device["me"], io_key, cmd_type, val)
+
+
+# ==================== 描述构造 ====================
+
+
+class TestBuildClimateDescription:
+    """build_climate_description 的校验与取值规则（不需要 hass）。"""
+
+    def test_nature_follows_spec_p72_p73(self):
+        """SL_NATURE：P7 模式 1 自动、2 通风、3 制冷、4 制热、7 制热、8 冷暖；
+        P9 目标风速、P10 当前风速；热模式反查取先出现的 4 与 8。"""
+        description = _description_for(_factory("SL_NATURE"))
+
+        assert description.key == ""
+        assert description.power_io == "P1"
+        assert description.hvac_io == "P7"
+        assert description.hvac_command == "set_config"
+        assert description.hvac_modes == (
+            HVACMode.OFF,
+            HVACMode.AUTO,
+            HVACMode.FAN_ONLY,
+            HVACMode.COOL,
+            HVACMode.HEAT,
+            HVACMode.HEAT_COOL,
+        )
+        assert description.hvac_mode_map[7] == HVACMode.HEAT
+        assert description.reverse_hvac_mode_map == {
+            HVACMode.AUTO: 1,
+            HVACMode.FAN_ONLY: 2,
+            HVACMode.COOL: 3,
+            HVACMode.HEAT: 4,
+            HVACMode.HEAT_COOL: 8,
+        }
+        assert (description.fan_io, description.fan_status_io) == ("P9", "P10")
+        assert description.fan_command == "set_config"
+        assert description.fan_uses_ranges is True
+        assert description.fan_modes == (FAN_LOW, FAN_MEDIUM, FAN_HIGH, FAN_AUTO)
+        assert description.reverse_fan_mode_map == {
+            FAN_LOW: 15,
+            FAN_MEDIUM: 45,
+            FAN_HIGH: 75,
+            FAN_AUTO: 101,
+        }
+        assert (description.target_temp_io, description.current_temp_io) == ("P8", "P4")
+        assert (description.min_temp, description.max_temp) == (5.0, 35.0)
+        assert description.supported_features == (
+            ClimateEntityFeature.TURN_ON
+            | ClimateEntityFeature.TURN_OFF
+            | ClimateEntityFeature.FAN_MODE
+            | ClimateEntityFeature.TARGET_TEMPERATURE
         )
 
-        with pytest.raises(ValueError, match="Missing Gen2 climate state updater"):
-            LifeSmartClimate(
-                raw_device={
-                    "agt": "test_hub_001",
-                    "me": "unknown_climate_001",
-                    "devtype": "UNKNOWN_CLIMATE",
-                    "data": {},
-                    "name": "Unknown Climate",
-                },
-                client=MagicMock(),
-                entry_id="test_entry",
-            )
+    def test_cp_dn_mode_is_bit_31(self):
+        """规格书第 56 页：val 位 31 为 0 手动（制热）、1 自动。"""
+        description = _description_for(_factory("SL_CP_DN"))
 
-    @pytest.mark.asyncio
-    async def test_unsupported_device_type_not_created(
-        self, hass: HomeAssistant, mock_client, setup_climate_entity_for_errors
-    ):
-        """测试不支持的设备类型不会创建气候实体。"""
-        device, setup_entry = await setup_climate_entity_for_errors(
-            "unsupported_device"
+        assert description.hvac_io == "P1"
+        assert (description.hvac_bit_shift, description.hvac_bit_mask) == (31, 1)
+        assert description.hvac_modes == (HVACMode.OFF, HVACMode.HEAT, HVACMode.AUTO)
+        assert description.reverse_hvac_mode_map == {
+            HVACMode.HEAT: 0,
+            HVACMode.AUTO: 1,
+        }
+        assert description.fan_io is None
+        assert not description.supported_features & ClimateEntityFeature.FAN_MODE
+        assert (description.target_temp_io, description.current_temp_io) == ("P3", "P4")
+        assert "P4" in description.ios
+
+    def test_cp_air_mode_and_fan_are_bit_fields(self):
+        """规格书第 57 页：位 13-14 模式（制冷、制热、通风，没有自动）；位 15-16 风速。"""
+        description = _description_for(_factory("SL_CP_AIR"))
+
+        assert description.hvac_modes == (
+            HVACMode.OFF,
+            HVACMode.COOL,
+            HVACMode.HEAT,
+            HVACMode.FAN_ONLY,
+        )
+        assert (description.hvac_bit_shift, description.hvac_bit_mask) == (13, 3)
+        assert description.hvac_command == "set_config"
+        assert (description.fan_io, description.fan_status_io) == ("P1", "P1")
+        assert (description.fan_bit_shift, description.fan_bit_mask) == (15, 3)
+        assert description.fan_uses_ranges is False
+        assert description.reverse_fan_mode_map == {
+            FAN_AUTO: 0,
+            FAN_LOW: 1,
+            FAN_MEDIUM: 2,
+            FAN_HIGH: 3,
+        }
+        assert description.current_temp_io == "P5"
+        assert "P5" in description.ios
+
+    def test_tr_acipm_is_fresh_air_without_cool_heat_or_temperature(self):
+        """规格书第 54-55 页：新风系统只有自动、通风；P3 设定 VOC 不进 climate 功能。"""
+        description = _description_for(_acipm())
+
+        assert description.hvac_modes == (
+            HVACMode.OFF,
+            HVACMode.AUTO,
+            HVACMode.FAN_ONLY,
+        )
+        assert description.hvac_command == "set_mode"
+        assert description.fan_io == "P2"
+        assert description.fan_command == "set_config"
+        assert description.fan_uses_ranges is False
+        assert description.target_temp_io is None
+        assert description.supported_features == (
+            ClimateEntityFeature.TURN_ON
+            | ClimateEntityFeature.TURN_OFF
+            | ClimateEntityFeature.FAN_MODE
         )
 
-        # 断言：不支持的设备类型不会创建任何气候实体
-        climate_entities = hass.states.async_entity_ids(CLIMATE_DOMAIN)
-        assert len(climate_entities) == 0, "不支持的设备类型不应该创建任何气候实体"
+    def test_fcu_command_types_are_int_constants(self):
+        """规格书第 74-76 页：命令类型是 int 常量，温度命令是 0x89。"""
+        description = _description_for(_fcu())
+
+        commands = {
+            (io_key, name): command.cmd_type
+            for io_key, io in description.ios.items()
+            for name, command in io.commands.items()
+        }
+        assert commands[("P1", "on")] == CMD_TYPE_ON
+        assert commands[("P1", "off")] == CMD_TYPE_OFF
+        assert commands[("P7", "set_config")] == CMD_TYPE_SET_VAL
+        assert commands[("P8", "set_temperature")] == CMD_TYPE_SET_TEMP_FCU == 0x89
+        assert commands[("P9", "set_config")] == CMD_TYPE_SET_CONFIG == 206
+        assert description.reverse_hvac_mode_map[HVACMode.HEAT] == 4
+        assert description.reverse_hvac_mode_map[HVACMode.HEAT_COOL] == 8
+        assert (description.fan_io, description.fan_status_io) == ("P9", "P10")
+        assert {"P4", "P10"} <= set(description.ios)
+
+    def test_v_air_p_uses_set_mode_and_set_fan_speed(self):
+        description = _description_for(_factory("V_AIR_P"))
+
+        assert description.power_io == "O"
+        assert description.hvac_command == "set_mode"
+        assert description.fan_command == "set_fan_speed"
+        assert description.fan_modes == (FAN_LOW, FAN_MEDIUM, FAN_HIGH)
+        assert (description.min_temp, description.max_temp) == (16.0, 30.0)
+
+    def test_model_without_climate_config_only_exposes_power(self):
+        """没有 climate_config 的型号只保留开关机，不暴露未定义的能力。"""
+        device = _inline("SL_CP_VL", {"P1": dict(_ON)})
+        description = _description_for(device)
+
+        assert description.hvac_modes == (HVACMode.OFF,)
+        assert description.hvac_io is None
+        assert description.fan_modes == ()
+        assert description.min_temp is None
+        assert description.supported_features == (
+            ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
+        )
+
+    def test_ios_mapping_is_read_only(self):
+        description = _description_for(_factory("SL_NATURE"))
+
+        assert isinstance(description.ios, MappingProxyType)
+        with pytest.raises(TypeError):
+            description.ios["P99"] = description.ios["P1"]
 
     @pytest.mark.parametrize(
-        "invalid_hvac_mode,expected_error_pattern",
+        ("platform_ios", "climate_config", "message"),
         [
-            ("invalid_hvac_mode", "expected HVACMode"),
-            (123, "expected HVACMode"),
-            (None, "expected HVACMode"),
+            ({}, None, "Missing climate IO configs"),
+            ({"P1": {}}, None, "Missing processor_type"),
+            (
+                {"P1": {"processor_type": "direct_value"}},
+                {"hvac_modes": {"io_field": "P1", "modes": {1: "eco"}}},
+                "Unknown LifeSmart HVAC mode",
+            ),
+            (
+                {"P1": {"processor_type": "direct_value"}},
+                {"hvac_modes": {"io_field": "P1", "modes": {True: "heat"}}},
+                "Invalid raw mode value",
+            ),
+            (
+                {"P1": {"processor_type": "direct_value"}},
+                {"hvac_modes": {"io_field": "P1"}},
+                "modes must be a mapping",
+            ),
+            (
+                {"P1": {"processor_type": "direct_value"}},
+                {"fan_modes": {"io_field": "P1", "modes": {1: "turbo"}}},
+                "Unknown LifeSmart fan mode",
+            ),
+            (
+                {"P1": {"processor_type": "direct_value"}},
+                {"temperature": {"target_io": "P1", "range": [30, 10]}},
+                "min < max",
+            ),
+            (
+                {"P1": {"processor_type": "direct_value"}},
+                {"temperature": {"target_io": "P1", "range": [True, 30]}},
+                "must be numeric",
+            ),
+            (
+                {"P1": {"processor_type": "direct_value"}},
+                {"temperature": {"target_io": "P1"}},
+                "range",
+            ),
         ],
-        ids=["StringMode", "NumericMode", "NoneMode"],
+        ids=[
+            "empty",
+            "missing_processor",
+            "unknown_hvac_mode",
+            "bool_mode_key",
+            "modes_not_mapping",
+            "unknown_fan_mode",
+            "reversed_range",
+            "bool_range",
+            "missing_range",
+        ],
     )
-    @pytest.mark.asyncio
-    async def test_invalid_hvac_mode_rejected(
-        self,
-        hass: HomeAssistant,
-        mock_client,
-        setup_climate_entity_for_errors,
-        invalid_hvac_mode,
-        expected_error_pattern,
+    def test_invalid_configs_raise_value_error(
+        self, platform_ios, climate_config, message
     ):
-        """测试无效HVAC模式被Home Assistant的schema验证正确拒绝。"""
-        device, setup_entry = await setup_climate_entity_for_errors(
-            "valid_climate_device"
-        )
-        entity_id = f"climate.{device['name']}"
+        with pytest.raises(ValueError, match=message):
+            build_climate_description(platform_ios, None, climate_config)
 
-        # 断言：实体已创建
-        state = hass.states.get(entity_id)
-        assert state is not None, f"气候实体 {entity_id} 应该已创建"
+    def test_fan_selector_is_hidden_when_it_cannot_be_sent(self):
+        platform_ios = {"P1": {"processor_type": "direct_value"}}
+        config = {"fan_modes": {"io_field": "P1", "modes": {1: "low"}}}
 
-        # 尝试设置无效的HVAC模式，应该被HA的schema验证拒绝
-        with pytest.raises(Exception) as exc_info:
-            await hass.services.async_call(
-                CLIMATE_DOMAIN,
-                SERVICE_SET_HVAC_MODE,
-                {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: invalid_hvac_mode},
-                blocking=True,
-            )
+        description = build_climate_description(platform_ios, None, config)
 
-        # 验证错误信息包含预期的模式
-        assert expected_error_pattern in str(
-            exc_info.value
-        ), f"错误信息应包含 '{expected_error_pattern}'"
+        assert description.fan_modes == (FAN_LOW,)
+        assert description.fan_command is None
+        assert not description.supported_features & ClimateEntityFeature.FAN_MODE
 
-        # 断言：无效模式不应该触发客户端调用
-        mock_client.async_set_climate_hvac_mode.assert_not_called()
+
+# ==================== 状态解析（直接构造实体） ====================
+
+
+class TestClimateStateDecoding:
+    """状态解析规则，不需要 hass。"""
 
     @pytest.mark.parametrize(
-        "temperature,expected_behavior",
+        ("raw", "expected"),
         [
-            (-10, "rejected_or_clamped"),  # 超低温度
-            (50, "rejected_or_clamped"),  # 超高温度
-            (25, "accepted"),  # 正常温度
+            (None, None),
+            ({"v": 22.25, "val": 199}, 22.25),
+            ({"val": 215}, 21.5),
+            ({"val": "215"}, 21.5),
+            ({"v": 0, "val": 100}, 0.0),
+            ({"v": True}, None),
+            ({"val": True}, None),
+            ({"v": "bad"}, None),
+            ({"val": "bad"}, None),
+            ({}, None),
         ],
-        ids=["TooLow", "TooHigh", "Normal"],
+        ids=[
+            "no_io",
+            "v_first",
+            "val_div_10",
+            "val_string",
+            "v_zero",
+            "v_bool",
+            "val_bool",
+            "v_bad",
+            "val_bad",
+            "empty",
+        ],
+    )
+    def test_read_temperature(self, raw, expected):
+        assert LifeSmartClimate._read_temperature(raw) == expected
+
+    @pytest.mark.parametrize(
+        ("raw_val", "expected"),
+        [
+            (0, None),
+            (1, FAN_LOW),
+            (29, FAN_LOW),
+            (30, FAN_MEDIUM),
+            (64, FAN_MEDIUM),
+            (65, FAN_HIGH),
+            (99, FAN_HIGH),
+            (100, FAN_AUTO),
+            (101, FAN_AUTO),
+        ],
+    )
+    def test_fan_ranges_follow_spec_p73(self, raw_val, expected):
+        climate, _ = _unit_climate(_factory("SL_NATURE"))
+
+        assert climate._decode_fan_mode(raw_val) == expected
+
+    def test_fan_range_above_99_without_auto_is_high(self):
+        climate, _ = _unit_climate(_factory("V_AIR_P"))
+
+        assert climate._decode_fan_mode(101) == FAN_HIGH
+
+    def test_nature_state_from_factory_data(self):
+        """SL_NATURE 工厂数据：开机、P7=3 制冷、P10=15 当前风速低档。"""
+        climate, _ = _unit_climate(_factory("SL_NATURE"))
+
+        assert climate.hvac_mode == HVACMode.COOL
+        assert climate.fan_mode == FAN_LOW
+        assert climate.current_temperature == 22.5
+        assert climate.target_temperature == 24.0
+        assert climate.hvac_modes[0] == HVACMode.OFF
+        assert (climate.min_temp, climate.max_temp) == (5.0, 35.0)
+
+    def test_cp_dn_state_reads_bit_31(self):
+        climate, _ = _unit_climate(_factory("SL_CP_DN"))
+        assert climate.hvac_mode == HVACMode.AUTO
+        assert climate.current_temperature == 21.5
+        assert climate.target_temperature == 23.0
+
+        climate._update_from_push("P1", {"type": CMD_TYPE_ON, "val": 1})
+        assert climate.hvac_mode == HVACMode.HEAT
+
+    def test_cp_air_state_reads_bit_fields(self):
+        climate, _ = _unit_climate(_factory("SL_CP_AIR"))
+        assert climate.hvac_mode == HVACMode.HEAT
+        assert climate.fan_mode == FAN_LOW
+        assert climate.target_temperature == 25.0
+        assert climate.current_temperature == 23.5
+
+        climate._update_from_push(
+            "P1", {"type": CMD_TYPE_ON, "val": (3 << 15) | (2 << 13)}
+        )
+        assert climate.hvac_mode == HVACMode.FAN_ONLY
+        assert climate.fan_mode == FAN_HIGH
+
+        climate._update_from_push("P1", {"type": CMD_TYPE_ON, "val": 3 << 13})
+        assert climate.hvac_mode is None
+
+    def test_fcu_state(self):
+        climate, _ = _unit_climate(_fcu())
+
+        assert climate.hvac_mode == HVACMode.COOL
+        assert climate.fan_mode == FAN_LOW
+        assert climate.current_temperature == 20.5
+        assert climate.target_temperature == 23.5
+
+    def test_acipm_state_is_fresh_air(self):
+        climate, _ = _unit_climate(_acipm())
+
+        assert climate.hvac_mode == HVACMode.AUTO
+        assert climate.fan_mode == FAN_MEDIUM
+        assert climate.current_temperature is None
+        assert climate.target_temperature is None
+
+    def test_power_off_and_unknown_power(self):
+        climate, _ = _unit_climate(_factory("SL_NATURE"))
+
+        climate._update_from_push("P1", {"type": CMD_TYPE_OFF, "val": 0})
+        assert climate.hvac_mode == HVACMode.OFF
+
+        climate._update_from_push("P1", {"val": 1})
+        assert climate.hvac_mode is None
+
+        climate._update_from_device({DEVICE_DATA_KEY: {}})
+        assert climate.hvac_mode is None
+        assert climate.fan_mode is None
+        assert climate.current_temperature is None
+        assert climate.target_temperature is None
+
+    def test_unmapped_or_missing_mode_is_unknown(self):
+        climate, _ = _unit_climate(_factory("SL_NATURE"))
+
+        climate._update_from_push("P7", {"val": 99})
+        assert climate.hvac_mode is None
+
+        climate._update_from_device({DEVICE_DATA_KEY: {"P1": dict(_ON)}})
+        assert climate.hvac_mode is None
+
+    def test_fan_falls_back_to_target_io_without_status(self):
+        data = {"P1": dict(_ON), "P7": {"val": 3}, "P9": {"val": 75}}
+        climate, _ = _unit_climate(_inline("SL_FCU", data))
+
+        assert climate.fan_mode == FAN_HIGH
+
+    def test_model_without_climate_config_state(self):
+        climate, _ = _unit_climate(_inline("SL_CP_VL", {"P1": dict(_ON)}))
+        assert climate.hvac_mode is None
+        assert climate.hvac_modes == [HVACMode.OFF]
+        assert climate.supported_features == (
+            ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
+        )
+
+        climate._update_from_push("P1", {"type": CMD_TYPE_OFF, "val": 0})
+        assert climate.hvac_mode == HVACMode.OFF
+
+
+# ==================== 命令（直接构造实体） ====================
+
+
+class TestClimateCommands:
+    """命令按描述里的 IO 下发，成功后才更新状态，不需要 hass。"""
+
+    @pytest.mark.asyncio
+    async def test_turn_on_and_off(self):
+        device = _factory("SL_NATURE")
+        climate, client = _unit_climate(device)
+
+        await climate.async_turn_off()
+        client.async_send_single_command.assert_awaited_with(
+            device["agt"], device["me"], "P1", CMD_TYPE_OFF, 0
+        )
+        assert climate.hvac_mode == HVACMode.OFF
+
+        await climate.async_turn_on()
+        client.async_send_single_command.assert_awaited_with(
+            device["agt"], device["me"], "P1", CMD_TYPE_ON, 1
+        )
+        assert climate.hvac_mode == HVACMode.COOL
+        assert climate.async_write_ha_state.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_nature_set_hvac_mode_sends_power_then_mode(self):
+        device = _factory("SL_NATURE")
+        climate, client = _unit_climate(device)
+
+        await climate.async_set_hvac_mode(HVACMode.HEAT)
+        await climate.async_set_hvac_mode(HVACMode.HEAT_COOL)
+
+        assert client.async_send_single_command.await_args_list == [
+            _sent(device, "P1", CMD_TYPE_ON, 1),
+            _sent(device, "P7", CMD_TYPE_SET_CONFIG, 4),
+            _sent(device, "P1", CMD_TYPE_ON, 1),
+            _sent(device, "P7", CMD_TYPE_SET_CONFIG, 8),
+        ]
+        assert climate.hvac_mode == HVACMode.HEAT_COOL
+
+    @pytest.mark.asyncio
+    async def test_set_hvac_mode_off_turns_off(self):
+        device = _factory("SL_NATURE")
+        climate, client = _unit_climate(device)
+
+        await climate.async_set_hvac_mode(HVACMode.OFF)
+
+        assert client.async_send_single_command.await_args_list == [
+            _sent(device, "P1", CMD_TYPE_OFF, 0)
+        ]
+        assert climate.hvac_mode == HVACMode.OFF
+
+    @pytest.mark.asyncio
+    async def test_nature_set_fan_mode_and_temperature(self):
+        device = _factory("SL_NATURE")
+        climate, client = _unit_climate(device)
+
+        await climate.async_set_fan_mode(FAN_HIGH)
+        await climate.async_set_fan_mode(FAN_AUTO)
+        await climate.async_set_temperature(**{ATTR_TEMPERATURE: 22.0})
+
+        assert client.async_send_single_command.await_args_list == [
+            _sent(device, "P9", CMD_TYPE_SET_CONFIG, 75),
+            _sent(device, "P9", CMD_TYPE_SET_CONFIG, 101),
+            _sent(device, "P8", CMD_TYPE_SET_TEMP_DECIMAL, 220),
+        ]
+        assert climate.target_temperature == 22.0
+
+    @pytest.mark.parametrize(
+        ("requested", "sent"), [(99, 350), (1, 50), (22.55, 226)]
     )
     @pytest.mark.asyncio
-    async def test_temperature_range_validation(
-        self,
-        hass: HomeAssistant,
-        mock_client,
-        setup_climate_entity_for_errors,
-        temperature,
-        expected_behavior,
-    ):
-        """测试温度范围验证功能。"""
-        device, setup_entry = await setup_climate_entity_for_errors(
-            "valid_climate_device"
+    async def test_set_temperature_is_clamped_to_range(self, requested, sent):
+        device = _factory("SL_NATURE")
+        climate, client = _unit_climate(device)
+
+        await climate.async_set_temperature(**{ATTR_TEMPERATURE: requested})
+
+        client.async_send_single_command.assert_awaited_once_with(
+            device["agt"], device["me"], "P8", CMD_TYPE_SET_TEMP_DECIMAL, sent
         )
-        entity_id = f"climate.{device['name']}"
-        hub_id, me, devtype = device["agt"], device["me"], device["devtype"]
-
-        # 断言：实体已创建
-        state = hass.states.get(entity_id)
-        assert state is not None, f"气候实体 {entity_id} 应该已创建"
-
-        # 测试温度设置行为
-        exception_caught = False
-        try:
-            await hass.services.async_call(
-                CLIMATE_DOMAIN,
-                SERVICE_SET_TEMPERATURE,
-                {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: temperature},
-                blocking=True,
-            )
-        except Exception:
-            exception_caught = True
-
-        if expected_behavior == "accepted":
-            # 正常温度应该被接受
-            assert not exception_caught, f"正常温度 {temperature}°C 不应该被拒绝"
-            # 验证客户端调用
-            mock_client.async_set_climate_temperature.assert_called_with(
-                hub_id, me, devtype, temperature
-            )
-        elif expected_behavior == "rejected_or_clamped":
-            # 超出范围的温度可能被拒绝或限制在合理范围内
-            calls = mock_client.async_set_climate_temperature.call_args_list
-
-            for call in calls:
-                # 检查参数位置或关键字参数
-                temp = None
-                if len(call[0]) > 3:
-                    temp = call[0][3]  # temperature is 4th argument (0-indexed)
-                elif "temperature" in call[1]:
-                    temp = call[1]["temperature"]
-
-                if temp is not None:
-                    # 如果有调用，温度应该在合理范围内
-                    assert 5 <= temp <= 40, f"温度 {temp}°C 应该在 5-40°C 范围内"
 
     @pytest.mark.asyncio
-    async def test_empty_device_data_default_state(
-        self,
-        hass: HomeAssistant,
-        mock_client,
-        climate_error_test_devices,
-        setup_climate_entity_for_errors,
-    ):
-        """测试空设备数据的默认状态处理。"""
-        device, setup_entry = await setup_climate_entity_for_errors("empty_data_device")
-        entity_id = f"climate.{device['name']}"
+    async def test_set_temperature_without_value_does_nothing(self):
+        climate, client = _unit_climate(_factory("SL_NATURE"))
 
-        # 断言：即使数据为空，也应该能够创建实体
-        state = hass.states.get(entity_id)
-        assert state is not None, f"空数据设备应该也能创建气候实体 {entity_id}"
+        await climate.async_set_temperature()
 
-        # 断言：缺少数据时应该有默认状态
-        valid_states = [HVACMode.OFF, "unknown", "unavailable"]
-        assert (
-            state.state in valid_states
-        ), f"空数据设备的默认状态应该是 {valid_states} 之一，实际是 {state.state}"
+        client.async_send_single_command.assert_not_awaited()
+        climate.async_write_ha_state.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_dispatcher_invalid_data_ignored(
-        self,
-        hass: HomeAssistant,
-        mock_client,
-        climate_error_test_devices,
-        setup_climate_entity_for_errors,
+    async def test_cp_dn_mode_write_keeps_other_bits(self):
+        """规格书第 56 页：只改位 31，位 0 开机状态等其余位保持。"""
+        device = _factory("SL_CP_DN")
+        climate, client = _unit_climate(device)
+
+        await climate.async_set_hvac_mode(HVACMode.HEAT)
+        await climate.async_set_hvac_mode(HVACMode.AUTO)
+
+        assert client.async_send_single_command.await_args_list == [
+            _sent(device, "P1", CMD_TYPE_ON, 1),
+            _sent(device, "P1", CMD_TYPE_SET_CONFIG, 1),
+            _sent(device, "P1", CMD_TYPE_ON, 1),
+            _sent(device, "P1", CMD_TYPE_SET_CONFIG, (1 << 31) | 1),
+        ]
+        assert climate.hvac_mode == HVACMode.AUTO
+
+    @pytest.mark.asyncio
+    async def test_cp_dn_set_temperature_uses_p3(self):
+        device = _factory("SL_CP_DN")
+        climate, client = _unit_climate(device)
+
+        await climate.async_set_temperature(**{ATTR_TEMPERATURE: 25.5})
+
+        client.async_send_single_command.assert_awaited_once_with(
+            device["agt"], device["me"], "P3", CMD_TYPE_SET_CONFIG, 255
+        )
+
+    @pytest.mark.asyncio
+    async def test_cp_air_mode_and_fan_writes_keep_other_bits(self):
+        """规格书第 57 页：模式占位 13-14、风速占位 15-16，各自写入不动对方。"""
+        device = _factory("SL_CP_AIR")
+        climate, client = _unit_climate(device)
+
+        await climate.async_set_fan_mode(FAN_HIGH)
+        await climate.async_set_hvac_mode(HVACMode.COOL)
+
+        assert client.async_send_single_command.await_args_list == [
+            _sent(device, "P1", CMD_TYPE_SET_CONFIG, (3 << 15) | (1 << 13)),
+            _sent(device, "P1", CMD_TYPE_ON, 1),
+            _sent(device, "P1", CMD_TYPE_SET_CONFIG, 3 << 15),
+        ]
+        assert climate.hvac_mode == HVACMode.COOL
+        assert climate.fan_mode == FAN_HIGH
+
+    @pytest.mark.asyncio
+    async def test_cp_air_has_no_auto_mode(self):
+        climate, client = _unit_climate(_factory("SL_CP_AIR"))
+
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await climate.async_set_hvac_mode(HVACMode.AUTO)
+
+        assert exc_info.value.translation_key == "command_not_supported"
+        client.async_send_single_command.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_fcu_commands_use_int_command_types(self):
+        device = _fcu()
+        climate, client = _unit_climate(device)
+
+        await climate.async_set_temperature(**{ATTR_TEMPERATURE: 23.5})
+        await climate.async_set_fan_mode(FAN_MEDIUM)
+        await climate.async_set_hvac_mode(HVACMode.HEAT)
+
+        assert client.async_send_single_command.await_args_list == [
+            _sent(device, "P8", 0x89, 235),
+            _sent(device, "P9", 206, 45),
+            _sent(device, "P1", 0x81, 1),
+            _sent(device, "P7", 0xCF, 4),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_acipm_mode_and_fan_commands(self):
+        device = _acipm()
+        climate, client = _unit_climate(device)
+
+        await climate.async_set_hvac_mode(HVACMode.FAN_ONLY)
+        await climate.async_set_fan_mode(FAN_HIGH)
+
+        assert client.async_send_single_command.await_args_list == [
+            _sent(device, "P1", CMD_TYPE_ON, 1),
+            _sent(device, "P1", CMD_TYPE_SET_CONFIG, 2 << 13),
+            _sent(device, "P2", CMD_TYPE_SET_CONFIG, 3),
+        ]
+        with pytest.raises(ServiceValidationError):
+            await climate.async_set_hvac_mode(HVACMode.COOL)
+        with pytest.raises(ServiceValidationError):
+            await climate.async_set_temperature(**{ATTR_TEMPERATURE: 22})
+
+    @pytest.mark.asyncio
+    async def test_v_air_p_commands(self):
+        device = _factory("V_AIR_P")
+        climate, client = _unit_climate(device)
+
+        await climate.async_set_hvac_mode(HVACMode.COOL)
+        await climate.async_set_fan_mode(FAN_HIGH)
+        await climate.async_set_temperature(**{ATTR_TEMPERATURE: 22.0})
+
+        assert client.async_send_single_command.await_args_list == [
+            _sent(device, "O", CMD_TYPE_ON, 1),
+            _sent(device, "MODE", CMD_TYPE_SET_CONFIG, 3),
+            _sent(device, "F", CMD_TYPE_SET_CONFIG, 75),
+            _sent(device, "tT", CMD_TYPE_SET_TEMP_DECIMAL, 220),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_model_without_climate_config_rejects_undefined_commands(self):
+        device = _inline("SL_CP_VL", {"P1": dict(_ON)})
+        climate, client = _unit_climate(device)
+
+        with pytest.raises(ServiceValidationError):
+            await climate.async_set_hvac_mode(HVACMode.HEAT)
+        with pytest.raises(ServiceValidationError):
+            await climate.async_set_fan_mode(FAN_LOW)
+        with pytest.raises(ServiceValidationError):
+            await climate.async_set_temperature(**{ATTR_TEMPERATURE: 20})
+        client.async_send_single_command.assert_not_awaited()
+
+        await climate.async_turn_off()
+        client.async_send_single_command.assert_awaited_once_with(
+            device["agt"], device["me"], "P1", CMD_TYPE_OFF, 0
+        )
+
+    @pytest.mark.asyncio
+    async def test_failed_commands_leave_state_unchanged(self):
+        device = _factory("SL_NATURE")
+        climate, _ = _unit_climate(device, _client(return_code=5))
+
+        actions = (
+            climate.async_turn_off(),
+            climate.async_set_hvac_mode(HVACMode.HEAT),
+            climate.async_set_fan_mode(FAN_HIGH),
+            climate.async_set_temperature(**{ATTR_TEMPERATURE: 30}),
+        )
+        for action in actions:
+            with pytest.raises(HomeAssistantError):
+                await action
+
+        assert climate.hvac_mode == HVACMode.COOL
+        assert climate.fan_mode == FAN_LOW
+        assert climate.target_temperature == 24.0
+        climate.async_write_ha_state.assert_not_called()
+
+
+# ==================== 真实 setup 的集成合同 ====================
+
+
+class TestClimateIntegrationContracts:
+    """climate 平台经真实 async_setup_entry 加载后的合同。"""
+
+    @pytest.fixture(autouse=True)
+    def _patch_unload(self, mock_hub_for_testing):
+        """teardown 卸载 entry 时不走真实 hub 卸载。"""
+
+    @pytest.mark.asyncio
+    async def test_one_device_level_entity_per_climate_device(
+        self, hass: HomeAssistant
     ):
-        """测试调度器无效数据更新被忽略。"""
-        device, setup_entry = await setup_climate_entity_for_errors(
-            "valid_climate_device"
+        devices = [
+            _factory("SL_NATURE"),
+            _factory("SL_CP_DN"),
+            _factory("SL_CP_AIR"),
+            _factory("V_AIR_P"),
+        ]
+
+        async with _loaded_entry(hass, devices):
+            registry = er.async_get(hass)
+            for device in devices:
+                entity_id = _entity_id(hass, device)
+                assert entity_id is not None
+                entry = registry.async_get(entity_id)
+                assert entry.has_entity_name is True
+                assert entry.original_name is None
+                state = hass.states.get(entity_id)
+                assert state.name == device["name"]
+
+            climate_ids = {
+                entry.unique_id
+                for entry in registry.entities.values()
+                if entry.domain == CLIMATE_DOMAIN
+            }
+            assert len(climate_ids) == 4
+
+    @pytest.mark.asyncio
+    async def test_nature_switch_mode_creates_no_climate_entity(
+        self, hass: HomeAssistant
+    ):
+        device = create_nature_switch_panel()
+
+        async with _loaded_entry(hass, [device]):
+            assert _entity_id(hass, device) is None
+
+    @pytest.mark.asyncio
+    async def test_device_registry_entry_fields(self, hass: HomeAssistant):
+        """N5：设备注册表条目的厂商、三元组标识符、上级网关与固件版本。"""
+        with_ver = _factory("SL_NATURE")
+        no_ver = _factory("SL_CP_AIR")
+        no_ver.pop("ver", None)
+
+        async with _loaded_entry(
+            hass, [with_ver, no_ver], register_gateways=True
+        ) as (entry, _):
+            registry = dr.async_get(hass)
+            for device, sw_version in ((with_ver, with_ver["ver"]), (no_ver, None)):
+                gateway_id = entry.runtime_data.gateway_device_id(device["agt"])
+                assert gateway_id is not None
+                identifiers = {(DOMAIN, device["agt"], device["me"])}
+                device_entry = registry.async_get_device(identifiers=identifiers)
+                assert device_entry is not None
+                assert device_entry.manufacturer == MANUFACTURER == "LifeSmart"
+                assert device_entry.identifiers == identifiers
+                assert device_entry.via_device_id == gateway_id
+                assert device_entry.sw_version == sw_version
+
+    @pytest.mark.asyncio
+    async def test_parallel_updates_and_initial_states(self, hass: HomeAssistant):
+        """T1：PARALLEL_UPDATES 为 0；工厂设备的初始状态与功能位。"""
+        assert climate_module.PARALLEL_UPDATES == 0
+        nature, dn, air = (
+            _factory("SL_NATURE"),
+            _factory("SL_CP_DN"),
+            _factory("SL_CP_AIR"),
         )
-        entity_id = f"climate.{device['name']}"
-
-        from custom_components.lifesmart.core.helpers import generate_unique_id
-
-        unique_id = generate_unique_id(
-            device["devtype"], device["agt"], device["me"], None
+        full = (
+            ClimateEntityFeature.TARGET_TEMPERATURE
+            | ClimateEntityFeature.FAN_MODE
+            | ClimateEntityFeature.TURN_ON
+            | ClimateEntityFeature.TURN_OFF
+        )
+        no_fan = full & ~ClimateEntityFeature.FAN_MODE
+        expected = (
+            (nature, HVACMode.COOL, full, {"current_temperature": 22.5}),
+            (dn, HVACMode.AUTO, no_fan, {"current_temperature": 21.5}),
+            (air, HVACMode.HEAT, full, {"fan_mode": FAN_LOW, "temperature": 25.0}),
         )
 
-        # 断言：实体已创建且有初始状态
-        initial_state = hass.states.get(entity_id)
-        assert initial_state is not None, f"气候实体 {entity_id} 应该已创建"
+        async with _loaded_entry(hass, [nature, dn, air]):
+            for device, mode, features, attrs in expected:
+                state = hass.states.get(_entity_id(hass, device))
+                assert state.state == mode
+                assert state.attributes["supported_features"] == features
+                for key, value in attrs.items():
+                    assert state.attributes.get(key) == value
 
-        # 发送无效数据更新
-        async_dispatcher_send(
-            hass,
-            f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}",
-            {
-                "INVALID_PARAM": {"type": 0x3E7, "val": "invalid_value"}
-            },  # 无效参数测试 (原CMD_TYPE_UNKNOWN_999)
-        )
-        await hass.async_block_till_done()
+            nature_state = hass.states.get(_entity_id(hass, nature))
+            assert nature_state.attributes["fan_mode"] == FAN_LOW
+            assert nature_state.attributes["temperature"] == 24.0
+            air_state = hass.states.get(_entity_id(hass, air))
+            assert HVACMode.AUTO not in air_state.attributes["hvac_modes"]
 
-        # 断言：实体仍然存在且状态不变或保持有效
-        updated_state = hass.states.get(entity_id)
-        assert updated_state is not None, f"无效数据更新后实体 {entity_id} 仍应存在"
+    @pytest.mark.asyncio
+    async def test_services_send_real_client_arguments(self, hass: HomeAssistant):
+        device = _factory("SL_NATURE")
+        client = _client()
 
-        # 断言：状态应该仍然有效（不是"unavailable"或空）
-        assert updated_state.state != "unavailable", "无效数据更新不应该导致实体不可用"
+        async with _loaded_entry(hass, [device], client):
+            entity_id = _entity_id(hass, device)
+            cases = (
+                (
+                    SERVICE_SET_TEMPERATURE,
+                    {ATTR_TEMPERATURE: 22.0},
+                    [_sent(device, "P8", CMD_TYPE_SET_TEMP_DECIMAL, 220)],
+                ),
+                (
+                    SERVICE_SET_HVAC_MODE,
+                    {ATTR_HVAC_MODE: HVACMode.HEAT},
+                    [
+                        _sent(device, "P1", CMD_TYPE_ON, 1),
+                        _sent(device, "P7", CMD_TYPE_SET_CONFIG, 4),
+                    ],
+                ),
+                (
+                    SERVICE_SET_FAN_MODE,
+                    {ATTR_FAN_MODE: FAN_HIGH},
+                    [_sent(device, "P9", CMD_TYPE_SET_CONFIG, 75)],
+                ),
+                (
+                    SERVICE_TURN_OFF,
+                    {},
+                    [_sent(device, "P1", CMD_TYPE_OFF, 0)],
+                ),
+                (
+                    SERVICE_TURN_ON,
+                    {},
+                    [_sent(device, "P1", CMD_TYPE_ON, 1)],
+                ),
+            )
+            for service, data, expected in cases:
+                client.async_send_single_command.reset_mock()
+                await _call(hass, service, entity_id, **data)
+                assert client.async_send_single_command.await_args_list == expected
+
+            state = hass.states.get(entity_id)
+            assert state.state == HVACMode.HEAT
+            assert state.attributes["temperature"] == 22.0
+
+    @pytest.mark.parametrize(
+        ("error", "translation_key", "reauth", "placeholders"),
+        [
+            (5, "command_failed", False, {"code": "5"}),
+            (LifeSmartAuthError("expired", 10005), "auth_error", True, None),
+            (LifeSmartAPIError("boom", 10008), "api_error", False, None),
+            (ConnectionResetError("lost"), "communication_error", False, None),
+        ],
+        ids=["command_failed", "auth_error", "api_error", "communication_error"],
+    )
+    @pytest.mark.asyncio
+    async def test_command_error_mapping(
+        self, hass: HomeAssistant, error, translation_key, reauth, placeholders
+    ):
+        """T2：命令错误按类型映射；失败时状态不变，仅凭据错误发起 reauth。"""
+        device = _factory("SL_NATURE")
+        client = _client()
+        if isinstance(error, int):
+            client.async_send_single_command.return_value = error
+        else:
+            client.async_send_single_command.side_effect = error
+
+        async with _loaded_entry(hass, [device], client) as (entry, _):
+            entity_id = _entity_id(hass, device)
+            before = hass.states.get(entity_id)
+            assert before.state == HVACMode.COOL
+
+            with pytest.raises(HomeAssistantError) as exc_info:
+                await _call(hass, SERVICE_TURN_OFF, entity_id)
+
+            assert exc_info.value.translation_domain == DOMAIN
+            assert exc_info.value.translation_key == translation_key
+            if placeholders is not None:
+                assert exc_info.value.translation_placeholders == placeholders
+            await hass.async_block_till_done()
+            flows = list(entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+            assert len(flows) == (1 if reauth else 0)
+            assert hass.states.get(entity_id).state == before.state
+
+    @pytest.mark.asyncio
+    async def test_missing_device_is_unavailable_and_push_restores(
+        self, hass: HomeAssistant
+    ):
+        """T3：设备缺失致不可用；任一订阅 IO 的推送恢复可用，含传感器 IO 的当前温度。"""
+        device = _factory("SL_CP_DN")
+
+        async with _loaded_entry(hass, [device]) as (_, get_devices):
+            entity_id = _entity_id(hass, device)
+            assert hass.states.get(entity_id).attributes["current_temperature"] == 21.5
+
+            get_devices.return_value = []
+            await _refresh(hass)
+            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+            await _push(hass, device, "P4", {"v": 19.0, "val": 190})
+            state = hass.states.get(entity_id)
+            assert state.state == HVACMode.AUTO
+            assert state.attributes["current_temperature"] == 19.0
+
+            await _push(hass, device, "P1", {"type": CMD_TYPE_OFF, "val": 0})
+            assert hass.states.get(entity_id).state == HVACMode.OFF
+
+    @pytest.mark.asyncio
+    async def test_missing_io_is_unknown_and_stays_available(
+        self, hass: HomeAssistant
+    ):
+        """T3：设备数据里没有电源 IO 时实体照常创建，状态未知而非不可用。"""
+        device = _factory("SL_CP_DN", {"P3": {"v": 23.0, "val": 230}})
+
+        async with _loaded_entry(hass, [device]) as (_, get_devices):
+            entity_id = _entity_id(hass, device)
+            assert entity_id is not None
+            assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+            with_io = copy.deepcopy(device)
+            with_io["data"]["P1"] = dict(_ON)
+            get_devices.return_value = [with_io]
+            await _refresh(hass)
+            assert hass.states.get(entity_id).state == HVACMode.HEAT
+
+            get_devices.return_value = [device]
+            await _refresh(hass)
+            assert hass.states.get(entity_id).state == STATE_UNKNOWN
