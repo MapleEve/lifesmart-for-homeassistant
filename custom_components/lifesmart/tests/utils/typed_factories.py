@@ -595,6 +595,101 @@ def create_switch_ns6() -> Dict[str, Any]:
     )
 
 
+def create_curtain_sw_win() -> Dict[str, Any]:
+    """
+    创建 SL_SW_WIN 窗帘控制开关（规格基线 2.3.1，OP/CL/ST 三个开窗帘 IO 加
+    dark/bright 指示灯亮度）。
+
+    cover IO 全部为停止状态；dark 取 val=512、bright 取 val=1023（PDF 无示例值，
+    取 [0,1023] 定义域内值，推论）。
+    """
+    return _device(
+        "curtain_sw_win",
+        "SL_SW_WIN",
+        "Curtain Switch",
+        {
+            "OP": {"type": CMD_TYPE_OFF, "val": 0},
+            "CL": {"type": CMD_TYPE_OFF, "val": 0},
+            "ST": {"type": CMD_TYPE_OFF, "val": 0},
+            "dark": {"type": CMD_TYPE_OFF, "val": 512},
+            "bright": {"type": CMD_TYPE_ON, "val": 1023},
+        },
+    )
+
+
+def create_curtain_cn_if() -> Dict[str, Any]:
+    """
+    创建 SL_CN_IF 流光窗帘控制器（规格基线 2.3.1，P1-P3 开关窗帘 IO、P4-P6 指示灯
+    颜色 IO）。
+
+    cover IO 全部为停止状态；P4-P6 取 White=0 的静态 RGB（PDF 无示例值，推论）：
+    P4 红色开、P5 绿色关、P6 蓝色开。
+    """
+    return _device(
+        "curtain_cn_if",
+        "SL_CN_IF",
+        "Flow Curtain Controller",
+        {
+            "P1": {"type": CMD_TYPE_OFF, "val": 0},
+            "P2": {"type": CMD_TYPE_OFF, "val": 0},
+            "P3": {"type": CMD_TYPE_OFF, "val": 0},
+            "P4": {"type": CMD_TYPE_ON, "val": 0x00FF0000},
+            "P5": {"type": CMD_TYPE_OFF, "val": 0x0000FF00},
+            "P6": {"type": CMD_TYPE_ON, "val": 0x000000FF},
+        },
+    )
+
+
+def create_curtain_cn_fe() -> Dict[str, Any]:
+    """创建 SL_CN_FE 格致/塞纳三键窗帘（规格基线 2.3.1，P1-P3 开关窗帘 IO）。"""
+    return _device(
+        "curtain_cn_fe",
+        "SL_CN_FE",
+        "Three Key Curtain",
+        {
+            "P1": {"type": CMD_TYPE_OFF, "val": 0},
+            "P2": {"type": CMD_TYPE_OFF, "val": 0},
+            "P3": {"type": CMD_TYPE_OFF, "val": 0},
+        },
+    )
+
+
+def create_curtain_dooya() -> Dict[str, Any]:
+    """
+    创建 SL_DOOYA 窗帘电机（规格基线 2.3.2，P1 窗帘状态、P2 窗帘控制）。
+
+    基础码不带 fullCls；P1 取静止、位置 60%（PDF 无示例值，推论），P2 为控制口。
+    """
+    return _device(
+        "curtain_dooya",
+        "SL_DOOYA",
+        "Curtain Motor",
+        {
+            "P1": {"type": CMD_TYPE_OFF, "val": 60},
+            "P2": {"type": CMD_TYPE_OFF, "val": 0},
+        },
+    )
+
+
+def create_curtain_p_v2() -> Dict[str, Any]:
+    """
+    创建 SL_P_V2 智界窗帘电机智控器（规格基线 2.3.3，P2-P4 开/关/停 IO、P8 电量）。
+
+    cover IO 全部为停止状态；P8 的 val 为原始电压 3000、v 为剩余电量 85%。
+    """
+    return _device(
+        "curtain_p_v2",
+        "SL_P_V2",
+        "Curtain Smart Controller",
+        {
+            "P2": {"type": CMD_TYPE_OFF, "val": 0},
+            "P3": {"type": CMD_TYPE_OFF, "val": 0},
+            "P4": {"type": CMD_TYPE_OFF, "val": 0},
+            "P8": {"type": 0, "val": 3000, "v": 85},
+        },
+    )
+
+
 # 10. SL_LK_LS - 智能门锁 (Lock平台，安全设备)
 def create_smart_lock() -> Dict[str, Any]:
     """
