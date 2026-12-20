@@ -323,6 +323,9 @@ def mock_client_class(mock_sensor_devices_only):
         instance.async_send_single_command = AsyncMock(return_value=0)
         instance.async_send_multi_command = AsyncMock(return_value=0)
 
+        # 云端 entry 会转发 scene 平台并拉取场景列表，默认返回空列表
+        instance.async_get_scene_list = AsyncMock(return_value=[])
+
         yield mock_class
 
 

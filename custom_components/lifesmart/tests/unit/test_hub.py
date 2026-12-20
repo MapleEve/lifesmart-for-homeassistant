@@ -49,6 +49,7 @@ from custom_components.lifesmart.core.const import (
     CONF_EXCLUDE_AGTS,
     CONF_AI_INCLUDE_ITEMS,
     CONF_AI_INCLUDE_AGTS,
+    WS_RECONNECT_CONFIG,
 )
 from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
@@ -875,6 +876,7 @@ class TestLifeSmartStateManager:
         hass: HomeAssistant,
         mock_config_entry,
         mock_oapi_client,
+        caplog,
     ):
         """测试重试调度逻辑。"""
         manager = _make_state_manager(hass, mock_config_entry, mock_oapi_client)
@@ -890,10 +892,22 @@ class TestLifeSmartStateManager:
             assert manager._last_disconnect_time is not None
             assert len(delays) == 1
 
-            # 超过最大重试次数后直接返回，不再等待
-            manager._retry_count = manager._get_max_reconnect_attempts()
+            # 超过最大重试次数后仍等待有界延迟并记 warning，不停止重连
+            max_attempts = manager._get_max_reconnect_attempts()
+            manager._retry_count = max_attempts
+            with caplog.at_level(logging.WARNING):
+                await manager._schedule_retry()
+            assert manager._retry_count == max_attempts + 1
+            assert len(delays) == 2
+            assert 1.0 <= delays[1] <= WS_RECONNECT_CONFIG["max_backoff_seconds"] * 1.6
+            assert "持续重试" in caplog.text
+
+            # 极大的重试次数不会因指数退避溢出
+            manager._retry_count = 5000
             await manager._schedule_retry()
-            assert len(delays) == 1
+            assert manager._retry_count == 5001
+            assert len(delays) == 3
+            assert 1.0 <= delays[2] <= WS_RECONNECT_CONFIG["max_backoff_seconds"] * 1.6
 
     @pytest.mark.asyncio
     async def test_state_manager_token_refresh_handler(
@@ -963,10 +977,18 @@ class TestLifeSmartStateManager:
             "async_create_background_task",
             side_effect=create_background_task,
         ):
-            # 断开超过 30 分钟：认证成功后调度一次全量刷新
+            # 首次连接（无断线记录）：不调度刷新
             manager._ws = _AuthWebSocket(success)
-            manager._last_disconnect_time = datetime.now() - timedelta(minutes=31)
+            assert manager._last_disconnect_time is None
+            await manager._perform_auth()
+            assert created == []
+            refresh_callback.assert_not_called()
+
+            # 短断线（5 分钟）：同样立即调度全量刷新并重置状态
+            manager._ws = _AuthWebSocket(success)
+            manager._last_disconnect_time = datetime.now() - timedelta(minutes=5)
             manager._retry_count = 3
+            manager._unknown_error_count = 2
             await manager._perform_auth()
 
             assert [name for name, _task in created] == [
@@ -976,13 +998,157 @@ class TestLifeSmartStateManager:
             refresh_callback.assert_awaited_once()
             assert manager._last_disconnect_time is None
             assert manager._retry_count == 0
+            assert manager._unknown_error_count == 0
 
-            # 断开不足 30 分钟：不调度
+            # 长断线（31 分钟）：同样调度全量刷新
             manager._ws = _AuthWebSocket(success)
-            manager._last_disconnect_time = datetime.now() - timedelta(minutes=5)
+            manager._last_disconnect_time = datetime.now() - timedelta(minutes=31)
             await manager._perform_auth()
 
-        assert len(created) == 1
+            assert [name for name, _task in created] == [
+                f"lifesmart_reconnect_refresh_{mock_config_entry.entry_id}"
+            ] * 2
+            await created[1][1]
+            assert refresh_callback.await_count == 2
+            assert manager._last_disconnect_time is None
+
+    @pytest.mark.asyncio
+    async def test_state_manager_closed_message_sets_disconnect_and_triggers_refresh_on_reconnect(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry,
+        mock_oapi_client,
+    ):
+        """WSMsgType.CLOSED 正常退出后记录断线、退避等待，重连认证时调度全量刷新。"""
+        refresh_callback = AsyncMock()
+        manager = _make_state_manager(
+            hass,
+            mock_config_entry,
+            mock_oapi_client,
+            refresh_callback=refresh_callback,
+        )
+        created = []
+        real_create_background_task = mock_config_entry.async_create_background_task
+
+        def create_background_task(hass_arg, target, name, eager_start=True):
+            task = real_create_background_task(hass_arg, target, name, eager_start)
+            created.append((name, task))
+            return task
+
+        delays = []
+
+        async def record_sleep(delay):
+            delays.append(delay)
+
+        def stop_manager():
+            manager._should_stop = True
+
+        websockets = iter(
+            [
+                _ScriptedWebSocket(
+                    [SimpleNamespace(type=aiohttp.WSMsgType.CLOSED, data=None)]
+                ),
+                _ScriptedWebSocket([], on_exhausted=stop_manager),
+            ]
+        )
+        snapshots = []
+
+        async def create_websocket(_manager):
+            snapshots.append(
+                (
+                    len(created),
+                    manager._last_disconnect_time is not None,
+                    manager._retry_count,
+                    len(delays),
+                )
+            )
+            return next(websockets)
+
+        with (
+            patch.object(LifeSmartStateManager, "_create_websocket", create_websocket),
+            patch.object(
+                mock_config_entry,
+                "async_create_background_task",
+                side_effect=create_background_task,
+            ),
+            patch("custom_components.lifesmart.core.hub.asyncio.sleep", record_sleep),
+        ):
+            await manager._connection_handler()
+
+        # 首次连接：无断线记录、未调度刷新；CLOSED 退出后记录断线并等待退避后再连
+        assert snapshots == [(0, False, 0, 0), (0, True, 1, 1)]
+        assert len(delays) == 1
+        # 重连认证成功：调度全量刷新并重置状态
+        assert [name for name, _task in created] == [
+            f"lifesmart_reconnect_refresh_{mock_config_entry.entry_id}"
+        ]
+        await created[0][1]
+        refresh_callback.assert_awaited_once()
+        assert manager._last_disconnect_time is None
+        assert manager._retry_count == 0
+        assert manager._should_stop is True
+
+    @pytest.mark.asyncio
+    async def test_state_manager_retries_past_max_retries_and_recovers(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry,
+        mock_oapi_client,
+    ):
+        """瞬时网络错误超过 max_retries 与 max_attempts 后仍持续重试并恢复。"""
+        refresh_callback = AsyncMock()
+        manager = _make_state_manager(
+            hass,
+            mock_config_entry,
+            mock_oapi_client,
+            refresh_callback=refresh_callback,
+        )
+        failures = max(manager.max_retries, manager._get_max_reconnect_attempts()) + 3
+        created = []
+        real_create_background_task = mock_config_entry.async_create_background_task
+
+        def create_background_task(hass_arg, target, name, eager_start=True):
+            task = real_create_background_task(hass_arg, target, name, eager_start)
+            created.append((name, task))
+            return task
+
+        delays = []
+
+        async def record_sleep(delay):
+            delays.append(delay)
+
+        def stop_manager():
+            manager._should_stop = True
+
+        attempts = 0
+
+        async def create_websocket(_manager):
+            nonlocal attempts
+            attempts += 1
+            if attempts <= failures:
+                raise ConnectionError("transient network failure")
+            return _ScriptedWebSocket([], on_exhausted=stop_manager)
+
+        with (
+            patch.object(LifeSmartStateManager, "_create_websocket", create_websocket),
+            patch.object(
+                mock_config_entry,
+                "async_create_background_task",
+                side_effect=create_background_task,
+            ),
+            patch("custom_components.lifesmart.core.hub.asyncio.sleep", record_sleep),
+        ):
+            await manager._connection_handler()
+
+        assert attempts == failures + 1
+        assert len(delays) == failures
+        assert all(delay >= 1.0 for delay in delays)
+        assert [name for name, _task in created] == [
+            f"lifesmart_reconnect_refresh_{mock_config_entry.entry_id}"
+        ]
+        await created[0][1]
+        refresh_callback.assert_awaited_once()
+        assert manager._retry_count == 0
         assert manager._last_disconnect_time is None
 
     @pytest.mark.asyncio
@@ -1331,6 +1497,31 @@ class TestLifeSmartStateManager:
             hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", msg
         )
 
+    @pytest.mark.asyncio
+    async def test_local_update_callback_refresh_updates_devices_and_dispatches(
+        self, hass: HomeAssistant, mock_config_entry_local
+    ):
+        """本地重连 refresh：替换设备表并发全局刷新信号，不走 data_update_handler。"""
+        hub = LifeSmartHub(hass, mock_config_entry_local)
+        hub.devices = [{HUB_ID_KEY: "hub1", DEVICE_ID_KEY: "dev1", "data": {}}]
+        refreshed = [
+            {HUB_ID_KEY: "hub1", DEVICE_ID_KEY: "dev1", "data": {"L1": {"val": 1}}}
+        ]
+
+        with (
+            patch(
+                "custom_components.lifesmart.core.hub.async_dispatcher_send"
+            ) as mock_dispatcher,
+            patch.object(
+                hub, "data_update_handler", new_callable=AsyncMock
+            ) as mock_handler,
+        ):
+            await hub._local_update_callback({"type": "refresh", "devices": refreshed})
+
+        assert hub.devices is refreshed
+        mock_dispatcher.assert_called_once_with(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+        mock_handler.assert_not_awaited()
+
 
 @pytest.mark.parametrize(
     "excluded_devices,excluded_hubs,expected_resolved",
@@ -1417,6 +1608,29 @@ class _AuthWebSocket:
 
     async def receive(self, timeout=None):
         return self.response
+
+
+class _ScriptedWebSocket(_AuthWebSocket):
+    """认证成功并按脚本依次交出消息的 WebSocket 替身，消息耗尽后调用 on_exhausted。"""
+
+    def __init__(self, messages, on_exhausted=None):
+        super().__init__(
+            SimpleNamespace(
+                type=aiohttp.WSMsgType.TEXT,
+                data=json.dumps({"code": 0, "message": "success"}),
+            )
+        )
+        self._messages = messages
+        self._on_exhausted = on_exhausted
+
+    def __aiter__(self):
+        return self._iterate()
+
+    async def _iterate(self):
+        for message in self._messages:
+            yield message
+        if self._on_exhausted:
+            self._on_exhausted()
 
 
 def _make_state_manager(

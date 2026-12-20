@@ -6,12 +6,16 @@
 """
 
 import logging
+from collections.abc import Mapping
+from typing import Any
 
+from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
-from .core.const import DOMAIN, SUPPORTED_PLATFORMS
+from .core.const import DOMAIN, HUB_ID_KEY, SUPPORTED_PLATFORMS
 from .core.helpers import get_supported_platforms
 from .core.hub import LifeSmartConfigEntry, LifeSmartHub
 from .services import async_setup_services
@@ -28,12 +32,25 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-def _get_active_platforms(devices: list[dict]) -> list:
-    """返回当前设备集合实际需要加载的 HA 平台。"""
+def _get_active_platforms(
+    devices: list[dict],
+    *,
+    connection_type: str | None = None,
+    options: Mapping[str, Any] | None = None,
+) -> list:
+    """返回当前设备集合及配置选项实际需要加载的 HA 平台。"""
     active_platforms = set()
 
     for device in devices:
         active_platforms.update(get_supported_platforms(device))
+
+    if connection_type == CONN_CLASS_CLOUD_PUSH and any(
+        HUB_ID_KEY in device for device in devices
+    ):
+        active_platforms.add(Platform.SCENE)
+
+    if options and options.get("remotes"):
+        active_platforms.add(Platform.REMOTE)
 
     return sorted(
         active_platforms & SUPPORTED_PLATFORMS,
@@ -48,7 +65,11 @@ async def async_setup_entry(
     hub = LifeSmartHub(hass, config_entry)
     await hub.async_setup()
     hub.resolve_devices()
-    hub.platforms = _get_active_platforms(hub.get_devices())
+    hub.platforms = _get_active_platforms(
+        hub.get_devices(),
+        connection_type=hub.connection_type,
+        options=config_entry.options,
+    )
     config_entry.runtime_data = hub
     config_entry.async_on_unload(
         config_entry.add_update_listener(_async_update_listener)

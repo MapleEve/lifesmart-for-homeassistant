@@ -575,6 +575,28 @@ def set_hub_devices(entry, devices):
     get_attached_hub(entry).get_devices.return_value = devices
 
 
+def _ensure_scene_list_default(client):
+    """给尚未配置 async_get_scene_list 的 mock 客户端补默认空场景列表。
+
+    已显式配置的 async_get_scene_list 不覆盖；autospec 的本地 TCP 客户端
+    不含该方法，保持原样。
+    """
+    if client is None:
+        client = MagicMock()
+        client.async_get_scene_list = AsyncMock(return_value=[])
+        return client
+    if isinstance(client, MagicMock) and "async_get_scene_list" not in (
+        *client.__dict__,
+        *getattr(client, "_mock_children", {}),
+    ):
+        try:
+            getattr(client, "async_get_scene_list")
+        except AttributeError:
+            return client
+        client.async_get_scene_list = AsyncMock(return_value=[])
+    return client
+
+
 @contextmanager
 def patched_hub_setup(devices=None, client=None, *, setup_side_effect=None):
     """
@@ -602,7 +624,7 @@ def patched_hub_setup(devices=None, client=None, *, setup_side_effect=None):
         ) as get_devices,
         patch(
             "custom_components.lifesmart.core.hub.LifeSmartHub.get_client",
-            return_value=client if client is not None else MagicMock(),
+            return_value=_ensure_scene_list_default(client),
         ) as get_client,
     ):
         yield setup, get_devices, get_client

@@ -14,6 +14,7 @@ LifeSmart 集成核心功能测试套件。
 """
 
 import asyncio
+from copy import deepcopy
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
@@ -48,6 +49,7 @@ from custom_components.lifesmart.core.const import (
     DEVICE_ID_KEY,
     DEVICE_TYPE_KEY,
     DOMAIN,
+    CMD_TYPE_OFF,
     CMD_TYPE_ON,
     HUB_ID_KEY,
     LIFESMART_SIGNAL_UPDATE_ENTITY,
@@ -582,7 +584,13 @@ class TestPlatformLoading:
 
                 from custom_components.lifesmart import _get_active_platforms
 
-                expected_platforms = _get_active_platforms(mock_lifesmart_devices)
+                expected_platforms = _get_active_platforms(
+                    mock_lifesmart_devices,
+                    connection_type=mock_config_entry.data.get(
+                        CONF_TYPE, CONN_CLASS_CLOUD_PUSH
+                    ),
+                    options=mock_config_entry.options,
+                )
                 assert set(platforms) == set(
                     expected_platforms
                 ), "应该只转发当前设备需要的平台"
@@ -659,8 +667,184 @@ class TestPlatformLoading:
                 platforms = called_args[1]
                 assert platforms == forwarded_platforms, "应卸载 setup 时转发的平台"
                 assert platforms == _get_active_platforms(
-                    mock_lifesmart_devices
+                    mock_lifesmart_devices,
+                    connection_type=mock_config_entry.data.get(
+                        CONF_TYPE, CONN_CLASS_CLOUD_PUSH
+                    ),
+                    options=mock_config_entry.options,
                 ), "转发的平台由设备表决定"
+
+
+# ==================== scene / remote 平台转发测试类 ====================
+
+
+def _registered_by_domain(hass: HomeAssistant, entry: MockConfigEntry, domain: str):
+    """返回 entry 在指定平台域下的实体注册表条目 {unique_id: entity_id}。"""
+    return {
+        reg_entry.unique_id: reg_entry.entity_id
+        for reg_entry in er.async_entries_for_config_entry(
+            er.async_get(hass), entry.entry_id
+        )
+        if reg_entry.domain == domain
+    }
+
+
+class TestSceneAndRemoteForwarding:
+    """真实 setup（不补丁 _get_active_platforms）下 scene、remote 平台的转发。"""
+
+    @pytest.mark.asyncio
+    async def test_cloud_entry_forwards_scene_and_registers_scenes(
+        self, hass: HomeAssistant, mock_client: MagicMock
+    ):
+        """云端 entry 有网关设备时转发 scene，并注册 SceneGet 返回的真实场景。"""
+        devices = create_gen2_devices(["SL_OL"])
+        agt = devices[0][HUB_ID_KEY]
+        mock_client.async_get_scene_list = AsyncMock(
+            return_value=[
+                {"cls": "scene", "id": "scene_home", "name": "回家"},
+                {"cls": "scene", "id": "scene_away", "name": "离家"},
+                {"cls": "other", "id": "not_scene", "name": "非场景"},
+            ]
+        )
+        entry = MockConfigEntry(
+            domain=DOMAIN, data=create_mock_config_data(), entry_id="scene_cloud"
+        )
+        entry.add_to_hass(hass)
+
+        with patched_hub_setup(devices, mock_client):
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+
+        assert entry.state is ConfigEntryState.LOADED
+        assert Platform.SCENE in entry.runtime_data.platforms
+        mock_client.async_get_scene_list.assert_awaited_once_with(agt)
+        scenes = _registered_by_domain(hass, entry, "scene")
+        assert set(scenes) == {f"{agt}_scene_scene_home", f"{agt}_scene_scene_away"}
+        for scene_id, scene_name in (("scene_home", "回家"), ("scene_away", "离家")):
+            state = hass.states.get(scenes[f"{agt}_scene_{scene_id}"])
+            assert state is not None
+            assert scene_name in state.name
+
+    @pytest.mark.asyncio
+    async def test_local_entry_does_not_forward_scene(
+        self,
+        hass: HomeAssistant,
+        mock_local_config_entry: MockConfigEntry,
+        mock_client: MagicMock,
+    ):
+        """本地 entry 有网关设备也不转发 scene，不取场景列表。"""
+        devices = create_gen2_devices(["SL_OL"])
+        mock_local_config_entry.add_to_hass(hass)
+
+        with patched_hub_setup(devices, mock_client):
+            assert await hass.config_entries.async_setup(
+                mock_local_config_entry.entry_id
+            )
+            await hass.async_block_till_done()
+
+        assert mock_local_config_entry.state is ConfigEntryState.LOADED
+        assert Platform.SCENE not in mock_local_config_entry.runtime_data.platforms
+        mock_client.async_get_scene_list.assert_not_awaited()
+        assert _registered_by_domain(hass, mock_local_config_entry, "scene") == {}
+
+    @pytest.mark.asyncio
+    async def test_entry_with_remotes_option_forwards_remote(
+        self, hass: HomeAssistant, mock_client: MagicMock
+    ):
+        """options 含 remotes 时转发 remote，并注册配置里的遥控器实体。"""
+        devices = create_gen2_devices(["SL_OL"])
+        agt = devices[0][HUB_ID_KEY]
+        mock_client.get_ir_remote_feature_async = AsyncMock(
+            return_value={"keys": ["power", "mute"]}
+        )
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data=create_mock_config_data(),
+            entry_id="remote_cloud",
+            options={
+                "remotes": {
+                    "tv_1": {
+                        "name": "客厅电视",
+                        "hub_id": agt,
+                        "device_id": "ir_1",
+                        "category": "tv",
+                        "brand": "brand_x",
+                        "idx": "idx_1",
+                    }
+                }
+            },
+        )
+        entry.add_to_hass(hass)
+
+        with patched_hub_setup(devices, mock_client):
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+
+        assert entry.state is ConfigEntryState.LOADED
+        assert Platform.REMOTE in entry.runtime_data.platforms
+        remotes = _registered_by_domain(hass, entry, "remote")
+        assert set(remotes) == {f"{entry.entry_id}_remote_tv_1"}
+        state = hass.states.get(remotes[f"{entry.entry_id}_remote_tv_1"])
+        assert state is not None
+        assert state.attributes["available_keys"] == ["power", "mute"]
+
+    @pytest.mark.asyncio
+    async def test_entry_without_remotes_option_does_not_forward_remote(
+        self, hass: HomeAssistant, mock_client: MagicMock
+    ):
+        """options 不含 remotes 时不转发 remote，也不注册遥控器实体。"""
+        devices = create_gen2_devices(["SL_OL"])
+        entry = MockConfigEntry(
+            domain=DOMAIN, data=create_mock_config_data(), entry_id="no_remote_cloud"
+        )
+        entry.add_to_hass(hass)
+
+        with patched_hub_setup(devices, mock_client):
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+
+        assert entry.state is ConfigEntryState.LOADED
+        assert Platform.REMOTE not in entry.runtime_data.platforms
+        assert _registered_by_domain(hass, entry, "remote") == {}
+
+    @pytest.mark.asyncio
+    async def test_local_reconnect_refresh_updates_entity_state_immediately(
+        self, hass: HomeAssistant, mock_local_config_entry: MockConfigEntry
+    ):
+        """本地重连 refresh：设备表被替换，开关实体立即反映断线期间漏掉的状态。"""
+        devices = create_gen2_devices(["SL_OL"])
+        device = devices[0]
+        device[DEVICE_DATA_KEY]["O"] = {"type": CMD_TYPE_OFF, "val": 0}
+        connect_tasks = []
+        client = _local_tcp_client(devices, connect_tasks)
+        mock_local_config_entry.add_to_hass(hass)
+
+        with patch(
+            "custom_components.lifesmart.core.hub.LifeSmartTCPClient",
+            return_value=client,
+        ):
+            assert await hass.config_entries.async_setup(
+                mock_local_config_entry.entry_id
+            )
+            await hass.async_block_till_done()
+        hub = mock_local_config_entry.runtime_data
+
+        switches = _registered_by_domain(hass, mock_local_config_entry, "switch")
+        unique_id = generate_unique_id(
+            device[DEVICE_TYPE_KEY], device[HUB_ID_KEY], device[DEVICE_ID_KEY], "O"
+        )
+        entity_id = switches[unique_id]
+        assert hass.states.get(entity_id).state == "off"
+
+        updated = deepcopy(device)
+        updated[DEVICE_DATA_KEY]["O"] = {"type": CMD_TYPE_ON, "val": 1}
+        await hub._local_update_callback({"type": "refresh", "devices": [updated]})
+        await hass.async_block_till_done()
+
+        assert hub.devices == [updated]
+        assert hass.states.get(entity_id).state == "on"
+
+        assert await hass.config_entries.async_unload(mock_local_config_entry.entry_id)
 
 
 # ==================== 服务注册和调用测试类 ====================
@@ -1324,7 +1508,13 @@ class TestEntryLifecycleContracts:
     ):
         """卸载的平台集合等于 setup 时转发的平台集合。"""
         devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
-        expected = _get_active_platforms(devices)
+        expected = _get_active_platforms(
+            devices,
+            connection_type=mock_config_entry.data.get(
+                CONF_TYPE, CONN_CLASS_CLOUD_PUSH
+            ),
+            options=mock_config_entry.options,
+        )
         mock_config_entry.add_to_hass(hass)
         with patched_hub_setup(devices, mock_client):
             assert await hass.config_entries.async_setup(mock_config_entry.entry_id)

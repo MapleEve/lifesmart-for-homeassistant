@@ -465,44 +465,54 @@ async def test_state_manager_connection_handler_error_matrix_and_stop_tasks(
     )
 
     async def no_sleep(_delay):
-        return None
+        # 瞬时错误会无限重试，重试满 5 次后由外部停止，证明已越过 max_retries=3
+        if manager._retry_count >= 5:
+            manager._should_stop = True
 
     with patch("custom_components.lifesmart.core.hub.asyncio.sleep", no_sleep):
+        manager._should_stop = False
         manager._create_websocket = AsyncMock(side_effect=PermissionError("denied"))
         await manager._connection_handler()
         assert manager._create_websocket.await_count == 1
+        assert manager._should_stop is False
 
         err500 = aiohttp.ClientResponseError(
             RequestInfo("http://x", "GET", CIMultiDictProxy(CIMultiDict()), None),
             (),
             status=500,
         )
+        manager._should_stop = False
         manager._retry_count = 0
         manager._create_websocket = AsyncMock(side_effect=err500)
         await manager._connection_handler()
-        assert manager._create_websocket.await_count == 4
+        assert manager._create_websocket.await_count == 5
 
         err401 = aiohttp.ClientResponseError(
             RequestInfo("http://x", "GET", CIMultiDictProxy(CIMultiDict()), None),
             (),
             status=401,
         )
+        manager._should_stop = False
         manager._retry_count = 0
         manager._create_websocket = AsyncMock(side_effect=err401)
         await manager._connection_handler()
         assert manager._create_websocket.await_count == 1
+        assert manager._should_stop is False
 
+        manager._should_stop = False
         manager._retry_count = 0
         manager._create_websocket = AsyncMock(
             side_effect=json.JSONDecodeError("bad", "{", 0)
         )
         await manager._connection_handler()
-        assert manager._create_websocket.await_count == 4
+        assert manager._create_websocket.await_count == 5
 
+        manager._should_stop = False
         manager._retry_count = 0
         manager._create_websocket = AsyncMock(side_effect=RuntimeError("unknown"))
         await manager._connection_handler()
-        assert manager._unknown_error_count >= 4
+        assert manager._unknown_error_count == 4
+        assert manager._should_stop is False
 
     class CertSession:
         async def ws_connect(self, *args, **kwargs):

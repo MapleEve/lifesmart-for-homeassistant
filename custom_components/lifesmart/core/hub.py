@@ -330,6 +330,14 @@ class LifeSmartHub:
         Args:
             data: 接收到的数据
         """
+        if (
+            isinstance(data, dict)
+            and data.get("type") == "refresh"
+            and isinstance(data.get("devices"), list)
+        ):
+            self.devices = data["devices"]
+            async_dispatcher_send(self.hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+            return
         await self.data_update_handler(data)
 
     async def _cleanup_local_task(self) -> None:
@@ -661,7 +669,7 @@ class LifeSmartStateManager:
 
     async def _connection_handler(self):
         """主连接处理循环。"""
-        while not self._should_stop and self._retry_count <= self.max_retries:
+        while not self._should_stop:
             try:
                 # 使用并发控制管理器保护连接操作
                 async def _connect_operation():
@@ -675,6 +683,8 @@ class LifeSmartStateManager:
                 await self._concurrency_manager.safe_connection_operation(
                     _connect_operation
                 )
+                if not self._should_stop:
+                    await self._schedule_retry()
 
             except PermissionError as e:
                 _LOGGER.critical("WebSocket 认证失败，不可恢复的错误: %s", e)
@@ -698,9 +708,8 @@ class LifeSmartStateManager:
 
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
                 _LOGGER.warning(
-                    "WebSocket 网络错误，将进行重试 (%d/%d): %s",
+                    "WebSocket 网络错误，将进行第 %d 次重试: %s",
                     self._retry_count + 1,
-                    self.max_retries,
                     e,
                 )
                 await self._schedule_retry()
@@ -797,22 +806,22 @@ class LifeSmartStateManager:
         _LOGGER.info("✅ WebSocket 认证成功。")
 
         # 处理断线重连后的全量刷新
-        if self._last_disconnect_time:
+        if self._last_disconnect_time is not None:
             disconnect_duration = datetime.now() - self._last_disconnect_time
-            if disconnect_duration > timedelta(minutes=30):
-                _LOGGER.warning(
-                    "WebSocket 断开已超过 %d 分钟，将触发一次全量设备刷新。",
-                    int(disconnect_duration.total_seconds() / 60),
-                )
-                self.config_entry.async_create_background_task(
-                    self.hass,
-                    self.refresh_callback(),
-                    name=f"lifesmart_reconnect_refresh_{self.config_entry.entry_id}",
-                )
+            _LOGGER.warning(
+                "WebSocket 已断开 %d 秒后重连，将触发一次全量设备刷新。",
+                int(disconnect_duration.total_seconds()),
+            )
+            self.config_entry.async_create_background_task(
+                self.hass,
+                self.refresh_callback(),
+                name=f"lifesmart_reconnect_refresh_{self.config_entry.entry_id}",
+            )
 
         # 连接成功后重置状态
         self._last_disconnect_time = None
         self._retry_count = 0
+        self._unknown_error_count = 0
 
     async def _message_consumer(self):
         """持续消费来自 WebSocket 的消息。
@@ -861,10 +870,6 @@ class LifeSmartStateManager:
         self._retry_count += 1
         max_attempts = self._get_max_reconnect_attempts()
 
-        if self._retry_count > max_attempts:
-            _LOGGER.error("已达到最大重试次数 (%s)，将停止尝试连接。", max_attempts)
-            return
-
         # 使用智能重连延迟计算
         timeout_config = self._network_detector.get_timeout_config(
             self._current_network_quality
@@ -875,12 +880,22 @@ class LifeSmartStateManager:
             self._retry_count, base_delay, self._current_network_quality
         )
 
-        _LOGGER.info(
-            "WebSocket 连接断开，将在 %.1f 秒后进行第 %d 次重试 (网络质量: %s)。",
-            delay,
-            self._retry_count,
-            self._current_network_quality,
-        )
+        if max_attempts < self._retry_count:
+            _LOGGER.warning(
+                "WebSocket 重试已超过 %s 次，将以封顶退避 %.1f 秒持续重试 "
+                "(第 %d 次, 网络质量: %s)。",
+                max_attempts,
+                delay,
+                self._retry_count,
+                self._current_network_quality,
+            )
+        else:
+            _LOGGER.info(
+                "WebSocket 连接断开，将在 %.1f 秒后进行第 %d 次重试 (网络质量: %s)。",
+                delay,
+                self._retry_count,
+                self._current_network_quality,
+            )
         await asyncio.sleep(delay)
 
     async def _token_refresh_handler(self):

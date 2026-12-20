@@ -657,13 +657,16 @@ async def test_state_manager_start_token_handler_and_connection_error_branches(
     async def fake_retry():
         retry_calls.append(manager._retry_count)
         manager._retry_count += 1
+        # 重试不再受 max_retries 限制：超过 max_retries=3 后仍继续，直到外部停止
+        if manager._retry_count >= 5:
+            manager._should_stop = True
 
     manager._schedule_retry = AsyncMock(side_effect=fake_retry)
 
     manager._create_websocket = AsyncMock(side_effect=ConnectionError("net"))
     await manager._connection_handler()
-    assert manager._create_websocket.await_count == 4
-    assert retry_calls == [0, 1, 2, 3]
+    assert manager._create_websocket.await_count == 5
+    assert retry_calls == [0, 1, 2, 3, 4]
 
 
 @pytest.mark.asyncio
@@ -693,8 +696,13 @@ async def test_state_manager_misc_error_edges(monkeypatch, hass, cloud_entry, ca
     assert ws_records[0].exc_info is not None
 
     manager._retry_count = 99
-    await manager._schedule_retry()
+    with patch(
+        "custom_components.lifesmart.core.hub.asyncio.sleep", new_callable=AsyncMock
+    ) as mock_sleep:
+        await manager._schedule_retry()
     assert manager._retry_count == 100
+    mock_sleep.assert_awaited_once()
+    assert mock_sleep.await_args.args[0] > 0
 
     async def bad_quality(url):
         raise RuntimeError("quality")
