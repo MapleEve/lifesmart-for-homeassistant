@@ -23,7 +23,6 @@ from custom_components.lifesmart.button import (
     LifeSmartButtonEntityDescription,
     build_button_description,
 )
-from custom_components.lifesmart.core.command_dispatch import get_io_command
 from custom_components.lifesmart.core.const import (
     DOMAIN,
     LIFESMART_SIGNAL_UPDATE_ENTITY,
@@ -34,7 +33,10 @@ from custom_components.lifesmart.core.exceptions import (
     LifeSmartAuthError,
 )
 from custom_components.lifesmart.core.helpers import generate_unique_id
-from custom_components.lifesmart.tests.utils.helpers import patched_hub_setup
+from custom_components.lifesmart.tests.utils.helpers import (
+    patched_hub_setup,
+    resolve_test_io_command,
+)
 from custom_components.lifesmart.tests.utils.typed_factories import (
     create_gen2_devices,
     create_mock_config_data,
@@ -209,7 +211,7 @@ class TestButtonA34Contracts:
         async with _a34_loaded_entry(hass, [device], client):
             await _a34_press(hass, _a34_entity_id(hass, device, "P1"))
 
-            expected = get_io_command(device, "button", "P1", "press")
+            expected = resolve_test_io_command(device, "button", "P1", "press")
             client.async_send_single_command.assert_called_once_with(
                 device["agt"],
                 device["me"],

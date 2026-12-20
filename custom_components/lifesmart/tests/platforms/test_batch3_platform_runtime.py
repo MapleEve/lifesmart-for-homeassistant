@@ -11,7 +11,13 @@ from homeassistant.components.climate import (
     ClimateEntityFeature,
     HVACMode,
 )
-from homeassistant.components.light import ATTR_BRIGHTNESS, ATTR_EFFECT, ATTR_RGBW_COLOR
+from homeassistant.components.light import (
+    ATTR_BRIGHTNESS,
+    ATTR_COLOR_TEMP_KELVIN,
+    ATTR_EFFECT,
+    ATTR_RGBW_COLOR,
+)
+from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.lifesmart.climate import (
     LifeSmartClimate,
@@ -28,12 +34,28 @@ from custom_components.lifesmart.core.const import (
     DEVICE_TYPE_KEY,
     HUB_ID_KEY,
 )
-from custom_components.lifesmart.core.command_dispatch import (
-    get_io_command,
-    get_io_command_with_value,
+from custom_components.lifesmart.core.config.effect_mappings import (
+    ALL_EFFECT_LIST,
+    ALL_EFFECT_MAP,
+    DYN_EFFECT_LIST,
+    DYN_EFFECT_MAP,
 )
 from custom_components.lifesmart.core.resolver import get_device_resolver
-from ..utils.helpers import attach_hub, create_mock_hub, set_hub_devices
+from custom_components.lifesmart.light import (
+    LifeSmartBrightnessLight,
+    LifeSmartDimmerLight,
+    LifeSmartDualIORGBWLight,
+    LifeSmartIndicatorLight,
+    LifeSmartQuantumLight,
+    LifeSmartSingleIORGBWLight,
+    LifeSmartSPOTRGBLight,
+    build_light_description,
+)
+from ..utils.helpers import (
+    attach_hub,
+    create_mock_hub,
+    resolve_test_io_command,
+)
 
 
 def _device(
@@ -58,18 +80,26 @@ def _device(
     return device
 
 
-def _disable_write(entity):
-    entity.async_write_ha_state = MagicMock()
-    entity.entity_id = f"test.{entity.me}"
-    return entity
+def _light(hass, cls, device, client, sub_key):
+    """用真实解析器的 light 配置构造灯实体，写状态改为 MagicMock。"""
+    config = get_device_resolver().resolve_device_config(device).device_config
+    description = build_light_description(
+        sub_key, config.platforms["light"], devtype=device[DEVICE_TYPE_KEY]
+    )
+    entry = attach_hub(hass, create_mock_hub([device], client), entry_id="entry")
+    light = cls(entry, device, config.model, description)
+    light.hass = hass
+    light.entity_id = f"light.{device[DEVICE_ID_KEY]}"
+    light.async_write_ha_state = MagicMock()
+    return light
 
 
 def _expected_light_command(device, io_key, command_name, *, value=None):
     """Return async_send_single_command args from Gen2 light command metadata."""
     if value is None:
-        expected = get_io_command(device, "light", io_key, command_name)
+        expected = resolve_test_io_command(device, "light", io_key, command_name)
     else:
-        expected = get_io_command_with_value(
+        expected = resolve_test_io_command(
             device,
             "light",
             io_key,
@@ -94,7 +124,7 @@ def _expected_light_multi_commands(device, command_specs):
             "val": expected.val,
         }
         for expected in (
-            get_io_command_with_value(
+            resolve_test_io_command(
                 device,
                 "light",
                 io_key,
@@ -297,26 +327,17 @@ class TestBatch3ClimateRuntime:
 
 class TestBatch3LightRuntime:
     @pytest.mark.asyncio
-    async def test_亮度灯缺少亮度配置时使用乐观亮度并发送命令(self, caplog):
-        from custom_components.lifesmart.light import LifeSmartBrightnessLight
-
-        client = SimpleNamespace(async_send_single_command=AsyncMock())
+    async def test_亮度灯缺少亮度值时亮度未知并发送元数据命令(self, hass):
+        client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
         device = _device(
             "SL_LI_GD1",
             me="wall_dimmer1",
             data={"P1": {"type": CMD_TYPE_ON}},
             name="Brightness",
         )
-        light = _disable_write(
-            LifeSmartBrightnessLight(
-                device,
-                client,
-                "entry",
-                "P1",
-            )
-        )
+        light = _light(hass, LifeSmartBrightnessLight, device, client, "P1")
+        assert light.is_on is True
         assert light.brightness is None
-        assert "No brightness configuration" in caplog.text
 
         await light.async_turn_on(**{ATTR_BRIGHTNESS: 77})
         _assert_light_single_command_once(
@@ -329,15 +350,10 @@ class TestBatch3LightRuntime:
         assert light.brightness == 77
 
     @pytest.mark.asyncio
-    async def test_dimmer_clamps_optimistic_kelvin_and_sends_metadata_backed_multi_io_command(
-        self,
+    async def test_dimmer_clamps_kelvin_and_sends_metadata_backed_multi_io_command(
+        self, hass
     ):
-        from custom_components.lifesmart.light import (
-            LifeSmartDimmerLight,
-            ATTR_COLOR_TEMP_KELVIN,
-        )
-
-        client = SimpleNamespace(async_send_multi_command=AsyncMock())
+        client = SimpleNamespace(async_send_multi_command=AsyncMock(return_value=0))
         device = _device(
             "SL_LI_WW",
             me="cct_bulb_v1",
@@ -346,78 +362,66 @@ class TestBatch3LightRuntime:
             ver="V1",
             full_cls="SL_LI_WW_V1",
         )
-        light = _disable_write(
-            LifeSmartDimmerLight(
-                device,
-                client,
-                "entry",
-            )
+        light = _light(hass, LifeSmartDimmerLight, device, client, "P1")
+        assert light.brightness == 40
+        assert light.color_temp_kelvin == 6500
+
+        await light.async_turn_on(
+            **{ATTR_BRIGHTNESS: 128, ATTR_COLOR_TEMP_KELVIN: 9999}
         )
-        light._apply_optimistic_update(
-            True, **{ATTR_BRIGHTNESS: 128, ATTR_COLOR_TEMP_KELVIN: 9999}
+        client.async_send_multi_command.assert_awaited_once_with(
+            device[HUB_ID_KEY],
+            device[DEVICE_ID_KEY],
+            _expected_light_multi_commands(
+                device,
+                [("P1", "set_brightness", 128), ("P2", "set_color_temp", 255)],
+            ),
         )
         assert light.brightness == 128
         assert light.color_temp_kelvin == 6500
 
         # 规格基线 2.4.3 SL_LI_WW P2（raw:1886-1887）：0 表示暖光，255 表示冷光；
         # 下限 2700K（暖）下发 type=0xcf,val=0。
+        client.async_send_multi_command.reset_mock()
         await light.async_turn_on(**{ATTR_COLOR_TEMP_KELVIN: 2700})
         client.async_send_multi_command.assert_awaited_once_with(
             device[HUB_ID_KEY],
             device[DEVICE_ID_KEY],
             _expected_light_multi_commands(
                 device,
-                [
-                    ("P1", "set_brightness", 128),
-                    ("P2", "set_color_temp", 0),
-                ],
+                [("P1", "set_brightness", 128), ("P2", "set_color_temp", 0)],
             ),
         )
         io_list = client.async_send_multi_command.await_args.args[2]
         assert io_list[1] == {"idx": "P2", "type": 0xCF, "val": 0}
 
     @pytest.mark.asyncio
-    async def test_spot_rgb未知效果使用默认命令且错误回滚(self):
-        from custom_components.lifesmart.light import LifeSmartSPOTRGBLight
-
-        client = SimpleNamespace(
-            async_send_single_command=AsyncMock(side_effect=RuntimeError("boom"))
-        )
+    async def test_spot_rgb未知效果在下发前报错且状态不变(self, hass):
+        client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
         device = _device(
             "SL_SPOT",
             me="spot_rgb1",
-            data={"RGB": {"type": CMD_TYPE_OFF, "val": 0}},
+            data={"RGB": {"type": CMD_TYPE_OFF, "val": 0x00010203}},
             name="Spot",
         )
-        light = _disable_write(
-            LifeSmartSPOTRGBLight(
-                device,
-                client,
-                "entry",
-            )
-        )
-        light._attr_rgb_color = (1, 2, 3)
-        light._attr_brightness = 12
-        light._attr_effect = None
+        light = _light(hass, LifeSmartSPOTRGBLight, device, client, "RGB")
+        before = (light.is_on, light.rgb_color, light.brightness)
 
-        with pytest.raises(Exception, match="Command failed: boom"):
+        with pytest.raises(HomeAssistantError) as exc_info:
             await light.async_turn_on(**{ATTR_EFFECT: "missing-effect"})
-        _assert_light_single_command_once(client, device, "RGB", "on")
+
+        assert exc_info.value.translation_key == "command_not_supported"
+        client.async_send_single_command.assert_not_awaited()
+        assert (light.is_on, light.rgb_color, light.brightness) == before
         assert light.is_on is False
-        assert light.rgb_color == (1, 2, 3)
-        assert light.brightness == 12
 
     @pytest.mark.asyncio
-    async def test_quantum_rgbw_effect_commands_and_turn_off_error_rollback(self):
-        from custom_components.lifesmart.light import (
-            LifeSmartQuantumLight,
-            ALL_EFFECT_LIST,
-            ALL_EFFECT_MAP,
-        )
-
+    async def test_quantum_rgbw_effect_commands_and_turn_off_error_keeps_state(
+        self, hass
+    ):
         effect = next(name for name in ALL_EFFECT_LIST if name in ALL_EFFECT_MAP)
         client = SimpleNamespace(
-            async_send_multi_command=AsyncMock(),
+            async_send_multi_command=AsyncMock(return_value=0),
             async_send_single_command=AsyncMock(
                 side_effect=[0, RuntimeError("off failed")]
             ),
@@ -428,13 +432,7 @@ class TestBatch3LightRuntime:
             data={"P1": {"type": CMD_TYPE_ON, "val": 33}, "P2": {"val": 0x00112233}},
             name="Quantum",
         )
-        light = _disable_write(
-            LifeSmartQuantumLight(
-                device,
-                client,
-                "entry",
-            )
-        )
+        light = _light(hass, LifeSmartQuantumLight, device, client, "P2")
 
         await light.async_turn_on(**{ATTR_EFFECT: effect})
         sent = client.async_send_multi_command.await_args.args[2]
@@ -443,71 +441,47 @@ class TestBatch3LightRuntime:
             [("P2", "set_scene", ALL_EFFECT_MAP[effect])],
         )
         _assert_light_single_command_once(client, device, "P1", "on")
-
         assert light.is_on is True
+        assert light.effect == effect
+
         with pytest.raises(RuntimeError, match="off failed"):
             await light.async_turn_off()
         assert light.is_on is True
 
     @pytest.mark.asyncio
-    async def test_single_io_rgbw_garden_protocol_default_off_and_error_rollback(self):
-        from custom_components.lifesmart.light import LifeSmartSingleIORGBWLight
-
-        client = SimpleNamespace(async_send_single_command=AsyncMock())
+    async def test_single_io_rgbw_garden_protocol_default_off_and_error_keeps_state(
+        self, hass
+    ):
+        client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
         device = _device(
             "SL_LI_UG1",
             me="garden_rgbw1",
-            data={"P1": {"type": CMD_TYPE_OFF, "val": 0}},
+            data={"P1": {"type": CMD_TYPE_OFF}},
             name="Garden",
         )
-        light = _disable_write(
-            LifeSmartSingleIORGBWLight(
-                device,
-                client,
-                "entry",
-                "P1",
-            )
-        )
-        assert light._encode_rgbw_value((0, 0, 0, 255)) == 100 << 24
-        light._attr_rgbw_color = None
+        light = _light(hass, LifeSmartSingleIORGBWLight, device, client, "P1")
+        assert light.is_on is False
+        assert light.rgbw_color is None
 
+        # 规格基线 p32：开灯 0x81/1；颜色未知时关灯 0x80/0
         await light.async_turn_on()
-        _assert_light_single_command(
-            client,
-            device,
-            "P1",
-            "set_color_on",
-            value=100 << 24,
-        )
-
-        light._attr_rgbw_color = None
+        _assert_light_single_command(client, device, "P1", "on")
+        assert light.is_on is True
         await light.async_turn_off()
-        _assert_light_single_command(
-            client,
-            device,
-            "P1",
-            "set_color_off",
-            value=100 << 24,
-        )
+        _assert_light_single_command(client, device, "P1", "off")
+        assert light.is_on is False
 
         client.async_send_single_command.side_effect = RuntimeError("on failed")
-        light._attr_is_on = False
         with pytest.raises(RuntimeError, match="on failed"):
             await light.async_turn_on(**{ATTR_RGBW_COLOR: (10, 20, 30, 40)})
         assert light.is_on is False
 
     @pytest.mark.asyncio
-    async def test_dual_io_rgbw_default_paths_and_error_rollbacks(self):
-        from custom_components.lifesmart.light import (
-            LifeSmartDualIORGBWLight,
-            DYN_EFFECT_LIST,
-            DYN_EFFECT_MAP,
-        )
-
+    async def test_dual_io_rgbw_default_paths_and_error_keeps_state(self, hass):
         effect = next(name for name in DYN_EFFECT_LIST if name in DYN_EFFECT_MAP)
         client = SimpleNamespace(
-            async_send_multi_command=AsyncMock(),
-            async_send_single_command=AsyncMock(),
+            async_send_multi_command=AsyncMock(return_value=0),
+            async_send_single_command=AsyncMock(return_value=0),
         )
         device = _device(
             "SL_CT_RGBW",
@@ -518,64 +492,44 @@ class TestBatch3LightRuntime:
             },
             name="Dual",
         )
-        light = _disable_write(
-            LifeSmartDualIORGBWLight(
-                device,
-                client,
-                "entry",
-                "RGBW",
-                "DYN",
-            )
-        )
+        light = _light(hass, LifeSmartDualIORGBWLight, device, client, "RGBW")
 
         await light.async_turn_on()
         _assert_light_single_command_once(client, device, "RGBW", "on")
 
-        light._attr_rgbw_color = None
-        light._attr_effect = effect
+        light._handle_push("DYN", {"type": CMD_TYPE_ON, "val": DYN_EFFECT_MAP[effect]})
+        assert light.effect == effect
         await light.async_turn_off()
         off_items = client.async_send_multi_command.await_args.args[2]
         assert off_items == _expected_light_multi_commands(
             device,
             [
-                ("RGBW", "off", 0),
+                ("RGBW", "set_color_off", 0x000A141E),
                 ("DYN", "set_effect_off", DYN_EFFECT_MAP[effect]),
             ],
         )
+        assert light.is_on is False
 
         client.async_send_multi_command.side_effect = RuntimeError("multi failed")
-        light._attr_is_on = True
+        light._handle_push("RGBW", {"type": CMD_TYPE_ON, "val": 0x000A141E})
         with pytest.raises(RuntimeError, match="multi failed"):
             await light.async_turn_off()
         assert light.is_on is True
 
-    def test_light_handle_update_and_global_refresh_branches(self, hass):
-        from custom_components.lifesmart.light import LifeSmartLight
-
-        # SL_SW_IF3 switch channels are L1/L2/L3. Use a real light-platform
-        # indicator IO from the docs/static mapping instead of pretending P1 is
-        # a light; this keeps the strict constructor path release-positive.
+    def test_light_push_and_global_refresh_update_state(self, hass):
+        # SL_SW_IF3 的开关口是 L1/L2/L3，light 平台用真实的指示灯 dark1。
         light_io = "dark1"
-        light = _disable_write(
-            LifeSmartLight(
-                _device(
-                    "SL_SW_IF3",
-                    me="sw1",
-                    data={light_io: {"type": CMD_TYPE_OFF, "val": 0}},
-                ),
-                MagicMock(),
-                "entry",
-                light_io,
-            )
+        device = _device(
+            "SL_SW_IF3",
+            me="sw1",
+            data={light_io: {"type": CMD_TYPE_OFF, "val": 0}},
         )
-        light.hass = hass
+        light = _light(hass, LifeSmartIndicatorLight, device, MagicMock(), light_io)
+        hub = light._hub
 
-        light._handle_update({"type": CMD_TYPE_ON, "val": 1})
+        light._handle_push(light_io, {"type": CMD_TYPE_ON, "val": 1})
         assert light.is_on is True
-        assert light._raw_device[DEVICE_DATA_KEY][light_io]["type"] == CMD_TYPE_ON
 
-        hub = create_mock_hub([], MagicMock())
-        entry = attach_hub(hass, hub, entry_id="entry")
         hub.get_devices.return_value = [
             _device(
                 "SL_SW_IF3",
@@ -583,24 +537,17 @@ class TestBatch3LightRuntime:
                 data={light_io: {"type": CMD_TYPE_OFF, "val": 0}},
             )
         ]
-        light._handle_global_refresh()
+        light._handle_refresh()
         assert light.is_on is False
+        assert light.available is True
 
-        set_hub_devices(
-            entry,
-            [
-                {
-                    k: v
-                    for k, v in _device(
-                        "SL_SW_IF3",
-                        me="sw1",
-                        data={light_io: {"type": CMD_TYPE_OFF, "val": 0}},
-                    ).items()
-                    if k != HUB_ID_KEY
-                }
-            ],
-        )
-        light._handle_global_refresh()
+        hub.get_devices.return_value = []
+        light._handle_refresh()
+        assert light.available is False
+
+        light._handle_push(light_io, {"type": CMD_TYPE_ON, "val": 1})
+        assert light.available is True
+        assert light.is_on is True
 
 
 class TestBatch3OpenAPIClientRuntime:

@@ -16,9 +16,6 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 import custom_components.lifesmart.number as number_module
-from custom_components.lifesmart.core.command_dispatch import (
-    get_io_command_with_value,
-)
 from custom_components.lifesmart.core.config.device_specs import DEVICE_SPECS_DATA
 from custom_components.lifesmart.core.const import (
     DOMAIN,
@@ -38,6 +35,7 @@ from custom_components.lifesmart.tests.utils.helpers import (
     attach_hub,
     create_mock_hub,
     patched_hub_setup,
+    resolve_test_io_command,
 )
 from custom_components.lifesmart.tests.utils.typed_factories import (
     create_dimmer_motion_controller_v1,
@@ -389,7 +387,7 @@ class TestNumberA34Contracts:
 
             await _a34_set_value(hass, entity_id, 5000)
 
-            expected = get_io_command_with_value(
+            expected = resolve_test_io_command(
                 device, "number", "P2", "set_brightness", 5000
             )
             client.async_send_single_command.assert_called_once_with(

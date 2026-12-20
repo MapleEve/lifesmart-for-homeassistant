@@ -26,7 +26,6 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 import custom_components.lifesmart.siren as siren_module
-from custom_components.lifesmart.core.command_dispatch import get_io_command
 from custom_components.lifesmart.core.const import (
     DOMAIN,
     LIFESMART_SIGNAL_UPDATE_ENTITY,
@@ -47,6 +46,7 @@ from custom_components.lifesmart.tests.utils.helpers import (
     create_mock_hub,
     get_hub_id,
     patched_hub_setup,
+    resolve_test_io_command,
 )
 from custom_components.lifesmart.tests.utils.typed_factories import (
     create_mock_config_data,
@@ -249,7 +249,9 @@ class TestSirenA34Contracts:
                 client.async_send_single_command.reset_mock()
                 await _a34_call(hass, service, entity_id)
 
-                expected = get_io_command(device, "siren", "P1", command_name)
+                expected = resolve_test_io_command(
+                    device, "siren", "P1", command_name
+                )
                 client.async_send_single_command.assert_called_once_with(
                     device["agt"],
                     device["me"],

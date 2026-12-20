@@ -19,11 +19,12 @@ from custom_components.lifesmart.core.const import (
     DEVICE_TYPE_KEY,
     HUB_ID_KEY,
 )
-from custom_components.lifesmart.core.command_dispatch import (
-    get_io_command,
-    get_io_command_with_value,
+from ..utils.helpers import (
+    attach_hub,
+    create_mock_hub,
+    resolve_test_io_command,
+    set_hub_devices,
 )
-from ..utils.helpers import attach_hub, create_mock_hub, set_hub_devices
 
 
 def _device(devtype="BATCH12_DEV", me="dev1", data=None, name="Batch12 Device"):
@@ -48,9 +49,9 @@ def _ready(entity, hass=None, entity_id="test.batch12"):
 def _expected_io_command_args(device, platform, io_key, command_name, *, value=None):
     """Return async_send_single_command args resolved from Gen2 command metadata."""
     if value is None:
-        expected = get_io_command(device, platform, io_key, command_name)
+        expected = resolve_test_io_command(device, platform, io_key, command_name)
     else:
-        expected = get_io_command_with_value(
+        expected = resolve_test_io_command(
             device,
             platform,
             io_key,

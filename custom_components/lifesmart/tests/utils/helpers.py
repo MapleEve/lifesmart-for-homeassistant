@@ -9,6 +9,8 @@
 """
 
 from contextlib import contextmanager
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import (
     AsyncMock,
     MagicMock,
@@ -21,6 +23,7 @@ from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH, ConfigEntryState
 from homeassistant.helpers.entity_registry import async_get as async_get_entity_registry
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.lifesmart.core.command_dispatch import resolve_command_type
 from custom_components.lifesmart.core.const import DEVICE_ID_KEY, DOMAIN
 import custom_components.lifesmart.core.resolver as core_resolver
 from custom_components.lifesmart.core.hub import LifeSmartHub, resolve_device_table
@@ -432,6 +435,50 @@ def filter_devices_by_hub(devices_list, hub_index):
     """
     target_hub_id = get_hub_id(hub_index)
     return [device for device in devices_list if device.get("agt") == target_hub_id]
+
+
+# ============================================================================
+# === 命令元数据解析辅助函数 ===
+# ============================================================================
+
+_UNSET: Any = object()
+
+
+def resolve_test_io_command(
+    device: dict,
+    platform: str,
+    io_key: str,
+    command_name: str,
+    value: Any = _UNSET,
+) -> SimpleNamespace:
+    """
+    按设备规格里的命令元数据解析期望的下发命令（只给测试断言使用）。
+
+    不给 value 时取元数据里显式声明的 val；给 value 时用它作为运行时 val。
+
+    返回:
+        SimpleNamespace: idx、command_type、val
+
+    异常:
+        AssertionError: 规格里没有该 IO 或命令的元数据，或固定值命令缺少 val
+    """
+    io_config = core_resolver.get_device_resolver().get_io_config(
+        device, platform, io_key
+    )
+    assert isinstance(io_config, dict), f"{platform} IO {io_key} 没有配置元数据"
+    commands = io_config.get("commands")
+    assert (
+        isinstance(commands, dict) and command_name in commands
+    ), f"{platform}.{io_key}.{command_name} 没有命令元数据"
+    cmd = commands[command_name]
+    assert "val" in cmd or value is not _UNSET, (
+        f"{platform}.{io_key}.{command_name} 缺少 val，需给出运行时值"
+    )
+    return SimpleNamespace(
+        idx=str(cmd.get("idx", io_key)),
+        command_type=resolve_command_type(cmd.get("type")),
+        val=cmd["val"] if value is _UNSET else value,
+    )
 
 
 # ============================================================================

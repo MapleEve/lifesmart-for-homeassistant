@@ -49,7 +49,6 @@ from custom_components.lifesmart.core.resolver import (
     get_platform_config,
     validate_device_support,
 )
-from custom_components.lifesmart.core.command_dispatch import get_io_command
 from ..utils.constants import (
     FRIENDLY_DEVICE_NAMES,
 )
@@ -68,6 +67,7 @@ from ..utils.helpers import (
     find_device_by_friendly_name,
     get_hub_id,
     patched_hub_setup,
+    resolve_test_io_command,
     validate_device_data,
 )
 
@@ -76,7 +76,7 @@ def _assert_last_switch_command_matches_metadata(
     mock_client, device, sub_key, command_name
 ):
     """断言开关写入命令来自 Gen2 command metadata，而不是测试内硬编码协议值。"""
-    expected = get_io_command(device, "switch", sub_key, command_name)
+    expected = resolve_test_io_command(device, "switch", sub_key, command_name)
     mock_client.async_send_single_command.assert_called_with(
         device["agt"],
         device["me"],
