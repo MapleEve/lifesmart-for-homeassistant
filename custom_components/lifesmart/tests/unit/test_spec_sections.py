@@ -34,6 +34,9 @@ from homeassistant.components.sensor.const import NON_NUMERIC_DEVICE_CLASSES
 from homeassistant.components.switch import SwitchDeviceClass
 from homeassistant.const import EntityCategory
 
+from custom_components.lifesmart.binary_sensor import build_binary_sensor_description
+from custom_components.lifesmart.button import build_button_description
+from custom_components.lifesmart.climate import build_climate_description
 from custom_components.lifesmart.core import const
 from custom_components.lifesmart.core.config import device_specs, specs
 from custom_components.lifesmart.core.config.extended_static_config_preprocessor import (
@@ -42,20 +45,28 @@ from custom_components.lifesmart.core.config.extended_static_config_preprocessor
 from custom_components.lifesmart.core.config.specs import command_types
 from custom_components.lifesmart.core.data.processors import get_processor_registry
 from custom_components.lifesmart.core.resolver import (
+    DeviceConfig,
     StaticDeviceResolver,
     get_device_resolver,
 )
+from custom_components.lifesmart.cover import build_cover_description
+from custom_components.lifesmart.event import build_event_description
+from custom_components.lifesmart.light import build_light_description
+from custom_components.lifesmart.lock import build_lock_description
+from custom_components.lifesmart.number import build_number_description
+from custom_components.lifesmart.sensor import build_sensor_description
+from custom_components.lifesmart.siren import build_siren_description
+from custom_components.lifesmart.switch import build_switch_description
 
 Spec = dict[str, Any]
 
 # 根级键的封闭集合与各键的消费方（extended_static_config_preprocessor.py）：
 # name :49、platforms :51、version_modes :64、category :93、
-# manufacturer :94（随 A3 移出）、version_required :98。
+# version_required :97。
 _ROOT_KEYS = frozenset(
     {
         "name",
         "category",
-        "manufacturer",
         "platforms",
         "version_modes",
         "version_required",
@@ -90,6 +101,18 @@ _DEVICE_CLASSES: dict[str, frozenset[str]] = {
 _DEVICE_CLASS_UNITS = {
     "sensor": SENSOR_DEVICE_CLASS_UNITS,
     "number": NUMBER_DEVICE_CLASS_UNITS,
+}
+
+# 每个 IO 单独构造一个实体描述的平台；描述的 key 就是 IO 键。
+_SINGLE_IO_DESCRIPTION_BUILDERS: dict[str, Callable[[str, Mapping[str, Any]], Any]] = {
+    "switch": build_switch_description,
+    "binary_sensor": build_binary_sensor_description,
+    "sensor": build_sensor_description,
+    "number": build_number_description,
+    "button": build_button_description,
+    "siren": build_siren_description,
+    "lock": build_lock_description,
+    "event": build_event_description,
 }
 
 SECTION_DEVICES: Mapping[str, Spec] = specs.SECTION_DEVICES
@@ -352,6 +375,37 @@ def check_no_copied_io(spec: Spec) -> None:
         ), f"{platform}.{io_key} 在每个版本项都相同，应提到根级 platforms"
 
 
+def _check_platform_descriptions(devtype: str, config: DeviceConfig) -> None:
+    """解析结果中每个平台都能构造出实体描述，且描述与平台 IO 键一一对应。
+
+    cover_features、climate_config 与运行时一致，取自 source_mapping。
+    """
+    source_mapping = config.source_mapping or {}
+    for platform, platform_ios in config.platforms.items():
+        if platform in _SINGLE_IO_DESCRIPTION_BUILDERS:
+            builder = _SINGLE_IO_DESCRIPTION_BUILDERS[platform]
+            for io_key, io_config in platform_ios.items():
+                desc = builder(io_key, io_config)
+                assert desc.key == io_key, f"{devtype} {platform}.{io_key}"
+        elif platform == "light":
+            for sub_key in platform_ios:
+                desc = build_light_description(sub_key, platform_ios, devtype=devtype)
+                expected_key = "" if desc.is_device_level else sub_key
+                assert desc.key == expected_key, f"{devtype} light.{sub_key}"
+        elif platform == "cover":
+            for sub_key in platform_ios:
+                desc = build_cover_description(
+                    sub_key, platform_ios, source_mapping.get("cover_features")
+                )
+                assert desc.key == sub_key, f"{devtype} cover.{sub_key}"
+        elif platform == "climate":
+            build_climate_description(
+                platform_ios,
+                sensor_ios=config.platforms.get("sensor"),
+                climate_config=source_mapping.get("climate_config"),
+            )
+
+
 def check_version_resolution(
     resolver: StaticDeviceResolver, devtype: str, spec: Spec
 ) -> None:
@@ -366,6 +420,7 @@ def check_version_resolution(
         assert config.model == f"{devtype}_{version}"
         assert config.name == item["name"]
         assert _ordered(config.platforms) == _ordered(_merged_platforms(spec, version))
+        _check_platform_descriptions(devtype, config)
 
     no_evidence = resolver.resolve_device_config({"devtype": devtype})
     undeclared = resolver.resolve_device_config(
@@ -384,6 +439,7 @@ def check_version_resolution(
         assert _ordered(result.device_config.platforms) == _ordered(
             _root_platforms(spec)
         )
+        _check_platform_descriptions(devtype, result.device_config)
 
 
 def check_command_type_copies(copies: Mapping[str, Any]) -> None:

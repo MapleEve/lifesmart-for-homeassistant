@@ -24,7 +24,7 @@ def resolve_command_type(command_type: Any) -> int:
         resolved = getattr(lifesmart_const, command_type, None)
         if isinstance(resolved, int):
             return resolved
-    raise HomeAssistantError(f"Invalid Gen2 command type: {command_type!r}")
+    raise HomeAssistantError(f"Invalid command type: {command_type!r}")
 
 
 async def _raise_for_command(

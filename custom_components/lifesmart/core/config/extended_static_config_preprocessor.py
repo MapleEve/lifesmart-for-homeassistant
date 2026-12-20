@@ -91,7 +91,6 @@ class DeviceSpecProcessor:
             "is_dynamic": bool(raw_config.get("dynamic")),
             "is_versioned": "version_modes" in raw_config,
             "category": raw_config["category"],
-            "manufacturer": raw_config.get("manufacturer", "lifesmart"),
             "model": device_type,
         }
         if "version_modes" in raw_config:

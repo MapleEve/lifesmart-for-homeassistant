@@ -33,7 +33,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SW_ND1": {
         "name": "恒星/辰星开关一键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -73,7 +72,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SW_ND2": {
         "name": "恒星/辰星开关二键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -129,7 +127,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SW_ND3": {
         "name": "恒星/辰星开关三键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -201,7 +198,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_MC_ND1": {
         "name": "恒星/辰星开关伴侣一键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -241,7 +237,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_MC_ND2": {
         "name": "恒星/辰星开关伴侣二键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -297,7 +292,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_MC_ND3": {
         "name": "恒星/辰星开关伴侣三键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -370,7 +364,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_S": {
         "name": "单路开关控制器",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -397,7 +390,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SPWM": {
         "name": "开关智控器",
         "category": "light",
-        "manufacturer": "lifesmart",
         "platforms": {
             "light": {
                 "io_configs": {
@@ -435,7 +427,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_P_SW": {
         "name": "九路开关控制器",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -730,7 +721,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SC_B1": {
         "name": "高级环境传感器",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -787,7 +777,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SC_BB": {
         "name": "随心开关",
         "category": "button",
-        "manufacturer": "lifesmart",
         "platforms": {
             "event": {
                 "io_configs": {
@@ -820,7 +809,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_P_B": {
         "name": "随心按键",
         "category": "button",
-        "manufacturer": "lifesmart",
         "platforms": {
             "event": {
                 "io_configs": {
@@ -854,7 +842,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SW_DM1": {
         "name": "动态调光开关",
         "category": "light",
-        "manufacturer": "lifesmart",
         "platforms": {},
         "version_required": True,
         "version_modes": {
@@ -1035,7 +1022,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_LI_WW": {
         "name": "白光智能灯泡",
         "category": "light",
-        "manufacturer": "lifesmart",
         "platforms": {},
         "version_required": True,
         "version_modes": {
@@ -1147,7 +1133,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SW_MJ1": {
         "name": "奇点开关模块一键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -1174,7 +1159,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SW_MJ2": {
         "name": "奇点开关模块二键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -1217,7 +1201,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SW_MJ3": {
         "name": "奇点开关模块三键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -1277,7 +1260,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SC_BB_V2": {
         "name": "随心按键",
         "category": "button",
-        "manufacturer": "lifesmart",
         "platforms": {
             "event": {
                 "io_configs": {
@@ -1319,7 +1301,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SW_NS1": {
         "name": "星玉开关一键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -1406,7 +1387,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SW_NS2": {
         "name": "星玉开关二键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -1565,7 +1545,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SW_NS3": {
         "name": "视界触摸开关三键/星玉开关",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -1797,7 +1776,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SW_BS1": {
         "name": "极星开关（120零火版）一键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -1824,7 +1802,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SW_BS2": {
         "name": "极星开关（120零火版）二键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -1867,7 +1844,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SW_BS3": {
         "name": "极星开关(120零火版)三键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -1927,7 +1903,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SW_WW": {
         "name": "星玉调光开关（可控硅）",
         "category": "light",
-        "manufacturer": "lifesmart",
         "platforms": {
             "light": {
                 "io_configs": {
@@ -1977,7 +1952,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     },
     # 2.2.14 星玉情景面板（Nature Switch Scene Panel)
     "SL_SW_NS6": {
-        "manufacturer": "lifesmart",
         "name": "星玉情景面板",
         "category": "switch",
         "platforms": {
@@ -2103,7 +2077,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SW_WIN": {
         "name": "窗帘控制器",
         "category": "cover",
-        "manufacturer": "lifesmart",
         "cover_features": {
             "position_feedback": False,
             "optimistic_mode": True,
@@ -2256,7 +2229,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_CN_IF": {
         "name": "流光窗帘控制器",
         "category": "cover",
-        "manufacturer": "lifesmart",
         # 显式非定位窗帘控制配置
         "cover_features": {
             "position_feedback": False,  # 无位置反馈
@@ -2398,7 +2370,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_CN_FE": {
         "name": "格致/塞纳三键窗帘",
         "category": "cover",
-        "manufacturer": "lifesmart",
         # 显式非定位窗帘控制配置
         "cover_features": {
             "position_feedback": False,  # 无位置反馈
@@ -2453,7 +2424,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_DOOYA": {
         "name": "窗帘电机",
         "category": "cover",
-        "manufacturer": "lifesmart",
         "cover_features": {
             "position_feedback": True,
         },
@@ -2503,7 +2473,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_P_V2": {
         "name": "智界窗帘电机智控器",
         "category": "cover",
-        "manufacturer": "lifesmart",
         # 显式非定位窗帘控制配置
         "cover_features": {
             "position_feedback": False,  # 无位置反馈
@@ -2571,7 +2540,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_CT_RGBW": {
         "name": "幻彩灯带",
         "category": "light",
-        "manufacturer": "lifesmart",
         "platforms": {
             "light": {
                 "io_configs": {
@@ -2616,7 +2584,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_LI_RGBW": {
         "name": "胶囊灯泡",
         "category": "light",
-        "manufacturer": "lifesmart",
         "platforms": {
             "light": {
                 "io_configs": {
@@ -2661,7 +2628,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SC_RGB": {
         "name": "幻彩灯带（不带白光)",
         "category": "light",
-        "manufacturer": "lifesmart",
         "platforms": {
             "light": {
                 "io_configs": {
@@ -2689,7 +2655,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "OD_WE_QUAN": {
         "name": "量子灯",
         "category": "light",
-        "manufacturer": "lifesmart",
         "platforms": {
             "light": {
                 "io_configs": {
@@ -2729,7 +2694,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_LI_GD1": {
         "name": "调光壁灯",
         "category": "light",
-        "manufacturer": "lifesmart",
         "platforms": {
             "light": {
                 "io_configs": {
@@ -2782,7 +2746,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_LI_UG1": {
         "name": "花园地灯",
         "category": "light",
-        "manufacturer": "lifesmart",
         "platforms": {
             "light": {
                 "io_configs": {
@@ -2843,7 +2806,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "MSL_IRCTL": {
         "name": "超级碗（基础版，蓝牙版）",
         "category": "light",
-        "manufacturer": "lifesmart",
         "platforms": {
             "light": {
                 "io_configs": {
@@ -2887,7 +2849,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "OD_WE_IRCTL": {
         "name": "超级碗 （闪联版)",
         "category": "light",
-        "manufacturer": "lifesmart",
         "platforms": {
             "light": {
                 "io_configs": {
@@ -2915,7 +2876,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SPOT": {
         "name": "超级碗(CoSS版)",
         "category": "light",
-        "manufacturer": "lifesmart",
         "platforms": {
             "light": {
                 "io_configs": {
@@ -2943,7 +2903,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_LI_IR": {
         "name": "红外吸顶灯",
         "category": "light",
-        "manufacturer": "lifesmart",
         "platforms": {
             "light": {
                 "io_configs": {
@@ -3004,7 +2963,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "红外模块",
         "official_name": "红外模块",
         "category": "remote",
-        "manufacturer": "lifesmart",
         # 官方文档2.5注意：红外模块/超级碗(Mini版)没有灯光控制，不需要关注IO属性；红外功能不映射HA灯光实体。
         "platforms": {},
     },
@@ -3012,7 +2970,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "语音小Q",
         "official_name": "语音小Q",
         "category": "voice_assistant",
-        "manufacturer": "lifesmart",
         # 官方文档仅在附录索引列出设备名称，未给出可映射到HA平台的IO属性表；不得保留旧的未溯源P1 switch。
         "platforms": {},
     },
@@ -3022,7 +2979,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "门禁感应器",
         "official_name": "门禁感应器",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -3056,7 +3012,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "多功能(CUBE)门禁感应器",
         "official_name": "多功能(CUBE)门禁感应器",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -3106,7 +3061,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "门窗感应器",
         "official_name": "门窗感应器",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -3148,7 +3102,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "动态感应器",
         "official_name": "动态感应器",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -3182,7 +3135,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "多功能 (CUBE)动态感应器",
         "official_name": "多功能 (CUBE)动态感应器",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -3216,7 +3168,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "动态感应器 (7号电池版)",
         "official_name": "动态感应器 (7号电池版)",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -3260,7 +3211,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "动态感应器PRO",
         "official_name": "动态感应器PRO",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -3304,7 +3254,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "环境感应器",
         "official_name": "环境感应器",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -3355,7 +3304,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SC_BE": {
         "name": "多功能 (CUBE)环境感应器",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -3402,7 +3350,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SC_WA": {
         "name": "水浸感应器",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -3443,7 +3390,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SC_CH": {
         "name": "气体感应器(甲醛)",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -3503,7 +3449,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SC_CP": {
         "name": "气体感应器(燃气)",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -3560,7 +3505,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SC_CQ": {
         "name": "环境感应器(CO2+TVOC)",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -3625,7 +3569,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "ELIQ_EM": {
         "name": "ELIQ电量计量器",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -3645,7 +3588,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_P_A": {
         "name": "烟雾感应器",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -3676,7 +3618,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_SC_CA": {
         "name": "环境感应器(CO2)",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -3732,7 +3673,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_P_RM": {
         "name": "人体存在感应器",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -3769,7 +3709,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_DF_GG": {
         "name": "云防门窗感应器（DEFED window/Door)",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -3824,7 +3763,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "云防动态感应器",
         "official_name": "云防动态感应器（DEFED Motion)",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -3872,7 +3810,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "云防室内警铃",
         "official_name": "云防室内警铃(DEFED Indoor Siren)",
         "category": "siren",
-        "manufacturer": "lifesmart",
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -3937,7 +3874,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "云防遥控器",
         "official_name": "云防遥控器（DEFED Key Fob)",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -3986,7 +3922,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "噪音感应器",
         "official_name": "噪音感应器（Noise Sensor)",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -4051,7 +3986,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "空气净化器",
         "official_name": "空气净化器",
         "category": "fan",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -4135,7 +4069,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "思锁智能门锁",
         "official_name": "思锁智能门锁",
         "category": "lock",
-        "manufacturer": "lifesmart",
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -4341,7 +4274,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "盖特曼智能门锁",
         "official_name": "盖特曼智能门锁",
         "category": "lock",
-        "manufacturer": "lifesmart",
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -4523,7 +4455,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "Aqara智能门锁",
         "official_name": "Aqara智能门锁",
         "category": "lock",
-        "manufacturer": "lifesmart",
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -4705,7 +4636,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "思哥智能门锁",
         "official_name": "思哥智能门锁",
         "category": "lock",
-        "manufacturer": "lifesmart",
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -4887,7 +4817,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "Yale智能门锁",
         "official_name": "Yale智能门锁",
         "category": "lock",
-        "manufacturer": "lifesmart",
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -5069,7 +4998,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "SWIFTE智能门锁",
         "official_name": "SWIFTE门锁模块",
         "category": "lock",
-        "manufacturer": "lifesmart",
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -5251,7 +5179,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "久万里智能门锁",
         "official_name": "九万里门锁",
         "category": "lock",
-        "manufacturer": "lifesmart",
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -5433,7 +5360,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "百度智能门锁",
         "official_name": "必达门锁模块",
         "category": "lock",
-        "manufacturer": "lifesmart",
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -5616,7 +5542,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "C200门锁",
         "official_name": "C200门锁",
         "category": "lock",
-        "manufacturer": "lifesmart",
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -5798,7 +5723,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "C100门锁",
         "official_name": "智能门锁C210",
         "category": "lock",
-        "manufacturer": "lifesmart",
         "lock_features": {
             "virtual_entities": {
                 "alm_bitmask": {
@@ -5981,7 +5905,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "V_AIR_P": {
         "name": "智控器空调面板",
         "category": "climate",
-        "manufacturer": "lifesmart",
         # 基础平台配置
         "platforms": {
             "climate": {
@@ -6110,7 +6033,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_TR_ACIPM": {
         "name": "新风系统",
         "category": "climate",
-        "manufacturer": "lifesmart",
         "climate_config": {
             "template": "fan_hvac",
             "hvac_modes": {
@@ -6221,7 +6143,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "地暖温控器",
         "official_name": "地暖温控器",
         "category": "climate",
-        "manufacturer": "lifesmart",
         "climate_config": {
             "template": "floor_heating",
             "hvac_modes": {
@@ -6316,7 +6237,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     "SL_CP_AIR": {
         "name": "风机盘管",
         "category": "climate",
-        "manufacturer": "lifesmart",
         "climate_config": {
             "template": "fan_coil",
             "hvac_modes": {
@@ -6421,7 +6341,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "空调控制面板",
         "official_name": "空调控制面板",
         "category": "climate",
-        "manufacturer": "lifesmart",
         "platforms": {
             "climate": {
                 "io_configs": {
@@ -6497,7 +6416,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "温控阀门",
         "official_name": "温控阀门",
         "category": "climate",
-        "manufacturer": "lifesmart",
         "platforms": {
             "climate": {
                 "io_configs": {
@@ -6580,7 +6498,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "星玉地暖",
         "official_name": "星玉地暖",
         "category": "climate",
-        "manufacturer": "lifesmart",
         "platforms": {
             "climate": {
                 "io_configs": {
@@ -6667,7 +6584,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "通用控制器",
         "official_name": "通用控制器",
         "category": "cover",
-        "manufacturer": "lifesmart",
         "dynamic": True,
         "cover_features": {
             "position_feedback": False,
@@ -6934,7 +6850,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "通用控制器HA",
         "official_name": "通用控制器（HA）",
         "category": "cover",
-        "manufacturer": "lifesmart",
         "dynamic": True,
         "cover_features": {
             "position_feedback": False,
@@ -7249,7 +7164,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "DLT电量计量器",
         "official_name": "DLT电量计量器",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -7279,7 +7193,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "X100人脸识别可视门锁",
         "official_name": "X100人脸识别可视门锁",
         "category": "lock",
-        "manufacturer": "lifesmart",
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -7318,7 +7231,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "极速开关组",
         "official_name": "极速开关组",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -7378,7 +7290,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "极速虚拟设备",
         "official_name": "极速虚拟设备",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -7406,7 +7317,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "新风控制器(深圳建设新风)",
         "official_name": "新风",
         "category": "climate",
-        "manufacturer": "lifesmart",
         "platforms": {
             "climate": {
                 "io_configs": {
@@ -7483,7 +7393,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "YORK温控器T8600",
         "official_name": "YORK温控器T8600",
         "category": "climate",
-        "manufacturer": "lifesmart",
         "platforms": {
             "climate": {
                 "io_configs": {
@@ -7560,7 +7469,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "艾弗纳KV11新风控制器",
         "official_name": "艾弗纳KV11新风控制器",
         "category": "climate",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -7613,7 +7521,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "工业传感器",
         "official_name": "工业传感器",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "sensor": {
                 "io_configs": {
@@ -7631,7 +7538,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "485控制器",
         "official_name": "485控制器",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "wildcard_support": True,
         "platforms": {
             "switch": {
@@ -7899,7 +7805,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "红外夜灯",
         "official_name": "多功能报警器",
         "category": "light",
-        "manufacturer": "lifesmart",
         "platforms": {
             "light": {
                 "io_configs": {
@@ -7964,7 +7869,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "云防键盘",
         "official_name": "云防KeyPad (DEFED KeyPad)",
         "category": "sensor",
-        "manufacturer": "lifesmart",
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
@@ -8076,7 +7980,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "车库门控制器",
         "official_name": "车库门",
         "category": "cover",
-        "manufacturer": "lifesmart",
         # 规格书 p69：P2 车库门状态带开合百分比，是位置反馈来源
         "cover_features": {"position_feedback": True},
         "platforms": {
@@ -8147,7 +8050,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "智能报警器(CoSS版)",
         "official_name": "智能报警器(CoSS版)",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -8211,7 +8113,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "超级面板PRO",
         "official_name": "超级面板PRO",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "climate_config": {
             "template": "nature_panel",
             "hvac_modes": {
@@ -8420,7 +8321,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "name": "星玉温控面板",
         "official_name": "星玉温控面板",
         "category": "climate",
-        "manufacturer": "lifesmart",
         # 基础平台配置
         "platforms": {
             "climate": {

@@ -16,7 +16,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SW_RC1": {
         "name": "白玉/墨玉流光开关一键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -101,7 +100,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SW_RC2": {
         "name": "白玉/墨玉流光开关二键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -256,7 +254,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SW_RC3": {
         "name": "白玉/墨玉流光开关三键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -481,7 +478,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SF_RC": {
         "name": "单火触摸开关/入墙开关",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -600,7 +596,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SW_RC": {
         "name": "触摸开关，极星开关(零火版)",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -719,7 +714,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SW_IF3": {
         "name": "流光开关三键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "version_required": False,
         "version_modes": {
             "V2": {
@@ -956,7 +950,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SF_IF3": {
         "name": "单火流光开关三键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -1181,7 +1174,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SW_CP3": {
         "name": "橙朴流光开关三键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -1406,7 +1398,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SW_IF2": {
         "name": "流光开关二键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "version_required": False,
         "version_modes": {
             "V2": {
@@ -1573,7 +1564,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SF_IF2": {
         "name": "单火流光开关二键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -1728,7 +1718,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SW_CP2": {
         "name": "橙朴流光开关二键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -1883,7 +1872,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SW_FE2": {
         "name": "塞纳/格致开关二键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -2038,7 +2026,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SW_IF1": {
         "name": "流光开关一键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "version_required": False,
         "version_modes": {
             "V2": {
@@ -2135,7 +2122,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SF_IF1": {
         "name": "单火流光开关一键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -2220,7 +2206,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SW_CP1": {
         "name": "橙朴流光开关一键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -2305,7 +2290,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SW_FE1": {
         "name": "塞纳/格致开关一键",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -2390,7 +2374,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_OL_W": {
         "name": "入墙插座",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {

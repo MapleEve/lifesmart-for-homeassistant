@@ -112,8 +112,6 @@ def test_static_device_resolver_all_status_paths_and_native_helpers():
     plain = resolver.resolve_device_config({"devtype": "PLAIN", "data": {}})
     assert plain.status is ResolutionStatus.SUCCESS
     assert plain.device_config.get_platform_config("switch") == {"P1": {"data_type": "binary_switch"}}
-    assert plain.device_config.has_feature("has_light") is True
-    assert plain.device_config.get_feature_value("missing", "fallback") == "fallback"
 
     assert resolver.resolve_device_config({}).error_message == "Missing device type"
     assert resolver.resolve_device_config({"devtype": "UNKNOWN"}).error_message == "Unknown device type: UNKNOWN"
@@ -370,7 +368,6 @@ def test_extended_preprocessor_rich_embedded_configs_and_validation_errors():
         "RICH": {
             "name": "Rich Device",
             "category": "climate",
-            "manufacturer": "lifesmart",
             "dynamic": True,
             "capabilities": ["heating", "cooling"],
             "platforms": {
