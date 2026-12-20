@@ -976,8 +976,8 @@ class TestClimateControlHelpers:
                 "SL_FCU",
                 FAN_AUTO,
                 0,
-                ("P9", 206, 101),
-            ),  # 使用映射配置 type=0xCE (206)
+                ("P9", 207, 101),
+            ),  # 使用映射配置 type=0xCF (207)
             ("UNSUPPORTED", FAN_LOW, 0, None),
         ],
         ids=[
@@ -1005,7 +1005,7 @@ class TestClimateControlHelpers:
         # 为特定设备类型添加所需的IO口
         if device_type == "SL_FCU":
             test_device["data"]["P9"] = {
-                "type": 0xCE,  # 206
+                "type": 0xCF,  # 207
                 "val": 0,
             }  # 风扇控制端口
         elif device_type == "SL_NATURE":
