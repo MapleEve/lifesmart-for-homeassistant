@@ -623,10 +623,11 @@ class LifeSmartSingleIORGBWLight(LifeSmartBaseLight):
         if white >= desc.dyn_white_threshold:
             self._attr_effect = _effect_name(DYN_EFFECT_MAP, self._val(desc.primary_io))
             self._attr_brightness = 255
-            self._attr_rgbw_color = (red, green, blue, 0)
+            self._attr_rgbw_color = None
         elif self._has_white:
-            self._attr_brightness = round(white * 255 / desc.white_scale)
-            self._attr_rgbw_color = (red, green, blue, 255 if white > 0 else 0)
+            if white <= desc.white_scale:
+                self._attr_brightness = round(white * 255 / desc.white_scale)
+                self._attr_rgbw_color = (red, green, blue, 255 if white > 0 else 0)
         else:
             normalized = _normalize((red, green, blue))
             self._attr_brightness = max(red, green, blue)
@@ -635,7 +636,14 @@ class LifeSmartSingleIORGBWLight(LifeSmartBaseLight):
     def _encode_rgbw(self, red: int, green: int, blue: int, white: int) -> int:
         """HA 的白光 0~255 换算到设备白光范围；静态颜色的 White 不得进入动态区间。"""
         desc = self.entity_description
-        white = min(round(white * desc.white_scale / 255), desc.dyn_white_threshold - 1)
+        white = max(
+            0,
+            min(
+                round(white * desc.white_scale / 255),
+                desc.white_scale,
+                desc.dyn_white_threshold - 1,
+            ),
+        )
         return _encode_color(red, green, blue, white)
 
     def _brightness_value(self, brightness: int) -> int:

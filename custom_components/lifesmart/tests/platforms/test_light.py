@@ -807,6 +807,62 @@ class TestLifeSmartSingleIORGBWLight:
         state = _state(hass, self.ENTITY_ID)
         assert state.attributes.get(ATTR_EFFECT) == "海浪"
         assert state.attributes.get(ATTR_BRIGHTNESS) == 255
+        assert state.attributes.get(ATTR_RGBW_COLOR) is None
+
+    @pytest.mark.parametrize("val", [0x650A141E, 0x7F0A141E])
+    @pytest.mark.asyncio
+    async def test_undefined_white_gap_yields_unknown_brightness_and_color(
+        self, hass: HomeAssistant, setup_integration_light_only, val: int
+    ):
+        """规格 p32：White 在 101~127 为未定义区间，不输出越界亮度或颜色。"""
+        await _dispatch_entity_update(
+            hass, self.ENTITY_ID, {"type": CMD_TYPE_ON, "val": val}
+        )
+        state = _state(hass, self.ENTITY_ID)
+        assert state.state == STATE_ON
+        assert state.attributes.get(ATTR_BRIGHTNESS) is None
+        assert state.attributes.get(ATTR_RGBW_COLOR) is None
+        assert state.attributes.get(ATTR_EFFECT) is None
+
+    @pytest.mark.asyncio
+    async def test_encode_rgbw_clamps_white_to_spec_range(
+        self, hass: HomeAssistant, setup_integration_light_only
+    ):
+        """编程态越界输入下，_encode_rgbw 仍将白光钳制在 [0, 100]。"""
+        entity = hass.data["entity_components"][LIGHT_DOMAIN].get_entity(self.ENTITY_ID)
+        assert isinstance(entity, LifeSmartSingleIORGBWLight)
+        assert entity._encode_rgbw(10, 20, 30, -5) == 0x000A141E
+        assert entity._encode_rgbw(10, 20, 30, 300) == 0x640A141E
+
+    @pytest.mark.asyncio
+    async def test_non_white_single_io_dyn_hides_color_and_brightness_scales_white(
+        self, hass: HomeAssistant, mock_hub_for_testing
+    ):
+        """SL_CN_IF P4 动态态隐藏 rgbw_color，仅调亮度按白光缩放且 W=0。"""
+        device = {
+            "agt": create_gen2_devices(["SL_LI_GD1"])[0]["agt"],
+            "me": "cn_if_a37",
+            "devtype": "SL_CN_IF",
+            "name": "Flow Curtain",
+            "data": {"P4": {"type": CMD_TYPE_ON, "val": DYN_EFFECT_MAP["青草"]}},
+            "stat": 1,
+            "ver": "0.0.0.7",
+        }
+        client = _a37_client()
+        async with _a37_loaded_entry(hass, [device], client):
+            entity_id = _a37_entity_id(hass, device, "P4")
+            state = _state(hass, entity_id)
+            assert state.attributes.get(ATTR_EFFECT) == "青草"
+            assert state.attributes.get(ATTR_RGBW_COLOR) is None
+            assert state.attributes.get(ATTR_BRIGHTNESS) == 255
+
+            await _call_light(
+                hass, SERVICE_TURN_ON, entity_id, **{ATTR_BRIGHTNESS: 128}
+            )
+
+            _assert_last_light_single_command(
+                client, device, "P4", "set_color_on", 0x00808080
+            )
 
     @pytest.mark.asyncio
     async def test_api_failure_keeps_state(
