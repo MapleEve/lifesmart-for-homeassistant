@@ -269,7 +269,6 @@ SUPPORTED_PLATFORMS: set[Platform] = {
     Platform.CLIMATE,
     Platform.BUTTON,  # 新增: 按钮平台
     Platform.LOCK,  # 新增: 门锁平台
-    Platform.CAMERA,  # 新增: 摄像头平台
     Platform.REMOTE,
     Platform.NUMBER,  # 新增: 数值平台
     Platform.SIREN,  # 新增: 警报平台

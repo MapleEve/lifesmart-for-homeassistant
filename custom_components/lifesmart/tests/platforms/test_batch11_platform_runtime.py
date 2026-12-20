@@ -430,12 +430,14 @@ class TestBatch11ButtonFanLockRuntime:
 
         remote_client = SimpleNamespace(
             async_send_ir_key=AsyncMock(side_effect=RuntimeError("ir failed")),
-            async_ir_control=AsyncMock(),
+            async_ir_control=AsyncMock(return_value=0),
+        )
+        remote_entry = attach_hub(
+            hass, create_mock_hub([], remote_client), entry_id="remote_fail_entry"
         )
         remote = _entity_ready(
             LifeSmartRemoteEntity(
-                remote_client,
-                "entry",
+                remote_entry,
                 "tv_fail",
                 {
                     "hub_id": "hub1",
@@ -496,13 +498,15 @@ class TestBatch11RemoteSceneRuntime:
                     {"code_mode": "keys", "keys": ["power", "temp_up"]},
                 ]
             ),
-            async_send_ir_key=AsyncMock(),
-            async_ir_control=AsyncMock(),
+            async_send_ir_key=AsyncMock(return_value=0),
+            async_ir_control=AsyncMock(return_value=0),
+        )
+        remote_entry = attach_hub(
+            hass, create_mock_hub([], client), entry_id="remote_dispatch_entry"
         )
         remote = _entity_ready(
             LifeSmartRemoteEntity(
-                client,
-                "entry",
+                remote_entry,
                 "tv1",
                 {
                     "name": "TV Remote",
@@ -540,8 +544,7 @@ class TestBatch11RemoteSceneRuntime:
 
         ac = _entity_ready(
             LifeSmartRemoteEntity(
-                client,
-                "entry",
+                remote_entry,
                 "ac1",
                 {
                     "hub_id": "hub1",
