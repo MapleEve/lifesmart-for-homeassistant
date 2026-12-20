@@ -531,7 +531,8 @@ class TestDeviceLevel:
         state = _state(hass, entity_id)
 
         assert list(entity.hvac_modes) == [HVACMode.OFF]
-        assert not entity.fan_modes
+        assert entity.entity_description.fan_modes == ()
+        assert "fan_modes" not in state.attributes
         assert entity.supported_features == features
         assert state.state == HVACMode.OFF
         assert list(state.attributes["hvac_modes"]) == [HVACMode.OFF]
