@@ -1462,6 +1462,66 @@ async def setup_integration_thermostats_2_9(
         yield result
 
 
+@pytest.fixture
+def mock_controller_devices_2_10_to_2_12():
+    """
+    创建规格基线 2.10–2.12 的 10 台设备的模拟数据列表（每次返回新列表）。
+
+    按规格基线章节顺序：2.10.1 SL_P 自由、窗帘、开关三种模式各一台，2.10.2
+    SL_JEMA 自由、窗帘、开关三种模式各一台，2.10.3 V_DLT645_P，2.10.4 V_485_P，
+    2.11 SL_ETDOOR，2.12 SL_ALM。全部取 B11 命名工厂。
+    """
+    from .utils.typed_factories import (
+        create_controller_v_485_p,
+        create_garage_door_sl_etdoor,
+        create_general_controller_sl_jema_cover,
+        create_general_controller_sl_jema_free,
+        create_general_controller_sl_jema_switch,
+        create_general_controller_sl_p_cover,
+        create_general_controller_sl_p_free,
+        create_general_controller_sl_p_switch,
+        create_meter_v_dlt645_p,
+        create_smart_alarm_sl_alm,
+    )
+
+    return [
+        create_general_controller_sl_p_free(),
+        create_general_controller_sl_p_cover(),
+        create_general_controller_sl_p_switch(),
+        create_general_controller_sl_jema_free(),
+        create_general_controller_sl_jema_cover(),
+        create_general_controller_sl_jema_switch(),
+        create_meter_v_dlt645_p(),
+        create_controller_v_485_p(),
+        create_garage_door_sl_etdoor(),
+        create_smart_alarm_sl_alm(),
+    ]
+
+
+@pytest.fixture
+async def setup_integration_controllers_2_10_to_2_12(
+    hass: HomeAssistant,
+    mock_config_entry: ConfigEntry,
+    mock_client: AsyncMock,
+    mock_hub_class: MagicMock,
+    mock_controller_devices_2_10_to_2_12: list,
+):
+    """
+    专用的 setup fixture，仅加载规格基线 2.10–2.12 的 10 台设备。
+
+    用于逐 IO 验证通用控制器、电量计量、485 控制器、车库门与智能报警器的实体。
+    """
+    async for result in _setup_integration_platform_generic(
+        hass,
+        mock_config_entry,
+        mock_client,
+        mock_hub_class,
+        mock_controller_devices_2_10_to_2_12,
+        "controllers_2_10_to_2_12",
+    ):
+        yield result
+
+
 # ============================================================================
 # === 为隔离测试专用的 Setup Fixtures ===
 # ============================================================================
