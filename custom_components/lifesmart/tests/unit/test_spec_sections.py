@@ -65,7 +65,9 @@ Spec = dict[str, Any]
 # version_required :97；cover_features 为平台级元数据，复制见
 # extended_static_config_preprocessor.py:58，消费见 cover.py:153、
 # platform_detection.py:183；lock_features 同为平台级元数据，复制见
-# extended_static_config_preprocessor.py:59，消费见 tests/platforms/test_lock.py:342。
+# extended_static_config_preprocessor.py:59，消费见 tests/platforms/test_lock.py:342；
+# climate_config 为 climate 平台级元数据，复制见
+# extended_static_config_preprocessor.py:57，消费见 climate.py:337。
 _ROOT_KEYS = frozenset(
     {
         "name",
@@ -75,6 +77,7 @@ _ROOT_KEYS = frozenset(
         "version_required",
         "cover_features",
         "lock_features",
+        "climate_config",
     }
 )
 _COVER_FEATURE_KEYS = frozenset(
@@ -83,6 +86,16 @@ _COVER_FEATURE_KEYS = frozenset(
 _LOCK_FEATURE_KEYS = frozenset({"virtual_entities"})
 _LOCK_VIRTUAL_ENTITY_KEYS = frozenset({"alm_bitmask", "evtlo_data"})
 _COVER_ACTIONS = frozenset({"open", "close", "stop", "set_position"})
+_CLIMATE_CONFIG_KEYS = frozenset({"template", "hvac_modes", "fan_modes", "temperature"})
+_CLIMATE_HVAC_KEYS = frozenset({"io_field", "modes", "bit_shift", "bit_mask"})
+_CLIMATE_FAN_KEYS = frozenset(
+    {"io_field", "status_io", "modes", "bit_shift", "bit_mask"}
+)
+_CLIMATE_TEMP_KEYS = frozenset({"target_io", "current_io", "range", "precision"})
+_CLIMATE_HVAC_MODE_NAMES = frozenset(
+    {"auto", "cool", "heat", "dry", "fan_only", "heat_cool"}
+)
+_CLIMATE_FAN_MODE_NAMES = frozenset({"low", "medium", "high", "auto"})
 _REQUIRED_ROOT_KEYS = frozenset({"name", "category", "platforms"})
 _VERSION_ITEM_KEYS = frozenset({"name", "platforms"})
 _VERSION_KEY = re.compile(r"V\d+")
@@ -249,6 +262,106 @@ def _check_lock_features(spec: Spec) -> None:
         assert isinstance(entity, dict) and entity, f"{name} 须为非空 dict"
 
 
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _check_climate_io(
+    name: str, config: Mapping[str, Any], key: str, known_ios: set[str]
+) -> None:
+    """climate_config 引用的 IO 键为非空 str；known_ios 非空时须在其中。"""
+    io_key = config[key]
+    assert isinstance(io_key, str) and io_key, f"{name}.{key} 须为非空 str"
+    if known_ios:
+        assert io_key in known_ios, f"{name}.{key} 引用了不存在的 IO：{io_key!r}"
+
+
+def _check_climate_modes(
+    name: str,
+    config: Any,
+    allowed_keys: frozenset[str],
+    mode_names: frozenset[str],
+    known_ios: set[str],
+) -> None:
+    """hvac_modes 与 fan_modes 共用：键集合、io_field、modes 映射与位段参数。"""
+    assert isinstance(config, dict) and config, f"{name} 须为非空 dict"
+    unknown = set(config) - allowed_keys
+    assert not unknown, f"{name} 出现未登记的键：{sorted(unknown)}"
+    assert "io_field" in config, f"{name} 缺 io_field"
+    _check_climate_io(name, config, "io_field", known_ios)
+    if "status_io" in config:
+        _check_climate_io(name, config, "status_io", known_ios)
+    modes = config.get("modes")
+    assert isinstance(modes, dict) and modes, f"{name}.modes 须为非空 dict"
+    for mode_value, mode_name in modes.items():
+        assert type(mode_value) is int, f"{name}.modes 的键须为 int：{mode_value!r}"
+        assert mode_name in mode_names, f"{name}.modes 出现未登记的模式：{mode_name!r}"
+    for key in ("bit_shift", "bit_mask"):
+        if key in config:
+            value = config[key]
+            assert type(value) is int and value >= 0, f"{name}.{key} 须为非负 int"
+
+
+def _check_climate_temperature(config: Any, known_ios: set[str]) -> None:
+    """temperature：键集合、目标与当前温度 IO、范围与精度。"""
+    assert isinstance(config, dict) and config, "temperature 须为非空 dict"
+    unknown = set(config) - _CLIMATE_TEMP_KEYS
+    assert not unknown, f"temperature 出现未登记的键：{sorted(unknown)}"
+    for key in ("target_io", "current_io"):
+        if key in config:
+            _check_climate_io("temperature", config, key, known_ios)
+    if "range" in config:
+        bounds = config["range"]
+        assert (
+            isinstance(bounds, (list, tuple))
+            and len(bounds) == 2
+            and all(_is_number(bound) for bound in bounds)
+            and bounds[0] < bounds[1]
+        ), f"temperature.range 须为 [低, 高] 且低于高：{bounds!r}"
+    if "precision" in config:
+        precision = config["precision"]
+        assert (
+            _is_number(precision) and precision > 0
+        ), f"temperature.precision 须为正数：{precision!r}"
+
+
+def _check_climate_config(spec: Spec) -> None:
+    """climate_config：键为封闭子集，引用的 IO 在 climate 与 sensor 平台内，且能
+    构造出 climate 实体描述。"""
+    config = spec["climate_config"]
+    assert isinstance(config, dict) and config, "climate_config 须为非空 dict"
+    unknown = set(config) - _CLIMATE_CONFIG_KEYS
+    assert not unknown, f"climate_config 出现未登记的键：{sorted(unknown)}"
+    if "template" in config:
+        template = config["template"]
+        assert isinstance(template, str) and template, "template 须为非空 str"
+    climate_ios = spec["platforms"].get("climate", {}).get("io_configs", {})
+    sensor_ios = spec["platforms"].get("sensor", {}).get("io_configs", {})
+    available_ios = set(climate_ios) | set(sensor_ios)
+    if "hvac_modes" in config:
+        _check_climate_modes(
+            "hvac_modes",
+            config["hvac_modes"],
+            _CLIMATE_HVAC_KEYS,
+            _CLIMATE_HVAC_MODE_NAMES,
+            set(climate_ios),
+        )
+    if "fan_modes" in config:
+        _check_climate_modes(
+            "fan_modes",
+            config["fan_modes"],
+            _CLIMATE_FAN_KEYS,
+            _CLIMATE_FAN_MODE_NAMES,
+            available_ios,
+        )
+    if "temperature" in config:
+        _check_climate_temperature(config["temperature"], available_ios)
+    if climate_ios:
+        build_climate_description(
+            climate_ios, sensor_ios=sensor_ios, climate_config=config
+        )
+
+
 def check_root(spec: Spec) -> None:
     """3. 根级键：必填键、封闭键集合、version_required 与 version_modes 同在。"""
     keys = set(spec)
@@ -266,6 +379,8 @@ def check_root(spec: Spec) -> None:
         _check_cover_features(spec)
     if "lock_features" in spec:
         _check_lock_features(spec)
+    if "climate_config" in spec:
+        _check_climate_config(spec)
     if "version_modes" not in spec:
         return
     assert isinstance(spec["version_required"], bool), "version_required 须为 bool"
@@ -725,6 +840,30 @@ def _control_mapping_missing_io(spec: Spec) -> None:
     spec["cover_features"]["control_mapping"]["open"] = "P9"
 
 
+def _add_climate_config_key(spec: Spec) -> None:
+    spec["climate_config"]["power_control"] = {}
+
+
+def _unknown_hvac_mode(spec: Spec) -> None:
+    spec["climate_config"]["hvac_modes"]["modes"][9] = "eco"
+
+
+def _hvac_io_missing(spec: Spec) -> None:
+    spec["climate_config"]["hvac_modes"]["io_field"] = "P99"
+
+
+def _unknown_fan_mode(spec: Spec) -> None:
+    spec["climate_config"]["fan_modes"]["modes"][99] = "turbo"
+
+
+def _inverted_temperature_range(spec: Spec) -> None:
+    spec["climate_config"]["temperature"]["range"] = [30, 16]
+
+
+def _bool_bit_shift(spec: Spec) -> None:
+    spec["climate_config"]["hvac_modes"]["bit_shift"] = True
+
+
 def _add_lock_features_key(spec: Spec) -> None:
     spec["lock_features"]["door_state"] = {}
 
@@ -773,6 +912,26 @@ def _add_lock_virtual_entity(spec: Spec) -> None:
         ),
         pytest.param(
             "SL_LK_LS", _add_lock_virtual_entity, id="lock-features-unknown-virtual"
+        ),
+        pytest.param(
+            "V_AIR_P", _add_climate_config_key, id="climate-config-unknown-key"
+        ),
+        pytest.param(
+            "V_AIR_P", _unknown_hvac_mode, id="climate-config-unknown-hvac-mode"
+        ),
+        pytest.param(
+            "V_AIR_P", _hvac_io_missing, id="climate-config-missing-hvac-io"
+        ),
+        pytest.param(
+            "V_AIR_P", _unknown_fan_mode, id="climate-config-unknown-fan-mode"
+        ),
+        pytest.param(
+            "V_AIR_P",
+            _inverted_temperature_range,
+            id="climate-config-invalid-temp-range",
+        ),
+        pytest.param(
+            "SL_CP_AIR", _bool_bit_shift, id="climate-config-non-int-bit-shift"
         ),
     ],
 )
