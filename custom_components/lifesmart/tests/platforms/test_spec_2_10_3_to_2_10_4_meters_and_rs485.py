@@ -27,14 +27,14 @@ p85（附录 3.4 IEEE754 例值 1024913643 → 0.03685085102915764）、p86-p88�
   因此注册表里只有精确与展开的实体，共 25 个 sensor；
 - 〔配置〕PDF p67 列出 EP/EPx（x 取值为数字），但 section_2_10_4.py 仅有 EP、缺 EP*
   （既有缺口，报 PM 跟踪）；
-- 〔配置〕sensor 的 PMx 含小写 x 而不按通配符处理，设备数据没有 PMx 时不出实体
-  （sensor.py:121）；
+- 〔配置〕sensor 的 PMx 含小写 x，sensor.py:123-124 经 expand_wildcard_ios 退回精确匹配
+  （platform_detection.py:376-377），设备数据没有 PMx 时不出实体；
 - 〔配置〕IEEE754 处理器（P1、EE、EE1、EP）val 存在时只取 val（非有限 val 也不退回 v），
   缺 val 时才取 v，与 PDF p65-p67「v值可以直接使用，若不存在v值，则需要手动转换」相反
   （既有缺口）；
 - 〔配置〕友好值处理器（其余 21 个）在 type 与 val 都存在时先按 type 换算，换不出才退回
   v，再退回 val，与附录 3.5.1 p87「只有IO数据中IO.v的值不存在时需要进行转换」相反；且精度
-  取 (type >> 8)（conversion.py:64，超出 p86 的 8 位 TYPE 范围），与 p88 的
+  取 (type >> 8)（conversion.py:65，超出 p86 的 8 位 TYPE 范围），与 p88 的
   (type & 0x78) == 0x08 不同（既有缺口，报 PM 裁定）。
 """
 
@@ -771,7 +771,7 @@ class TestFriendlySensors:
 
         〔配置〕既有缺口（报 PM 裁定，本批不改生产）：logic_processors.py:242-248 先按
         type+val 换算，违背 PDF 附录 3.5.1 p87「只有IO数据中IO.v的值不存在时需要进行
-        转换」，且 conversion.py:64 按 (type >> 8) 取精度，违背 p88。
+        转换」，且 conversion.py:65 按 (type >> 8) 取精度，违背 p88。
         """
         device = _find_device(devices, RS485)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
