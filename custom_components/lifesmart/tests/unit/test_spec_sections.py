@@ -67,11 +67,13 @@ Spec = dict[str, Any]
 # platform_detection.py:183；lock_features 同为平台级元数据，复制见
 # extended_static_config_preprocessor.py:59，消费见 tests/platforms/test_lock.py:342；
 # climate_config 为 climate 平台级元数据，复制见
-# extended_static_config_preprocessor.py:57，消费见 climate.py:337。
+# extended_static_config_preprocessor.py:57，消费见 climate.py:337；
+# dynamic 为动态模式开关，消费见 extended_static_config_preprocessor.py:69、:91。
 _ROOT_KEYS = frozenset(
     {
         "name",
         "category",
+        "dynamic",
         "platforms",
         "version_modes",
         "version_required",
@@ -80,8 +82,12 @@ _ROOT_KEYS = frozenset(
         "climate_config",
     }
 )
+# cover_features.control_modes 的消费见 extended_static_config_preprocessor.py:213-225。
 _COVER_FEATURE_KEYS = frozenset(
-    {"position_feedback", "optimistic_mode", "control_mapping"}
+    {"position_feedback", "optimistic_mode", "control_mapping", "control_modes"}
+)
+_CONTROL_MODE_PLATFORMS = frozenset(
+    {"switch", "sensor", "binary_sensor", "light", "cover", "climate"}
 )
 _LOCK_FEATURE_KEYS = frozenset({"virtual_entities"})
 _LOCK_VIRTUAL_ENTITY_KEYS = frozenset({"alm_bitmask", "evtlo_data"})
@@ -228,6 +234,36 @@ def check_sections_disjoint(
     assert len(merged_devices) == sum(len(devices) for devices in section_devices)
 
 
+def _check_control_modes(control_modes: Any) -> None:
+    """control_modes：每个模式有非空 condition 与至少一个平台，平台内 IO 逐个过
+    处理器、命令与实体属性检查。"""
+    assert (
+        isinstance(control_modes, dict) and control_modes
+    ), "control_modes 须为非空 dict"
+    for mode_name, mode in control_modes.items():
+        assert isinstance(mode, dict) and mode, f"{mode_name} 须为非空 dict"
+        unknown = set(mode) - _CONTROL_MODE_PLATFORMS - {"condition"}
+        assert not unknown, f"{mode_name} 出现未登记的键：{sorted(unknown)}"
+        condition = mode.get("condition")
+        assert (
+            isinstance(condition, str) and condition
+        ), f"{mode_name}.condition 须为非空 str"
+        platforms = set(mode) - {"condition"}
+        assert platforms, f"{mode_name} 没有任何平台"
+        for platform in platforms:
+            ios = mode[platform]
+            assert (
+                isinstance(ios, dict) and ios
+            ), f"{mode_name}.{platform} 须为非空 dict"
+            for io_key, io_config in ios.items():
+                assert isinstance(
+                    io_config, dict
+                ), f"{mode_name}.{platform}.{io_key} 须为 dict"
+                check_processor_references(io_config)
+                check_commands(io_config)
+                check_entity_attributes(platform, io_config)
+
+
 def _check_cover_features(spec: Spec) -> None:
     """cover_features：键为封闭子集，开关项为 bool，映射的 IO 在 cover 平台内。"""
     features = spec["cover_features"]
@@ -237,6 +273,8 @@ def _check_cover_features(spec: Spec) -> None:
     for key in ("position_feedback", "optimistic_mode"):
         if key in features:
             assert type(features[key]) is bool, f"{key} 须为 bool：{features[key]!r}"
+    if "control_modes" in features:
+        _check_control_modes(features["control_modes"])
     if "control_mapping" not in features:
         return
     mapping = features["control_mapping"]
@@ -372,6 +410,8 @@ def check_root(spec: Spec) -> None:
     assert isinstance(spec["name"], str) and spec["name"], "name 须为非空 str"
     assert isinstance(spec["category"], str), "category 须为 str"
     assert isinstance(spec["platforms"], dict), "platforms 须为 dict"
+    if "dynamic" in spec:
+        assert type(spec["dynamic"]) is bool, f"dynamic 须为 bool：{spec['dynamic']!r}"
     assert ("version_required" in spec) == (
         "version_modes" in spec
     ), "version_required 当且仅当存在 version_modes 时出现"
@@ -840,6 +880,26 @@ def _control_mapping_missing_io(spec: Spec) -> None:
     spec["cover_features"]["control_mapping"]["open"] = "P9"
 
 
+def _non_bool_dynamic(spec: Spec) -> None:
+    spec["dynamic"] = 1
+
+
+def _control_mode_missing_condition(spec: Spec) -> None:
+    del spec["cover_features"]["control_modes"]["free_mode"]["condition"]
+
+
+def _control_mode_unknown_platform(spec: Spec) -> None:
+    spec["cover_features"]["control_modes"]["free_mode"]["fan"] = {
+        "P5": {"processor_type": "direct_value"}
+    }
+
+
+def _control_mode_missing_processor(spec: Spec) -> None:
+    del spec["cover_features"]["control_modes"]["switch_mode"]["switch"]["P2"][
+        "processor_type"
+    ]
+
+
 def _add_climate_config_key(spec: Spec) -> None:
     spec["climate_config"]["power_control"] = {}
 
@@ -903,6 +963,22 @@ def _add_lock_virtual_entity(spec: Spec) -> None:
         ),
         pytest.param(
             "SL_SW_WIN", _control_mapping_missing_io, id="control-mapping-missing-io"
+        ),
+        pytest.param("SL_P", _non_bool_dynamic, id="dynamic-non-bool"),
+        pytest.param(
+            "SL_P",
+            _control_mode_missing_condition,
+            id="control-modes-missing-condition",
+        ),
+        pytest.param(
+            "SL_P",
+            _control_mode_unknown_platform,
+            id="control-modes-unknown-platform",
+        ),
+        pytest.param(
+            "SL_P",
+            _control_mode_missing_processor,
+            id="control-modes-missing-processor",
         ),
         pytest.param(
             "SL_LK_LS", _add_lock_features_key, id="lock-features-unknown-key"

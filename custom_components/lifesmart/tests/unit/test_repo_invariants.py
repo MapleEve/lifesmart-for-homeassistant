@@ -51,21 +51,15 @@ VALID_CMD_TYPES = frozenset(
     value for name, value in vars(const).items() if name.startswith("CMD_TYPE_")
 )
 
-# Pre-existing raw gaps: the 9 switch IOs filled by
+# Pre-existing raw gaps: the 3 switch IOs filled by
 # extended_static_config_preprocessor.py (A3a-0 filled or deleted the other 24 of
-# the 33 on HEAD 1790f5a). Tighten whenever a chapter batch fixes entries; never add
-# new entries.
+# the 33 on HEAD 1790f5a; B11-1 fixed the 6 SL_P and SL_JEMA entries). Tighten
+# whenever a chapter batch fixes entries; never add new entries.
 KNOWN_MISSING_PROCESSOR_TYPE_RATCHET: frozenset[tuple[str, str, str, str]] = frozenset(
     {
-        ("SL_JEMA", "cover_features.control_modes.switch_mode", "switch", "P2"),
-        ("SL_JEMA", "cover_features.control_modes.switch_mode", "switch", "P3"),
-        ("SL_JEMA", "cover_features.control_modes.switch_mode", "switch", "P4"),
         ("SL_NATURE", "switch_mode", "switch", "P1"),
         ("SL_NATURE", "switch_mode", "switch", "P2"),
         ("SL_NATURE", "switch_mode", "switch", "P3"),
-        ("SL_P", "cover_features.control_modes.switch_mode", "switch", "P2"),
-        ("SL_P", "cover_features.control_modes.switch_mode", "switch", "P3"),
-        ("SL_P", "cover_features.control_modes.switch_mode", "switch", "P4"),
     }
 )
 
