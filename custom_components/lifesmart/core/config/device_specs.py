@@ -2798,6 +2798,8 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                         "brightness_processor": "direct_value",
                         "color_processor": "rgbw_color",
                         "commands": {
+                            "on": {"type": CMD_TYPE_ON, "val": 1},
+                            "off": {"type": CMD_TYPE_OFF, "val": 0},
                             "set_color_on": {"type": CMD_TYPE_SET_RAW_ON},
                             "set_color_off": {"type": CMD_TYPE_SET_RAW_OFF},
                         },

@@ -35,7 +35,12 @@ from custom_components.lifesmart.core.const import (
 
 from custom_components.lifesmart.core.resolver import get_device_resolver
 
-from ..utils.helpers import attach_hub, create_mock_hub, get_hub_id
+from ..utils.helpers import (
+    attach_hub,
+    create_mock_hub,
+    get_hub_id,
+    resolve_test_io_command,
+)
 from ..utils.typed_factories import create_power_meter_plug
 
 
@@ -435,9 +440,6 @@ class TestBatch6NumberAndSwitchRuntimeBranches:
 
     @pytest.mark.asyncio
     async def test_开关resolver错误会刷新并使用元数据命令(self, hass):
-        from custom_components.lifesmart.core.command_dispatch import (
-            get_io_command,
-        )
         from custom_components.lifesmart.core.resolver import get_device_resolver
         from custom_components.lifesmart.switch import (
             LifeSmartSwitch,
@@ -462,8 +464,8 @@ class TestBatch6NumberAndSwitchRuntimeBranches:
             config.model,
             build_switch_description("P1", io_config),
         )
-        expected_on = get_io_command(switch_device, "switch", "P1", "on")
-        expected_off = get_io_command(switch_device, "switch", "P1", "off")
+        expected_on = resolve_test_io_command(switch_device, "switch", "P1", "on")
+        expected_off = resolve_test_io_command(switch_device, "switch", "P1", "off")
         switch.hass = hass
         switch.entity_id = "switch.batch6"
         switch.async_write_ha_state = MagicMock()

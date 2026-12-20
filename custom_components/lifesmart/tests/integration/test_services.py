@@ -21,7 +21,6 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.lifesmart.core.command_dispatch import get_io_command_with_value
 from custom_components.lifesmart.core.const import (
     DEVICE_ID_KEY,
     DEVICE_TYPE_KEY,
@@ -39,6 +38,7 @@ from ..utils.helpers import (
     filter_devices_by_hub,
     get_hub_id,
     patched_hub_setup,
+    resolve_test_io_command,
 )
 from ..utils.typed_factories import (
     create_gen2_devices,
@@ -121,7 +121,9 @@ def _assert_translated(
 
 def _expected_press_args(device, sub_key, press_value):
     """按生产命令元数据推导 press 下发实参。"""
-    command = get_io_command_with_value(device, "switch", sub_key, "press", press_value)
+    command = resolve_test_io_command(
+        device, "switch", sub_key, "press", press_value
+    )
     return (
         device[HUB_ID_KEY],
         device[DEVICE_ID_KEY],

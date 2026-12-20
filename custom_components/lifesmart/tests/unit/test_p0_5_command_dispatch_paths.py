@@ -24,7 +24,6 @@ from custom_components.lifesmart.button import (
 from custom_components.lifesmart.core.command_dispatch import (
     _raise_for_command,
     async_run_command,
-    get_io_command,
 )
 from custom_components.lifesmart.core.client_base import LifeSmartClientBase
 from custom_components.lifesmart.core.const import DOMAIN
@@ -35,6 +34,7 @@ from custom_components.lifesmart.core.exceptions import (
 from custom_components.lifesmart.light import (
     LifeSmartBrightnessLight,
     LifeSmartDualIORGBWLight,
+    build_light_description,
 )
 from custom_components.lifesmart.number import (
     LifeSmartNumber,
@@ -53,6 +53,7 @@ from custom_components.lifesmart.core.config.effect_mappings import DYN_EFFECT_M
 from custom_components.lifesmart.tests.utils.helpers import (
     attach_hub,
     create_mock_hub,
+    resolve_test_io_command,
 )
 from custom_components.lifesmart.tests.utils.typed_factories import (
     create_gen2_devices,
@@ -77,7 +78,7 @@ async def test_sl_p_sw_button_p1_press_uses_resolved_command_metadata(hass):
 
     await button.async_press()
 
-    expected = get_io_command(device, "button", "P1", "press")
+    expected = resolve_test_io_command(device, "button", "P1", "press")
     client.async_send_single_command.assert_awaited_once_with(
         device["agt"],
         device["me"],
@@ -119,7 +120,7 @@ async def test_sl_p_sw_switch_turn_on_uses_commands_not_light_switch_helper(hass
 
     await switch.async_turn_on()
 
-    expected = get_io_command(device, "switch", "P1", "on")
+    expected = resolve_test_io_command(device, "switch", "P1", "on")
     client.async_send_single_command.assert_awaited_once_with(
         device["agt"],
         device["me"],
@@ -172,7 +173,7 @@ async def test_sl_p_sw_real_device_specs_switch_p1_command_dispatch_success(hass
 
     await switch.async_turn_on()
 
-    expected = get_io_command(device, "switch", "P1", "on")
+    expected = resolve_test_io_command(device, "switch", "P1", "on")
     client.async_send_single_command.assert_awaited_once_with(
         device["agt"], device["me"], expected.idx, expected.command_type, expected.val
     )
@@ -193,7 +194,7 @@ async def test_sl_p_sw_switch_nonzero_dispatch_result_does_not_mark_on(hass):
     assert exc_info.value.translation_key == "command_failed"
     assert exc_info.value.translation_placeholders == {"code": "23"}
 
-    expected = get_io_command(device, "switch", "P1", "on")
+    expected = resolve_test_io_command(device, "switch", "P1", "on")
     client.async_send_single_command.assert_awaited_once_with(
         device["agt"], device["me"], expected.idx, expected.command_type, expected.val
     )
@@ -209,61 +210,6 @@ def _command_device(devtype: str = "P0_5_DEV") -> dict:
         "name": "P0-5 Device",
         "data": {"P1": {"type": 0, "val": 1, "name": "P1"}},
     }
-
-
-def _synthetic_light_state(io_config: dict, raw_data: dict) -> dict:
-    """PURE UNIT/SYNTHETIC strict light-state parser result."""
-    is_on = bool(raw_data.get("type", 0) & 1)
-    return {
-        "is_on": is_on,
-        "brightness": raw_data.get("val") if is_on else 0,
-        "rgb_color": None,
-        "rgbw_color": None,
-        "color_temp": None,
-        "effect": None,
-    }
-
-
-def _patch_command_resolver(monkeypatch, commands: dict) -> MagicMock:
-    """PURE UNIT/SYNTHETIC resolver patch; never release-positive evidence."""
-    resolver = MagicMock()
-    # The caller-supplied commands are fake metadata for branch isolation only.
-    # They intentionally prove that production code consumes resolved metadata;
-    # they do not assert any real LifeSmart device command type/val mapping.
-    resolver.get_io_config.return_value = {
-        "description": "p0-5 command test io",
-        "data_type": "binary_switch",
-        "rw": "rw",
-        "commands": commands,
-    }
-    monkeypatch.setattr(
-        "custom_components.lifesmart.core.command_dispatch.get_device_resolver",
-        lambda: resolver,
-    )
-    return resolver
-
-
-def _patch_synthetic_light_constructor_config(
-    monkeypatch, light_module, commands_by_io: dict
-) -> None:
-    """PURE UNIT/SYNTHETIC light constructor seam; not release-positive metadata."""
-
-    def _synthetic_require_light_io_config(
-        raw_device: dict, io_key: str | None
-    ) -> dict:
-        return {
-            "description": f"synthetic P0-5 light {io_key} io",
-            "data_type": "binary_switch",
-            "rw": "rw",
-            "processor_type": "type_bit_0_switch",
-            "commands": commands_by_io.get(io_key, {}),
-        }
-
-    monkeypatch.setattr(
-        light_module,
-        "_require_light_io_config",
-        _synthetic_require_light_io_config,
-    )
 
 
 def _patch_platform_resolver(
@@ -431,26 +377,21 @@ async def test_number_set_value_uses_resolved_command_metadata(hass):
 
 
 @pytest.mark.asyncio
-async def test_light_brightness_turn_on_uses_resolved_command_metadata(
-    monkeypatch, hass
-):
-    """Light single-command writes must use resolver command metadata type."""
-    import custom_components.lifesmart.light as light_module
-
+async def test_light_brightness_turn_on_uses_resolved_command_metadata(hass):
+    """Light single-command writes must use the command metadata in the description."""
     device = _command_device("P0_5_LIGHT_BRIGHTNESS")
-    resolver = _patch_command_resolver(
-        monkeypatch,
-        {"set_brightness": {"idx": "LIGHT_META", "type": 941}},
-    )
     # PURE UNIT/SYNTHETIC: fake devtype P0_5_LIGHT_BRIGHTNESS is a command
-    # dispatch seam only. Patch constructor config explicitly so production's
-    # strict resolver is not asked to resolve fake metadata.
-    _patch_synthetic_light_constructor_config(
-        monkeypatch,
-        light_module,
-        {"P1": {"set_brightness": {"idx": "LIGHT_META", "type": 941}}},
+    # dispatch seam only; the fake IO config is not release-positive evidence.
+    description = build_light_description(
+        "P1",
+        {
+            "P1": {
+                "data_type": "brightness_light",
+                "processor_type": "direct_value",
+                "commands": {"set_brightness": {"idx": "LIGHT_META", "type": 941}},
+            }
+        },
     )
-    monkeypatch.setattr(light_module, "process_light_state", _synthetic_light_state)
     client = SimpleNamespace(
         async_send_single_command=AsyncMock(return_value=0),
         turn_on_light_switch_async=AsyncMock(
@@ -460,36 +401,30 @@ async def test_light_brightness_turn_on_uses_resolved_command_metadata(
             side_effect=AssertionError("legacy light helper used")
         ),
     )
-    light = LifeSmartBrightnessLight(device, client, "entry-p0-5", "P1")
+    entry = attach_hub(hass, create_mock_hub([device], client), entry_id="entry-p0-5")
+    light = LifeSmartBrightnessLight(entry, device, "P0_5_LIGHT", description)
     light.hass = hass
     light.entity_id = "light.p0_5_brightness"
     light.async_write_ha_state = MagicMock()
-    resolver.get_io_config.reset_mock()
 
     await light.async_turn_on(brightness=66)
 
-    resolver.get_io_config.assert_has_calls(
-        [call(device, "light", "P1"), call(device, "light", "P1")]
-    )
     client.async_send_single_command.assert_awaited_once_with(
         "hub-p0-5", "device-p0-5", "LIGHT_META", 941, 66
     )
     client.turn_on_light_switch_async.assert_not_awaited()
     client.turn_off_light_switch_async.assert_not_awaited()
+    assert light.brightness == 66
 
 
 @pytest.mark.asyncio
-async def test_light_dual_rgbw_effect_uses_resolved_multi_command_metadata(
-    monkeypatch, hass
-):
+async def test_light_dual_rgbw_effect_uses_resolved_multi_command_metadata(hass):
     """PURE UNIT/SYNTHETIC: fake dual-IO light must use fake per-IO metadata."""
-    import custom_components.lifesmart.light as light_module
-
     # PURE UNIT / SYNTHETIC fixture only:
     # - P0_5_LIGHT_DUAL is a deliberately fake device label for this unit test.
-    # - Command metadata 951/952 is deliberately fake resolver output.
+    # - Command metadata 951/952 is deliberately fake IO config output.
     # - RGBW_META/DYN_META are not release-positive metadata evidence.
-    # - Do not treat this test wording as a production device or official command source.
+    # - Do not treat this as a production device or official command source.
     device = {
         "agt": "hub-p0-5",
         "me": "device-p0-5",
@@ -500,38 +435,30 @@ async def test_light_dual_rgbw_effect_uses_resolved_multi_command_metadata(
             "DYN": {"type": 0, "val": 0, "name": "Synthetic DYN"},
         },
     }
-    resolver = MagicMock()
-    resolver.get_io_config.side_effect = lambda raw_device, platform, io_key: {
-        "RGBW": {"commands": {"on": {"idx": "RGBW_META", "type": 951, "val": 7}}},
-        "DYN": {"commands": {"set_effect_on": {"idx": "DYN_META", "type": 952}}},
-    }[io_key]
-    monkeypatch.setattr(
-        "custom_components.lifesmart.core.command_dispatch.get_device_resolver",
-        lambda: resolver,
-    )
-    # PURE UNIT/SYNTHETIC: P0_5_LIGHT_DUAL/RGBW/DYN are fake branch fixtures.
-    # Provide explicit constructor metadata locally instead of making the
-    # production strict resolver look up the fake devtype.
-    _patch_synthetic_light_constructor_config(
-        monkeypatch,
-        light_module,
+    description = build_light_description(
+        "RGBW",
         {
-            "RGBW": {"on": {"idx": "RGBW_META", "type": 951, "val": 7}},
-            "DYN": {"set_effect_on": {"idx": "DYN_META", "type": 952}},
+            "RGBW": {
+                "data_type": "dual_rgbw_light",
+                "processor_type": "direct_value",
+                "commands": {"on": {"idx": "RGBW_META", "type": 951, "val": 7}},
+            },
+            "DYN": {
+                "data_type": "dynamic_effect",
+                "processor_type": "direct_value",
+                "commands": {"set_effect_on": {"idx": "DYN_META", "type": 952}},
+            },
         },
     )
-    monkeypatch.setattr(light_module, "process_light_state", _synthetic_light_state)
     client = SimpleNamespace(async_send_multi_command=AsyncMock(return_value=0))
-    light = LifeSmartDualIORGBWLight(device, client, "entry-p0-5", "RGBW", "DYN")
+    entry = attach_hub(hass, create_mock_hub([device], client), entry_id="entry-p0-5")
+    light = LifeSmartDualIORGBWLight(entry, device, "P0_5_LIGHT_DUAL", description)
     light.hass = hass
     light.entity_id = "light.p0_5_dual"
     light.async_write_ha_state = MagicMock()
 
     await light.async_turn_on(effect="魔力红")
 
-    resolver.get_io_config.assert_has_calls(
-        [call(device, "light", "RGBW"), call(device, "light", "DYN")]
-    )
     client.async_send_multi_command.assert_awaited_once_with(
         "hub-p0-5",
         "device-p0-5",
