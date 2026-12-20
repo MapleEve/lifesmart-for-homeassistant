@@ -1193,6 +1193,89 @@ def create_air_purifier_mfresh() -> Dict[str, Any]:
     )
 
 
+# ============================================================================
+# === 2.8 智能门锁（规格基线 B9 命名工厂，每次调用返回全新的 dict） ===
+# ============================================================================
+
+
+def _lock_2_8_1_data(bat: int, alm: int) -> Dict[str, Any]:
+    """2.8.1 门锁 5 个 IO 的数据（BAT、ALM、EVTLO、HISLK、EVTOP）。"""
+    return {
+        "BAT": {"val": bat},
+        "ALM": {"val": alm},
+        "EVTLO": {"type": 0, "val": 4121},
+        "HISLK": {"type": 1, "val": 4101},
+        "EVTOP": {"type": 0x4E, "val": 0x01000203},
+    }
+
+
+def create_lock_sl_lk_ls() -> Dict[str, Any]:
+    """创建 SL_LK_LS 智能门锁（规格基线 2.8.1，电量 88，无告警，EVTLO 为已上锁）。"""
+    return _device(
+        "lock_sl_lk_ls", "SL_LK_LS", "Smart Lock LS", _lock_2_8_1_data(88, 0)
+    )
+
+
+def create_lock_sl_lk_gtm() -> Dict[str, Any]:
+    """创建 SL_LK_GTM 智能门锁（规格基线 2.8.1，电量 82，告警值 2）。"""
+    return _device(
+        "lock_sl_lk_gtm", "SL_LK_GTM", "Smart Lock GTM", _lock_2_8_1_data(82, 2)
+    )
+
+
+def create_lock_sl_lk_ag() -> Dict[str, Any]:
+    """创建 SL_LK_AG 智能门锁（规格基线 2.8.1，电量 76，无告警）。"""
+    return _device(
+        "lock_sl_lk_ag", "SL_LK_AG", "Smart Lock AG", _lock_2_8_1_data(76, 0)
+    )
+
+
+def create_lock_sl_lk_sg() -> Dict[str, Any]:
+    """创建 SL_LK_SG 智能门锁（规格基线 2.8.1，电量 90，无告警）。"""
+    return _device(
+        "lock_sl_lk_sg", "SL_LK_SG", "Smart Lock SG", _lock_2_8_1_data(90, 0)
+    )
+
+
+def create_lock_sl_lk_yl() -> Dict[str, Any]:
+    """创建 SL_LK_YL 智能门锁（规格基线 2.8.1，电量 64，无告警）。"""
+    return _device(
+        "lock_sl_lk_yl", "SL_LK_YL", "Smart Lock YL", _lock_2_8_1_data(64, 0)
+    )
+
+
+def create_lock_sl_lk_ty() -> Dict[str, Any]:
+    """创建 SL_LK_TY 智能门锁 C100（规格基线 2.8.2，EVTLO 为已解锁，无门铃消息）。"""
+    return _device(
+        "lock_sl_lk_ty",
+        "SL_LK_TY",
+        "Smart Lock C100",
+        {
+            "BAT": {"val": 92},
+            "ALM": {"val": 0},
+            "EVTLO": {"type": 1, "val": 8234},
+            "EVTBELL": {"type": 0, "val": 0},
+            "HISLK": {"type": 0, "val": 4101},
+        },
+    )
+
+
+def create_lock_sl_lk_dj() -> Dict[str, Any]:
+    """创建 SL_LK_DJ 智能门锁 C200（规格基线 2.8.2，EVTLO 为已上锁，有门铃消息）。"""
+    return _device(
+        "lock_sl_lk_dj",
+        "SL_LK_DJ",
+        "Smart Lock C200",
+        {
+            "BAT": {"val": 85},
+            "ALM": {"val": 0},
+            "EVTLO": {"type": 0, "val": 4121},
+            "EVTBELL": {"type": 1, "val": 0},
+            "HISLK": {"type": 1, "val": 4101},
+        },
+    )
+
+
 # 10. SL_LK_LS - 智能门锁 (Lock平台，安全设备)
 def create_smart_lock() -> Dict[str, Any]:
     """
