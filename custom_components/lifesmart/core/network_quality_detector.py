@@ -1712,8 +1712,15 @@ def calculate_reconnect_delay(
     network_quality = _validate_network_quality_level(network_quality)
 
     # 基础延迟计算（改进的指数退避）
-    delay = base_delay * (config["backoff_multiplier"] ** (attempt - 1))
-    delay = min(delay, config["max_backoff_seconds"])
+    max_backoff = config["max_backoff_seconds"]
+    multiplier = config["backoff_multiplier"]
+    if attempt <= 1 or base_delay <= 0 or multiplier <= 1:
+        delay = min(base_delay, max_backoff)
+    else:
+        try:
+            delay = min(base_delay * (multiplier ** (attempt - 1)), max_backoff)
+        except OverflowError:
+            delay = max_backoff
 
     # 根据网络质量调整
     if network_quality == "fast":

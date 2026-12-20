@@ -261,8 +261,16 @@ class LifeSmartTCPClient(LifeSmartClientBase):
                                 _LOGGER.info(
                                     "成功加载 %d 个本地设备。", len(self.devices)
                                 )
+                                reconnected = self.device_ready.is_set()
                                 self.device_ready.set()  # 通知 get_all_device_async 可以返回了
                                 stage = "loaded"
+                                if reconnected and callback and callable(callback):
+                                    await callback(
+                                        {
+                                            "type": "refresh",
+                                            "devices": list(self.devices.values()),
+                                        }
+                                    )
                             else:  # 实时状态推送
                                 if schg := safe_get(decoded, 1, "_schg"):
                                     _LOGGER.debug(

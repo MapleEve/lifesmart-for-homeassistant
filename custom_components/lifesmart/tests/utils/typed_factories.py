@@ -952,6 +952,7 @@ def create_mock_oapi_client(*, spec=None):
     mock_client.async_refresh_token = AsyncMock()
     mock_client.async_get_all_devices = AsyncMock()
     mock_client.login_async = AsyncMock()
+    mock_client.async_get_scene_list = AsyncMock(return_value=[])
 
     # 同步方法使用普通Mock（返回值）
     mock_client.get_wss_url = MagicMock(return_value=DEFAULT_TEST_VALUES["wss_url"])

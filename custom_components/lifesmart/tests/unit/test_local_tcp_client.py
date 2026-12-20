@@ -1574,3 +1574,123 @@ class TestRealFrameEndToEnd:
             await asyncio.wait_for(connect_task, timeout=1.0)
         except asyncio.CancelledError:
             pass
+
+
+# ==================== 重连后全量刷新回调测试类 ====================
+
+
+class TestReconnectRefreshCallback:
+    """测试本地连接重连后回调全量设备刷新。"""
+
+    @staticmethod
+    def _device_list_packet(protocol, l1_val):
+        """构造只含设备 1（L1 开关值为 l1_val）的设备列表包。"""
+        return protocol.encode(
+            [
+                {},
+                {
+                    "ret": [
+                        0,
+                        {
+                            "eps": {
+                                PROTOCOL_TEST_VALUES["test_device_1"]: {
+                                    "cls": "SL_SW_IF3",
+                                    "name": "三路开关",
+                                    "_chd": {
+                                        "m": {
+                                            "_chd": {
+                                                "L1": {
+                                                    "name": "{$EPN} 按钮 1",
+                                                    "val": l1_val,
+                                                    "type": CMD_TYPE_ON,
+                                                },
+                                            }
+                                        }
+                                    },
+                                },
+                            }
+                        },
+                    ]
+                },
+            ]
+        )
+
+    @pytest.mark.asyncio
+    async def test_initial_load_does_not_call_refresh_callback(
+        self, mock_connection, sample_packets
+    ):
+        """首次连接加载设备时不触发 refresh 回调。"""
+        reader, _writer, _mock_open = mock_connection
+        client = LifeSmartTCPClient("host", 1234, "user", "pass")
+        callback = AsyncMock()
+
+        connect_task = asyncio.create_task(client.async_connect(callback))
+        reader.feed_data(sample_packets["login_success"])
+        reader.feed_data(sample_packets["device_list"])
+        await asyncio.wait_for(client.device_ready.wait(), timeout=1.0)
+        await asyncio.sleep(0.05)
+
+        assert len(client.devices) == 2, "首次加载应得到 2 个设备"
+        callback.assert_not_called()
+
+        client.disconnect()
+        try:
+            await asyncio.wait_for(connect_task, timeout=1.0)
+        except asyncio.CancelledError:
+            pass
+
+    @pytest.mark.asyncio
+    async def test_reconnect_calls_refresh_callback_with_updated_devices(
+        self, mock_connection, protocol, sample_packets
+    ):
+        """断线重连后重新加载设备，回调 refresh 并带上更新后的设备状态。"""
+        reader1, writer1, mock_open = mock_connection
+        reader2 = asyncio.StreamReader()
+        writer2 = MagicMock()
+        writer2.write = MagicMock()
+        writer2.drain = AsyncMock()
+        writer2.close = MagicMock()
+        writer2.wait_closed = AsyncMock()
+        writer2.is_closing = MagicMock(return_value=False)
+        mock_open.side_effect = [(reader1, writer1), (reader2, writer2)]
+
+        client = LifeSmartTCPClient("host", 1234, "user", "pass")
+        refreshed = asyncio.Event()
+        callback = AsyncMock(side_effect=lambda _data: refreshed.set())
+        real_sleep = asyncio.sleep
+
+        async def fast_sleep(_delay):
+            await real_sleep(0)
+
+        with patch(
+            "custom_components.lifesmart.core.client.local_tcp_client.asyncio.sleep",
+            side_effect=fast_sleep,
+        ):
+            connect_task = asyncio.create_task(client.async_connect(callback))
+            reader1.feed_data(sample_packets["login_success"])
+            reader1.feed_data(self._device_list_packet(protocol, 1))
+            await asyncio.wait_for(client.device_ready.wait(), timeout=1.0)
+            callback.assert_not_called()
+            device_id = PROTOCOL_TEST_VALUES["test_device_1"]
+            assert client.devices[device_id]["data"]["L1"]["val"] == 1
+
+            # 第二条连接已备好登录与更新后的设备列表；第一条连接收到 EOF 触发重连
+            reader2.feed_data(sample_packets["login_success"])
+            reader2.feed_data(self._device_list_packet(protocol, 0))
+            reader1.feed_eof()
+            await asyncio.wait_for(refreshed.wait(), timeout=1.0)
+
+            callback.assert_awaited_once()
+            (payload,) = callback.await_args.args
+            assert payload["type"] == "refresh"
+            assert payload["devices"] == list(client.devices.values())
+            assert len(payload["devices"]) == 1
+            assert payload["devices"][0]["me"] == device_id
+            assert payload["devices"][0]["data"]["L1"]["val"] == 0
+            assert mock_open.await_count == 2, "应重新建立过一次连接"
+
+            client.disconnect()
+            try:
+                await asyncio.wait_for(connect_task, timeout=1.0)
+            except asyncio.CancelledError:
+                pass

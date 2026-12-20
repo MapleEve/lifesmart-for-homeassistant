@@ -193,3 +193,17 @@ def test_reconnect_delay_uses_quality_bounds_and_optional_jitter(monkeypatch):
         calculate_reconnect_delay(1, 2, "unknown", add_jitter=False)
     with pytest.raises(ValueError, match="Invalid network quality"):
         calculate_reconnect_delay(1, 2, "auto", add_jitter=False)
+
+
+@pytest.mark.parametrize("attempt", [5000, 100000])
+@pytest.mark.parametrize(
+    ("quality", "factor"), [("fast", 0.7), ("normal", 1.0), ("slow", 1.3)]
+)
+def test_reconnect_delay_huge_attempt_is_capped_without_overflow(
+    attempt, quality, factor
+):
+    capped = WS_RECONNECT_CONFIG["max_backoff_seconds"]
+
+    delay = calculate_reconnect_delay(attempt, 2, quality, add_jitter=False)
+
+    assert delay == max(1.0, capped * factor)
