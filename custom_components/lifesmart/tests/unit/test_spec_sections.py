@@ -64,7 +64,8 @@ Spec = dict[str, Any]
 # name :49、platforms :51、version_modes :64、category :93、
 # version_required :97；cover_features 为平台级元数据，复制见
 # extended_static_config_preprocessor.py:58，消费见 cover.py:153、
-# platform_detection.py:183。
+# platform_detection.py:183；lock_features 同为平台级元数据，复制见
+# extended_static_config_preprocessor.py:59，消费见 tests/platforms/test_lock.py:342。
 _ROOT_KEYS = frozenset(
     {
         "name",
@@ -73,11 +74,14 @@ _ROOT_KEYS = frozenset(
         "version_modes",
         "version_required",
         "cover_features",
+        "lock_features",
     }
 )
 _COVER_FEATURE_KEYS = frozenset(
     {"position_feedback", "optimistic_mode", "control_mapping"}
 )
+_LOCK_FEATURE_KEYS = frozenset({"virtual_entities"})
+_LOCK_VIRTUAL_ENTITY_KEYS = frozenset({"alm_bitmask", "evtlo_data"})
 _COVER_ACTIONS = frozenset({"open", "close", "stop", "set_position"})
 _REQUIRED_ROOT_KEYS = frozenset({"name", "category", "platforms"})
 _VERSION_ITEM_KEYS = frozenset({"name", "platforms"})
@@ -231,6 +235,20 @@ def _check_cover_features(spec: Spec) -> None:
         assert io_key in cover_ios, f"{action} 映射的 IO 不在 cover：{io_key!r}"
 
 
+def _check_lock_features(spec: Spec) -> None:
+    """lock_features：键为封闭子集，virtual_entities 为非空 dict 且值均为非空 dict。"""
+    features = spec["lock_features"]
+    assert isinstance(features, dict) and features, "lock_features 须为非空 dict"
+    unknown = set(features) - _LOCK_FEATURE_KEYS
+    assert not unknown, f"lock_features 出现未登记的键：{sorted(unknown)}"
+    entities = features.get("virtual_entities")
+    assert isinstance(entities, dict) and entities, "virtual_entities 须为非空 dict"
+    unknown = set(entities) - _LOCK_VIRTUAL_ENTITY_KEYS
+    assert not unknown, f"virtual_entities 出现未登记的键：{sorted(unknown)}"
+    for name, entity in entities.items():
+        assert isinstance(entity, dict) and entity, f"{name} 须为非空 dict"
+
+
 def check_root(spec: Spec) -> None:
     """3. 根级键：必填键、封闭键集合、version_required 与 version_modes 同在。"""
     keys = set(spec)
@@ -246,6 +264,8 @@ def check_root(spec: Spec) -> None:
     ), "version_required 当且仅当存在 version_modes 时出现"
     if "cover_features" in spec:
         _check_cover_features(spec)
+    if "lock_features" in spec:
+        _check_lock_features(spec)
     if "version_modes" not in spec:
         return
     assert isinstance(spec["version_required"], bool), "version_required 须为 bool"
@@ -705,6 +725,18 @@ def _control_mapping_missing_io(spec: Spec) -> None:
     spec["cover_features"]["control_mapping"]["open"] = "P9"
 
 
+def _add_lock_features_key(spec: Spec) -> None:
+    spec["lock_features"]["door_state"] = {}
+
+
+def _empty_lock_virtual_entities(spec: Spec) -> None:
+    spec["lock_features"]["virtual_entities"] = {}
+
+
+def _add_lock_virtual_entity(spec: Spec) -> None:
+    spec["lock_features"]["virtual_entities"]["battery_data"] = {"x": 1}
+
+
 @pytest.mark.parametrize(
     ("devtype", "corrupt"),
     [
@@ -732,6 +764,15 @@ def _control_mapping_missing_io(spec: Spec) -> None:
         ),
         pytest.param(
             "SL_SW_WIN", _control_mapping_missing_io, id="control-mapping-missing-io"
+        ),
+        pytest.param(
+            "SL_LK_LS", _add_lock_features_key, id="lock-features-unknown-key"
+        ),
+        pytest.param(
+            "SL_LK_LS", _empty_lock_virtual_entities, id="lock-features-empty-virtual"
+        ),
+        pytest.param(
+            "SL_LK_LS", _add_lock_virtual_entity, id="lock-features-unknown-virtual"
         ),
     ],
 )

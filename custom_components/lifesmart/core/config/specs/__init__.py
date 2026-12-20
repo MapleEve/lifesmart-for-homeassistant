@@ -47,6 +47,8 @@ from . import (
     section_2_6_15,
     section_2_6_16,
     section_2_7,
+    section_2_8_1,
+    section_2_8_2,
 )
 
 SECTIONS: Final = (
@@ -89,6 +91,8 @@ SECTIONS: Final = (
     section_2_6_15,
     section_2_6_16,
     section_2_7,
+    section_2_8_1,
+    section_2_8_2,
 )
 SECTION_DEVICES: Final[dict[str, dict[str, Any]]] = {
     devtype: spec for section in SECTIONS for devtype, spec in section.DEVICES.items()
