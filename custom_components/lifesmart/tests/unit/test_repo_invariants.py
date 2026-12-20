@@ -70,32 +70,13 @@ KNOWN_MISSING_PROCESSOR_TYPE_RATCHET: frozenset[tuple[str, str, str, str]] = fro
 )
 
 # Pre-existing invalid command types on HEAD 1790f5a: _UNSPLIT_DEVICES platform
-# IOs plus SL_FCU bitmask_config bit definitions (26 entries). Remove entries as
-# their chapter batches fix them; never add new entries.
+# IOs plus SL_FCU bitmask_config bit definitions (21 entries; A3-6 fixed the 5
+# SL_FCU climate command types). Remove entries as their chapter batches fix them;
+# never add new entries.
 KNOWN_INVALID_COMMAND_TYPES_RATCHET: frozenset[tuple[str, str, str, Any]] = (
     frozenset(
         {
             ("SL_SC_CH", "platforms.number.io_configs.P2", "set_sensitivity", 0x8D),
-            ("SL_FCU", "platforms.climate.io_configs.P1", "off", "CMD_TYPE_OFF"),
-            ("SL_FCU", "platforms.climate.io_configs.P1", "on", "CMD_TYPE_ON"),
-            (
-                "SL_FCU",
-                "platforms.climate.io_configs.P7",
-                "set_config",
-                "CMD_TYPE_SET_VAL",
-            ),
-            (
-                "SL_FCU",
-                "platforms.climate.io_configs.P8",
-                "set_temperature",
-                "CMD_TYPE_SET_TEMP_FCU",
-            ),
-            (
-                "SL_FCU",
-                "platforms.climate.io_configs.P9",
-                "set_config",
-                "CMD_TYPE_SET_CONFIG",
-            ),
         }
         | {
             (

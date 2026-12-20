@@ -1,16 +1,13 @@
-"""
-针对 LifeSmart 覆盖物 (Cover) 平台的单元和集成测试。
+"""LifeSmart cover 平台测试：描述构造、状态推断、命令下发与错误映射。
 
-此测试套件旨在全面验证 LifeSmartCover 实体的行为，包括：
-- 平台设置逻辑，特别是对通用控制器和设备排除的处理。
-- 不同设备类型（定位、非定位、车库门）的属性初始化。
-- 服务调用（开、关、停、设置位置）及其乐观更新（Optimistic Update）效果。
-- 通过 dispatcher 接收到状态更新后，实体状态的精确解析，
-  包括对定位窗帘位置和移动方向的解析，以及对非定位窗帘停止后状态的判断。
-- 对边界条件（如数据缺失）的容错能力。
+设备依据规格书 v2.32：SL_DOOYA（第 27 页）、SL_ETDOOR（第 69 页）、
+SL_SW_WIN、SL_CN_IF（第 25-26 页）。
 """
 
-from unittest.mock import MagicMock, patch
+import copy
+from contextlib import ExitStack, asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.components.cover import (
@@ -23,620 +20,863 @@ from homeassistant.components.cover import (
     SERVICE_STOP_COVER,
     CoverDeviceClass,
     CoverEntityFeature,
+    CoverState,
 )
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import (
+    ATTR_ASSUMED_STATE,
     ATTR_ENTITY_ID,
-    STATE_CLOSED,
-    STATE_CLOSING,
-    STATE_OPEN,
-    STATE_OPENING,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+import custom_components.lifesmart.cover as cover_module
 from custom_components.lifesmart.core.const import (
     CMD_TYPE_OFF,
     CMD_TYPE_ON,
-    DEVICE_TYPE_KEY,
-    HUB_ID_KEY,
+    CMD_TYPE_SET_CONFIG,
+    CMD_TYPE_SET_VAL,
+    DOMAIN,
     LIFESMART_SIGNAL_UPDATE_ENTITY,
+    MANUFACTURER,
 )
-from ..utils.typed_factories import create_gen2_devices
-from ..utils.helpers import (
-    attach_hub,
-    find_test_device,
-    get_entity_unique_id,
-    create_mock_hub,
-    set_hub_devices,
+from custom_components.lifesmart.core.exceptions import (
+    LifeSmartAPIError,
+    LifeSmartAuthError,
 )
+from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.resolver import get_device_resolver
+from custom_components.lifesmart.cover import (
+    LifeSmartCover,
+    LifeSmartCoverEntityDescription,
+    build_cover_description,
+)
+from ..utils.helpers import get_hub_id, patched_hub_setup
+from ..utils.typed_factories import create_gen2_devices, create_mock_config_data
+
+_ENTRY_ID = "cover_a36_entry"
+_MOVING_OPENING = 50 | 0x80
 
 
-@pytest.fixture
-def mock_cover_devices_only():
-    """Provide strict Gen2 cover fixtures matching the current static config."""
-    devices = create_gen2_devices(["SL_DOOYA", "SL_SW_WIN"])
+# ==================== 测试辅助 ====================
 
-    dooya = find_test_device(devices, "SL_DOOYA")
-    dooya["agt"] = TestPositionalCover.HUB_ID
-    dooya["me"] = TestPositionalCover.DEVICE_ME
 
-    switch = find_test_device(devices, "SL_SW_WIN")
-    switch["agt"] = TestPositionalCover.HUB_ID
-    switch["me"] = TestNonPositionalCover.DEVICE_ME
-    switch["name"] = "Curtain Control Switch"
-    switch["data"] = {
-        "OP": {"type": CMD_TYPE_OFF, "val": 0},
-        "CL": {"type": CMD_TYPE_OFF, "val": 0},
-        "ST": {"type": CMD_TYPE_OFF, "val": 0},
+def _client(return_code: int = 0) -> MagicMock:
+    """各下发方法返回 return_code 的客户端替身。"""
+    client = MagicMock()
+    client.async_send_single_command = AsyncMock(return_value=return_code)
+    return client
+
+
+def _dooya(data: dict | None = None) -> dict:
+    """SL_DOOYA 工厂设备；P1 为状态、P2 为控制。"""
+    device = create_gen2_devices(["SL_DOOYA"])[0]
+    if data is not None:
+        device["data"] = data
+    return device
+
+
+def _sw_win(data: dict | None = None) -> dict:
+    """SL_SW_WIN 工厂设备；data 为 None 时不带任何 cover IO 数据。"""
+    device = create_gen2_devices(["SL_SW_WIN"])[0]
+    device["data"] = {} if data is None else data
+    return device
+
+
+def _etdoor(data: dict | None = None) -> dict:
+    """SL_ETDOOR 工厂设备；P1 灯光、P2 车库门状态、P3 车库门控制。"""
+    device = create_gen2_devices(["SL_ETDOOR"])[0]
+    if data is not None:
+        device["data"] = data
+    return device
+
+
+def _cn_if(data: dict | None = None) -> dict:
+    """SL_CN_IF 不在工厂里，直接构造。"""
+    return {
+        "agt": get_hub_id(0),
+        "me": "cn_if_a36",
+        "devtype": "SL_CN_IF",
+        "name": "Flow Curtain",
+        "data": data or {},
+        "stat": 1,
+        "ver": "0.0.0.7",
     }
-    return devices
 
 
-@pytest.fixture(autouse=True)
-def patch_cover_resolution_result_unwrap(monkeypatch):
-    """Keep cover tests aligned with the current strict Gen2 resolver result shape."""
-    from custom_components.lifesmart import cover as cover_platform
-    from custom_components.lifesmart.core.config.device_specs import _RAW_DEVICE_DATA
-    from custom_components.lifesmart.core.platform import platform_detection
-    from custom_components.lifesmart.core.resolver import get_device_resolver
-
-    def _strict_gen2_enhanced_io_config(device: dict, sub_key: str) -> dict | None:
-        resolver = get_device_resolver()
-        platform_config = resolver.get_platform_config(device, "cover")
-        if not isinstance(platform_config, dict) or not platform_config:
-            return None
-
-        io_config = platform_config.get(sub_key)
-        if not isinstance(io_config, dict) or not io_config.get("description"):
-            return None
-
-        enhanced_config = {
-            "description": io_config.get("description"),
-            "data_type": io_config.get("data_type"),
-            "rw": io_config.get("rw"),
-            "device_class": io_config.get("device_class"),
-            "conversion": io_config.get("conversion"),
-            "processor_type": io_config.get("processor_type"),
-        }
-
-        result = resolver.resolve_device_config(device)
-        raw_mapping = result.source_mapping if result and result.success else None
-        if isinstance(raw_mapping, dict):
-            cover_features = raw_mapping.get("cover_features", {})
-            if cover_features:
-                enhanced_config["cover_features"] = cover_features
-        return enhanced_config
-
-    monkeypatch.setattr(
-        cover_platform, "_get_enhanced_io_config", _strict_gen2_enhanced_io_config
-    )
-
-    def _strict_gen2_cover_control_mapping(device: dict) -> dict[str, str]:
-        raw_mapping = _RAW_DEVICE_DATA.get(device.get(DEVICE_TYPE_KEY), {})
-        cover_features = raw_mapping.get("cover_features", {})
-        control_mapping = cover_features.get("control_mapping", {})
-        if isinstance(control_mapping, dict):
-            return {
-                action: io_key
-                for action, io_key in control_mapping.items()
-                if isinstance(action, str) and isinstance(io_key, str)
-            }
-        return {}
-
-    monkeypatch.setattr(
-        platform_detection,
-        "_get_cover_control_mapping",
-        _strict_gen2_cover_control_mapping,
+def _description_for(device: dict, sub_key: str) -> LifeSmartCoverEntityDescription:
+    """用真实解析器的设备配置构造描述。"""
+    config = get_device_resolver().resolve_device_config(device).device_config
+    return build_cover_description(
+        sub_key,
+        config.platforms["cover"],
+        (config.source_mapping or {}).get("cover_features"),
     )
 
 
-# ==================== 测试套件 ====================
+def _unit_cover(
+    device: dict, sub_key: str, client: MagicMock | None = None
+) -> LifeSmartCover:
+    """不经 hass 直接构造实体，写状态改为 MagicMock。"""
+    client = client or _client()
+    hub = SimpleNamespace(
+        get_client=lambda: client,
+        gateway_device_id=lambda agt: None,
+        get_device=lambda agt, me: device,
+    )
+    cover = LifeSmartCover(
+        SimpleNamespace(runtime_data=hub),
+        device,
+        device["devtype"],
+        _description_for(device, sub_key),
+    )
+    cover.async_write_ha_state = MagicMock()
+    return cover
 
 
-class TestCoverSetup:
-    """测试 cover 平台的设置和实体创建逻辑。"""
+def _entity_id(hass: HomeAssistant, device: dict, key: str) -> str | None:
+    """按 unique_id 取 cover 实体的 entity_id，不存在时为 None。"""
+    return er.async_get(hass).async_get_entity_id(
+        COVER_DOMAIN,
+        DOMAIN,
+        generate_unique_id(device["devtype"], device["agt"], device["me"], key),
+    )
 
-    @pytest.mark.asyncio
-    async def test_setup_entry_creates_all_entities(
-        self,
-        hass: HomeAssistant,
-        setup_integration_cover_only: ConfigEntry,
-        mock_cover_devices_only,
-    ):
-        """
-        测试平台设置是否为所有支持的窗帘设备（包括通用控制器）创建了实体。
 
-        这是一个“快乐路径”测试，验证在标准配置下，所有符合条件的覆盖物设备
-        都被成功加载为 Home Assistant 中的 cover 实体。
-        """
-        active_covers = [
-            s for s in hass.states.async_all(COVER_DOMAIN) if s.state != "unavailable"
-        ]
-        assert len(active_covers) == 3
-        assert (
-            hass.states.get("cover.dooya_curtain_motor_p1") is not None
-        ), "DOOYA窗帘实体应该存在"
-        assert (
-            hass.states.get("cover.dooya_curtain_motor_p2") is not None
-        ), "DOOYA位置控制实体应该存在"
-        assert (
-            hass.states.get("cover.curtain_control_switch_op") is not None
-        ), "窗帘控制开关实体应该存在"
-        assert hass.states.get("cover.generic_controller_curtain_p2") is None
+async def _register_gateways(hub) -> bool:
+    """替代 async_setup：只执行真实的网关设备注册。"""
+    hub.devices = hub.get_devices()
+    await hub._async_register_hubs()
+    return True
 
-    @pytest.mark.asyncio
-    async def test_generic_controller_not_as_cover(
-        self,
-        hass: HomeAssistant,
-        mock_client,
-        setup_integration_cover_only,
-        mock_cover_devices_only,
-    ):
-        """
-        边界测试：验证非窗帘模式的通用控制器在重载后不再作为 cover 实体活动。
 
-        此测试验证了 `async_setup_entry` 中对通用控制器工作模式的判断逻辑。
-        """
-        # Gen2-only no longer exposes legacy generic-controller fallback entities.
-        assert hass.states.get("cover.generic_controller_curtain_p2") is None
-
-        # A stale legacy mode flag on SL_SW_WIN must not create/remove cover entities;
-        # current Gen2 behavior is driven by explicit cover_features/control_mapping.
-        mock_lifesmart_devices = mock_cover_devices_only
-        switch_device = find_test_device(
-            mock_lifesmart_devices, TestNonPositionalCover.DEVICE_ME
-        )
-        switch_device["data"]["P1"] = {"val": 0}
-
-        # 使用修改后的设备列表重新加载集成
-        # 完全模拟Hub的设置过程 - 需要在 __init__ 模块级别 patch
-        with patch("custom_components.lifesmart.LifeSmartHub") as MockHubClass:
-            # 使用工厂函数创建标准的Mock Hub
-            mock_hub_instance = create_mock_hub(mock_lifesmart_devices, mock_client)
-            MockHubClass.return_value = mock_hub_instance
-
-            result = await hass.config_entries.async_reload(
-                setup_integration_cover_only.entry_id
-            )
-            assert result, "Gen2-only cover setup should reload successfully"
+@asynccontextmanager
+async def _loaded_entry(hass, devices, client=None, *, register_gateways=False):
+    """经真实 async_setup_entry 加载 entry，期间 get_devices 可被测试改写。"""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=create_mock_config_data(), entry_id=_ENTRY_ID
+    )
+    entry.add_to_hass(hass)
+    with patched_hub_setup(devices, client or _client()) as (_, get_devices, _c):
+        with ExitStack() as stack:
+            if register_gateways:
+                stack.enter_context(
+                    patch(
+                        "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
+                        new=_register_gateways,
+                    )
+                )
+            assert await hass.config_entries.async_setup(entry.entry_id)
             await hass.async_block_till_done()
-
-        active_covers = [
-            s for s in hass.states.async_all(COVER_DOMAIN) if s.state != "unavailable"
-        ]
-        assert len(active_covers) == 3, "活动 cover 实体的数量应保持为3"
-        assert hass.states.get("cover.generic_controller_curtain_p2") is None
+            yield entry, get_devices
 
 
-class TestPositionalCover:
-    """测试支持位置控制的覆盖物实体 (如 Dooya 窗帘, 车库门)。"""
+async def _refresh(hass: HomeAssistant) -> None:
+    """发全局刷新信号。"""
+    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    await hass.async_block_till_done()
 
-    ENTITY_ID = "cover.dooya_curtain_motor_p1"
-    DEVICE_ME = "4k3m"
-    DEVICE_TYPE = "SL_DOOYA"
-    HUB_ID = "G9KGGGHmFK2WXzSUSpl7TG"
 
-    @pytest.fixture
-    def device(self):
-        """提供当前测试类的设备字典。"""
-        # 使用工厂函数创建覆盖物设备
-        devices = create_gen2_devices(["SL_DOOYA"])
-        return find_test_device(devices, self.DEVICE_ME)
-
-    @pytest.mark.asyncio
-    async def test_initial_properties(
-        self, hass: HomeAssistant, setup_integration_cover_only
-    ):
-        """测试定位窗帘的初始属性。"""
-        state = hass.states.get(self.ENTITY_ID)
-        assert state is not None
-        assert state.attributes.get("device_class") == CoverDeviceClass.CURTAIN
-        expected_features = (
-            CoverEntityFeature.OPEN
-            | CoverEntityFeature.CLOSE
-            | CoverEntityFeature.SET_POSITION
-        )
-        assert state.attributes.get("supported_features") == expected_features
-        assert state.attributes.get(ATTR_CURRENT_POSITION) == 100
-        assert state.state == STATE_OPEN
-
-    @pytest.mark.parametrize(
-        "service, optimistic_state, client_method",
-        [
-            (SERVICE_OPEN_COVER, STATE_OPENING, "open_cover_async"),
-            (SERVICE_CLOSE_COVER, STATE_CLOSING, "close_cover_async"),
-        ],
-        ids=["OpenCoverService", "CloseCoverService"],
+async def _push(hass: HomeAssistant, device: dict, io_key: str, payload: dict) -> None:
+    """向某个 IO 的单实体信号推送一条数据。"""
+    unique_id = generate_unique_id(
+        device["devtype"], device["agt"], device["me"], io_key
     )
-    @pytest.mark.asyncio
-    async def test_basic_services_and_optimistic_update(
-        self,
-        hass: HomeAssistant,
-        mock_client: MagicMock,
-        setup_integration_cover_only,
-        service,
-        optimistic_state,
-        client_method,
-    ):
-        """测试开/关/停服务及其乐观更新效果。"""
-        await hass.services.async_call(
-            COVER_DOMAIN, service, {ATTR_ENTITY_ID: self.ENTITY_ID}, blocking=True
-        )
-        # 验证乐观更新：在 client 方法被调用后，状态应立即改变
-        state = hass.states.get(self.ENTITY_ID)
-        assert state.state == optimistic_state
-
-        # 验证底层 client 方法被正确调用 - 使用 called 而不是 assert_awaited_once_with
-        client_mock = getattr(mock_client, client_method)
-        assert client_mock.called, f"{client_method} should have been called"
-        assert (
-            client_mock.call_count == 1
-        ), f"{client_method} should have been called exactly once"
-
-        # 验证调用参数
-        call_args = client_mock.call_args
-        expected_args = (self.HUB_ID, self.DEVICE_ME, self.DEVICE_TYPE)
-        assert (
-            call_args[0] == expected_args
-        ), f"Expected {expected_args}, got {call_args[0]}"
-
-    @pytest.mark.asyncio
-    async def test_set_position_service(
-        self, hass: HomeAssistant, mock_client: MagicMock, setup_integration_cover_only
-    ):
-        """测试设置位置服务及其乐观更新。"""
-        # 从100%位置设置到60%，应触发 'closing' 状态
-        await hass.services.async_call(
-            COVER_DOMAIN,
-            SERVICE_SET_COVER_POSITION,
-            {ATTR_ENTITY_ID: self.ENTITY_ID, ATTR_POSITION: 60},
-            blocking=True,
-        )
-        state = hass.states.get(self.ENTITY_ID)
-        assert state.state == STATE_CLOSING
-        mock_client.set_cover_position_async.assert_awaited_once_with(
-            self.HUB_ID, self.DEVICE_ME, 60, self.DEVICE_TYPE
-        )
-
-    @pytest.mark.parametrize(
-        "update_data, expected_pos, expected_state",
-        [
-            ({"val": 0, "type": CMD_TYPE_OFF}, 0, STATE_CLOSED),
-            ({"val": 100, "type": CMD_TYPE_OFF}, 100, STATE_OPEN),
-            ({"val": 50, "type": CMD_TYPE_OFF}, 50, STATE_OPEN),
-            # SL_DOOYA uses dooya_cover_position semantics:
-            # high bit set => opening, high bit clear => closing.
-            ({"val": 50 | 0x80, "type": CMD_TYPE_ON}, 50, STATE_OPENING),
-            ({"val": 50, "type": CMD_TYPE_ON}, 50, STATE_CLOSING),
-        ],
-        ids=[
-            "CoverFullyClosed",
-            "CoverFullyOpen",
-            "CoverStoppedAtMidpoint",
-            "CoverClosingInProgress",
-            "CoverOpeningInProgress",
-        ],
+    async_dispatcher_send(
+        hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", payload
     )
-    @pytest.mark.asyncio
-    async def test_state_update_from_dispatcher(
-        self,
-        hass: HomeAssistant,
-        setup_integration_cover_only,
-        update_data,
-        expected_pos,
-        expected_state,
-    ):
-        """测试通过 dispatcher 更新定位窗帘的状态。"""
-        unique_id = get_entity_unique_id(hass, self.ENTITY_ID)
-        async_dispatcher_send(
-            hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", {"P1": update_data}
-        )
-        await hass.async_block_till_done()
-
-        state = hass.states.get(self.ENTITY_ID)
-        assert state.attributes.get(ATTR_CURRENT_POSITION) == expected_pos
-        assert state.state == expected_state
+    await hass.async_block_till_done()
 
 
-class TestNonPositionalCover:
-    """测试仅支持开/关/停的覆盖物实体。"""
-
-    ENTITY_ID = "cover.curtain_control_switch_op"
-    DEVICE_ME = "6m5o"
-    DEVICE_TYPE = "SL_SW_WIN"
-    HUB_ID = "G9KGGGHmFK2WXzSUSpl7TG"
-
-    @pytest.mark.asyncio
-    async def test_initial_properties(
-        self, hass: HomeAssistant, setup_integration_cover_only
-    ):
-        """
-        测试非定位窗帘的初始属性。
-
-        验证其设备类别、支持的特性，并确认其初始状态。
-        """
-        state = hass.states.get(self.ENTITY_ID)
-        assert state is not None
-        assert state.attributes.get("device_class") == CoverDeviceClass.CURTAIN
-        expected_features = (
-            CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | CoverEntityFeature.STOP
-        )
-        assert state.attributes.get("supported_features") == expected_features
-        assert state.attributes.get(ATTR_CURRENT_POSITION) is None
-
-        assert state.state == STATE_CLOSED, "初始时，非定位窗帘应默认为关闭状态"
-
-    @pytest.mark.parametrize(
-        "start_service, stop_service, expected_final_state",
-        [
-            (SERVICE_CLOSE_COVER, SERVICE_STOP_COVER, STATE_CLOSED),
-            (SERVICE_OPEN_COVER, SERVICE_STOP_COVER, STATE_OPEN),
-        ],
-        ids=["CloseThenStopStateHandling", "OpenThenStopStateHandling"],
+async def _call(hass: HomeAssistant, service: str, entity_id: str, **data) -> None:
+    await hass.services.async_call(
+        COVER_DOMAIN, service, {ATTR_ENTITY_ID: entity_id, **data}, blocking=True
     )
-    @pytest.mark.asyncio
-    async def test_state_after_stop(
-        self,
-        hass: HomeAssistant,
-        setup_integration_cover_only,
-        start_service,
-        stop_service,
-        expected_final_state,
-    ):
-        """
-        测试非定位窗帘在“移动->停止”后的最终状态判断。
 
-        这是对非定位窗帘核心逻辑的精确测试。它验证了实体能否正确记录
-        最后一次的移动方向，并在停止后据此判断其最终状态。
-        """
-        unique_id = get_entity_unique_id(hass, self.ENTITY_ID)
 
-        # 1. 模拟开始移动
-        await hass.services.async_call(
-            COVER_DOMAIN, start_service, {ATTR_ENTITY_ID: self.ENTITY_ID}, blocking=True
+# ==================== 描述构造 ====================
+
+
+class TestBuildCoverDescription:
+    """build_cover_description 的校验与取值规则（不需要 hass）。"""
+
+    def test_dooya_positional_description(self):
+        """规格书第 27 页：P1 状态、P2 控制；全部 cover IO 都在描述里。"""
+        description = _description_for(_dooya(), "P1")
+
+        assert isinstance(description, LifeSmartCoverEntityDescription)
+        assert description.key == "P1"
+        assert set(description.ios) == {"P1", "P2"}
+        assert description.device_class == CoverDeviceClass.CURTAIN
+        assert description.position_feedback is True
+        assert description.optimistic_mode is False
+        assert description.status_io == "P1"
+        assert description.open_io == "P2"
+        assert description.close_io == "P2"
+        assert description.stop_io == "P2"
+        assert description.set_position_io == "P2"
+        commands = description.ios["P2"].commands
+        assert (commands["open"].cmd_type, commands["open"].val) == (
+            CMD_TYPE_SET_VAL,
+            100,
         )
-        # 2. 模拟设备上报正在移动的状态，以更新内部的 `_last_known_is_opening` 标志
-        moving_data = {
-            "OP": {"type": CMD_TYPE_OFF},
-            "CL": {"type": CMD_TYPE_OFF},
-            "ST": {"type": CMD_TYPE_OFF},
-        }
-        if start_service == SERVICE_OPEN_COVER:
-            moving_data["OP"]["type"] = 129
-        else:
-            moving_data["CL"]["type"] = 129
-        async_dispatcher_send(
-            hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", moving_data
+        assert (commands["close"].cmd_type, commands["close"].val) == (
+            CMD_TYPE_SET_VAL,
+            0,
         )
-        await hass.async_block_till_done()
-
-        # 3. 模拟发送停止命令
-        await hass.services.async_call(
-            COVER_DOMAIN, stop_service, {ATTR_ENTITY_ID: self.ENTITY_ID}, blocking=True
+        assert (commands["stop"].cmd_type, commands["stop"].val) == (
+            CMD_TYPE_SET_CONFIG,
+            128,
         )
-        # 4. 模拟设备上报已停止的状态
-        stopped_data = {
-            "OP": {"type": CMD_TYPE_OFF},
-            "CL": {"type": CMD_TYPE_OFF},
-            "ST": {"type": CMD_TYPE_OFF},
-        }
-        async_dispatcher_send(
-            hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", stopped_data
+        assert commands["set_position"].val is None
+
+    def test_etdoor_is_garage_with_position_feedback(self):
+        """规格书第 69 页：P2 车库门状态带开合百分比，P3 控制，设备类为 garage。"""
+        for sub_key in ("P2", "P3"):
+            description = _description_for(_etdoor(), sub_key)
+            assert description.device_class == CoverDeviceClass.GARAGE
+            assert description.position_feedback is True
+            assert set(description.ios) == {"P2", "P3"}
+            assert description.status_io == "P2"
+            assert description.set_position_io == "P3"
+
+    def test_cn_if_open_command_is_declared_on_p1(self):
+        """规格书第 25-26 页：P1 开、P2 停、P3 关，开命令名为 open。"""
+        description = _description_for(_cn_if(), "P1")
+
+        assert description.position_feedback is False
+        assert description.optimistic_mode is True
+        assert (description.open_io, description.stop_io, description.close_io) == (
+            "P1",
+            "P2",
+            "P3",
         )
-        await hass.async_block_till_done()
+        assert description.set_position_io is None
+        assert description.status_io is None
 
-        # 5. 验证最终状态
-        state = hass.states.get(self.ENTITY_ID)
-        assert state.state == expected_final_state
+    def test_ios_mapping_is_read_only(self):
+        description = _description_for(_dooya(), "P1")
 
-    @pytest.mark.asyncio
-    async def test_update_with_missing_data(
-        self, hass: HomeAssistant, setup_integration_cover_only
-    ):
-        """边界测试：当 dispatcher 推送的数据不完整时，实体不应报错或状态错乱。"""
-        unique_id = get_entity_unique_id(hass, self.ENTITY_ID)
-        initial_state = hass.states.get(self.ENTITY_ID)
+        with pytest.raises(TypeError):
+            description.ios["P3"] = description.ios["P1"]
 
-        # 发送一个不包含任何窗帘IO口的数据
-        async_dispatcher_send(
-            hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", {"OTHER_KEY": {}}
-        )
-        await hass.async_block_till_done()
-
-        # 状态应保持不变
-        new_state = hass.states.get(self.ENTITY_ID)
-        assert new_state.state == initial_state.state
-
-
-class TestBatch3CoverRuntimeBranches:
-    """Batch3 cover runtime branch coverage using strict Gen2-shaped data."""
-
-    @staticmethod
-    def _device(data: dict) -> dict:
-        return {
-            "agt": "agt1",
-            "me": "cover1",
-            "devtype": "SL_DOOYA",
-            "name": "Garage Door",
-            "ver": "1.0",
-            "data": data,
+    def test_control_mapping_is_preferred_over_first_declaration(self):
+        platform_ios = {
+            "A": {
+                "processor_type": "type_bit_0_switch",
+                "commands": {"open": {"type": CMD_TYPE_ON, "val": 1}},
+            },
+            "B": {
+                "processor_type": "type_bit_0_switch",
+                "commands": {"open": {"type": CMD_TYPE_ON, "val": 1}},
+            },
         }
 
+        assert build_cover_description("A", platform_ios).open_io == "A"
+        features = {"control_mapping": {"open": "B"}}
+        mapped = build_cover_description("A", platform_ios, features)
+        assert mapped.open_io == "B"
+
+    def test_status_io_falls_back_to_sub_key(self):
+        platform_ios = {
+            "S": {"processor_type": "direct_value"},
+            "C": {
+                "processor_type": "direct_value",
+                "commands": {"set_position": {"type": CMD_TYPE_SET_VAL}},
+            },
+        }
+
+        description = build_cover_description(
+            "C", platform_ios, {"position_feedback": True}
+        )
+
+        assert description.status_io == "C"
+        assert description.set_position_io == "C"
+
     @pytest.mark.parametrize(
-        ("features", "expected_extra"),
+        ("sub_key", "platform_ios", "message"),
         [
-            ({"control_mapping": {"open": "P1", "close": "P1"}}, 0),
+            ("P1", {}, "Missing cover IO configs"),
+            ("P9", {"P1": {"processor_type": "direct_value"}}, "P9"),
+            ("P1", {"P1": {}}, "Missing processor_type"),
             (
+                "P1",
                 {
-                    "control_mapping": {"open": "P1", "close": "P1", "stop": "P1"},
-                    "position_feedback": True,
-                    "tilt_control": True,
+                    "P1": {"processor_type": "direct_value"},
+                    "P2": {"description": "no processor"},
                 },
-                CoverEntityFeature.STOP
-                | CoverEntityFeature.SET_POSITION
-                | CoverEntityFeature.SET_TILT_POSITION
-                | CoverEntityFeature.OPEN_TILT
-                | CoverEntityFeature.CLOSE_TILT
-                | CoverEntityFeature.STOP_TILT,
+                "P2",
             ),
         ],
+        ids=["empty", "unknown_sub_key", "missing_processor", "other_io_missing"],
     )
-    def test_positional_cover_feature_configuration_from_gen2_features(
-        self, monkeypatch, features, expected_extra
-    ):
-        from custom_components.lifesmart import cover as cover_platform
+    def test_invalid_configs_raise_value_error(self, sub_key, platform_ios, message):
+        with pytest.raises(ValueError, match=message):
+            build_cover_description(sub_key, platform_ios)
 
-        def fake_io_config(device, sub_key):
-            return {
-                "description": "garage door position",
-                "data_type": "direct_value",
-                "conversion": "direct_value",
-                "processor_type": "direct_value",
-                "cover_features": features,
-            }
+    def test_invalid_device_class_raises_value_error(self):
+        platform_ios = {"P1": {"processor_type": "direct_value", "device_class": "x"}}
 
-        monkeypatch.setattr(cover_platform, "_get_enhanced_io_config", fake_io_config)
-        cover = cover_platform.LifeSmartPositionalCover(
-            self._device({"P1": {"type": CMD_TYPE_OFF, "val": 42}}),
-            MagicMock(),
-            "entry",
-            "P1",
-        )
+        with pytest.raises(ValueError):
+            build_cover_description("P1", platform_ios)
+
+
+# ==================== 状态推断（直接构造实体） ====================
+
+
+class TestCoverStateInference:
+    """位置反馈与无位置反馈设备的状态推断，不需要 hass。"""
+
+    @pytest.mark.parametrize(
+        ("raw", "position", "opening", "closing", "closed"),
+        [
+            ({"type": CMD_TYPE_OFF, "val": 100}, 100, False, False, False),
+            ({"type": CMD_TYPE_OFF, "val": 0}, 0, False, False, True),
+            ({"type": CMD_TYPE_ON, "val": _MOVING_OPENING}, 50, True, False, False),
+            ({"type": CMD_TYPE_ON, "val": 50}, 50, False, True, False),
+            ({"type": CMD_TYPE_OFF, "val": 101}, None, False, False, None),
+            ({"type": CMD_TYPE_OFF, "val": 0x7F}, None, False, False, None),
+        ],
+        ids=["open", "closed", "opening", "closing", "over_100", "max_7bit"],
+    )
+    def test_dooya_status_decoding(self, raw, position, opening, closing, closed):
+        """规格书第 27 页：位置大于 100 无效；val 最高位为 1 表示正在开。"""
+        cover = _unit_cover(_dooya({"P1": raw}), "P1")
+
+        assert cover.current_cover_position == position
+        assert cover.is_opening is opening
+        assert cover.is_closing is closing
+        assert cover.is_closed is closed
+
+    def test_positional_missing_status_io_is_unknown(self):
+        cover = _unit_cover(_dooya({"P2": {"type": CMD_TYPE_OFF, "val": 0}}), "P1")
+
+        assert cover.current_cover_position is None
+        assert cover.is_opening is False
+        assert cover.is_closing is False
+        assert cover.is_closed is None
+
+    def test_refresh_drops_absent_io_data(self):
+        device = _dooya({"P1": {"type": CMD_TYPE_OFF, "val": 100}})
+        cover = _unit_cover(device, "P1")
+        assert cover.current_cover_position == 100
+
+        cover._update_from_device({"data": {}})
+
+        assert cover.current_cover_position is None
+        assert cover.is_closed is None
+
+    def test_etdoor_status_and_garage_class(self):
+        """规格书第 69 页：val&0x7F 为开合百分比，大于 100 无效。"""
+        device = _etdoor({"P2": {"type": CMD_TYPE_ON, "val": _MOVING_OPENING}})
+        cover = _unit_cover(device, "P2")
 
         assert cover.device_class == CoverDeviceClass.GARAGE
-        assert cover.supported_features == (
-            CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | expected_extra
+        assert cover.current_cover_position == 50
+        assert cover.is_opening is True
+
+        cover._update_from_push("P2", {"type": CMD_TYPE_OFF, "val": 120})
+        assert cover.current_cover_position is None
+        assert cover.is_closed is None
+
+    def test_non_positional_without_io_data_is_unknown(self):
+        cover = _unit_cover(_sw_win(), "OP")
+
+        assert cover.is_opening is False
+        assert cover.is_closing is False
+        assert cover.is_closed is None
+        assert cover.current_cover_position is None
+
+    def test_non_positional_idle_follows_last_direction(self):
+        cover = _unit_cover(_sw_win(), "OP")
+        idle = {"type": CMD_TYPE_OFF, "val": 0}
+        running = {"type": CMD_TYPE_ON, "val": 1}
+
+        cover._update_from_push("OP", idle)
+        cover._update_from_push("CL", idle)
+        assert cover.is_closed is None
+
+        cover._update_from_push("OP", running)
+        assert (cover.is_opening, cover.is_closed) == (True, False)
+        cover._update_from_push("OP", idle)
+        assert (cover.is_opening, cover.is_closing, cover.is_closed) == (
+            False,
+            False,
+            False,
         )
-        assert cover.current_cover_position == 42
 
-    def test_positional_cover_requires_gen2_features(self, monkeypatch):
-        from custom_components.lifesmart import cover as cover_platform
-
-        monkeypatch.setattr(
-            cover_platform,
-            "_get_enhanced_io_config",
-            lambda device, sub_key: {
-                "description": "curtain",
-                "data_type": "position_control",
-                "conversion": "cover_position",
-                "processor_type": "cover_position",
-                "cover_features": {},
-            },
-        )
-
-        with pytest.raises(ValueError, match="Missing Gen2 cover_features"):
-            cover_platform.LifeSmartPositionalCover(
-                self._device({"P1": {"type": CMD_TYPE_OFF, "val": 0}}),
-                MagicMock(),
-                "entry",
-                "P1",
-            )
-
-    def test_non_positional_missing_mapping_and_empty_data_are_safe(
-        self, monkeypatch, caplog
-    ):
-        from custom_components.lifesmart import cover as cover_platform
-
-        monkeypatch.setattr(
-            cover_platform,
-            "_get_enhanced_io_config",
-            lambda device, sub_key: {
-                "description": "curtain",
-                "data_type": "switch",
-                "processor_type": "type_bit_0_switch",
-                "cover_features": {"control_mapping": {"open": "OP"}},
-            },
-        )
-        cover = cover_platform.LifeSmartNonPositionalCover(
-            self._device({"OP": {"type": CMD_TYPE_OFF, "val": 0}}),
-            MagicMock(),
-            "entry",
-            "OP",
-        )
+        cover._update_from_push("CL", running)
+        assert (cover.is_closing, cover.is_closed) == (True, False)
+        cover._update_from_push("CL", idle)
         assert cover.is_closed is True
-        assert "Missing Gen2 open/close control_mapping" in caplog.text
 
-        monkeypatch.setattr(
-            cover_platform,
-            "_get_enhanced_io_config",
-            lambda device, sub_key: {
-                "description": "garage door switch",
-                "data_type": "switch",
-                "processor_type": "type_bit_0_switch",
-                "cover_features": {
-                    "control_mapping": {"open": "OP", "close": "CL", "stop": "ST"}
-                },
-            },
-        )
-        empty_cover = cover_platform.LifeSmartNonPositionalCover(
-            self._device({}),
-            MagicMock(),
-            "entry",
-            "OP",
-        )
-        assert empty_cover.device_class == CoverDeviceClass.GARAGE
-        assert empty_cover.supported_features == (
-            CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | CoverEntityFeature.STOP
-        )
-        assert empty_cover.is_closed is True
+
+# ==================== 命令（直接构造实体） ====================
+
+
+class TestCoverCommands:
+    """命令按描述里的 IO 下发，成功后才更新状态，不需要 hass。"""
 
     @pytest.mark.asyncio
-    async def test_direct_update_and_global_refresh_merge_paths(
-        self, hass, monkeypatch
+    async def test_dooya_commands_use_declared_io(self):
+        device = _dooya({"P1": {"type": CMD_TYPE_OFF, "val": 100}})
+        client = _client()
+        cover = _unit_cover(device, "P1", client)
+        agt, me = device["agt"], device["me"]
+
+        await cover.async_open_cover()
+        client.async_send_single_command.assert_awaited_with(
+            agt, me, "P2", CMD_TYPE_SET_VAL, 100
+        )
+        assert (cover.is_opening, cover.is_closing, cover.is_closed) == (
+            True,
+            False,
+            False,
+        )
+
+        await cover.async_close_cover()
+        client.async_send_single_command.assert_awaited_with(
+            agt, me, "P2", CMD_TYPE_SET_VAL, 0
+        )
+        assert (cover.is_opening, cover.is_closing) == (False, True)
+
+        await cover.async_stop_cover()
+        client.async_send_single_command.assert_awaited_with(
+            agt, me, "P2", CMD_TYPE_SET_CONFIG, 128
+        )
+        assert (cover.is_opening, cover.is_closing) == (False, False)
+        assert cover.async_write_ha_state.call_count == 3
+
+    @pytest.mark.asyncio
+    async def test_set_position_sends_runtime_value_and_direction(self):
+        device = _dooya({"P1": {"type": CMD_TYPE_OFF, "val": 100}})
+        client = _client()
+        cover = _unit_cover(device, "P1", client)
+
+        await cover.async_set_cover_position(**{ATTR_POSITION: 60})
+
+        client.async_send_single_command.assert_awaited_once_with(
+            device["agt"], device["me"], "P2", CMD_TYPE_SET_VAL, 60
+        )
+        assert (cover.is_opening, cover.is_closing, cover.is_closed) == (
+            False,
+            True,
+            False,
+        )
+
+        await cover.async_set_cover_position(**{ATTR_POSITION: 100})
+        assert (cover.is_opening, cover.is_closing) == (False, False)
+
+    @pytest.mark.asyncio
+    async def test_set_position_zero_is_sent_not_dropped(self):
+        device = _dooya({"P1": {"type": CMD_TYPE_OFF, "val": 40}})
+        client = _client()
+        cover = _unit_cover(device, "P1", client)
+
+        await cover.async_set_cover_position(**{ATTR_POSITION: 0})
+
+        client.async_send_single_command.assert_awaited_once_with(
+            device["agt"], device["me"], "P2", CMD_TYPE_SET_VAL, 0
+        )
+
+    @pytest.mark.asyncio
+    async def test_etdoor_commands_use_p3(self):
+        device = _etdoor({"P2": {"type": CMD_TYPE_OFF, "val": 0}})
+        client = _client()
+        cover = _unit_cover(device, "P3", client)
+
+        await cover.async_open_cover()
+        client.async_send_single_command.assert_awaited_with(
+            device["agt"], device["me"], "P3", CMD_TYPE_SET_VAL, 100
+        )
+        await cover.async_set_cover_position(**{ATTR_POSITION: 30})
+        client.async_send_single_command.assert_awaited_with(
+            device["agt"], device["me"], "P3", CMD_TYPE_SET_VAL, 30
+        )
+
+    @pytest.mark.asyncio
+    async def test_cn_if_commands_use_p1_p3_p2(self):
+        device = _cn_if()
+        client = _client()
+        cover = _unit_cover(device, "P1", client)
+        agt, me = device["agt"], device["me"]
+
+        await cover.async_open_cover()
+        client.async_send_single_command.assert_awaited_with(
+            agt, me, "P1", CMD_TYPE_ON, 1
+        )
+        await cover.async_close_cover()
+        client.async_send_single_command.assert_awaited_with(
+            agt, me, "P3", CMD_TYPE_ON, 1
+        )
+        await cover.async_stop_cover()
+        client.async_send_single_command.assert_awaited_with(
+            agt, me, "P2", CMD_TYPE_ON, 1
+        )
+        assert cover.supported_features == (
+            CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | CoverEntityFeature.STOP
+        )
+
+    @pytest.mark.asyncio
+    async def test_non_positional_stop_restores_last_direction(self):
+        cover = _unit_cover(_sw_win(), "OP")
+
+        await cover.async_close_cover()
+        await cover.async_stop_cover()
+        assert cover.is_closed is True
+
+        await cover.async_open_cover()
+        await cover.async_stop_cover()
+        assert cover.is_closed is False
+
+    @pytest.mark.asyncio
+    async def test_failed_command_leaves_state_unchanged(self):
+        device = _dooya({"P1": {"type": CMD_TYPE_OFF, "val": 100}})
+        cover = _unit_cover(device, "P1", _client(return_code=5))
+
+        for action in (
+            cover.async_open_cover,
+            cover.async_close_cover,
+            cover.async_stop_cover,
+        ):
+            with pytest.raises(HomeAssistantError):
+                await action()
+        with pytest.raises(HomeAssistantError):
+            await cover.async_set_cover_position(**{ATTR_POSITION: 10})
+
+        assert (cover.is_opening, cover.is_closing, cover.is_closed) == (
+            False,
+            False,
+            False,
+        )
+        cover.async_write_ha_state.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_action_without_io_raises_validation_error(self):
+        platform_ios = {
+            "P1": {
+                "processor_type": "type_bit_0_switch",
+                "commands": {"open": {"type": CMD_TYPE_ON, "val": 1}},
+            }
+        }
+        device = _cn_if({"P1": {"type": CMD_TYPE_OFF, "val": 0}})
+        client = _client()
+        hub = SimpleNamespace(
+            get_client=lambda: client,
+            gateway_device_id=lambda agt: None,
+        )
+        cover = LifeSmartCover(
+            SimpleNamespace(runtime_data=hub),
+            device,
+            "SL_CN_IF",
+            build_cover_description("P1", platform_ios),
+        )
+
+        assert cover.supported_features == CoverEntityFeature.OPEN
+        for action in (cover.async_close_cover, cover.async_stop_cover):
+            with pytest.raises(ServiceValidationError) as exc_info:
+                await action()
+            assert exc_info.value.translation_key == "command_not_supported"
+        with pytest.raises(ServiceValidationError):
+            await cover.async_set_cover_position(**{ATTR_POSITION: 10})
+        client.async_send_single_command.assert_not_awaited()
+
+
+# ==================== 真实 setup 的集成合同 ====================
+
+
+class TestCoverIntegrationContracts:
+    """cover 平台经真实 async_setup_entry 加载后的合同。"""
+
+    @pytest.fixture(autouse=True)
+    def _patch_unload(self, mock_hub_for_testing):
+        """teardown 卸载 entry 时不走真实 hub 卸载。"""
+
+    @pytest.mark.asyncio
+    async def test_entities_are_created_per_cover_subdevice(self, hass: HomeAssistant):
+        """DOOYA 的 P1、P2，ETDOOR 的 P2、P3，SW_WIN 只有开启口 OP。"""
+        devices = [_dooya(), _etdoor(), _sw_win()]
+
+        async with _loaded_entry(hass, devices):
+            ids = {
+                (device["devtype"], key): _entity_id(hass, device, key)
+                for device, keys in (
+                    (devices[0], ("P1", "P2")),
+                    (devices[1], ("P2", "P3")),
+                    (devices[2], ("OP", "CL", "ST")),
+                )
+                for key in keys
+            }
+
+        created = {k for k, entity_id in ids.items() if entity_id is not None}
+        assert created == {
+            ("SL_DOOYA", "P1"),
+            ("SL_DOOYA", "P2"),
+            ("SL_ETDOOR", "P2"),
+            ("SL_ETDOOR", "P3"),
+            ("SL_SW_WIN", "OP"),
+        }
+
+    @pytest.mark.asyncio
+    async def test_device_registry_entry_fields(self, hass: HomeAssistant):
+        """N5：设备注册表条目的厂商、三元组标识符、上级网关与固件版本。"""
+        with_ver = _dooya()
+        no_ver = _dooya()
+        no_ver.update({"me": "dooya_nover", "name": "No Ver Curtain"})
+        no_ver.pop("ver", None)
+
+        async with _loaded_entry(
+            hass, [with_ver, no_ver], register_gateways=True
+        ) as (entry, _):
+            registry = dr.async_get(hass)
+            gateway_id = entry.runtime_data.gateway_device_id(with_ver["agt"])
+            assert gateway_id is not None
+
+            for device, sw_version in ((with_ver, with_ver["ver"]), (no_ver, None)):
+                identifiers = {(DOMAIN, device["agt"], device["me"])}
+                device_entry = registry.async_get_device(identifiers=identifiers)
+                assert device_entry is not None
+                assert device_entry.manufacturer == MANUFACTURER == "LifeSmart"
+                assert device_entry.identifiers == identifiers
+                assert device_entry.via_device_id == gateway_id
+                assert device_entry.sw_version == sw_version
+
+    @pytest.mark.asyncio
+    async def test_naming_features_and_assumed_state(self, hass: HomeAssistant):
+        """T1：PARALLEL_UPDATES 为 0；名称取 IO 名称或键；功能位只含已声明的命令。"""
+        assert cover_module.PARALLEL_UPDATES == 0
+        named = _dooya({"P1": {"type": CMD_TYPE_OFF, "val": 100, "name": "Living"}})
+        named.update({"me": "dooya_named", "name": "Named Curtain"})
+        plain = _dooya()
+        win = _sw_win()
+        positional = (
+            CoverEntityFeature.OPEN
+            | CoverEntityFeature.CLOSE
+            | CoverEntityFeature.STOP
+            | CoverEntityFeature.SET_POSITION
+        )
+        non_positional = (
+            CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | CoverEntityFeature.STOP
+        )
+
+        async with _loaded_entry(hass, [named, plain, win]):
+            registry = er.async_get(hass)
+            expected = (
+                (named, "P1", "Living", positional, False),
+                (plain, "P1", "P1", positional, False),
+                (plain, "P2", "P2", positional, False),
+                (win, "OP", "OP", non_positional, True),
+            )
+            for device, key, name, features, assumed in expected:
+                entity_id = _entity_id(hass, device, key)
+                entry = registry.async_get(entity_id)
+                assert entry.has_entity_name is True
+                assert entry.original_name == name
+                assert entry.supported_features == features
+                entity = hass.data["entity_components"][COVER_DOMAIN].get_entity(
+                    entity_id
+                )
+                assert entity.has_entity_name is True
+                assert entity.assumed_state is assumed
+                state = hass.states.get(entity_id)
+                assert state.attributes.get(ATTR_ASSUMED_STATE, False) is assumed
+
+    @pytest.mark.asyncio
+    async def test_dooya_state_from_factory_data_and_pushes(self, hass: HomeAssistant):
+        device = _dooya()
+
+        async with _loaded_entry(hass, [device]):
+            entity_id = _entity_id(hass, device, "P1")
+            state = hass.states.get(entity_id)
+            assert state.state == CoverState.OPEN
+            assert state.attributes[ATTR_CURRENT_POSITION] == 100
+            assert state.attributes["device_class"] == CoverDeviceClass.CURTAIN
+
+            await _push(hass, device, "P1", {"type": CMD_TYPE_OFF, "val": 0})
+            assert hass.states.get(entity_id).state == CoverState.CLOSED
+
+            await _push(hass, device, "P1", {"type": CMD_TYPE_ON, "val": 50})
+            assert hass.states.get(entity_id).state == CoverState.CLOSING
+
+            opening = {"type": CMD_TYPE_ON, "val": _MOVING_OPENING}
+            await _push(hass, device, "P1", opening)
+            assert hass.states.get(entity_id).state == CoverState.OPENING
+
+            await _push(hass, device, "P1", {"type": CMD_TYPE_OFF, "val": 110})
+            state = hass.states.get(entity_id)
+            assert state.state == STATE_UNKNOWN
+            assert ATTR_CURRENT_POSITION not in state.attributes
+
+    @pytest.mark.asyncio
+    async def test_etdoor_entities_are_garage_and_follow_p2(self, hass: HomeAssistant):
+        """规格书第 69 页：P2、P3 两个实体都是 garage，状态来自 P2。"""
+        device = _etdoor()
+
+        async with _loaded_entry(hass, [device]):
+            for key in ("P2", "P3"):
+                entity_id = _entity_id(hass, device, key)
+                state = hass.states.get(entity_id)
+                assert state.state == STATE_UNKNOWN
+                assert state.attributes["device_class"] == CoverDeviceClass.GARAGE
+
+            await _push(hass, device, "P2", {"type": CMD_TYPE_OFF, "val": 100})
+            for key in ("P2", "P3"):
+                state = hass.states.get(_entity_id(hass, device, key))
+                assert state.state == CoverState.OPEN
+                assert state.attributes[ATTR_CURRENT_POSITION] == 100
+
+            await _push(hass, device, "P2", {"type": CMD_TYPE_OFF, "val": 110})
+            assert hass.states.get(_entity_id(hass, device, "P3")).state == (
+                STATE_UNKNOWN
+            )
+
+    @pytest.mark.asyncio
+    async def test_sw_win_state_follows_op_and_cl_pushes(self, hass: HomeAssistant):
+        device = _sw_win()
+
+        async with _loaded_entry(hass, [device]):
+            entity_id = _entity_id(hass, device, "OP")
+            assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+            await _push(hass, device, "OP", {"type": CMD_TYPE_ON, "val": 1})
+            assert hass.states.get(entity_id).state == CoverState.OPENING
+            await _push(hass, device, "OP", {"type": CMD_TYPE_OFF, "val": 0})
+            assert hass.states.get(entity_id).state == CoverState.OPEN
+
+            await _push(hass, device, "CL", {"type": CMD_TYPE_ON, "val": 1})
+            assert hass.states.get(entity_id).state == CoverState.CLOSING
+            await _push(hass, device, "CL", {"type": CMD_TYPE_OFF, "val": 0})
+            assert hass.states.get(entity_id).state == CoverState.CLOSED
+
+    @pytest.mark.asyncio
+    async def test_services_send_real_client_arguments(self, hass: HomeAssistant):
+        dooya = _dooya()
+        win = _sw_win()
+        client = _client()
+
+        async with _loaded_entry(hass, [dooya, win], client):
+            p1 = _entity_id(hass, dooya, "P1")
+            cases = (
+                (p1, SERVICE_OPEN_COVER, {}, (dooya, "P2", CMD_TYPE_SET_VAL, 100)),
+                (p1, SERVICE_CLOSE_COVER, {}, (dooya, "P2", CMD_TYPE_SET_VAL, 0)),
+                (p1, SERVICE_STOP_COVER, {}, (dooya, "P2", CMD_TYPE_SET_CONFIG, 128)),
+                (
+                    p1,
+                    SERVICE_SET_COVER_POSITION,
+                    {ATTR_POSITION: 60},
+                    (dooya, "P2", CMD_TYPE_SET_VAL, 60),
+                ),
+                (
+                    _entity_id(hass, win, "OP"),
+                    SERVICE_OPEN_COVER,
+                    {},
+                    (win, "OP", CMD_TYPE_ON, 1),
+                ),
+                (
+                    _entity_id(hass, win, "OP"),
+                    SERVICE_CLOSE_COVER,
+                    {},
+                    (win, "CL", CMD_TYPE_ON, 1),
+                ),
+                (
+                    _entity_id(hass, win, "OP"),
+                    SERVICE_STOP_COVER,
+                    {},
+                    (win, "ST", CMD_TYPE_ON, 1),
+                ),
+            )
+            for entity_id, service, data, (device, io_key, cmd_type, val) in cases:
+                client.async_send_single_command.reset_mock()
+                await _call(hass, service, entity_id, **data)
+                client.async_send_single_command.assert_awaited_once_with(
+                    device["agt"], device["me"], io_key, cmd_type, val
+                )
+
+            await _call(hass, SERVICE_OPEN_COVER, p1)
+            assert hass.states.get(p1).state == CoverState.OPENING
+            await _call(hass, SERVICE_SET_COVER_POSITION, p1, **{ATTR_POSITION: 60})
+            assert hass.states.get(p1).state == CoverState.CLOSING
+
+    @pytest.mark.parametrize(
+        ("error", "translation_key", "reauth", "placeholders"),
+        [
+            (5, "command_failed", False, {"code": "5"}),
+            (LifeSmartAuthError("expired", 10005), "auth_error", True, None),
+            (LifeSmartAPIError("boom", 10008), "api_error", False, None),
+            (ConnectionResetError("lost"), "communication_error", False, None),
+        ],
+        ids=["command_failed", "auth_error", "api_error", "communication_error"],
+    )
+    @pytest.mark.asyncio
+    async def test_command_error_mapping(
+        self, hass: HomeAssistant, error, translation_key, reauth, placeholders
     ):
-        from custom_components.lifesmart import cover as cover_platform
+        """T2：命令错误按类型映射；失败时状态不变，仅凭据错误发起 reauth。"""
+        device = _dooya()
+        client = _client()
+        if isinstance(error, int):
+            client.async_send_single_command.return_value = error
+        else:
+            client.async_send_single_command.side_effect = error
 
-        monkeypatch.setattr(
-            cover_platform,
-            "_get_enhanced_io_config",
-            lambda device, sub_key: {
-                "description": "curtain",
-                "data_type": "position_control",
-                "conversion": "cover_position",
-                "processor_type": "cover_position",
-                "cover_features": {
-                    "control_mapping": {"open": "P1", "close": "P1"},
-                    "position_feedback": True,
-                },
-            },
-        )
-        cover = cover_platform.LifeSmartPositionalCover(
-            self._device({"P1": {"type": CMD_TYPE_OFF, "val": 10}}),
-            MagicMock(),
-            "entry",
-            "P1",
-        )
-        cover.hass = hass
-        cover.entity_id = "cover.garage_door_p1"
-        monkeypatch.setattr(cover, "async_write_ha_state", lambda: None)
-        entry = attach_hub(
-            hass,
-            create_mock_hub(
-                [self._device({"P1": {"type": CMD_TYPE_ON, "val": 0x80 | 55}})],
-                MagicMock(),
-            ),
-            entry_id="entry",
-        )
+        async with _loaded_entry(hass, [device], client) as (entry, _):
+            entity_id = _entity_id(hass, device, "P1")
+            before = hass.states.get(entity_id)
+            assert before.state == CoverState.OPEN
 
-        cover._handle_update({"type": CMD_TYPE_ON, "val": 0x80 | 25})
-        assert cover.current_cover_position == 25
-        assert cover.is_closing is True
+            with pytest.raises(HomeAssistantError) as exc_info:
+                await _call(hass, SERVICE_CLOSE_COVER, entity_id)
 
-        cover._handle_global_refresh()
-        assert cover.current_cover_position == 55
-        assert cover.is_closing is True
+            assert exc_info.value.translation_domain == DOMAIN
+            assert exc_info.value.translation_key == translation_key
+            if placeholders is not None:
+                assert exc_info.value.translation_placeholders == placeholders
+            await hass.async_block_till_done()
+            flows = list(entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+            assert len(flows) == (1 if reauth else 0)
+            after = hass.states.get(entity_id)
+            assert after.state == before.state == CoverState.OPEN
+            assert after.attributes[ATTR_CURRENT_POSITION] == 100
 
-        set_hub_devices(
-            entry,
-            [
-                {
-                    k: v
-                    for k, v in self._device(
-                        {"P1": {"type": CMD_TYPE_ON, "val": 0x80 | 55}}
-                    ).items()
-                    if k != HUB_ID_KEY
-                }
-            ],
-        )
-        cover._handle_global_refresh()
+    @pytest.mark.asyncio
+    async def test_missing_device_is_unavailable_and_push_restores(
+        self, hass: HomeAssistant
+    ):
+        """T3：设备缺失致不可用；该 IO 的推送让实体恢复可用并带上新状态。"""
+        device = _dooya()
+
+        async with _loaded_entry(hass, [device]) as (_, get_devices):
+            entity_id = _entity_id(hass, device, "P1")
+            get_devices.return_value = []
+            await _refresh(hass)
+            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+            await _push(hass, device, "P1", {"type": CMD_TYPE_OFF, "val": 0})
+            assert hass.states.get(entity_id).state == CoverState.CLOSED
+
+    @pytest.mark.asyncio
+    async def test_missing_io_is_unknown_and_stays_available(
+        self, hass: HomeAssistant
+    ):
+        """T3：设备数据里没有状态 IO 时实体照常创建，状态未知而非不可用。"""
+        device = _dooya({"P2": {"type": CMD_TYPE_OFF, "val": 0}})
+
+        async with _loaded_entry(hass, [device]) as (_, get_devices):
+            entity_id = _entity_id(hass, device, "P1")
+            assert entity_id is not None
+            assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+            with_io = copy.deepcopy(device)
+            with_io["data"]["P1"] = {"type": CMD_TYPE_OFF, "val": 100}
+            get_devices.return_value = [with_io]
+            await _refresh(hass)
+            assert hass.states.get(entity_id).state == CoverState.OPEN
+
+            get_devices.return_value = [device]
+            await _refresh(hass)
+            assert hass.states.get(entity_id).state == STATE_UNKNOWN

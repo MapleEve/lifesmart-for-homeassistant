@@ -4,12 +4,24 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from homeassistant.components.climate import HVACMode, FAN_HIGH, FAN_LOW, FAN_MEDIUM
+from homeassistant.components.climate import (
+    FAN_HIGH,
+    FAN_LOW,
+    FAN_MEDIUM,
+    ClimateEntityFeature,
+    HVACMode,
+)
 from homeassistant.components.light import ATTR_BRIGHTNESS, ATTR_EFFECT, ATTR_RGBW_COLOR
 
+from custom_components.lifesmart.climate import (
+    LifeSmartClimate,
+    build_climate_description,
+)
 from custom_components.lifesmart.core.const import (
     CMD_TYPE_OFF,
     CMD_TYPE_ON,
+    CMD_TYPE_SET_CONFIG,
+    CMD_TYPE_SET_TEMP_DECIMAL,
     DEVICE_DATA_KEY,
     DEVICE_ID_KEY,
     DEVICE_NAME_KEY,
@@ -20,6 +32,7 @@ from custom_components.lifesmart.core.command_dispatch import (
     get_io_command,
     get_io_command_with_value,
 )
+from custom_components.lifesmart.core.resolver import get_device_resolver
 from ..utils.helpers import attach_hub, create_mock_hub, set_hub_devices
 
 
@@ -49,21 +62,6 @@ def _disable_write(entity):
     entity.async_write_ha_state = MagicMock()
     entity.entity_id = f"test.{entity.me}"
     return entity
-
-
-def _fake_gen2_resolver(monkeypatch, source_mapping):
-    """PURE UNIT climate parser shim using current Gen2 source_mapping shape."""
-
-    class FakeResolver:
-        def resolve_device_config(self, device):
-            # PURE UNIT: climate.py expects native resolver results to carry
-            # source_mapping; these injected mappings are parser-branch fixtures,
-            # not release-positive device metadata.
-            return SimpleNamespace(source_mapping=source_mapping, success=True)
-
-    import custom_components.lifesmart.core.resolver as resolver_module
-
-    monkeypatch.setattr(resolver_module, "get_device_resolver", lambda: FakeResolver())
 
 
 def _expected_light_command(device, io_key, command_name, *, value=None):
@@ -134,146 +132,167 @@ def _assert_light_single_command_once(
     )
 
 
+def _climate_description(device):
+    """用真实解析器的设备配置构造 climate 描述。"""
+    config = get_device_resolver().resolve_device_config(device).device_config
+    return build_climate_description(
+        config.platforms["climate"],
+        config.platforms.get("sensor", {}),
+        (config.source_mapping or {}).get("climate_config"),
+    )
+
+
+def _unit_climate(device, description, client=None, holder=None):
+    """不经 hass 直接构造 climate 实体；holder[0] 是 hub 当前返回的设备。"""
+    holder = [device] if holder is None else holder
+    hub = SimpleNamespace(
+        get_client=lambda: client or SimpleNamespace(),
+        gateway_device_id=lambda agt: None,
+        get_device=lambda agt, me: holder[0],
+    )
+    climate = LifeSmartClimate(
+        SimpleNamespace(runtime_data=hub), device, device[DEVICE_TYPE_KEY], description
+    )
+    climate.async_write_ha_state = MagicMock()
+    climate.entity_id = "climate.batch3"
+    return climate
+
+
 class TestBatch3ClimateRuntime:
     def test_temperature_helper_prefers_v_then_raw_val_and_ignores_bad_values(self):
-        from custom_components.lifesmart.climate import (
-            _temperature_from_v_or_val_div_10,
-        )
+        read = LifeSmartClimate._read_temperature
 
-        assert (
-            _temperature_from_v_or_val_div_10({"P4": {"v": 22.25, "val": 199}}, "P4")
-            == 22.25
-        )
-        assert _temperature_from_v_or_val_div_10({"P4": {"val": "215"}}, "P4") == 21.5
-        assert _temperature_from_v_or_val_div_10({"P4": {"val": "bad"}}, "P4") is None
-        assert _temperature_from_v_or_val_div_10({}, "P4") is None
+        assert read({"v": 22.25, "val": 199}) == 22.25
+        assert read({"val": "215"}) == 21.5
+        assert read({"val": "bad"}) is None
+        assert read({"v": "bad"}) is None
+        assert read({"v": True}) is None
+        assert read({}) is None
+        assert read(None) is None
 
-    def test_gen2_feature_parsing_supports_nested_config_and_heat_cool(
-        self, monkeypatch
-    ):
-        from custom_components.lifesmart.climate import LifeSmartClimate
-
-        _fake_gen2_resolver(
-            monkeypatch,
+    def test_description_parsing_supports_nested_config_and_heat_cool(self):
+        io = {"processor_type": "direct_value"}
+        platform_ios = {
+            "P1": {
+                **io,
+                "commands": {"on": {"type": CMD_TYPE_ON, "val": 1}},
+            },
+            "P4": io,
+            "P7": {**io, "commands": {"set_config": {"type": CMD_TYPE_SET_CONFIG}}},
+            "P8": {
+                **io,
+                "commands": {"set_temperature": {"type": CMD_TYPE_SET_TEMP_DECIMAL}},
+            },
+            "P9": {**io, "commands": {"set_config": {"type": CMD_TYPE_SET_CONFIG}}},
+        }
+        description = build_climate_description(
+            platform_ios,
+            None,
             {
-                "climate_config": {
-                    "hvac_modes": {
-                        "modes": {
-                            "0": "cool",
-                            "1": "heat_cool",
-                            "2": "dry",
-                            "3": "fan_only",
-                        }
+                "hvac_modes": {
+                    "io_field": "P7",
+                    "modes": {
+                        "0": "cool",
+                        "1": "heat_cool",
+                        "2": "dry",
+                        "3": "fan_only",
                     },
-                    "fan_modes": {
-                        "modes": {"0": "low", "1": "medium", "2": "high", "3": "auto"}
-                    },
-                    "temperature": {"range": [16, 32]},
+                },
+                "fan_modes": {
+                    "io_field": "P9",
+                    "modes": {"0": "low", "1": "medium", "2": "high", "3": "auto"},
+                },
+                "temperature": {
+                    "target_io": "P8",
+                    "current_io": "P4",
+                    "range": [16, 32],
                 },
             },
         )
-        climate = LifeSmartClimate(
+        climate = _unit_climate(
             _device(
                 "SL_NATURE",
                 data={
                     "P1": {"type": CMD_TYPE_ON, "val": 1},
-                    "P7": {"type": CMD_TYPE_ON, "val": 1},
+                    "P7": {"val": 1},
                     "P4": {"val": 223},
                     "P8": {"val": 241},
                     "P9": {"val": 3},
                 },
                 name="Nested Climate",
             ),
-            MagicMock(),
-            "entry",
+            description,
         )
 
         assert HVACMode.HEAT_COOL in climate.hvac_modes
         assert HVACMode.DRY in climate.hvac_modes
+        assert climate.hvac_mode == HVACMode.HEAT_COOL
         assert climate.min_temp == 16
         assert climate.max_temp == 32
         assert climate.current_temperature == 22.3
         assert climate.target_temperature == 24.1
-        assert climate.fan_mode in {FAN_HIGH, FAN_MEDIUM, FAN_LOW, "auto"}
-
-    def test_missing_gen2_config_and_missing_updater_raise_real_errors(
-        self, monkeypatch
-    ):
-        from custom_components.lifesmart.climate import LifeSmartClimate
-
-        _fake_gen2_resolver(monkeypatch, {"name": "NO_CLIMATE_CONFIG"})
-        with pytest.raises(ValueError, match="Missing Gen2 climate configuration"):
-            LifeSmartClimate(_device("NO_CLIMATE_CONFIG"), MagicMock(), "entry")
-
-        _fake_gen2_resolver(
-            monkeypatch,
-            {
-                "climate_config": {
-                    "hvac_modes": {"modes": {"1": "heat"}},
-                },
-            },
+        assert climate.fan_mode == "auto"
+        assert climate.fan_modes == [FAN_LOW, FAN_MEDIUM, FAN_HIGH, "auto"]
+        assert climate.supported_features == (
+            ClimateEntityFeature.TURN_ON
+            | ClimateEntityFeature.FAN_MODE
+            | ClimateEntityFeature.TARGET_TEMPERATURE
         )
-        with pytest.raises(ValueError, match="Missing Gen2 climate state updater"):
-            LifeSmartClimate(_device("UNKNOWN_CLIMATE"), MagicMock(), "entry")
 
-    def test_climate_handle_update_raw_io_ignored_and_global_refresh_updates(
-        self, hass, monkeypatch
-    ):
-        from custom_components.lifesmart.climate import LifeSmartClimate
-
-        _fake_gen2_resolver(
-            monkeypatch,
-            {
-                "climate_config": {
-                    "hvac_modes": {"modes": {"1": "heat", "2": "auto"}},
-                    "temperature": {"range": [5, 35]},
-                },
-            },
-        )
-        climate = _disable_write(
-            LifeSmartClimate(
-                _device(
-                    "SL_CP_DN",
-                    me="floor1",
-                    data={
-                        "P1": {"type": CMD_TYPE_ON, "val": 1},
-                        "P4": {"v": 20},
-                        "P3": {"v": 21},
-                    },
-                ),
-                MagicMock(),
-                "entry",
+    def test_missing_or_invalid_config_raises_real_errors(self):
+        with pytest.raises(ValueError, match="Missing climate IO configs"):
+            build_climate_description({}, None, None)
+        with pytest.raises(ValueError, match="Missing processor_type"):
+            build_climate_description({"P1": {}}, None, None)
+        with pytest.raises(ValueError, match="Unknown LifeSmart HVAC mode"):
+            build_climate_description(
+                {"P1": {"processor_type": "direct_value"}},
+                None,
+                {"hvac_modes": {"io_field": "P1", "modes": {"1": "eco"}}},
             )
-        )
-        climate.hass = hass
-        before = climate.hvac_mode
 
-        climate._handle_update({"type": CMD_TYPE_OFF, "val": 0})
-        assert climate.hvac_mode == before
-        climate.async_write_ha_state.assert_not_called()
-
-        attach_hub(
-            hass,
-            create_mock_hub(
-                [
-                    _device(
-                        "SL_CP_DN",
-                        me="floor1",
-                        data={
-                            "P1": {"type": CMD_TYPE_ON, "val": (1 << 31) | 1},
-                            "P4": {"v": 19.5},
-                            "P3": {"v": 22.0},
-                        },
-                    )
-                ],
-                MagicMock(),
-            ),
-            entry_id="entry",
+    def test_climate_push_and_global_refresh_update_state(self):
+        device = _device(
+            "SL_CP_DN",
+            me="floor1",
+            data={
+                "P1": {"type": CMD_TYPE_ON, "val": 1},
+                "P4": {"v": 20},
+                "P3": {"v": 21},
+            },
         )
-        climate._handle_global_refresh()
+        holder = [device]
+        climate = _unit_climate(device, _climate_description(device), holder=holder)
+        assert climate.hvac_mode == HVACMode.HEAT
+
+        climate._handle_push("P1", {"type": CMD_TYPE_OFF, "val": 0})
+        assert climate.hvac_mode == HVACMode.OFF
+        climate.async_write_ha_state.assert_called_once()
+
+        holder[0] = _device(
+            "SL_CP_DN",
+            me="floor1",
+            data={
+                "P1": {"type": CMD_TYPE_ON, "val": (1 << 31) | 1},
+                "P4": {"v": 19.5},
+                "P3": {"v": 22.0},
+            },
+        )
+        climate._handle_refresh()
         assert climate.hvac_mode == HVACMode.AUTO
         assert climate.current_temperature == 19.5
-        climate.async_write_ha_state.assert_called_once()
+        assert climate.target_temperature == 22.0
+        assert climate.available is True
+        assert climate.async_write_ha_state.call_count == 2
+
+        holder[0] = None
+        climate._handle_refresh()
+        assert climate.available is False
+        assert climate.hvac_mode == HVACMode.AUTO
+
+        climate._handle_push("P1", {"type": CMD_TYPE_OFF, "val": 0})
+        assert climate.available is True
+        assert climate.hvac_mode == HVACMode.OFF
 
 
 class TestBatch3LightRuntime:

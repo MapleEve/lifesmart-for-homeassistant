@@ -2,10 +2,16 @@
 
 import copy
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
-from homeassistant.components.climate import HVACMode, FAN_HIGH, FAN_LOW, FAN_MEDIUM
+from homeassistant.components.climate import (
+    FAN_HIGH,
+    FAN_LOW,
+    FAN_MEDIUM,
+    ClimateEntityFeature,
+    HVACMode,
+)
 from homeassistant.components.cover import (
     CoverDeviceClass,
     CoverEntityFeature,
@@ -18,12 +24,16 @@ from homeassistant.exceptions import HomeAssistantError
 from custom_components.lifesmart.core.const import (
     CMD_TYPE_OFF,
     CMD_TYPE_ON,
+    CMD_TYPE_SET_CONFIG,
+    CMD_TYPE_SET_VAL,
     DEVICE_DATA_KEY,
     DEVICE_ID_KEY,
     DEVICE_NAME_KEY,
     DEVICE_TYPE_KEY,
     HUB_ID_KEY,
 )
+
+from custom_components.lifesmart.core.resolver import get_device_resolver
 
 from ..utils.helpers import attach_hub, create_mock_hub, get_hub_id
 from ..utils.typed_factories import create_power_meter_plug
@@ -40,46 +50,70 @@ def _device(devtype="SL_SW_IF3", me="dev1", data=None, name="Batch6 Device"):
     }
 
 
-def _fake_resolver(monkeypatch, *, io_config=None, result=None, platform_config=None):
-    """PURE UNIT/SYNTHETIC resolver stub for parser/error branches only."""
-    resolver = SimpleNamespace(
-        get_io_config=MagicMock(return_value=io_config),
-        resolve_device_config=MagicMock(
-            return_value=result
-            or SimpleNamespace(success=True, device_config=None, error_message="")
-        ),
-        get_platform_config=MagicMock(return_value=platform_config),
+def _unit_entry(client=None, holder=None):
+    """不经 hass 构造实体所需的 config entry 替身；holder[0] 是 hub 当前返回的设备。"""
+    holder = [None] if holder is None else holder
+    hub = SimpleNamespace(
+        get_client=lambda: client or SimpleNamespace(),
+        gateway_device_id=lambda agt: None,
+        get_device=lambda agt, me: holder[0],
     )
-    import custom_components.lifesmart.core.resolver as resolver_module
+    return SimpleNamespace(runtime_data=hub)
 
-    monkeypatch.setattr(resolver_module, "get_device_resolver", lambda: resolver)
-    return resolver
+
+def _resolved_climate(device, client=None):
+    """用真实解析器的设备配置构造 climate 实体，写状态改为 MagicMock。"""
+    from custom_components.lifesmart.climate import (
+        LifeSmartClimate,
+        build_climate_description,
+    )
+
+    config = get_device_resolver().resolve_device_config(device).device_config
+    description = build_climate_description(
+        config.platforms["climate"],
+        config.platforms.get("sensor", {}),
+        (config.source_mapping or {}).get("climate_config"),
+    )
+    climate = LifeSmartClimate(
+        _unit_entry(client), device, device[DEVICE_TYPE_KEY], description
+    )
+    climate.async_write_ha_state = MagicMock()
+    return climate
 
 
 class TestBatch6ClimateRuntimeBranches:
-    def test_gen2_feature_parser_initializes_native_climate_config(self, monkeypatch):
-        """PURE UNIT/SYNTHETIC parser branch: injected source_mapping is not release metadata."""
-        from custom_components.lifesmart.climate import LifeSmartClimate
+    def test_description_initializes_native_climate_config(self):
+        """合成配置：只验证解析分支，不代表发布的设备元数据。"""
+        from custom_components.lifesmart.climate import (
+            LifeSmartClimate,
+            build_climate_description,
+        )
 
-        climate = object.__new__(LifeSmartClimate)
-        climate._raw_device = _device("BATCH6_CLIMATE")
-        climate._attr_name = "Batch6 Climate"
-
-        source_mapping = {
-            "climate_config": {
-                "hvac_modes": {"modes": {"1": "auto", "2": "cool", "3": "heat"}},
+        io = {"processor_type": "direct_value"}
+        platform_ios = {
+            "P1": {**io, "commands": {"off": {"type": CMD_TYPE_OFF, "val": 0}}},
+            "P2": {**io, "commands": {"set_mode": {"type": CMD_TYPE_SET_CONFIG}}},
+            "P3": {**io, "commands": {"set_fan_speed": {"type": CMD_TYPE_SET_CONFIG}}},
+        }
+        description = build_climate_description(
+            platform_ios,
+            None,
+            {
+                "hvac_modes": {
+                    "io_field": "P2",
+                    "modes": {"1": "auto", "2": "cool", "3": "heat"},
+                },
                 "fan_modes": {
-                    "modes": {"1": "low", "2": "medium", "3": "high", "4": "auto"}
+                    "io_field": "P3",
+                    "modes": {"1": "low", "2": "medium", "3": "high", "4": "auto"},
                 },
                 "temperature": {"range": [7, 31]},
             },
-        }
-        _fake_resolver(
-            monkeypatch,
-            result=SimpleNamespace(source_mapping=source_mapping),
+        )
+        climate = LifeSmartClimate(
+            _unit_entry(), _device("BATCH6_CLIMATE"), "BATCH6_CLIMATE", description
         )
 
-        climate._init_from_climate_config()
         assert climate.hvac_modes == [
             HVACMode.OFF,
             HVACMode.AUTO,
@@ -89,264 +123,231 @@ class TestBatch6ClimateRuntimeBranches:
         assert climate.fan_modes == [FAN_LOW, FAN_MEDIUM, FAN_HIGH, "auto"]
         assert climate.min_temp == 7
         assert climate.max_temp == 31
-
-    def test_climate_legacy_update_methods_and_missing_update_error(self):
-        from custom_components.lifesmart.climate import LifeSmartClimate
-
-        climate = object.__new__(LifeSmartClimate)
-        climate._raw_device = _device("V_AIR_P")
-        climate._devtype = "V_AIR_P"
-        climate._update_v_air_p(
-            {
-                "O": {"type": CMD_TYPE_ON, "val": 1},
-                "MODE": {"val": 1},
-                "T": {"v": 20},
-                "tT": {"v": 22},
-                "F": {"val": 2},
-            }
+        assert climate.supported_features == (
+            ClimateEntityFeature.TURN_OFF | ClimateEntityFeature.FAN_MODE
         )
-        assert climate.hvac_mode != HVACMode.OFF
-        assert climate.current_temperature == 20
-        assert climate.target_temperature == 22
 
-        climate._update_sl_uaccb(
-            {
-                "P1": {"type": CMD_TYPE_OFF, "val": 0},
-                "P6": {"v": 21},
-                "P3": {"v": 23},
-                "P4": {"val": 3},
-            }
+    def test_model_variants_decode_state_from_their_own_config(self):
+        """各型号的状态只由自己的电源、模式、风速与温度 IO 配置决定。"""
+        air_p = _resolved_climate(
+            _device(
+                "V_AIR_P",
+                data={
+                    "O": {"type": CMD_TYPE_ON, "val": 1},
+                    "MODE": {"val": 1},
+                    "T": {"v": 20},
+                    "tT": {"v": 22},
+                    "F": {"val": 45},
+                },
+            )
         )
-        assert climate.hvac_mode == HVACMode.OFF
-        assert climate.fan_mode is not None
+        assert air_p.hvac_mode == HVACMode.AUTO
+        assert air_p.current_temperature == 20
+        assert air_p.target_temperature == 22
+        assert air_p.fan_mode == FAN_MEDIUM
 
-        climate._update_sl_cp_vl(
-            {
-                "P1": {"type": CMD_TYPE_ON, "val": 1 | (2 << 1)},
-                "P4": {"v": 18},
-                "P3": {"v": 19},
-            }
+        uaccb = _resolved_climate(
+            _device("SL_UACCB", data={"P1": {"type": CMD_TYPE_OFF, "val": 0}})
         )
-        assert climate.hvac_mode == HVACMode.AUTO
-        assert climate.current_temperature == 18
-
-        climate._update_sl_fcu(
-            {
-                "P1": {"type": CMD_TYPE_OFF, "val": 0},
-                "P4": {"val": 205},
-                "P8": {"val": 235},
-                "P10": {"val": 2},
-            }
+        assert uaccb.hvac_mode == HVACMode.OFF
+        assert uaccb.supported_features == (
+            ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
         )
-        assert climate.hvac_mode == HVACMode.OFF
-        assert climate.current_temperature == 20.5
-        assert climate.target_temperature == 23.5
 
-        climate._attr_current_temperature = 99
-        climate._attr_target_temperature = 98
-        climate._attr_fan_mode = "unchanged"
-        climate._update_sl_nature({"P1": {"type": CMD_TYPE_OFF, "val": 0}})
-        assert climate.hvac_mode == HVACMode.OFF
-        assert climate.current_temperature == 99
-        assert climate.target_temperature == 98
-        assert climate.fan_mode == "unchanged"
-
-        climate._update_sl_nature(
-            {"P1": {"type": CMD_TYPE_OFF, "val": 0}, "P9": {"val": 75}}
+        cp_vl = _resolved_climate(
+            _device("SL_CP_VL", data={"P1": {"type": CMD_TYPE_ON, "val": 1}})
         )
-        assert climate.fan_mode == FAN_HIGH
+        assert cp_vl.hvac_mode is None
+        assert cp_vl.hvac_modes == [HVACMode.OFF]
 
-        climate._update_sl_tr_acipm(
-            {"P1": {"type": CMD_TYPE_ON, "val": 3}, "P6": {"v": 24}}
+        fcu = _resolved_climate(
+            _device(
+                "SL_FCU",
+                data={
+                    "P1": {"type": CMD_TYPE_OFF, "val": 0},
+                    "P4": {"val": 205},
+                    "P8": {"val": 235},
+                    "P10": {"val": 2},
+                },
+            )
         )
-        assert climate.hvac_mode == HVACMode.FAN_ONLY
-        assert climate.current_temperature == 24
-        climate._update_v_fresh_p(
-            {"O": {"type": CMD_TYPE_OFF, "val": 0}, "F1": {"val": 1}, "T": {"v": 25}}
-        )
-        assert climate.hvac_mode == HVACMode.OFF
+        assert fcu.hvac_mode == HVACMode.OFF
+        assert fcu.current_temperature == 20.5
+        assert fcu.target_temperature == 23.5
+        assert fcu.fan_mode == FAN_LOW
 
-        climate._raw_device = _device("NO_UPDATE")
-        climate._devtype = "NO_UPDATE"
-        with pytest.raises(ValueError, match="Missing Gen2 climate state updater"):
-            climate._update_state({})
+        acipm = _resolved_climate(
+            _device(
+                "SL_TR_ACIPM",
+                data={"P1": {"type": CMD_TYPE_ON, "val": 2 << 13}, "P2": {"val": 3}},
+            )
+        )
+        assert acipm.hvac_mode == HVACMode.FAN_ONLY
+        assert acipm.fan_mode == FAN_HIGH
+        assert acipm.current_temperature is None
+
+        nature = _resolved_climate(
+            _device(
+                "SL_NATURE",
+                data={"P1": {"type": CMD_TYPE_OFF, "val": 0}, "P5": {"val": 3}},
+            )
+        )
+        nature._update_from_push("P4", {"v": 99})
+        nature._update_from_push("P8", {"v": 98})
+        assert nature.hvac_mode == HVACMode.OFF
+        assert nature.current_temperature == 99
+        assert nature.target_temperature == 98
+        assert nature.fan_mode is None
+        nature._update_from_push("P9", {"val": 75})
+        assert nature.fan_mode == FAN_HIGH
 
     @pytest.mark.asyncio
     async def test_climate_command_dispatch_uses_cached_values_and_clamps_temperature(
         self,
     ):
-        from custom_components.lifesmart.climate import LifeSmartClimate
-
-        climate = object.__new__(LifeSmartClimate)
-        climate._client = SimpleNamespace(
-            async_set_climate_hvac_mode=AsyncMock(),
-            async_set_climate_fan_mode=AsyncMock(),
-            async_set_climate_temperature=AsyncMock(),
-        )
-        climate._raw_device = _device("SL_CP_AIR")
-        climate._agt = "hub1"
-        climate._me = "dev1"
-        climate._devtype = "SL_CP_AIR"
-        climate._p1_val = 12345
-        climate._attr_min_temp = 10
-        climate._attr_max_temp = 28
+        client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
+        data = {"P1": {"type": CMD_TYPE_ON, "val": 12345}}
+        climate = _resolved_climate(_device("SL_CP_AIR", data=data), client)
 
         await climate.async_set_hvac_mode(HVACMode.COOL)
-        climate._client.async_set_climate_hvac_mode.assert_awaited_once_with(
-            "hub1", "dev1", "SL_CP_AIR", HVACMode.COOL, 12345
-        )
+        assert client.async_send_single_command.await_args_list == [
+            call("hub1", "dev1", "P1", CMD_TYPE_ON, 1),
+            call("hub1", "dev1", "P1", CMD_TYPE_SET_CONFIG, 12345 & ~(3 << 13)),
+        ]
+
+        client.async_send_single_command.reset_mock()
+        climate = _resolved_climate(_device("SL_CP_AIR", data=data), client)
         await climate.async_set_fan_mode(FAN_MEDIUM)
-        climate._client.async_set_climate_fan_mode.assert_awaited_once_with(
-            "hub1", "dev1", "SL_CP_AIR", FAN_MEDIUM, 12345
+        client.async_send_single_command.assert_awaited_once_with(
+            "hub1", "dev1", "P1", CMD_TYPE_SET_CONFIG, (12345 & ~(3 << 15)) | (2 << 15)
         )
+
+        client.async_send_single_command.reset_mock()
         await climate.async_set_temperature(**{ATTR_TEMPERATURE: 99})
-        climate._client.async_set_climate_temperature.assert_awaited_once_with(
-            "hub1", "dev1", "SL_CP_AIR", 28
+        client.async_send_single_command.assert_awaited_once_with(
+            "hub1", "dev1", "P4", CMD_TYPE_SET_CONFIG, 350
         )
 
 
 class TestBatch6CoverRuntimeBranches:
-    def test_enhanced_io_config_and_positional_feature_state_paths(self, monkeypatch):
-        import custom_components.lifesmart.cover as cover_module
+    def test_description_and_positional_feature_state_paths(self):
+        """合成配置：只验证解析与状态分支，不代表发布的设备元数据。"""
         from custom_components.lifesmart.cover import (
-            _get_enhanced_io_config,
-            LifeSmartPositionalCover,
+            LifeSmartCover,
+            build_cover_description,
         )
 
-        platform_config = {
+        platform_ios = {
             "P1": {
-                "description": "Garage Door",
-                "data_type": "position_control",
-                "rw": "rw",
-                "device_class": None,
-                "conversion": "cover_position",
+                "description": "status",
                 "processor_type": "cover_position",
-            }
-        }
-        result = SimpleNamespace(
-            success=True,
-            source_mapping={
-                "cover_features": {
-                    "control_mapping": {"stop": "P3"},
-                    "position_feedback": True,
-                    "tilt_control": True,
-                },
+                "commands": {"set_position": {"type": CMD_TYPE_SET_VAL}},
             },
-            device_config=SimpleNamespace(
-                source_mapping={
-                    "cover_features": {
-                        "control_mapping": {"stop": "P3"},
-                        "position_feedback": True,
-                        "tilt_control": True,
-                    },
-                }
-            ),
-        )
-        _fake_resolver(monkeypatch, platform_config=platform_config, result=result)
-        cfg = _get_enhanced_io_config(_device(data={"P1": {"val": 50}}), "P1")
-        assert cfg["cover_features"]["tilt_control"] is True
-
-        monkeypatch.setattr(
-            cover_module, "_get_enhanced_io_config", lambda device, sub_key: cfg
-        )
-        cover = object.__new__(LifeSmartPositionalCover)
-        cover._raw_device = _device(
-            data={"P1": {"type": CMD_TYPE_ON, "val": 0x80 | 45}}
-        )
-        cover._sub_key = "P1"
-        cover._attr_name = "Garage Cover"
-        cover._configure_features()
-        assert cover.supported_features & CoverEntityFeature.SET_TILT_POSITION
-        assert cover._determine_device_class() == CoverDeviceClass.GARAGE
-        cover._initialize_state()
-        assert cover.current_cover_position == 45
-        assert (cover.is_opening, cover.is_closing) in {(True, False), (False, True)}
-
-        plain_cfg = {
-            **cfg,
-            "conversion": "direct",
-            "data_type": "other",
-            "processor_type": "direct_value",
+            "P3": {
+                "processor_type": "direct_value",
+                "commands": {"stop": {"type": CMD_TYPE_SET_CONFIG, "val": 128}},
+            },
         }
-        monkeypatch.setattr(
-            cover_module, "_get_enhanced_io_config", lambda device, sub_key: plain_cfg
+        description = build_cover_description(
+            "P1",
+            platform_ios,
+            {"control_mapping": {"stop": "P3"}, "position_feedback": True},
         )
-        cover._raw_device = _device(data={"P1": {"type": CMD_TYPE_ON, "val": 33}})
-        cover._initialize_state()
-        assert cover.current_cover_position == 33
-        assert cover.is_opening is True
+        cover = LifeSmartCover(
+            _unit_entry(),
+            _device(data={"P1": {"type": CMD_TYPE_ON, "val": 0x80 | 45}}),
+            "SL_SW_IF3",
+            description,
+        )
+
+        assert cover.device_class == CoverDeviceClass.CURTAIN
+        assert cover.supported_features == (
+            CoverEntityFeature.STOP | CoverEntityFeature.SET_POSITION
+        )
+        assert cover.current_cover_position == 45
+        assert (cover.is_opening, cover.is_closing) == (False, True)
+
+        plain = build_cover_description(
+            "P1",
+            {"P1": {**platform_ios["P1"], "processor_type": "direct_value"}},
+            {"position_feedback": True},
+        )
+        scalar = LifeSmartCover(
+            _unit_entry(),
+            _device(data={"P1": {"type": CMD_TYPE_ON, "val": 33}}),
+            "SL_SW_IF3",
+            plain,
+        )
+        assert scalar.current_cover_position == 33
+        assert (scalar.is_opening, scalar.is_closing) == (False, False)
+        assert scalar.is_closed is False
+
+        scalar._update_from_push("P1", {"type": CMD_TYPE_OFF, "val": 101})
+        assert scalar.current_cover_position is None
+        assert scalar.is_closed is None
 
     @pytest.mark.asyncio
-    async def test_cover_non_positional_and_command_update_paths(
-        self, monkeypatch, hass
-    ):
-        import custom_components.lifesmart.cover as cover_module
-        from custom_components.lifesmart.cover import LifeSmartNonPositionalCover
+    async def test_cover_non_positional_and_command_update_paths(self):
+        from custom_components.lifesmart.cover import (
+            LifeSmartCover,
+            build_cover_description,
+        )
 
-        cfg = {
-            "description": "curtain",
-            "data_type": "switch",
-            "cover_features": {
+        def switch(command):
+            return {
+                "processor_type": "type_bit_0_switch",
+                "commands": {command: {"type": CMD_TYPE_ON, "val": 1}},
+            }
+
+        description = build_cover_description(
+            "P1",
+            {"P1": switch("open"), "P2": switch("close"), "P3": switch("stop")},
+            {
                 "control_mapping": {"open": "P1", "close": "P2", "stop": "P3"},
                 "optimistic_mode": True,
             },
-        }
-        monkeypatch.setattr(
-            cover_module, "_get_enhanced_io_config", lambda device, sub_key: cfg
         )
-        client = SimpleNamespace(
-            open_cover_async=AsyncMock(),
-            close_cover_async=AsyncMock(),
-            stop_cover_async=AsyncMock(),
-        )
-        cover = LifeSmartNonPositionalCover(
+        client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
+        holder = [None]
+        cover = LifeSmartCover(
+            _unit_entry(client, holder),
             _device(
                 data={
                     "P1": {"type": CMD_TYPE_ON, "val": 1},
                     "P2": {"type": CMD_TYPE_OFF, "val": 0},
                 }
             ),
-            client,
-            "entry",
-            "P1",
+            "SL_SW_IF3",
+            description,
         )
-        cover.hass = hass
         cover.entity_id = "cover.batch6"
         cover.async_write_ha_state = MagicMock()
         assert cover.supported_features & CoverEntityFeature.STOP
+        assert cover.assumed_state is True
         assert cover.is_opening is True
         assert cover.is_closed is False
 
         await cover.async_close_cover()
-        client.close_cover_async.assert_awaited_once_with("hub1", "dev1", "SL_SW_IF3")
+        client.async_send_single_command.assert_awaited_with(
+            "hub1", "dev1", "P2", CMD_TYPE_ON, 1
+        )
         assert cover.is_closing is True
         await cover.async_stop_cover()
-        client.stop_cover_async.assert_awaited_once_with("hub1", "dev1", "SL_SW_IF3")
+        client.async_send_single_command.assert_awaited_with(
+            "hub1", "dev1", "P3", CMD_TYPE_ON, 1
+        )
         assert cover.is_opening is False and cover.is_closing is False
 
-        cover._handle_update(
-            {
+        cover._handle_push("P1", {"type": CMD_TYPE_OFF, "val": 0})
+        cover._handle_push("P2", {"type": CMD_TYPE_ON, "val": 1})
+        assert cover.is_closing is True
+        holder[0] = _device(
+            data={
                 "P1": {"type": CMD_TYPE_OFF, "val": 0},
-                "P2": {"type": CMD_TYPE_ON, "val": 1},
+                "P2": {"type": CMD_TYPE_OFF, "val": 0},
             }
         )
-        assert cover.is_closing is True
-        attach_hub(
-            hass,
-            create_mock_hub(
-                [
-                    _device(
-                        data={
-                            "P1": {"type": CMD_TYPE_OFF, "val": 0},
-                            "P2": {"type": CMD_TYPE_OFF, "val": 0},
-                        }
-                    )
-                ],
-                MagicMock(),
-            ),
-            entry_id="entry",
-        )
-        cover._handle_global_refresh()
+        cover._handle_refresh()
         assert cover.is_closed is True
 
 

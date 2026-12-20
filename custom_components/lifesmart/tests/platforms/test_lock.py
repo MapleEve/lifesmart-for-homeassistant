@@ -43,9 +43,6 @@ from custom_components.lifesmart.core.const import (
     DEVICE_DATA_KEY,
     MANUFACTURER,
 )
-from custom_components.lifesmart.core.data.processors.feature_extraction import (
-    get_generation2_features,
-)
 from custom_components.lifesmart.core.helpers import generate_unique_id
 from custom_components.lifesmart.core.resolver import (
     get_device_resolver,
@@ -328,30 +325,6 @@ class TestLockGen2Features:
     """lock_features 经 preprocessor 流入 source_mapping 后的验证测试。"""
 
     @pytest.mark.asyncio
-    async def test_lock_features_extractable_via_gen2(
-        self,
-        mock_lock_devices_only: list,
-    ):
-        """lock_features 可通过 get_generation2_features 提取。"""
-        device = mock_lock_devices_only[0]
-
-        lf = get_generation2_features(device, "lock")
-        assert lf is not None
-        assert "virtual_entities" in lf
-
-        ve = lf["virtual_entities"]
-        assert "alm_bitmask" in ve
-        assert "evtlo_data" in ve
-
-        alm_bm = ve["alm_bitmask"]
-        bit_defs = alm_bm.get("bit_definitions", {})
-        assert len(bit_defs) > 0, "应包含至少 1 个报警位定义"
-
-        evtlo = ve["evtlo_data"]
-        data_defs = evtlo.get("data_definitions", {})
-        assert len(data_defs) > 0, "应包含至少 1 个事件数据定义"
-
-    @pytest.mark.asyncio
     async def test_open_not_supported_with_lock_features_available(
         self,
         hass: HomeAssistant,
@@ -364,8 +337,9 @@ class TestLockGen2Features:
         SL_LK_LS 的 EVTLO 没有 commands；lock_features 可用不应使 OPEN 被开启。
         """
         device = mock_lock_devices_only[0]
+        resolved = get_device_resolver().resolve_device_config(device)
         assert (
-            get_generation2_features(device, "lock") is not None
+            resolved.source_mapping["lock_features"] is not None
         ), "SL_LK_LS 的 lock_features 应已可用"
 
         entity_id = _get_lock_entity_id(hass)

@@ -1821,8 +1821,8 @@ class TestSpecProcessorTypePlatformLoading:
 
 # ==================== 全部工厂设备的实体注册表基线（N6） ====================
 
-# 每个平台的 unique_id 集合：把 GEN2_DEVICE_FACTORIES 中除 SL_ETDOOR 外的全部设备
-# 经各平台现有 async_setup_entry 的选择逻辑建出的实体（A3a-1 之前的行为）。
+# 每个平台的 unique_id 集合：把 GEN2_DEVICE_FACTORIES 中的全部设备（含 SL_ETDOOR，
+# A3-6 加回）经各平台现有 async_setup_entry 的选择逻辑建出的实体。
 # 之后每个平台批迁移到新基类时，这张表都必须保持不变。
 # 没有出现的平台（fan、siren、valve、scene、air_quality、camera、remote）在这组
 # 设备上不建实体；camera 因此不会被转发，CI 缺 turbojpeg 时不受影响。
@@ -1859,6 +1859,8 @@ GEN2_ENTITY_BASELINE = {
     "cover": {
         "sl_dooya_g9kggghmfk2wxzsuspl7tg_sl_dooya_p1",
         "sl_dooya_g9kggghmfk2wxzsuspl7tg_sl_dooya_p2",
+        "sl_etdoor_a3eaaabgaewqrzmonjg1na_sl_etdoor_p2",
+        "sl_etdoor_a3eaaabgaewqrzmonjg1na_sl_etdoor_p3",
         "sl_sw_win_a3eaaabgaewqrzmonjg1na_sl_sw_win_op",
     },
     "event": {
@@ -1867,6 +1869,7 @@ GEN2_ENTITY_BASELINE = {
     },
     "light": {
         "msl_irctl_a3eaaabgaewqrzmonjg1na_spot_rgbw_light",
+        "sl_etdoor_a3eaaabgaewqrzmonjg1na_sl_etdoor_p1",
         "od_we_quan_a3eaaabgaewqrzmonjg1na_quantum_light",
         "sl_ct_rgbw_d6hdddejchztuzprpmi4qd_5b9a",
         "sl_li_gd1_a3eaaabgaewqrzmonjg1na_wall_dimmer_light_p1",
@@ -2055,13 +2058,9 @@ class TestAllFactoryDevicesEntityBaseline:
         caplog,
     ):
         """所有平台装载不报错，且 {平台: unique_id 集合} 与基线逐项相等。"""
-        # PM A13 选 (B)：SL_ETDOOR 使 cover 平台整体装载失败（cover_features 缺陷），
-        # 在 cover 批修复前不进入本基线；修复后由 cover 批把它加回并更新基线。
-        devices = [
-            factory()
-            for key, factory in GEN2_DEVICE_FACTORIES.items()
-            if key != "SL_ETDOOR"
-        ]
+        # SL_ETDOOR 曾因 cover_features 缺陷使 cover 平台整体装载失败而被排除；
+        # A3-6 补全 cover_features 后已加回基线（cover P2/P3、light P1）。
+        devices = [factory() for factory in GEN2_DEVICE_FACTORIES.values()]
         mock_config_entry.add_to_hass(hass)
 
         with patched_hub_setup(devices, mock_client):
