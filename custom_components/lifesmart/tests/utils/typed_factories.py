@@ -690,6 +690,187 @@ def create_curtain_p_v2() -> Dict[str, Any]:
     )
 
 
+# ----------------------------------------------------------------------------
+# B6 规格基线 2.4 灯光系列与 2.5 超级碗系列命名工厂（不加入 GEN2_DEVICE_FACTORIES）
+# ----------------------------------------------------------------------------
+
+
+def create_light_ct_rgbw() -> Dict[str, Any]:
+    """
+    创建 SL_CT_RGBW 幻彩灯带（规格基线 2.4.1，RGBW 颜色值加 DYN 动态颜色值）。
+
+    RGBW 取红色开（0x00FF0000），DYN 取关闭、val 为 0（PDF 无示例值，推论）。
+    """
+    return _device(
+        "light_ct_rgbw",
+        "SL_CT_RGBW",
+        "RGBW Light Strip",
+        {
+            "RGBW": {"type": CMD_TYPE_ON, "val": 0x00FF0000},
+            "DYN": {"type": CMD_TYPE_OFF, "val": 0},
+        },
+    )
+
+
+def create_light_li_rgbw() -> Dict[str, Any]:
+    """创建 SL_LI_RGBW 胶囊灯泡（规格基线 2.4.1，与 SL_CT_RGBW 同 IO）。"""
+    return _device(
+        "light_li_rgbw",
+        "SL_LI_RGBW",
+        "Capsule RGBW Bulb",
+        {
+            "RGBW": {"type": CMD_TYPE_ON, "val": 0x00FF0000},
+            "DYN": {"type": CMD_TYPE_OFF, "val": 0},
+        },
+    )
+
+
+def create_light_sc_rgb() -> Dict[str, Any]:
+    """
+    创建 SL_SC_RGB 幻彩灯带（不带白光）（规格基线 2.4.1，RGB 颜色值）。
+
+    RGB 取绿色开（0x0000FF00），White 为 0 即静态颜色（PDF 无示例值，推论）。
+    """
+    return _device(
+        "light_sc_rgb",
+        "SL_SC_RGB",
+        "RGB Light Strip",
+        {"RGB": {"type": CMD_TYPE_ON, "val": 0x0000FF00}},
+    )
+
+
+def create_light_quantum() -> Dict[str, Any]:
+    """
+    创建 OD_WE_QUAN 量子灯（规格基线 2.4.2，P1 亮度 [0,100]、P2 颜色或动态值）。
+
+    P1 取开、亮度 80；P2 取红色静态值（0x00FF0000，White 为 0）。
+    """
+    return _device(
+        "light_quantum",
+        "OD_WE_QUAN",
+        "Quantum Light",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 80},
+            "P2": {"type": CMD_TYPE_ON, "val": 0x00FF0000},
+        },
+    )
+
+
+def create_light_li_ww() -> Dict[str, Any]:
+    """
+    创建 SL_LI_WW 白光智能灯泡（规格基线 2.4.3，P1 亮度、P2 色温，均为 [0,255]）。
+
+    规格要求显式版本，工厂取 V1（fullCls 为 SL_LI_WW_V1）；P1 取开、亮度 128，
+    P2 取色温 128（PDF 无示例值，推论）。
+    """
+    device = _device(
+        "light_li_ww",
+        "SL_LI_WW",
+        "Smart Bulb WW",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 128},
+            "P2": {"type": 0, "val": 128},
+        },
+    )
+    device["fullCls"] = "SL_LI_WW_V1"
+    return device
+
+
+def create_light_li_gd1() -> Dict[str, Any]:
+    """
+    创建 SL_LI_GD1 调光壁灯（规格基线 2.4.4，P1 开关加亮度、P2 移动检测、P3 光照）。
+
+    P1 取开、亮度 120；P2 取无移动（0）；P3 取 250 lx（PDF 无示例值，推论）。
+    """
+    return _device(
+        "light_li_gd1",
+        "SL_LI_GD1",
+        "Porch Wall Lamp",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 120},
+            "P2": {"val": 0},
+            "P3": {"val": 250},
+        },
+    )
+
+
+def create_light_li_ug1() -> Dict[str, Any]:
+    """
+    创建 SL_LI_UG1 花园地灯（规格基线 2.4.5，P1 开关加颜色、P2 光照、P3 充电、
+    P4 电量）。
+
+    P1 取开、纯白光亮度 80（White=80、RGB 全 0）；P2 取 150 lx；P3 取未充电（0）；
+    P4 的 val 为锂电原始电压 4100、v 为剩余电量 85%（PDF 无示例值，推论）。
+    """
+    return _device(
+        "light_li_ug1",
+        "SL_LI_UG1",
+        "Garden Landscape Light",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 80 << 24},
+            "P2": {"val": 150},
+            "P3": {"val": 0},
+            "P4": {"type": 0, "val": 4100, "v": 85},
+        },
+    )
+
+
+def create_spot_msl_irctl() -> Dict[str, Any]:
+    """创建 MSL_IRCTL 超级碗（基础版，蓝牙版）（规格基线 2.5，RGBW 加 DYN）。"""
+    return _device(
+        "spot_msl_irctl",
+        "MSL_IRCTL",
+        "SPOT Basic RGBW",
+        {
+            "RGBW": {"type": CMD_TYPE_ON, "val": 0x00FF0000},
+            "DYN": {"type": CMD_TYPE_OFF, "val": 0},
+        },
+    )
+
+
+def create_spot_od_we_irctl() -> Dict[str, Any]:
+    """创建 OD_WE_IRCTL 超级碗（闪联版）（规格基线 2.5，RGB 取红色静态值）。"""
+    return _device(
+        "spot_od_we_irctl",
+        "OD_WE_IRCTL",
+        "SPOT OLink RGB",
+        {"RGB": {"type": CMD_TYPE_ON, "val": 0x00FF0000}},
+    )
+
+
+def create_spot_sl_spot() -> Dict[str, Any]:
+    """创建 SL_SPOT 超级碗（CoSS版）（规格基线 2.5，RGB 取蓝色静态值）。"""
+    return _device(
+        "spot_sl_spot",
+        "SL_SPOT",
+        "SPOT CoSS RGB",
+        {"RGB": {"type": CMD_TYPE_ON, "val": 0x000000FF}},
+    )
+
+
+def create_spot_sl_li_ir() -> Dict[str, Any]:
+    """
+    创建 SL_LI_IR 红外吸顶灯（规格基线 2.5，P1 亮度、P2 色温、P3 夜灯亮度）。
+
+    P1 取开、亮度 200；P2 取色温 100；P3 取夜灯第三档 127（PDF 无示例值，推论）。
+    """
+    return _device(
+        "spot_sl_li_ir",
+        "SL_LI_IR",
+        "IR Ceiling Light",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 200},
+            "P2": {"type": 0, "val": 100},
+            "P3": {"type": 0, "val": 127},
+        },
+    )
+
+
+def create_spot_sl_p_ir() -> Dict[str, Any]:
+    """创建 SL_P_IR 红外模块（规格基线 2.5，无灯光控制，不映射 HA 实体）。"""
+    return _device("spot_sl_p_ir", "SL_P_IR", "IR Module", {})
+
+
 # 10. SL_LK_LS - 智能门锁 (Lock平台，安全设备)
 def create_smart_lock() -> Dict[str, Any]:
     """
