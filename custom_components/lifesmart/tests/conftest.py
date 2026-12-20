@@ -529,6 +529,47 @@ def mock_light_version_devices_2_4_3():
     return devices
 
 
+@pytest.fixture
+def mock_sensor_devices_2_6_1_to_2_6_6():
+    """
+    创建规格基线 2.6.1–2.6.6 感应器系列 12 个型号各一台的模拟数据列表
+    （每次返回新列表，12 个型号均无版本变体）。
+
+    按规格基线章节顺序：2.6.1 SL_SC_G/SL_SC_BG/SL_SC_GS、2.6.2 SL_SC_MHW/SL_SC_BM/
+    SL_SC_CM/SL_BP_MZ、2.6.3 SL_SC_THL/SL_SC_BE、2.6.4 SL_SC_WA、2.6.5 SL_SC_CH、
+    2.6.6 SL_SC_CP。全部取 B7 命名工厂。
+    """
+    from .utils.typed_factories import (
+        create_sensor_bp_mz,
+        create_sensor_sc_be,
+        create_sensor_sc_bg,
+        create_sensor_sc_bm,
+        create_sensor_sc_ch,
+        create_sensor_sc_cm,
+        create_sensor_sc_cp,
+        create_sensor_sc_g,
+        create_sensor_sc_gs,
+        create_sensor_sc_mhw,
+        create_sensor_sc_thl,
+        create_sensor_sc_wa,
+    )
+
+    return [
+        create_sensor_sc_g(),
+        create_sensor_sc_bg(),
+        create_sensor_sc_gs(),
+        create_sensor_sc_mhw(),
+        create_sensor_sc_bm(),
+        create_sensor_sc_cm(),
+        create_sensor_bp_mz(),
+        create_sensor_sc_thl(),
+        create_sensor_sc_be(),
+        create_sensor_sc_wa(),
+        create_sensor_sc_ch(),
+        create_sensor_sc_cp(),
+    ]
+
+
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations):
     """
@@ -1218,6 +1259,30 @@ async def setup_integration_light_versions_2_4_3(
         mock_hub_class,
         mock_light_version_devices_2_4_3,
         "light_versions_2_4_3",
+    ):
+        yield result
+
+
+@pytest.fixture
+async def setup_integration_sensors_2_6_1_to_2_6_6(
+    hass: HomeAssistant,
+    mock_config_entry: ConfigEntry,
+    mock_client: AsyncMock,
+    mock_hub_class: MagicMock,
+    mock_sensor_devices_2_6_1_to_2_6_6: list,
+):
+    """
+    专用的 setup fixture，仅加载规格基线 2.6.1–2.6.6 感应器系列 12 个型号各一台。
+
+    用于逐 IO 验证感应器系列的 binary_sensor、sensor、number、switch 实体。
+    """
+    async for result in _setup_integration_platform_generic(
+        hass,
+        mock_config_entry,
+        mock_client,
+        mock_hub_class,
+        mock_sensor_devices_2_6_1_to_2_6_6,
+        "sensors_2_6_1_to_2_6_6",
     ):
         yield result
 

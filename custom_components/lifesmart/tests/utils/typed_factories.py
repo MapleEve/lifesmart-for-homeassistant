@@ -871,6 +871,163 @@ def create_spot_sl_p_ir() -> Dict[str, Any]:
     return _device("spot_sl_p_ir", "SL_P_IR", "IR Module", {})
 
 
+def create_sensor_sc_g() -> Dict[str, Any]:
+    """创建 SL_SC_G 门禁感应器（规格基线 2.6.1，G 为开关状态，V 为电量）。"""
+    return _device(
+        "sensor_sc_g",
+        "SL_SC_G",
+        "Guard Sensor",
+        {
+            "G": {"val": 0},
+            "V": {"type": 0, "val": 3000, "v": 90},
+        },
+    )
+
+
+def create_sensor_sc_bg() -> Dict[str, Any]:
+    """创建 SL_SC_BG CUBE 门禁感应器（规格基线 2.6.1，G 取关闭、B/AXS 取无动作）。"""
+    return _device(
+        "sensor_sc_bg",
+        "SL_SC_BG",
+        "CUBE Guard Sensor",
+        {
+            "G": {"val": 1},
+            "B": {"val": 0},
+            "AXS": {"val": 0},
+            "V": {"type": 0, "val": 3000, "v": 88},
+        },
+    )
+
+
+def create_sensor_sc_gs() -> Dict[str, Any]:
+    """创建 SL_SC_GS 门窗感应器（规格基线 2.6.1，P1 门禁、P2 震动、P3 电量）。"""
+    return _device(
+        "sensor_sc_gs",
+        "SL_SC_GS",
+        "Door Window Sensor",
+        {
+            "P1": {"type": 0, "val": 0},
+            "P2": {"type": 0, "val": 0},
+            "P3": {"type": 0, "val": 3000, "v": 95},
+        },
+    )
+
+
+def create_sensor_sc_mhw() -> Dict[str, Any]:
+    """创建 SL_SC_MHW 动态感应器（规格基线 2.6.2，M 为移动检测，V 为电量）。"""
+    return _device(
+        "sensor_sc_mhw",
+        "SL_SC_MHW",
+        "Motion Sensor",
+        {
+            "M": {"val": 0},
+            "V": {"type": 0, "val": 3000, "v": 85},
+        },
+    )
+
+
+def create_sensor_sc_bm() -> Dict[str, Any]:
+    """创建 SL_SC_BM CUBE 动态感应器（规格基线 2.6.2，M 取有移动）。"""
+    return _device(
+        "sensor_sc_bm",
+        "SL_SC_BM",
+        "CUBE Motion Sensor",
+        {
+            "M": {"val": 1},
+            "V": {"type": 0, "val": 3000, "v": 80},
+        },
+    )
+
+
+def create_sensor_sc_cm() -> Dict[str, Any]:
+    """创建 SL_SC_CM 动态感应器 7 号电池版（规格基线 2.6.2，P4 为 USB 供电电压）。"""
+    return _device(
+        "sensor_sc_cm",
+        "SL_SC_CM",
+        "Motion Sensor AAA",
+        {
+            "P1": {"val": 0},
+            "P3": {"type": 0, "val": 3000, "v": 75},
+            "P4": {"val": 420},
+        },
+    )
+
+
+def create_sensor_bp_mz() -> Dict[str, Any]:
+    """创建 SL_BP_MZ 动态感应器 PRO（规格基线 2.6.2，P2 为环境光照，单位 lux）。"""
+    return _device(
+        "sensor_bp_mz",
+        "SL_BP_MZ",
+        "Motion Sensor PRO",
+        {
+            "P1": {"val": 1},
+            "P2": {"type": 0, "val": 320, "v": 320},
+            "P3": {"type": 0, "val": 3000, "v": 92},
+        },
+    )
+
+
+def _env_sensor_data() -> Dict[str, Any]:
+    """SL_SC_THL 与 SL_SC_BE 共用的环境数据；每次返回新对象，避免共享。"""
+    return {
+        "T": {"val": 235, "v": 23.5},
+        "H": {"val": 652, "v": 65.2},
+        "Z": {"type": 0, "val": 500, "v": 500},
+        "V": {"type": 0, "val": 3000, "v": 86},
+    }
+
+
+def create_sensor_sc_thl() -> Dict[str, Any]:
+    """创建 SL_SC_THL 环境感应器（规格基线 2.6.3，温度 23.5、湿度 65.2）。"""
+    return _device("sensor_sc_thl", "SL_SC_THL", "Env Sensor", _env_sensor_data())
+
+
+def create_sensor_sc_be() -> Dict[str, Any]:
+    """创建 SL_SC_BE CUBE 环境感应器（规格基线 2.6.3，数据结构同 SL_SC_THL）。"""
+    return _device("sensor_sc_be", "SL_SC_BE", "CUBE Env Sensor", _env_sensor_data())
+
+
+def create_sensor_sc_wa() -> Dict[str, Any]:
+    """创建 SL_SC_WA 水浸感应器（规格基线 2.6.4，WA 为导电率，0 表示未检测到水）。"""
+    return _device(
+        "sensor_sc_wa",
+        "SL_SC_WA",
+        "Water Sensor",
+        {
+            "WA": {"val": 0},
+            "V": {"type": 0, "val": 3000, "v": 78},
+        },
+    )
+
+
+def create_sensor_sc_ch() -> Dict[str, Any]:
+    """创建 SL_SC_CH 甲醛感应器（规格基线 2.6.5，P2 取中灵敏门限 100，P3 无警报音）。"""
+    return _device(
+        "sensor_sc_ch",
+        "SL_SC_CH",
+        "CH2O Sensor",
+        {
+            "P1": {"type": 0, "val": 42000, "v": 42.0},
+            "P2": {"val": 100},
+            "P3": {"type": CMD_TYPE_OFF, "val": 0},
+        },
+    )
+
+
+def create_sensor_sc_cp() -> Dict[str, Any]:
+    """创建 SL_SC_CP 燃气感应器（规格基线 2.6.6，P2 取中灵敏门限 120，P3 无警报音）。"""
+    return _device(
+        "sensor_sc_cp",
+        "SL_SC_CP",
+        "Gas Sensor",
+        {
+            "P1": {"type": 0, "val": 30},
+            "P2": {"val": 120},
+            "P3": {"type": CMD_TYPE_OFF, "val": 0},
+        },
+    )
+
+
 # 10. SL_LK_LS - 智能门锁 (Lock平台，安全设备)
 def create_smart_lock() -> Dict[str, Any]:
     """
