@@ -267,6 +267,97 @@ def mock_switch_if_version_devices_2_2_1():
     return devices
 
 
+@pytest.fixture
+def mock_switch_devices_2_2_2_to_2_2_7():
+    """
+    创建规格基线 2.2.2–2.2.7 的 15 个型号各一台的模拟数据列表（每次返回新列表）。
+
+    按规格基线章节顺序：2.2.2 恒星/辰星开关与伴侣、2.2.3 开关控制器、
+    2.2.4 随心开关、2.2.5 动态调光开关（V1）、2.2.6 奇点开关模块、
+    2.2.7 随心按键。SL_P_SW、SL_SC_BB 取 GEN2_DEVICE_FACTORIES，其余取 B3 命名工厂。
+    """
+    from .utils.typed_factories import (
+        GEN2_DEVICE_FACTORIES,
+        create_switch_dm1_v1,
+        create_switch_mc_nd1,
+        create_switch_mc_nd2,
+        create_switch_mc_nd3,
+        create_switch_mj1,
+        create_switch_mj2,
+        create_switch_mj3,
+        create_switch_nd1,
+        create_switch_nd2,
+        create_switch_nd3,
+        create_switch_s,
+        create_switch_sc_bb_v2,
+        create_switch_spwm,
+    )
+
+    return [
+        create_switch_nd3(),
+        create_switch_mc_nd3(),
+        create_switch_nd2(),
+        create_switch_mc_nd2(),
+        create_switch_nd1(),
+        create_switch_mc_nd1(),
+        create_switch_s(),
+        create_switch_spwm(),
+        GEN2_DEVICE_FACTORIES["SL_P_SW"](),
+        GEN2_DEVICE_FACTORIES["SL_SC_BB"](),
+        create_switch_dm1_v1(),
+        create_switch_mj3(),
+        create_switch_mj2(),
+        create_switch_mj1(),
+        create_switch_sc_bb_v2(),
+    ]
+
+
+@pytest.fixture
+def mock_switch_version_devices_2_2_2_to_2_2_7():
+    """
+    创建 2.2.2–2.2.7 的版本变体模拟数据列表，共 23 台。
+
+    SL_SW_ND1/2/3 各 base、V2、V3、V4（12 台），SL_MC_ND1/2/3 各 base、V2、V4
+    （9 台），SL_SW_DM1 的 V1、V2（2 台）。设备取自对应工厂，只改 me（加
+    `_base`/`_v1`/`_v2`/`_v3`/`_v4` 后缀）与 fullCls：base 不带 fullCls，
+    版本变体的 fullCls 为 `<码>_Vn`，IO 数据不变。
+    """
+    from copy import deepcopy
+
+    from .utils.typed_factories import (
+        create_switch_dm1_v1,
+        create_switch_mc_nd1,
+        create_switch_mc_nd2,
+        create_switch_mc_nd3,
+        create_switch_nd1,
+        create_switch_nd2,
+        create_switch_nd3,
+    )
+
+    variant_plan = (
+        (create_switch_nd1, ("base", "V2", "V3", "V4")),
+        (create_switch_nd2, ("base", "V2", "V3", "V4")),
+        (create_switch_nd3, ("base", "V2", "V3", "V4")),
+        (create_switch_mc_nd1, ("base", "V2", "V4")),
+        (create_switch_mc_nd2, ("base", "V2", "V4")),
+        (create_switch_mc_nd3, ("base", "V2", "V4")),
+        (create_switch_dm1_v1, ("V1", "V2")),
+    )
+    devices = []
+    for factory, variants in variant_plan:
+        factory_device = factory()
+        devtype = factory_device["devtype"]
+        for variant in variants:
+            device = deepcopy(factory_device)
+            device["me"] = f"{factory_device['me']}_{variant.lower()}"
+            if variant == "base":
+                device.pop("fullCls", None)
+            else:
+                device["fullCls"] = f"{devtype}_{variant}"
+            devices.append(device)
+    return devices
+
+
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations):
     """
@@ -761,6 +852,55 @@ async def setup_integration_switches_2_2_1_versions(
         mock_hub_class,
         mock_switch_if_version_devices_2_2_1,
         "switches_2_2_1_versions",
+    ):
+        yield result
+
+
+@pytest.fixture
+async def setup_integration_switches_2_2_2_to_2_2_7(
+    hass: HomeAssistant,
+    mock_config_entry: ConfigEntry,
+    mock_client: AsyncMock,
+    mock_hub_class: MagicMock,
+    mock_switch_devices_2_2_2_to_2_2_7: list,
+):
+    """
+    专用的 setup fixture，仅加载规格基线 2.2.2–2.2.7 的 15 个型号各一台。
+
+    用于逐 IO 验证恒星/辰星开关、开关控制器、随心开关、动态调光开关、
+    奇点开关模块与随心按键的各平台实体。
+    """
+    async for result in _setup_integration_platform_generic(
+        hass,
+        mock_config_entry,
+        mock_client,
+        mock_hub_class,
+        mock_switch_devices_2_2_2_to_2_2_7,
+        "switches_2_2_2_to_2_2_7",
+    ):
+        yield result
+
+
+@pytest.fixture
+async def setup_integration_switches_2_2_2_to_2_2_7_versions(
+    hass: HomeAssistant,
+    mock_config_entry: ConfigEntry,
+    mock_client: AsyncMock,
+    mock_hub_class: MagicMock,
+    mock_switch_version_devices_2_2_2_to_2_2_7: list,
+):
+    """
+    专用的 setup fixture，仅加载 2.2.2–2.2.7 的 23 台版本变体。
+
+    用于验证版本变体的实体集合、设备注册表 model 与解析后的名称。
+    """
+    async for result in _setup_integration_platform_generic(
+        hass,
+        mock_config_entry,
+        mock_client,
+        mock_hub_class,
+        mock_switch_version_devices_2_2_2_to_2_2_7,
+        "switches_2_2_2_to_2_2_7_versions",
     ):
         yield result
 

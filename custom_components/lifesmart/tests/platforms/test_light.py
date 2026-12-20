@@ -322,11 +322,25 @@ class TestLifeSmartBrightnessLight:
         device = _device_for_entity(hass, self.ENTITY_ID)
         await _call_light(hass, SERVICE_TURN_OFF, self.ENTITY_ID)
         assert _state(hass, self.ENTITY_ID).state == STATE_OFF
-        _assert_last_light_single_command(mock_client, device, self.SUB_KEY, "off", 0)
+        _assert_last_light_single_command(
+            mock_client, device, self.SUB_KEY, "set_brightness_off", 100
+        )
 
         await _call_light(hass, SERVICE_TURN_ON, self.ENTITY_ID)
         assert _state(hass, self.ENTITY_ID).state == STATE_ON
         _assert_last_light_single_command(mock_client, device, self.SUB_KEY, "on", 1)
+
+    @pytest.mark.asyncio
+    async def test_turn_off_unknown_brightness_falls_back_to_off(
+        self, hass: HomeAssistant, mock_client: MagicMock, setup_integration
+    ):
+        device = _device_for_entity(hass, self.ENTITY_ID)
+        await _dispatch_entity_update(hass, self.ENTITY_ID, {"type": CMD_TYPE_ON})
+        assert _state(hass, self.ENTITY_ID).attributes.get(ATTR_BRIGHTNESS) is None
+
+        await _call_light(hass, SERVICE_TURN_OFF, self.ENTITY_ID)
+        assert _state(hass, self.ENTITY_ID).state == STATE_OFF
+        _assert_last_light_single_command(mock_client, device, self.SUB_KEY, "off", 0)
 
     @pytest.mark.asyncio
     async def test_attribute_services(

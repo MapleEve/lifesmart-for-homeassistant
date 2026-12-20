@@ -85,8 +85,18 @@ def _build_command(
     io_key: str, cmd_name: str, cmd_meta: Mapping[str, Any]
 ) -> LifeSmartCommand:
     """由命令配置构造命令；type_from_state 命令不得同时声明 type。"""
-    type_from_state = bool(cmd_meta.get("type_from_state", False))
-    non_volatile = bool(cmd_meta.get("non_volatile", False))
+    type_from_state = cmd_meta.get("type_from_state", False)
+    if type(type_from_state) is not bool:
+        raise ValueError(
+            f"Command {cmd_name} for {io_key} has non-bool type_from_state: "
+            f"{type_from_state!r}"
+        )
+    non_volatile = cmd_meta.get("non_volatile", False)
+    if type(non_volatile) is not bool:
+        raise ValueError(
+            f"Command {cmd_name} for {io_key} has non-bool non_volatile: "
+            f"{non_volatile!r}"
+        )
     cmd_type: int | None
     if type_from_state:
         if "type" in cmd_meta:

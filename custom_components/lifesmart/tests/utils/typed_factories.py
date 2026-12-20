@@ -267,6 +267,195 @@ def create_dimmer_motion_controller_v1() -> Dict[str, Any]:
     }
 
 
+# ============================================================================
+# === 2.2.2–2.2.7 开关系列工厂（B3，不登记进 GEN2_DEVICE_FACTORIES） ===
+#
+# 取值依据规格基线 PDF p11-17：开关口按 type%2 判开关并忽略 val，故 P1/P3 取
+# 0x81+val 0、P2 取 0x80+val 1；电量口取附录 3.5.1 例值（type 0、val 原始电压、
+# v 为剩余电量百分比）。agt 沿用 _device，me 各不相同。
+# ============================================================================
+
+
+def create_switch_nd3() -> Dict[str, Any]:
+    """创建 SL_SW_ND3 恒星/辰星开关三键（规格基线 2.2.2，P1-P3 开关、P4 电量）。"""
+    return _device(
+        "sw_nd3",
+        "SL_SW_ND3",
+        "Star Switch 3",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 0},
+            "P2": {"type": CMD_TYPE_OFF, "val": 1},
+            "P3": {"type": CMD_TYPE_ON, "val": 0},
+            "P4": {"type": 0, "val": 3000, "v": 87},
+        },
+    )
+
+
+def create_switch_nd2() -> Dict[str, Any]:
+    """创建 SL_SW_ND2 恒星/辰星开关二键（规格基线 2.2.2，P1-P2 开关、P3 电量）。"""
+    return _device(
+        "sw_nd2",
+        "SL_SW_ND2",
+        "Star Switch 2",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 0},
+            "P2": {"type": CMD_TYPE_OFF, "val": 1},
+            "P3": {"type": 0, "val": 3000, "v": 87},
+        },
+    )
+
+
+def create_switch_nd1() -> Dict[str, Any]:
+    """创建 SL_SW_ND1 恒星/辰星开关一键（规格基线 2.2.2，P1 开关、P2 电量）。"""
+    return _device(
+        "sw_nd1",
+        "SL_SW_ND1",
+        "Star Switch 1",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 0},
+            "P2": {"type": 0, "val": 3000, "v": 87},
+        },
+    )
+
+
+def create_switch_mc_nd3() -> Dict[str, Any]:
+    """创建 SL_MC_ND3 恒星/辰星开关伴侣三键（规格基线 2.2.2）。"""
+    return _device(
+        "mc_nd3",
+        "SL_MC_ND3",
+        "Star Companion 3",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 0},
+            "P2": {"type": CMD_TYPE_OFF, "val": 1},
+            "P3": {"type": CMD_TYPE_ON, "val": 0},
+            "P4": {"type": 0, "val": 3000, "v": 87},
+        },
+    )
+
+
+def create_switch_mc_nd2() -> Dict[str, Any]:
+    """创建 SL_MC_ND2 恒星/辰星开关伴侣二键（规格基线 2.2.2）。"""
+    return _device(
+        "mc_nd2",
+        "SL_MC_ND2",
+        "Star Companion 2",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 0},
+            "P2": {"type": CMD_TYPE_OFF, "val": 1},
+            "P3": {"type": 0, "val": 3000, "v": 87},
+        },
+    )
+
+
+def create_switch_mc_nd1() -> Dict[str, Any]:
+    """创建 SL_MC_ND1 恒星/辰星开关伴侣一键（规格基线 2.2.2）。"""
+    return _device(
+        "mc_nd1",
+        "SL_MC_ND1",
+        "Star Companion 1",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 0},
+            "P2": {"type": 0, "val": 3000, "v": 87},
+        },
+    )
+
+
+def create_switch_s() -> Dict[str, Any]:
+    """创建 SL_S 开关智控器（规格基线 2.2.3，P2 开关）。"""
+    return _device(
+        "sl_s",
+        "SL_S",
+        "Switch Controller",
+        {"P2": {"type": CMD_TYPE_ON, "val": 0}},
+    )
+
+
+def create_switch_spwm() -> Dict[str, Any]:
+    """创建 SL_SPWM 可调亮度开关智控器（规格基线 2.2.3，P1 val 为亮度 0-255）。"""
+    return _device(
+        "sl_spwm",
+        "SL_SPWM",
+        "Dimmable Switch Controller",
+        {"P1": {"type": CMD_TYPE_ON, "val": 128}},
+    )
+
+
+def create_switch_dm1_v1() -> Dict[str, Any]:
+    """
+    创建 SL_SW_DM1 V1 动态调光开关（规格基线 2.2.5，B3 验收用）。
+
+    P1 亮度取中间值 128；P2 取 p14 示例 12825（开 50、关 25）；P3 有移动；
+    P4 取 300 lux（PDF 无示例值，取定义域内值，推论）；P5/P6 的 type 取 0xCE。
+    """
+    return {
+        "agt": get_hub_id(9),
+        "me": "b3_dm1_v1",
+        "devtype": "SL_SW_DM1",
+        "fullCls": "SL_SW_DM1_V1",
+        "name": "Dimmer Motion Controller B3",
+        "data": {
+            "P1": {"type": CMD_TYPE_ON, "val": 128},
+            "P2": {"type": CMD_TYPE_ON, "val": 12825},
+            "P3": {"val": 1},
+            "P4": {"val": 300},
+            "P5": {"type": 0xCE, "val": (150 << 24) | (50 << 16)},
+            "P6": {"type": 0xCE, "val": 60},
+        },
+        "stat": 1,
+        "ver": "0.0.0.7",
+    }
+
+
+def create_switch_mj3() -> Dict[str, Any]:
+    """创建 SL_SW_MJ3 奇点开关模块三键（规格基线 2.2.6，P1-P3 开关）。"""
+    return _device(
+        "sw_mj3",
+        "SL_SW_MJ3",
+        "Cube Switch Module 3",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 0},
+            "P2": {"type": CMD_TYPE_OFF, "val": 1},
+            "P3": {"type": CMD_TYPE_ON, "val": 0},
+        },
+    )
+
+
+def create_switch_mj2() -> Dict[str, Any]:
+    """创建 SL_SW_MJ2 奇点开关模块二键（规格基线 2.2.6，P1-P2 开关）。"""
+    return _device(
+        "sw_mj2",
+        "SL_SW_MJ2",
+        "Cube Switch Module 2",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 0},
+            "P2": {"type": CMD_TYPE_OFF, "val": 1},
+        },
+    )
+
+
+def create_switch_mj1() -> Dict[str, Any]:
+    """创建 SL_SW_MJ1 奇点开关模块一键（规格基线 2.2.6，P1 开关）。"""
+    return _device(
+        "sw_mj1",
+        "SL_SW_MJ1",
+        "Cube Switch Module 1",
+        {"P1": {"type": CMD_TYPE_ON, "val": 0}},
+    )
+
+
+def create_switch_sc_bb_v2() -> Dict[str, Any]:
+    """创建 SL_SC_BB_V2 随心按键（规格基线 2.2.7，P1 按键事件、P2 电量）。"""
+    return _device(
+        "sc_bb_v2",
+        "SL_SC_BB_V2",
+        "Cube Clicker2",
+        {
+            "P1": {"type": 1, "val": 1},
+            "P2": {"type": 0, "val": 3000, "v": 90},
+        },
+    )
+
+
 # 10. SL_LK_LS - 智能门锁 (Lock平台，安全设备)
 def create_smart_lock() -> Dict[str, Any]:
     """
@@ -1136,7 +1325,10 @@ GEN2_DEVICE_FACTORIES = {
     ),
     "SL_LK_LS": create_smart_lock,
     "SL_SC_BB": lambda: _device(
-        "SL_SC_BB", "SL_SC_BB", "Button Switch", {"B": {"val": 1}, "V": {"val": 95}}
+        "SL_SC_BB",
+        "SL_SC_BB",
+        "Button Switch",
+        {"B": {"type": 1, "val": 1}, "V": {"val": 95, "v": 80}},
     ),
     "SL_P_B": lambda: _device(
         "SL_P_B", "SL_P_B", "Button", {"B": {"val": 1}, "V": {"val": 95}}
