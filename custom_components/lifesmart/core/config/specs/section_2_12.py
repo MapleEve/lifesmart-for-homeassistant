@@ -1,6 +1,6 @@
 """2.12 智能报警器(CoSS版)（Smart Alarm(CoSS)）
 
-仓库规格 md「### 2.12 智能报警器（CoSS版）（Smart Alarm(CoSS)）」一节的设备规格。
+仓库规格 md「### 2.12 智能报警器(CoSS版)（Smart Alarm(CoSS)）」一节的设备规格。
 """
 
 from typing import Any, Final
