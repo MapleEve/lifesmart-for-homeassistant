@@ -36,6 +36,17 @@ from . import (
     section_2_6_4,
     section_2_6_5,
     section_2_6_6,
+    section_2_6_7,
+    section_2_6_8,
+    section_2_6_9,
+    section_2_6_10,
+    section_2_6_11,
+    section_2_6_12,
+    section_2_6_13,
+    section_2_6_14,
+    section_2_6_15,
+    section_2_6_16,
+    section_2_7,
 )
 
 SECTIONS: Final = (
@@ -67,6 +78,17 @@ SECTIONS: Final = (
     section_2_6_4,
     section_2_6_5,
     section_2_6_6,
+    section_2_6_7,
+    section_2_6_8,
+    section_2_6_9,
+    section_2_6_10,
+    section_2_6_11,
+    section_2_6_12,
+    section_2_6_13,
+    section_2_6_14,
+    section_2_6_15,
+    section_2_6_16,
+    section_2_7,
 )
 SECTION_DEVICES: Final[dict[str, dict[str, Any]]] = {
     devtype: spec for section in SECTIONS for devtype, spec in section.DEVICES.items()
