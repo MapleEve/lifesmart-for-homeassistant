@@ -17,7 +17,7 @@ P5 至 P10）、p65（P2 至 P4 的模式含义与 P8 至 P10 不受工作模式
   本文件取其中 6 台通用控制器：SL_P 与 SL_JEMA 的自由、窗帘、开关模式各一台，共 17
   个实体）；
 - 〔配置〕动态模式由 P1 在装载时决定，装载后实体集合不再随 P1 变化；
-- 〔配置〕SL_P 与 SL_JEMA 的 P1 不出 sensor 实体（platform_detection.py:109-112）；
+- 〔配置〕SL_P 与 SL_JEMA 的 P1 不出 sensor 实体（platform_detection.py:111-117）；
 - 〔配置〕SL_JEMA 的 P8、P9、P10 只在开关模式出 switch，自由模式与窗帘模式的配置里
   没有它们（既有缺口，p65 写明 P8 至 P10 不受工作模式影响）；
 - 状态解析覆盖三条路径：初始装载、逐实体信号 f"{SIGNAL}_{unique_id}"、全局刷新；
@@ -458,7 +458,7 @@ class TestDynamicMode:
         P10）；任何模式都没有 sensor P1。
 
         〔基线〕p62-p65；〔配置〕SL_JEMA 的 P8 至 P10 在自由与窗帘模式缺失（既有缺口）；
-        P1 不出 sensor 见 platform_detection.py:109-112。
+        P1 不出 sensor 见 platform_detection.py:111-117。
         """
         mapping = get_device_platform_mapping(_find_device(devices, me))
 
