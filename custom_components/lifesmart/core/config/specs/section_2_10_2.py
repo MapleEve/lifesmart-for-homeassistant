@@ -1,6 +1,6 @@
 """2.10.2 通用控制器(HA)（HA Interface Adapter）
 
-仓库规格 md「#### 2.10.2 通用控制器（HA）（HA Interface Adapter）」一节的设备规格。
+仓库规格 md「#### 2.10.2 通用控制器(HA)（HA Interface Adapter）」一节的设备规格。
 """
 
 from typing import Any, Final
