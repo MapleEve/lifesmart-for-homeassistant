@@ -40,11 +40,17 @@ from .core.hub import LifeSmartConfigEntry
 
 @dataclass(frozen=True, kw_only=True)
 class LifeSmartCommand:
-    """一条已解析的 IO 命令；val 为 None 表示须由调用方给出运行时值。"""
+    """一条已解析的 IO 命令；val 为 None 表示须由调用方给出运行时值。
+
+    type_from_state 为真时 cmd_type 为 None，下发时由调用方取该 IO 当前的 type；
+    non_volatile 为真时下发要求设备掉电保存（EpSet 的 nonVolatile）。
+    """
 
     idx: str
-    cmd_type: int
+    cmd_type: int | None
     val: int | None
+    type_from_state: bool = False
+    non_volatile: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -175,12 +181,27 @@ class LifeSmartDeviceEntity(LifeSmartEntity):
         return name in self.entity_description.ios[io_key].commands
 
     async def _async_send(
-        self, io_key: str, name: str, value: int | None = None
+        self,
+        io_key: str,
+        name: str,
+        value: int | None = None,
+        *,
+        cmd_type: int | None = None,
     ) -> None:
-        """下发 IO 的命名命令；缺命令或缺运行时值时抛 ServiceValidationError。"""
+        """下发 IO 的命名命令；缺命令、缺运行时值或缺命令类型时抛
+        ServiceValidationError。
+
+        cmd_type 由调用方给出时覆盖命令的 cmd_type（type_from_state 命令的
+        运行时类型）。
+        """
         command = self.entity_description.ios[io_key].commands.get(name)
         val = None if command is None else (command.val if value is None else value)
-        if command is None or val is None:
+        resolved_type = (
+            cmd_type
+            if cmd_type is not None
+            else (None if command is None else command.cmd_type)
+        )
+        if command is None or val is None or resolved_type is None:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="command_not_supported",
@@ -189,8 +210,17 @@ class LifeSmartDeviceEntity(LifeSmartEntity):
                     "command": name,
                 },
             )
-        await self._async_run(
-            self._client.async_send_single_command(
-                self._agt, self._me, command.idx, command.cmd_type, val
+        if command.non_volatile:
+            send = self._client.async_send_single_command(
+                self._agt,
+                self._me,
+                command.idx,
+                resolved_type,
+                val,
+                non_volatile=True,
             )
-        )
+        else:
+            send = self._client.async_send_single_command(
+                self._agt, self._me, command.idx, resolved_type, val
+            )
+        await self._async_run(send)

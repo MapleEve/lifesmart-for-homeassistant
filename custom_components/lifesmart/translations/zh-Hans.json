@@ -530,6 +530,9 @@
     },
     "auth_error": {
       "message": "LifeSmart 凭据无效或已过期，已发起重新认证：{error}"
+    },
+    "non_volatile_unsupported": {
+      "message": "该配置需要掉电保存（nonVolatile），本地 TCP 连接不支持此参数。"
     }
   }
 }

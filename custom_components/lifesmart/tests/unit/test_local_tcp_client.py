@@ -38,6 +38,7 @@ from custom_components.lifesmart.core.const import (
     CMD_TYPE_SET_TEMP_DECIMAL,
     CMD_TYPE_SET_TEMP_FCU,
     DATA_TYPE_SENSOR,
+    DOMAIN,
 )
 from custom_components.lifesmart.core.data.conversion import normalize_device_names
 from custom_components.lifesmart.tests.utils.constants import (
@@ -807,6 +808,37 @@ class TestDeviceControlMethods:
 
             mock_build.assert_called_once_with(*expected_call)
             mocked_client._send_packet.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_non_volatile_command_is_rejected_before_any_packet(
+        self, mocked_client
+    ):
+        """本地 TCP 没有掉电保存参数：non_volatile=True 不构造也不发送数据包。"""
+        with patch.object(
+            mocked_client._factory, "build_epset_packet", return_value=b"packet"
+        ) as mock_build:
+            with pytest.raises(HomeAssistantError) as exc_info:
+                await mocked_client.async_send_single_command(
+                    "agt", "dev1", "P5", CMD_TYPE_SET_CONFIG, 12, non_volatile=True
+                )
+
+        assert exc_info.value.translation_domain == DOMAIN
+        assert exc_info.value.translation_key == "non_volatile_unsupported"
+        mock_build.assert_not_called()
+        mocked_client._send_packet.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_non_volatile_false_keeps_sending_the_packet(self, mocked_client):
+        """non_volatile 缺省或为 False 时与原有下发路径一致。"""
+        with patch.object(
+            mocked_client._factory, "build_epset_packet", return_value=b"packet"
+        ) as mock_build:
+            await mocked_client.async_send_single_command(
+                "agt", "dev1", "P5", CMD_TYPE_SET_CONFIG, 12, non_volatile=False
+            )
+
+        mock_build.assert_called_once_with("dev1", "P5", CMD_TYPE_SET_CONFIG, 12)
+        mocked_client._send_packet.assert_awaited_once()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

@@ -16,6 +16,7 @@ from homeassistant.components.switch import (
     SwitchEntity,
     SwitchEntityDescription,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -46,6 +47,7 @@ def build_switch_description(
     """由 switch IO 配置构造实体描述。
 
     device_class 未声明时为 SWITCH，声明值不合法时抛 ValueError；
+    entity_category 未声明时为 None，声明值不合法时抛 ValueError；
     缺 processor_type 时抛 ValueError。
     """
     declared_class = io_config.get("device_class")
@@ -54,6 +56,8 @@ def build_switch_description(
         if declared_class
         else SwitchDeviceClass.SWITCH
     )
+    declared_ec = io_config.get("entity_category")
+    entity_category = EntityCategory(declared_ec) if declared_ec else None
     processor_type = io_config.get("processor_type")
     if not processor_type:
         raise ValueError(f"Missing processor_type in switch IO config for {io_key}")
@@ -68,6 +72,7 @@ def build_switch_description(
     return LifeSmartSwitchEntityDescription(
         key=io_key,
         device_class=device_class,
+        entity_category=entity_category,
         ios={
             io_key: LifeSmartIO(
                 key=io_key,

@@ -561,6 +561,56 @@ class TestAPIWrapperMethods:
         )
 
     @pytest.mark.asyncio
+    async def test_set_single_ep_async_non_volatile_adds_camel_case_param(
+        self, mock_async_call_api, client
+    ):
+        """p16：nonVolatile=1 让 P5/P6 配置掉电保存，参数名为 camelCase。"""
+        await client.set_single_ep_async(
+            "agt1", "me1", "P5", 129, 12, non_volatile=True
+        )
+
+        expected_params = {
+            "agt": "agt1",
+            "me": "me1",
+            "idx": "P5",
+            "type": 129,
+            "val": 12,
+            "nonVolatile": 1,
+        }
+        mock_async_call_api.assert_called_once_with(
+            "EpSet", expected_params, api_path="/api"
+        )
+
+    @pytest.mark.asyncio
+    async def test_set_single_ep_async_defaults_to_no_non_volatile_param(
+        self, mock_async_call_api, client
+    ):
+        """默认 non_volatile=False 时 EpSet 参数不含 nonVolatile。"""
+        await client.set_single_ep_async("agt1", "me1", "P5", 129, 12)
+        await client.set_single_ep_async(
+            "agt1", "me1", "P5", 129, 12, non_volatile=False
+        )
+
+        for call in mock_async_call_api.call_args_list:
+            assert "nonVolatile" not in call.args[1]
+
+    @pytest.mark.asyncio
+    async def test_async_send_single_command_forwards_non_volatile(
+        self, mock_async_call_api, client
+    ):
+        """基类入口只在 non_volatile=True 时把 nonVolatile=1 带到 EpSet。"""
+        await client.async_send_single_command(
+            "agt1", "me1", "P6", 129, 60, non_volatile=True
+        )
+        await client.async_send_single_command("agt1", "me1", "P6", 129, 60)
+
+        with_flag, without_flag = mock_async_call_api.call_args_list
+        assert with_flag.args[0] == "EpSet"
+        assert with_flag.args[1]["nonVolatile"] == 1
+        assert without_flag.args[0] == "EpSet"
+        assert "nonVolatile" not in without_flag.args[1]
+
+    @pytest.mark.asyncio
     async def test_set_multi_eps_async_json_serialization(
         self, mock_async_call_api, client
     ):
