@@ -609,6 +609,36 @@ def mock_sensor_devices_2_6_7_to_2_7():
     ]
 
 
+@pytest.fixture
+def mock_lock_devices_2_8():
+    """
+    创建规格基线 2.8.1 与 2.8.2 的 7 个门锁型号各一台的模拟数据列表
+    （每次返回新列表，7 个型号均无版本变体）。
+
+    按规格基线章节顺序：2.8.1 SL_LK_LS、SL_LK_GTM、SL_LK_AG、SL_LK_SG、SL_LK_YL，
+    2.8.2 SL_LK_TY、SL_LK_DJ。全部取 B9 命名工厂。
+    """
+    from .utils.typed_factories import (
+        create_lock_sl_lk_ag,
+        create_lock_sl_lk_dj,
+        create_lock_sl_lk_gtm,
+        create_lock_sl_lk_ls,
+        create_lock_sl_lk_sg,
+        create_lock_sl_lk_ty,
+        create_lock_sl_lk_yl,
+    )
+
+    return [
+        create_lock_sl_lk_ls(),
+        create_lock_sl_lk_gtm(),
+        create_lock_sl_lk_ag(),
+        create_lock_sl_lk_sg(),
+        create_lock_sl_lk_yl(),
+        create_lock_sl_lk_ty(),
+        create_lock_sl_lk_dj(),
+    ]
+
+
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations):
     """
@@ -1347,6 +1377,30 @@ async def setup_integration_sensors_2_6_7_to_2_7(
         mock_hub_class,
         mock_sensor_devices_2_6_7_to_2_7,
         "sensors_2_6_7_to_2_7",
+    ):
+        yield result
+
+
+@pytest.fixture
+async def setup_integration_locks_2_8(
+    hass: HomeAssistant,
+    mock_config_entry: ConfigEntry,
+    mock_client: AsyncMock,
+    mock_hub_class: MagicMock,
+    mock_lock_devices_2_8: list,
+):
+    """
+    专用的 setup fixture，仅加载规格基线 2.8.1 与 2.8.2 的 7 个门锁型号各一台。
+
+    用于逐 IO 验证门锁的 lock、binary_sensor、sensor 实体。
+    """
+    async for result in _setup_integration_platform_generic(
+        hass,
+        mock_config_entry,
+        mock_client,
+        mock_hub_class,
+        mock_lock_devices_2_8,
+        "locks_2_8",
     ):
         yield result
 
