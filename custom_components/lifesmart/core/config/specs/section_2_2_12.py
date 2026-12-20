@@ -51,6 +51,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "has_brightness": False,
                         "has_color": False,
                         "has_color_temp": True,
+                        "switch_processor": "type_bit_0_switch",
                         "temp_processor": "direct_value",
                         "range": [0, 255],
                         "commands": {
