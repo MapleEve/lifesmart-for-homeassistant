@@ -7,17 +7,22 @@
 """
 
 import logging
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from homeassistant.components.remote import RemoteEntity
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .core.client_base import LifeSmartClientBase
-from .core.const import DOMAIN
+from .core.const import DOMAIN, MANUFACTURER
+from .core.exceptions import LifeSmartAPIError
 from .core.hub import LifeSmartConfigEntry
+from .entity import LifeSmartEntity
 
 _LOGGER = logging.getLogger(__name__)
+
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
@@ -26,27 +31,17 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """设置遥控器实体。"""
-    hub = config_entry.runtime_data
-
-    # 获取配置的遥控器列表
     remotes_config = config_entry.options.get("remotes", {})
-
-    entities = []
-    for remote_id, remote_config in remotes_config.items():
-        entity = LifeSmartRemoteEntity(
-            client=hub.get_client(),
-            entry_id=config_entry.entry_id,
-            remote_id=remote_id,
-            remote_config=remote_config,
-        )
-        entities.append(entity)
-
+    entities = [
+        LifeSmartRemoteEntity(config_entry, remote_id, remote_config)
+        for remote_id, remote_config in remotes_config.items()
+    ]
     if entities:
-        async_add_entities(entities, True)
+        async_add_entities(entities)
         _LOGGER.info("已添加 %d 个遥控器实体", len(entities))
 
 
-class LifeSmartRemoteEntity(RemoteEntity):
+class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
     """LifeSmart 遥控器实体。
 
     代表一个配置的遥控器，可以发送红外命令到指定的设备。
@@ -54,36 +49,48 @@ class LifeSmartRemoteEntity(RemoteEntity):
 
     def __init__(
         self,
-        client: LifeSmartClientBase,
-        entry_id: str,
+        entry: LifeSmartConfigEntry,
         remote_id: str,
-        remote_config: dict,
+        remote_config: Mapping[str, Any],
     ) -> None:
         """初始化遥控器实体。
 
         Args:
-            client: 集成当前使用的客户端实例
-            entry_id: 所属配置条目 ID
+            entry: 所属配置条目
             remote_id: 遥控器唯一标识
             remote_config: 遥控器配置信息
         """
-        self._client = client
+        super().__init__(entry)
         self._remote_id = remote_id
-        self._config = remote_config
-
-        # 实体属性
-        self._attr_name = remote_config.get("name", f"遥控器 {remote_id}")
-        self._attr_unique_id = f"{entry_id}_remote_{remote_id}"
-
-        # 遥控器配置
         self._hub_id = remote_config.get("hub_id")
         self._device_id = remote_config.get("device_id")
         self._category = remote_config.get("category")
         self._brand = remote_config.get("brand")
         self._idx = remote_config.get("idx")
 
+        remote_name = remote_config.get("name") or f"遥控器 {remote_id}"
+        self._remote_name = remote_name
+        # 与 has_entity_name 搭配：实体名为空时 friendly_name 即设备名
+        self._attr_name = None
+        self._attr_unique_id = f"{entry.entry_id}_remote_{remote_id}"
+
+        via_device_id = (
+            self._hub.gateway_device_id(self._hub_id) if self._hub_id else None
+        )
+        optional: dict[str, str] = (
+            {} if via_device_id is None else {"via_device_id": via_device_id}
+        )
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, self._attr_unique_id)},
+            name=remote_name,
+            manufacturer=MANUFACTURER,
+            model=f"{self._brand} {self._category} Remote",
+            **optional,
+        )
+
         # 可用按键列表（将在实体添加到HA时获取）
-        self._available_keys = []
+        self._available_keys: list[str] = []
+        self._ac_features: dict[str, Any] = {}
 
         # 默认为开启状态（遥控器实体通常是虚拟的，总是可用的）
         self._attr_is_on = True
@@ -92,22 +99,27 @@ class LifeSmartRemoteEntity(RemoteEntity):
         """实体添加到 Home Assistant 时的初始化。"""
         await super().async_added_to_hass()
 
+        fetch = getattr(self._client, "get_ir_remote_feature_async", None)
+        if fetch is None:
+            # 本地客户端没有红外码库接口：不声明任何按键
+            self._available_keys = []
+            return
+
         try:
             # 获取遥控器支持的按键列表
-            features = await self._client.get_ir_remote_feature_async(
+            features = await fetch(
                 category=self._category,
                 brand=self._brand,
                 idx=self._idx,
             )
-        except Exception as e:
+        except (LifeSmartAPIError, OSError, ValueError) as err:
             _LOGGER.warning(
                 "无法获取遥控器 %s 的按键列表: %s",
-                self._attr_name,
-                e,
+                self._remote_name,
+                err,
             )
-            # 严格的 Gen2/红外边界：当红外码库或 features API 无法证明按键
-            # 存在时，不创建默认按键。用户仍可显式发送命令，但实体属性不能把
-            # 猜测按键广告成原生严格 IO 能力。
+            # 当红外码库或 features API 无法证明按键存在时，不创建默认按键。
+            # 用户仍可显式发送命令，但实体属性不能把猜测按键广告成能力。
             self._available_keys = []
             return
 
@@ -121,7 +133,7 @@ class LifeSmartRemoteEntity(RemoteEntity):
 
         _LOGGER.debug(
             "遥控器 %s 获取到 %d 个可用按键: %s",
-            self._attr_name,
+            self._remote_name,
             len(self._available_keys),
             self._available_keys,
         )
@@ -140,7 +152,7 @@ class LifeSmartRemoteEntity(RemoteEntity):
         }
 
         # 为空调设备添加详细的功能信息
-        if self._category == "ac" and hasattr(self, "_ac_features"):
+        if self._category == "ac" and self._ac_features:
             ac_features = self._ac_features
 
             # 温度范围信息
@@ -186,17 +198,6 @@ class LifeSmartRemoteEntity(RemoteEntity):
 
         return attrs
 
-    @property
-    def device_info(self) -> dict[str, Any]:
-        """返回设备信息。"""
-        return {
-            "identifiers": {(DOMAIN, self._attr_unique_id)},
-            "name": self._attr_name,
-            "manufacturer": "LifeSmart",
-            "model": f"{self._brand} {self._category} Remote",
-            "via_device": (DOMAIN, self._hub_id),
-        }
-
     async def async_turn_on(self, **kwargs: Any) -> None:
         """打开遥控器（虚拟操作）。"""
         self._attr_is_on = True
@@ -207,78 +208,56 @@ class LifeSmartRemoteEntity(RemoteEntity):
         self._attr_is_on = False
         self.async_write_ha_state()
 
-    async def async_send_command(self, command: list[str], **kwargs: Any) -> None:
+    async def async_send_command(self, command: Iterable[str], **kwargs: Any) -> None:
         """发送遥控器命令。
 
         Args:
             command: 要发送的命令列表
             **kwargs: 额外参数（用于空调等特殊设备）
         """
+        commands = list(command)
         if not self._attr_is_on:
-            _LOGGER.warning("遥控器 %s 处于关闭状态，无法发送命令", self._attr_name)
+            _LOGGER.warning("遥控器 %s 处于关闭状态，无法发送命令", self._remote_name)
             return
 
-        if not command:
-            _LOGGER.warning("遥控器 %s 收到空命令列表，未发送任何命令", self._attr_name)
+        if not commands:
+            _LOGGER.warning("遥控器 %s 收到空命令列表，未发送任何命令", self._remote_name)
             return
 
-        try:
-            if self._category == "ac":
-                # 空调设备使用特殊的控制方法
-                await self._send_ac_command(command, **kwargs)
-            else:
-                # 普通设备发送红外按键
-                await self._send_ir_keys(command)
+        if self._category == "ac":
+            # 空调设备使用特殊的控制方法
+            await self._send_ac_command(commands, **kwargs)
+        else:
+            # 普通设备发送红外按键
+            await self._send_ir_keys(commands)
 
-            _LOGGER.info(
-                "遥控器 %s 成功发送命令: %s",
-                self._attr_name,
-                command,
-            )
-        except Exception as e:
-            _LOGGER.error(
-                "遥控器 %s 发送命令失败: %s",
-                self._attr_name,
-                e,
-            )
-            raise
+        _LOGGER.info("遥控器 %s 成功发送命令: %s", self._remote_name, commands)
 
     async def _send_ir_keys(self, commands: list[str]) -> None:
         """发送普通红外按键命令。"""
-        # 根据遥控器配置选择合适的 ai 或 idx 参数
-        if self._idx:
-            # 虚拟遥控器使用 idx 参数
-            await self._client.async_send_ir_key(
+        # 虚拟遥控器使用 idx 参数；通用码库不传 idx
+        optional: dict[str, Any] = {"idx": self._idx} if self._idx else {}
+        await self._async_run(
+            self._client.async_send_ir_key(
                 agt=self._hub_id,
                 me=self._device_id,
                 category=self._category,
                 brand=self._brand,
                 keys=commands,
                 ai="",
-                idx=self._idx,
+                **optional,
             )
-        else:
-            # 通用码库使用空 ai 参数
-            await self._client.async_send_ir_key(
-                agt=self._hub_id,
-                me=self._device_id,
-                category=self._category,
-                brand=self._brand,
-                keys=commands,
-                ai="",
-            )
+        )
 
     async def _send_ac_command(self, commands: list[str], **kwargs: Any) -> None:
         """发送空调控制命令。"""
         # 从命令和参数中构建空调控制选项
-        key = commands[0] if commands else "power"
-
         ac_options = {
             "agt": self._hub_id,
             "me": self._device_id,
             "category": self._category,
             "brand": self._brand,
-            "key": key,
+            "key": commands[0],
             "power": kwargs.get("power", 1),
             "mode": kwargs.get("mode", 1),
             "temp": kwargs.get("temp", 25),
@@ -290,7 +269,9 @@ class LifeSmartRemoteEntity(RemoteEntity):
         if "keyDetail" in kwargs:
             ac_options["keyDetail"] = kwargs["keyDetail"]
 
-        await self._client.async_ir_control(self._device_id, ac_options)
+        await self._async_run(
+            self._client.async_ir_control(self._device_id, ac_options)
+        )
 
     def _parse_ac_features(self, features: dict[str, Any]) -> list[str]:
         """解析空调设备的功能特性。
@@ -300,11 +281,11 @@ class LifeSmartRemoteEntity(RemoteEntity):
         - code_mode="keys": 直接使用keys列表
         - 其他情况: 不声明可用按键
         """
-        # 检查API数据格式
+        # API 响应边界：检查数据格式
         if not isinstance(features, dict):
             _LOGGER.warning(
                 "遥控器 %s 收到非字典格式的features数据: %s",
-                self._attr_name,
+                self._remote_name,
                 type(features),
             )
             return []
@@ -326,7 +307,7 @@ class LifeSmartRemoteEntity(RemoteEntity):
         else:
             _LOGGER.debug(
                 "遥控器 %s 收到未知格式的features，不声明可用按键: %s",
-                self._attr_name,
+                self._remote_name,
                 features,
             )
             return []
@@ -339,11 +320,8 @@ class LifeSmartRemoteEntity(RemoteEntity):
         available_keys = []
         abilities = features.get("ability", [])
 
-        # 初始化附加信息存储
-        if not hasattr(self, "_ac_features"):
-            self._ac_features = {}
-
         for ability_info in abilities:
+            # API 响应边界：ability 项必须是字典
             if not isinstance(ability_info, dict):
                 continue
 
@@ -381,7 +359,7 @@ class LifeSmartRemoteEntity(RemoteEntity):
                 except (ValueError, TypeError) as e:
                     _LOGGER.debug(
                         "遥控器 %s 解析温度范围时出错: %s",
-                        self._attr_name,
+                        self._remote_name,
                         e,
                     )
 
@@ -405,7 +383,7 @@ class LifeSmartRemoteEntity(RemoteEntity):
         if not available_keys:
             _LOGGER.debug(
                 "遥控器 %s 未从完整模式中解析到功能，不声明可用按键",
-                self._attr_name,
+                self._remote_name,
             )
             return []
 
@@ -419,10 +397,11 @@ class LifeSmartRemoteEntity(RemoteEntity):
         """
         keys = features.get("keys", [])
 
+        # API 响应边界：keys 必须是列表
         if not isinstance(keys, list):
             _LOGGER.debug(
                 "遥控器 %s 的keys不是列表格式: %s",
-                self._attr_name,
+                self._remote_name,
                 type(keys),
             )
             return []
@@ -430,6 +409,7 @@ class LifeSmartRemoteEntity(RemoteEntity):
         # 过滤并清理keys
         processed_keys = []
         for key in keys:
+            # API 响应边界：只接受标量按键
             if isinstance(key, (str, int, float)):
                 key_str = str(key).strip()
                 if key_str:
@@ -438,38 +418,29 @@ class LifeSmartRemoteEntity(RemoteEntity):
         if not processed_keys:
             _LOGGER.debug(
                 "遥控器 %s 的keys列表为空或无效",
-                self._attr_name,
+                self._remote_name,
             )
             return []
 
         # 存储keys信息供状态属性使用
-        if not hasattr(self, "_ac_features"):
-            self._ac_features = {}
         self._ac_features["available_keys"] = processed_keys
 
         _LOGGER.debug(
             "遥控器 %s 从按键模式解析到 %d 个功能: %s",
-            self._attr_name,
+            self._remote_name,
             len(processed_keys),
             processed_keys[:10],  # 显示前10个避免日志过长
         )
 
         return processed_keys
 
-    def _get_default_ac_keys(self) -> list[str]:
-        """不返回猜测的空调按键。
-
-        SuperBowl/红外 API 可以返回品类/型号级按键元数据。严格 Gen2 实体属性
-        必须反映这些 API 证据，而不是通用空调假设，因此安全默认值为空列表。
-        """
-        return []
-
     def _parse_normal_features(self, features: dict[str, Any]) -> list[str]:
         """解析普通设备的功能特性。"""
-        # 从API返回的features中提取按键列表
+        # API 响应边界：features 必须是字典
         if isinstance(features, dict):
             keys = features.get("keys", [])
             # 处理 keys 为字符串（如逗号分隔）或列表的情况
+            # API 响应边界：keys 可能是列表、字符串或数字
             if isinstance(keys, list):
                 # 确保所有元素为字符串
                 return [
@@ -481,16 +452,6 @@ class LifeSmartRemoteEntity(RemoteEntity):
             elif isinstance(keys, (int, float)):
                 # 单个数字转为字符串列表
                 return [str(keys)]
-            # 其他类型不处理，不声明可用按键。
 
-        # 如果无法解析，不声明可用按键。
-        return self._get_default_keys()
-
-    def _get_default_keys(self) -> list[str]:
-        """不返回猜测的普通设备红外按键。
-
-        故意禁止通用默认按键，因为它们会在缺少 API/文档证据时被展示成
-        当前品牌/型号支持的红外按键。遥控器体验与严格 Gen2 设备 IO 支持
-        是不同边界，不能被当作 fan/valve/siren 等平台能力声明。
-        """
+        # 无法解析时不声明可用按键
         return []

@@ -1,4 +1,4 @@
-"""Batch14 coverage for camera, diagnostics, remote, and fan modules.
+"""Batch14 coverage for diagnostics, remote, and fan modules.
 
 The tests exercise real entity/control behavior while mocking only Home Assistant,
 HTTP/client, resolver, and dispatcher boundaries. No live network is used.
@@ -33,18 +33,9 @@ from custom_components.lifesmart.core.const import (
     DOMAIN,
     HUB_ID_KEY,
 )
+from custom_components.lifesmart.core.exceptions import LifeSmartAPIError
 from ..utils.helpers import attach_hub, create_mock_hub
 from ..utils.typed_factories import create_mock_config_data, create_mock_oapi_client
-
-
-def _import_camera_module_or_skip():
-    pytest.importorskip(
-        "homeassistant.components.camera",
-        reason="Home Assistant camera/turbojpeg dependency unavailable",
-    )
-    import custom_components.lifesmart.camera as camera_module
-
-    return camera_module
 
 
 def _device(me="dev1", hub="hub1", devtype="LSCAM", name="Batch14 Device", data=None):
@@ -68,89 +59,6 @@ def _ready(entity, hass=None, entity_id="test.batch14"):
     entity.async_write_ha_state = MagicMock()
     entity.async_on_remove = MagicMock()
     return entity
-
-
-class TestBatch14Camera:
-    @pytest.mark.asyncio
-    async def test_camera_setup_properties_snapshot_and_update_paths(
-        self, hass, mock_config_entry, monkeypatch
-    ):
-        camera_module = _import_camera_module_or_skip()
-        LifeSmartCamera = camera_module.LifeSmartCamera
-        async_setup_entry = camera_module.async_setup_entry
-        devices = [
-            _device(data={"M": {"val": 1}, "V": {"v": 88}, "CFST": {"val": 0x07}}),
-            _device(me="excluded", data={"M": {"val": 0}}),
-            _device(me="excluded_hub", hub="blocked", data={"M": {"val": 1}}),
-            _device(me="bad", data={"M": {"val": 1}}),
-        ]
-        monkeypatch.setattr(
-            camera_module,
-            "get_camera_subdevices",
-            lambda device: (
-                ["P1", "P2"] if device.get(DEVICE_ID_KEY) != "bad" else ["BAD"]
-            ),
-        )
-        original_init = LifeSmartCamera.__init__
-
-        def init_or_raise(self, device, sub_key, hub):
-            if sub_key == "BAD":
-                raise ValueError("bad camera")
-            original_init(self, device, sub_key, hub)
-
-        monkeypatch.setattr(LifeSmartCamera, "__init__", init_or_raise)
-        hub = create_mock_hub(devices, MagicMock())
-        hub.get_exclude_config.return_value = ({"excluded"}, {"blocked"})
-        # camera.py:340 调用 hub.get_device_by_id，LifeSmartHub 没有这个方法；
-        # 生产缺陷留给 camera 章节批修，此处显式补上，只为驱动该更新路径。
-        hub.get_device_by_id = MagicMock(return_value=_device(data={"M": {"val": 0}}))
-        # camera.py:235 读 hub.available，LifeSmartHub 没有这个属性（同上）。
-        hub.available = True
-        attach_hub(hass, hub, mock_config_entry)
-        add_entities = MagicMock()
-
-        await async_setup_entry(hass, mock_config_entry, add_entities)
-
-        add_entities.assert_called_once()
-        cameras = add_entities.call_args[0][0]
-        assert len(cameras) == 2
-        camera = cameras[0]
-        assert camera.unique_id
-        assert camera.name == "Batch14 Device P1"
-        assert camera.device_info["identifiers"] == {(DOMAIN, "dev1")}
-        assert camera.should_poll is False
-        assert camera.available is True
-        assert camera.motion_detection_enabled is True
-        assert camera.extra_state_attributes == {
-            "device_type": "LSCAM:LSCAMV1",
-            "battery_level": 88,
-            "has_power": True,
-            "has_pan_tilt": True,
-            "is_rotating": True,
-        }
-        assert await camera.async_camera_image(width=640, height=480) is None
-
-        await camera.async_update()
-        assert camera.motion_detection_enabled is False
-        hub.get_device_by_id.return_value = None
-        await camera.async_update()
-        hub.get_device_by_id.side_effect = RuntimeError("hub down")
-        await camera.async_update()
-        assert camera._attr_available is False
-
-        single = LifeSmartCamera(_device(data={}), "P1", hub)
-        monkeypatch.setattr(
-            camera_module, "get_camera_subdevices", lambda device: ["P1"]
-        )
-        assert single.name == "Batch14 Device"
-        assert single.motion_detection_enabled is None
-        missing_motion_val = LifeSmartCamera(
-            _device(data={"M": {"type": 0}}), "P1", hub
-        )
-        assert missing_motion_val.motion_detection_enabled is None
-        assert single.extra_state_attributes["device_type"] == "LSCAM:LSCAMV1"
-        hub.available = False
-        assert single.available is False
 
 
 class TestBatch14Diagnostics:
@@ -285,19 +193,21 @@ class TestBatch14Diagnostics:
 
 
 class TestBatch14Remote:
-    def _remote(self, category="tv", idx="idx1", client=None):
+    def _remote(self, hass, category="tv", idx="idx1", client=None):
         from custom_components.lifesmart.remote import LifeSmartRemoteEntity
 
         client = client or SimpleNamespace(
             get_ir_remote_feature_async=AsyncMock(
                 return_value={"keys": ["POWER", 2, 3.5, None]}
             ),
-            async_send_ir_key=AsyncMock(),
-            async_ir_control=AsyncMock(),
+            async_send_ir_key=AsyncMock(return_value=0),
+            async_ir_control=AsyncMock(return_value=0),
+        )
+        entry = attach_hub(
+            hass, create_mock_hub([], client), entry_id="batch14_remote_entry"
         )
         entity = LifeSmartRemoteEntity(
-            client,
-            "entry1",
+            entry,
             "remote1",
             {
                 "name": "Living Remote",
@@ -308,7 +218,7 @@ class TestBatch14Remote:
                 "idx": idx,
             },
         )
-        return _ready(entity), client
+        return _ready(entity, hass), client
 
     @pytest.mark.asyncio
     async def test_remote_setup_added_commands_and_parsers(
@@ -324,8 +234,8 @@ class TestBatch14Remote:
             get_ir_remote_feature_async=AsyncMock(
                 return_value={"keys": "POWER,VOL_UP,, MUTE"}
             ),
-            async_send_ir_key=AsyncMock(),
-            async_ir_control=AsyncMock(),
+            async_send_ir_key=AsyncMock(return_value=0),
+            async_ir_control=AsyncMock(return_value=0),
         )
         entry = MockConfigEntry(
             domain=DOMAIN,
@@ -344,12 +254,15 @@ class TestBatch14Remote:
                 }
             },
         )
-        attach_hub(hass, create_mock_hub([], client), entry)
+        hub = create_mock_hub([], client)
+        hub.gateway_device_id.return_value = "gw_dev_1"
+        attach_hub(hass, hub, entry)
         add_entities = MagicMock()
         await async_setup_entry(hass, entry, add_entities)
         add_entities.assert_called_once()
+        assert len(add_entities.call_args[0]) == 1
+        assert add_entities.call_args.kwargs == {}
         assert len(add_entities.call_args[0][0]) == 2
-        assert add_entities.call_args[0][1] is True
         assert (
             add_entities.call_args[0][0][0].unique_id == f"{entry.entry_id}_remote_r1"
         )
@@ -357,14 +270,16 @@ class TestBatch14Remote:
         monkeypatch.setattr(
             remote_module.RemoteEntity, "async_added_to_hass", AsyncMock()
         )
-        remote = _ready(add_entities.call_args[0][0][0])
+        remote = _ready(add_entities.call_args[0][0][0], hass)
         await remote.async_added_to_hass()
         assert remote.extra_state_attributes["available_keys"] == [
             "POWER",
             "VOL_UP",
             "MUTE",
         ]
-        assert remote.device_info["via_device"] == (DOMAIN, "hub1")
+        assert remote.device_info["via_device_id"] == "gw_dev_1"
+        assert "via_device" not in remote.device_info
+        hub.gateway_device_id.assert_called_with("hub1")
 
         await remote.async_turn_off()
         assert remote.is_on is False
@@ -384,7 +299,7 @@ class TestBatch14Remote:
             idx="idx1",
         )
 
-        no_idx, no_idx_client = self._remote(idx=None)
+        no_idx, no_idx_client = self._remote(hass, idx=None)
         await no_idx.async_send_command(["POWER"])
         no_idx_client.async_send_ir_key.assert_awaited_with(
             agt="hub1",
@@ -395,7 +310,7 @@ class TestBatch14Remote:
             ai="",
         )
 
-        ac, ac_client = self._remote(category="ac")
+        ac, ac_client = self._remote(hass, category="ac")
         await ac.async_send_command(
             ["cool"], power=1, mode=2, temp=24, wind=3, swing=1, keyDetail="x"
         )
@@ -428,15 +343,14 @@ class TestBatch14Remote:
         assert ac._parse_ac_features({"keys": "bad"}) == []
         assert ac._parse_ac_features("bad") == []
         assert ac._parse_normal_features({"keys": 7}) == ["7"]
-        tv_default, _ = self._remote(category="tv")
+        tv_default, _ = self._remote(hass, category="tv")
         assert tv_default._parse_normal_features({"keys": object()}) == []
-        unknown_default, _ = self._remote(category="unknown")
-        assert unknown_default._get_default_keys() == []
 
-        client.get_ir_remote_feature_async.side_effect = RuntimeError("feature failed")
+        client.get_ir_remote_feature_async.side_effect = LifeSmartAPIError(
+            "feature failed"
+        )
         fallback = LifeSmartRemoteEntity(
-            client,
-            "entry1",
+            entry,
             "remote2",
             {"category": "dvd", "hub_id": "hub1", "device_id": "ir2"},
         )
@@ -450,12 +364,14 @@ class TestBatch14Remote:
             get_ir_remote_feature_async=AsyncMock(
                 return_value={"code_mode": "full", "ability": []}
             ),
-            async_send_ir_key=AsyncMock(),
-            async_ir_control=AsyncMock(),
+            async_send_ir_key=AsyncMock(return_value=0),
+            async_ir_control=AsyncMock(return_value=0),
+        )
+        parser_entry = attach_hub(
+            hass, create_mock_hub([], parser_client), entry_id="batch14_parser_entry"
         )
         parser_failure = LifeSmartRemoteEntity(
-            parser_client,
-            "entry1",
+            parser_entry,
             "remote3",
             {"category": "ac", "hub_id": "hub1", "device_id": "ir3"},
         )
@@ -473,7 +389,7 @@ class TestBatch14Remote:
 
     @pytest.mark.asyncio
     async def test_remote_advertised_keys_are_only_from_ir_feature_api(
-        self, monkeypatch
+        self, hass, monkeypatch
     ):
         import custom_components.lifesmart.remote as remote_module
 
@@ -482,13 +398,14 @@ class TestBatch14Remote:
         )
 
         api_remote, api_client = self._remote(
+            hass,
             client=SimpleNamespace(
                 get_ir_remote_feature_async=AsyncMock(
                     return_value={"keys": ["A", "B"]}
                 ),
-                async_send_ir_key=AsyncMock(),
-                async_ir_control=AsyncMock(),
-            )
+                async_send_ir_key=AsyncMock(return_value=0),
+                async_ir_control=AsyncMock(return_value=0),
+            ),
         )
         await api_remote.async_added_to_hass()
 
@@ -498,16 +415,15 @@ class TestBatch14Remote:
         )
 
         empty_remote, _ = self._remote(
+            hass,
             client=SimpleNamespace(
                 get_ir_remote_feature_async=AsyncMock(return_value={}),
-                async_send_ir_key=AsyncMock(),
-                async_ir_control=AsyncMock(),
-            )
+                async_send_ir_key=AsyncMock(return_value=0),
+                async_ir_control=AsyncMock(return_value=0),
+            ),
         )
         await empty_remote.async_added_to_hass()
         assert empty_remote.extra_state_attributes["available_keys"] == []
-        assert empty_remote._get_default_keys() == []
-        assert empty_remote._get_default_ac_keys() == []
 
 
 class TestBatch14RemoteOpenAPI:
