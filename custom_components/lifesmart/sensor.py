@@ -9,6 +9,8 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal
+import math
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -17,6 +19,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
+from homeassistant.components.sensor.const import NON_NUMERIC_DEVICE_CLASSES
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -37,6 +40,36 @@ class LifeSmartSensorEntityDescription(
     SensorEntityDescription, LifeSmartEntityDescription
 ):
     """LifeSmart sensor 实体描述。"""
+
+
+def _expects_numeric(description: SensorEntityDescription) -> bool:
+    """按 HA SensorEntity 规则判断该 sensor 是否要求数值状态。"""
+    if description.device_class in NON_NUMERIC_DEVICE_CLASSES:
+        return False
+    return (
+        description.state_class is not None
+        or description.native_unit_of_measurement is not None
+        or description.suggested_display_precision is not None
+        or description.device_class is not None
+    )
+
+
+def _coerce_numeric_value(raw: Any) -> int | float | Decimal | str | None:
+    """数值型 sensor 外部数据边界过滤：非数值、bool 与非有限值返回 None。"""
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float, Decimal)):
+        try:
+            return raw if math.isfinite(raw) else None
+        except (TypeError, ValueError, OverflowError):
+            return None
+    if isinstance(raw, str):
+        try:
+            parsed = float(raw)
+        except ValueError:
+            return None
+        return raw if math.isfinite(parsed) else None
+    return None
 
 
 def build_sensor_description(
@@ -124,11 +157,17 @@ class LifeSmartSensor(LifeSmartDeviceEntity, SensorEntity):
             else description.key.upper()
         )
 
-    def _update_from_device(self, device: dict[str, Any]) -> None:
-        io_key = self.entity_description.key
-        self._attr_native_value = self._io_value(
-            io_key, device.get(DEVICE_DATA_KEY, {}).get(io_key)
+    def _apply_io(self, io_key: str, io: dict[str, Any] | None) -> None:
+        raw = self._io_value(io_key, io)
+        self._attr_native_value = (
+            _coerce_numeric_value(raw)
+            if _expects_numeric(self.entity_description)
+            else raw
         )
 
+    def _update_from_device(self, device: dict[str, Any]) -> None:
+        io_key = self.entity_description.key
+        self._apply_io(io_key, device.get(DEVICE_DATA_KEY, {}).get(io_key))
+
     def _update_from_push(self, io_key: str, io: dict[str, Any]) -> None:
-        self._attr_native_value = self._io_value(io_key, io)
+        self._apply_io(io_key, io)
