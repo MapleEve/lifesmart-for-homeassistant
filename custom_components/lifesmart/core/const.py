@@ -282,10 +282,6 @@ SUPPORTED_PLATFORMS: set[Platform] = {
 BUTTON_PRESS_TIME = 0.1  # 按钮按下持续时间(秒)
 BUTTON_DEBOUNCE_TIME = 0.5  # 按钮去抖时间(秒)
 
-# 风扇平台相关
-FAN_SPEED_LEVELS = [1, 2, 3, 4, 5]  # 支持的风扇速度级别
-FAN_PRESET_MODES = ["auto", "sleep", "natural"]  # 预设模式
-
 # 门锁平台相关
 LOCK_TIMEOUT = 30  # 门锁操作超时时间(秒)
 LOCK_STATE_LOCKED = 1
@@ -299,10 +295,6 @@ EVENT_TYPES = {
     "door_closed": "门已关闭",
     "alarm_triggered": "警报触发",
 }
-
-# 摄像头平台相关
-CAMERA_STREAM_TIMEOUT = 10  # 视频流超时时间(秒)
-CAMERA_SNAPSHOT_TIMEOUT = 5  # 快照超时时间(秒)
 
 # 数值平台相关
 NUMBER_MIN_VALUE = 0
@@ -319,24 +311,8 @@ CLIMATE_HVAC_MAX_TEMP = 35  # HVAC最高温度(摄氏度)
 LIGHT_DEFAULT_MIN_KELVIN = 2700  # 默认最低色温(K)
 LIGHT_DEFAULT_MAX_KELVIN = 6500  # 默认最高色温(K)
 
-# 空气质量平台相关
-AIR_QUALITY_EXCELLENT = 0  # 优
-AIR_QUALITY_GOOD = 1  # 良
-AIR_QUALITY_FAIR = 2  # 中等
-AIR_QUALITY_POOR = 3  # 差
-AIR_QUALITY_VERY_POOR = 4  # 很差
-
-# 警报平台相关
-SIREN_DURATION = 30  # 警报持续时间(秒)
-SIREN_VOLUME_LEVELS = [1, 2, 3, 4, 5]  # 音量级别
-
 # 场景平台相关
 SCENE_ACTIVATION_TIME = 2  # 场景激活时间(秒)
-
-# 阀门平台相关
-VALVE_OPERATION_TIME = 10  # 阀门操作时间(秒)
-VALVE_STATE_OPEN = 1
-VALVE_STATE_CLOSED = 0
 
 # Cover平台相关配置已迁移到新架构
 # 车库门类型和杜亚类型配置现在位于: core/config/device_specs.py

@@ -5,7 +5,6 @@ Assistant boundaries mocked at the edge.
 """
 
 import asyncio
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -24,7 +23,6 @@ from custom_components.lifesmart.core.const import (
     CMD_TYPE_SET_CONFIG,
     CMD_TYPE_SET_VAL,
 )
-from custom_components.lifesmart.core.entity import LifeSmartEntity
 from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
     LifeSmartAuthError,
@@ -560,99 +558,6 @@ async def test_local_tcp_check_login_close_error_boundaries(monkeypatch):
     with pytest.raises(asyncio.TimeoutError):
         await client2.check_login()
     writer2.close.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_entity_availability_safe_calls_cleanup_and_device_info(monkeypatch):
-    raw = {"agt": "agt", "me": "dev", "devtype": "SL_SW_IF1", "name": "Kitchen"}
-    client = Mock()
-    client.unsupported = AsyncMock(side_effect=PlatformNotReady("no local scenes"))
-    client.ha_error = AsyncMock(side_effect=HomeAssistantError("ha bad"))
-    client.unknown = AsyncMock(side_effect=RuntimeError("boom"))
-    client.cleanup = AsyncMock()
-    entity = LifeSmartEntity(raw, client)
-    entity.entity_id = "switch.kitchen"
-    entity.schedule_update_ha_state = Mock()
-
-    entity.mark_function_unavailable("scene", "not supported")
-    assert entity.is_function_available("scene") is False
-    entity.mark_function_available("scene")
-    assert entity.is_function_available("scene") is True
-    entity.set_entity_availability(False, "offline")
-    assert entity.available is False
-    entity.schedule_update_ha_state.assert_called_once()
-    assert await entity.safe_call_client_method("unsupported") is None
-    with pytest.raises(HomeAssistantError):
-        await entity.safe_call_client_method("ha_error")
-    with pytest.raises(RuntimeError):
-        await entity.safe_call_client_method("unknown")
-
-    remove_ok = Mock()
-    remove_bad = Mock(side_effect=RuntimeError("listener bad"))
-    entity.register_listener(remove_ok)
-    entity.register_listener(remove_bad)
-
-    async def cancellable_sleep():
-        try:
-            await asyncio.sleep(60)
-        except asyncio.CancelledError:
-            return "cancelled"
-
-    pending = asyncio.create_task(cancellable_sleep())
-    done = asyncio.create_task(asyncio.sleep(0))
-    await done
-    entity.add_cleanup_task(pending)
-    entity.add_cleanup_task(done)
-    cb_ok = Mock()
-    cb_bad = Mock(side_effect=RuntimeError("cb bad"))
-    async_cb = AsyncMock()
-    entity.add_cleanup_callback(cb_ok)
-    entity.add_cleanup_callback(cb_bad)
-    entity.add_cleanup_callback(async_cb)
-
-    await entity.async_will_remove_from_hass()
-    assert pending.done()
-    remove_ok.assert_called_once()
-    remove_bad.assert_called_once()
-    cb_ok.assert_called_once()
-    cb_bad.assert_called_once()
-    async_cb.assert_awaited_once()
-    client.cleanup.assert_awaited_once()
-    assert entity._cleanup_tasks == []
-    assert entity._registered_listeners == []
-    assert entity._cleanup_callbacks == []
-
-    info = entity.device_info
-    assert info["manufacturer"] == "lifesmart"
-    assert info["model"] == "SL_SW_IF1"
-    assert info["identifiers"] == {("lifesmart", "agt", "dev")}
-
-
-@pytest.mark.asyncio
-async def test_entity_cleanup_sync_client_cleanup_error_and_strict_device_info(
-    monkeypatch,
-):
-    """PURE UNIT/SYNTHETIC 失败 resolver 路径，不作为 release-positive 元数据。"""
-    raw = {"agt": "agt", "me": "dev", "devtype": "UNKNOWN"}
-    client = Mock()
-    client.cleanup = Mock(side_effect=RuntimeError("cleanup bad"))
-    entity = LifeSmartEntity(raw, client)
-    entity.entity_id = "sensor.dev"
-    await entity.async_will_remove_from_hass()
-    client.cleanup.assert_called_once()
-
-    resolver = Mock()
-    resolver.resolve_device_config.return_value = SimpleNamespace(
-        success=False,
-        device_config=None,
-        error_message="unknown device type",
-    )
-    monkeypatch.setattr(
-        "custom_components.lifesmart.core.entity.get_device_resolver", lambda: resolver
-    )
-
-    with pytest.raises(HomeAssistantError, match="failed strict Gen2 resolution"):
-        entity.device_info
 
 
 def test_helpers_business_logic(monkeypatch):

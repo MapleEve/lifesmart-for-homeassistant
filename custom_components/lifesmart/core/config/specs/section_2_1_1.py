@@ -11,7 +11,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_OL": {
         "name": "智慧插座",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -39,7 +38,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_OL_3C": {
         "name": "智慧插座",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -67,7 +65,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_OL_DE": {
         "name": "德标插座",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -95,7 +92,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_OL_UK": {
         "name": "英标插座",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -123,7 +119,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_OL_UL": {
         "name": "美标插座",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -151,7 +146,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "OD_WE_OT1": {
         "name": "Wi-Fi插座",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {

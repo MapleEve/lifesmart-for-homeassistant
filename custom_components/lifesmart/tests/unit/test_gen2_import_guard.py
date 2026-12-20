@@ -21,6 +21,8 @@ BANNED_IMPORT_PREFIXES = (
     "custom_components.lifesmart.core.strategies",
     "custom_components.lifesmart.core.data.processors.device_classifier",
     "custom_components.lifesmart.core.data.processors.dynamic_runtime_manager",
+    "custom_components.lifesmart.core.entity",
+    "custom_components.lifesmart.core.error_handling",
 )
 
 REMOVED_PRODUCTION_PATHS = (
@@ -30,6 +32,8 @@ REMOVED_PRODUCTION_PATHS = (
     Path("core/strategies"),
     Path("core/data/processors/device_classifier.py"),
     Path("core/data/processors/dynamic_runtime_manager.py"),
+    Path("core/entity.py"),
+    Path("core/error_handling.py"),
 )
 
 REMOVED_PRODUCTION_MODULES = (
@@ -40,6 +44,8 @@ REMOVED_PRODUCTION_MODULES = (
     "custom_components.lifesmart.core.strategies.strategy_factory",
     "custom_components.lifesmart.core.data.processors.device_classifier",
     "custom_components.lifesmart.core.data.processors.dynamic_runtime_manager",
+    "custom_components.lifesmart.core.entity",
+    "custom_components.lifesmart.core.error_handling",
 )
 
 EXCLUDED_DIR_PARTS = {"tests", "tmp"}

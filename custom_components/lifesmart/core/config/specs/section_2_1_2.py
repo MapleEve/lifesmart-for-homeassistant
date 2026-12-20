@@ -16,7 +16,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_OE_3C": {
         "name": "计量插座",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -119,7 +118,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_OE_DE": {
         "name": "计量插座德标",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {
@@ -222,7 +220,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_OE_W": {
         "name": "计量插座",
         "category": "switch",
-        "manufacturer": "lifesmart",
         "platforms": {
             "switch": {
                 "io_configs": {

@@ -37,25 +37,15 @@ class DeviceConfig:
     device_mode: Optional[str] = None
     source_mapping: Optional[Dict[str, Any]] = None
     category: Optional[str] = None
-    manufacturer: Optional[str] = None
     model: Optional[str] = None
 
     def __post_init__(self):
         self.category = self.category or self.features.get("category")
-        self.manufacturer = self.manufacturer or self.features.get("manufacturer")
         self.model = self.model or self.features.get("model")
 
     def get_platform_config(self, platform_type: str) -> Optional[Dict[str, Any]]:
         """获取特定平台配置"""
         return self.platforms.get(platform_type)
-
-    def has_feature(self, feature_name: str) -> bool:
-        """检查是否具有特定特性"""
-        return self.features.get(feature_name, False)
-
-    def get_feature_value(self, feature_name: str, default=None):
-        """获取特性值"""
-        return self.features.get(feature_name, default)
 
 
 @dataclass

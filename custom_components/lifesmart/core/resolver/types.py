@@ -1,5 +1,5 @@
 """
-DeviceResolver 类型定义 - Gen2 核心数据结构
+DeviceResolver 类型定义 - 核心数据结构
 
 这是 DeviceResolver 类型系统，提供：
 - 强类型替代泛型dict操作
@@ -135,7 +135,6 @@ class DeviceConfig:
     device_type: str
     name: str
     category: Optional[str] = None
-    manufacturer: Optional[str] = None
     model: Optional[str] = None
 
     # 平台配置映射
@@ -208,7 +207,7 @@ class ResolutionResult:
 
     @property
     def source_mapping(self) -> Optional[Dict[str, Any]]:
-        """从类型化设备配置返回已解析的 Gen2 source_mapping。"""
+        """从类型化设备配置返回已解析的 source_mapping。"""
         if self.device_config is None:
             return None
         return self.device_config.source_mapping

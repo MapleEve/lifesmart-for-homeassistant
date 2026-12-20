@@ -20,7 +20,6 @@ class TestExtendedStaticConfigPreprocessor:
             "TEST_SWITCH": {
                 "name": "测试开关",
                 "category": "switch",
-                "manufacturer": "lifesmart",
                 "platforms": {
                     "switch": {
                         "io_configs": {
@@ -36,7 +35,6 @@ class TestExtendedStaticConfigPreprocessor:
             "TEST_DYNAMIC": {
                 "name": "测试动态设备",
                 "category": "climate",
-                "manufacturer": "lifesmart",
                 "dynamic": True,
                 "platforms": {},
                 "switch_mode": {
@@ -57,7 +55,6 @@ class TestExtendedStaticConfigPreprocessor:
             "TEST_VERSIONED": {
                 "name": "测试版本设备",
                 "category": "switch",
-                "manufacturer": "lifesmart",
                 "platforms": {},
                 "version_required": True,
                 "version_modes": {
@@ -128,7 +125,6 @@ class TestExtendedStaticConfigPreprocessor:
             "REAL_DEVICE": {
                 "name": "真实设备",
                 "category": "switch",
-                "manufacturer": "lifesmart",
                 "platforms": {},
             },
         }
