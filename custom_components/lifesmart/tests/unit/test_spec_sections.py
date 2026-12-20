@@ -62,7 +62,9 @@ Spec = dict[str, Any]
 
 # 根级键的封闭集合与各键的消费方（extended_static_config_preprocessor.py）：
 # name :49、platforms :51、version_modes :64、category :93、
-# version_required :97。
+# version_required :97；cover_features 为平台级元数据，复制见
+# extended_static_config_preprocessor.py:58，消费见 cover.py:153、
+# platform_detection.py:183。
 _ROOT_KEYS = frozenset(
     {
         "name",
@@ -70,8 +72,13 @@ _ROOT_KEYS = frozenset(
         "platforms",
         "version_modes",
         "version_required",
+        "cover_features",
     }
 )
+_COVER_FEATURE_KEYS = frozenset(
+    {"position_feedback", "optimistic_mode", "control_mapping"}
+)
+_COVER_ACTIONS = frozenset({"open", "close", "stop", "set_position"})
 _REQUIRED_ROOT_KEYS = frozenset({"name", "category", "platforms"})
 _VERSION_ITEM_KEYS = frozenset({"name", "platforms"})
 _VERSION_KEY = re.compile(r"V\d+")
@@ -204,6 +211,26 @@ def check_sections_disjoint(
     assert len(merged_devices) == sum(len(devices) for devices in section_devices)
 
 
+def _check_cover_features(spec: Spec) -> None:
+    """cover_features：键为封闭子集，开关项为 bool，映射的 IO 在 cover 平台内。"""
+    features = spec["cover_features"]
+    assert isinstance(features, dict) and features, "cover_features 须为非空 dict"
+    unknown = set(features) - _COVER_FEATURE_KEYS
+    assert not unknown, f"cover_features 出现未登记的键：{sorted(unknown)}"
+    for key in ("position_feedback", "optimistic_mode"):
+        if key in features:
+            assert type(features[key]) is bool, f"{key} 须为 bool：{features[key]!r}"
+    if "control_mapping" not in features:
+        return
+    mapping = features["control_mapping"]
+    assert isinstance(mapping, dict) and mapping, "control_mapping 须为非空 dict"
+    unknown = set(mapping) - _COVER_ACTIONS
+    assert not unknown, f"control_mapping 出现未登记的动作：{sorted(unknown)}"
+    cover_ios = spec["platforms"].get("cover", {}).get("io_configs", {})
+    for action, io_key in mapping.items():
+        assert io_key in cover_ios, f"{action} 映射的 IO 不在 cover：{io_key!r}"
+
+
 def check_root(spec: Spec) -> None:
     """3. 根级键：必填键、封闭键集合、version_required 与 version_modes 同在。"""
     keys = set(spec)
@@ -217,6 +244,8 @@ def check_root(spec: Spec) -> None:
     assert ("version_required" in spec) == (
         "version_modes" in spec
     ), "version_required 当且仅当存在 version_modes 时出现"
+    if "cover_features" in spec:
+        _check_cover_features(spec)
     if "version_modes" not in spec:
         return
     assert isinstance(spec["version_required"], bool), "version_required 须为 bool"
@@ -660,6 +689,22 @@ def _drop_category(spec: Spec) -> None:
     del spec["category"]
 
 
+def _add_cover_features_key(spec: Spec) -> None:
+    spec["cover_features"]["travel_time"] = 30
+
+
+def _non_bool_position_feedback(spec: Spec) -> None:
+    spec["cover_features"]["position_feedback"] = 1
+
+
+def _unknown_control_action(spec: Spec) -> None:
+    spec["cover_features"]["control_mapping"]["toggle"] = "OP"
+
+
+def _control_mapping_missing_io(spec: Spec) -> None:
+    spec["cover_features"]["control_mapping"]["open"] = "P9"
+
+
 @pytest.mark.parametrize(
     ("devtype", "corrupt"),
     [
@@ -676,6 +721,18 @@ def _drop_category(spec: Spec) -> None:
         pytest.param("SL_SW_IF3", _non_bool_version_required, id="non-bool-flag"),
         pytest.param("SL_OL", _add_root_model, id="root-model"),
         pytest.param("SL_OL", _drop_category, id="missing-category"),
+        pytest.param(
+            "SL_DOOYA", _add_cover_features_key, id="cover-features-unknown-key"
+        ),
+        pytest.param(
+            "SL_DOOYA", _non_bool_position_feedback, id="cover-features-non-bool"
+        ),
+        pytest.param(
+            "SL_SW_WIN", _unknown_control_action, id="control-mapping-unknown-action"
+        ),
+        pytest.param(
+            "SL_SW_WIN", _control_mapping_missing_io, id="control-mapping-missing-io"
+        ),
     ],
 )
 def test_root_check_rejects(devtype: str, corrupt: Callable[[Spec], None]) -> None:
