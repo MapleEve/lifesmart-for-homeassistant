@@ -68,7 +68,10 @@ Spec = dict[str, Any]
 # extended_static_config_preprocessor.py:59，消费见 tests/platforms/test_lock.py:342；
 # climate_config 为 climate 平台级元数据，复制见
 # extended_static_config_preprocessor.py:57，消费见 climate.py:337；
-# dynamic 为动态模式开关，消费见 extended_static_config_preprocessor.py:69、:91。
+# dynamic 为动态模式开关，消费见 extended_static_config_preprocessor.py:69、:91；
+# switch_mode 与 climate_mode 为动态模式块，消费见
+# extended_static_config_preprocessor.py:197-205；bitmask_config 的特性统计见
+# extended_static_config_preprocessor.py:122，复制见 :383，处理见 :456。
 _ROOT_KEYS = frozenset(
     {
         "name",
@@ -80,6 +83,9 @@ _ROOT_KEYS = frozenset(
         "cover_features",
         "lock_features",
         "climate_config",
+        "switch_mode",
+        "climate_mode",
+        "bitmask_config",
     }
 )
 # cover_features.control_modes 的消费见 extended_static_config_preprocessor.py:213-225。
@@ -88,6 +94,10 @@ _COVER_FEATURE_KEYS = frozenset(
 )
 _CONTROL_MODE_PLATFORMS = frozenset(
     {"switch", "sensor", "binary_sensor", "light", "cover", "climate"}
+)
+_BITMASK_FIELD_KEYS = frozenset({"type", "virtual_device_template", "bit_definitions"})
+_BITMASK_BIT_KEYS = frozenset(
+    {"name", "platform", "description", "translation_key", "commands"}
 )
 _LOCK_FEATURE_KEYS = frozenset({"virtual_entities"})
 _LOCK_VIRTUAL_ENTITY_KEYS = frozenset({"alm_bitmask", "evtlo_data"})
@@ -234,34 +244,59 @@ def check_sections_disjoint(
     assert len(merged_devices) == sum(len(devices) for devices in section_devices)
 
 
+def _check_dynamic_mode(mode_name: str, mode: Any) -> None:
+    """动态模式：有非空 condition 与至少一个平台，平台内 IO 逐个过处理器、命令与
+    实体属性检查。"""
+    assert isinstance(mode, dict) and mode, f"{mode_name} 须为非空 dict"
+    unknown = set(mode) - _CONTROL_MODE_PLATFORMS - {"condition"}
+    assert not unknown, f"{mode_name} 出现未登记的键：{sorted(unknown)}"
+    condition = mode.get("condition")
+    assert (
+        isinstance(condition, str) and condition
+    ), f"{mode_name}.condition 须为非空 str"
+    platforms = set(mode) - {"condition"}
+    assert platforms, f"{mode_name} 没有任何平台"
+    for platform in platforms:
+        ios = mode[platform]
+        assert isinstance(ios, dict) and ios, f"{mode_name}.{platform} 须为非空 dict"
+        for io_key, io_config in ios.items():
+            assert isinstance(
+                io_config, dict
+            ), f"{mode_name}.{platform}.{io_key} 须为 dict"
+            check_processor_references(io_config)
+            check_commands(io_config)
+            check_entity_attributes(platform, io_config)
+
+
 def _check_control_modes(control_modes: Any) -> None:
-    """control_modes：每个模式有非空 condition 与至少一个平台，平台内 IO 逐个过
-    处理器、命令与实体属性检查。"""
+    """control_modes：每个模式过动态模式检查。"""
     assert (
         isinstance(control_modes, dict) and control_modes
     ), "control_modes 须为非空 dict"
     for mode_name, mode in control_modes.items():
-        assert isinstance(mode, dict) and mode, f"{mode_name} 须为非空 dict"
-        unknown = set(mode) - _CONTROL_MODE_PLATFORMS - {"condition"}
-        assert not unknown, f"{mode_name} 出现未登记的键：{sorted(unknown)}"
-        condition = mode.get("condition")
+        _check_dynamic_mode(mode_name, mode)
+
+
+def _check_bitmask_config(bitmask_config: Any) -> None:
+    """bitmask_config：每个 IO 字段的键为封闭子集，bit_definitions 的位号为 int，
+    位定义的键为封闭子集且命令类型取自 CMD_TYPE_*。"""
+    assert (
+        isinstance(bitmask_config, dict) and bitmask_config
+    ), "bitmask_config 须为非空 dict"
+    for io_field, field_config in bitmask_config.items():
+        assert isinstance(field_config, dict), f"{io_field} 须为 dict"
+        unknown = set(field_config) - _BITMASK_FIELD_KEYS
+        assert not unknown, f"{io_field} 出现未登记的键：{sorted(unknown)}"
+        bit_definitions = field_config.get("bit_definitions")
         assert (
-            isinstance(condition, str) and condition
-        ), f"{mode_name}.condition 须为非空 str"
-        platforms = set(mode) - {"condition"}
-        assert platforms, f"{mode_name} 没有任何平台"
-        for platform in platforms:
-            ios = mode[platform]
-            assert (
-                isinstance(ios, dict) and ios
-            ), f"{mode_name}.{platform} 须为非空 dict"
-            for io_key, io_config in ios.items():
-                assert isinstance(
-                    io_config, dict
-                ), f"{mode_name}.{platform}.{io_key} 须为 dict"
-                check_processor_references(io_config)
-                check_commands(io_config)
-                check_entity_attributes(platform, io_config)
+            isinstance(bit_definitions, dict) and bit_definitions
+        ), f"{io_field}.bit_definitions 须为非空 dict"
+        for bit, bit_def in bit_definitions.items():
+            assert type(bit) is int, f"{io_field} 的位号须为 int：{bit!r}"
+            assert isinstance(bit_def, dict), f"{io_field}.{bit} 须为 dict"
+            unknown = set(bit_def) - _BITMASK_BIT_KEYS
+            assert not unknown, f"{io_field}.{bit} 出现未登记的键：{sorted(unknown)}"
+            check_commands(bit_def)
 
 
 def _check_cover_features(spec: Spec) -> None:
@@ -364,8 +399,9 @@ def _check_climate_temperature(config: Any, known_ios: set[str]) -> None:
 
 
 def _check_climate_config(spec: Spec) -> None:
-    """climate_config：键为封闭子集，引用的 IO 在 climate 与 sensor 平台内，且能
-    构造出 climate 实体描述。"""
+    """climate_config：键为封闭子集，引用的 IO 在 climate 与 sensor 平台内（根级
+    没有 climate 平台时取 climate_mode 内的 climate 与 sensor），且能构造出
+    climate 实体描述。"""
     config = spec["climate_config"]
     assert isinstance(config, dict) and config, "climate_config 须为非空 dict"
     unknown = set(config) - _CLIMATE_CONFIG_KEYS
@@ -373,8 +409,12 @@ def _check_climate_config(spec: Spec) -> None:
     if "template" in config:
         template = config["template"]
         assert isinstance(template, str) and template, "template 须为非空 str"
-    climate_ios = spec["platforms"].get("climate", {}).get("io_configs", {})
-    sensor_ios = spec["platforms"].get("sensor", {}).get("io_configs", {})
+    if "climate" not in spec["platforms"] and "climate_mode" in spec:
+        climate_ios = spec["climate_mode"].get("climate", {})
+        sensor_ios = spec["climate_mode"].get("sensor", {})
+    else:
+        climate_ios = spec["platforms"].get("climate", {}).get("io_configs", {})
+        sensor_ios = spec["platforms"].get("sensor", {}).get("io_configs", {})
     available_ios = set(climate_ios) | set(sensor_ios)
     if "hvac_modes" in config:
         _check_climate_modes(
@@ -419,6 +459,11 @@ def check_root(spec: Spec) -> None:
         _check_cover_features(spec)
     if "lock_features" in spec:
         _check_lock_features(spec)
+    for mode_name in ("switch_mode", "climate_mode"):
+        if mode_name in spec:
+            _check_dynamic_mode(mode_name, spec[mode_name])
+    if "bitmask_config" in spec:
+        _check_bitmask_config(spec["bitmask_config"])
     if "climate_config" in spec:
         _check_climate_config(spec)
     if "version_modes" not in spec:
@@ -924,6 +969,28 @@ def _bool_bit_shift(spec: Spec) -> None:
     spec["climate_config"]["hvac_modes"]["bit_shift"] = True
 
 
+def _switch_mode_missing_condition(spec: Spec) -> None:
+    del spec["switch_mode"]["condition"]
+
+
+def _climate_mode_missing_processor(spec: Spec) -> None:
+    del spec["climate_mode"]["climate"]["P6"]["processor_type"]
+
+
+def _add_bitmask_field_key(spec: Spec) -> None:
+    spec["bitmask_config"]["P6"]["bit_count"] = 10
+
+
+def _bitmask_string_command_type(spec: Spec) -> None:
+    bit_definitions = spec["bitmask_config"]["P6"]["bit_definitions"]
+    bit_definitions[0]["commands"]["on"]["type"] = "CMD_TYPE_SET_CFG_FCU"
+
+
+def _bitmask_non_int_bit(spec: Spec) -> None:
+    bit_definitions = spec["bitmask_config"]["P6"]["bit_definitions"]
+    bit_definitions["0"] = bit_definitions.pop(0)
+
+
 def _add_lock_features_key(spec: Spec) -> None:
     spec["lock_features"]["door_state"] = {}
 
@@ -1009,6 +1076,26 @@ def _add_lock_virtual_entity(spec: Spec) -> None:
         pytest.param(
             "SL_CP_AIR", _bool_bit_shift, id="climate-config-non-int-bit-shift"
         ),
+        pytest.param(
+            "SL_NATURE",
+            _switch_mode_missing_condition,
+            id="switch-mode-missing-condition",
+        ),
+        pytest.param(
+            "SL_NATURE",
+            _climate_mode_missing_processor,
+            id="climate-mode-missing-processor",
+        ),
+        pytest.param(
+            "SL_NATURE", _hvac_io_missing, id="climate-mode-config-missing-hvac-io"
+        ),
+        pytest.param("SL_FCU", _add_bitmask_field_key, id="bitmask-config-unknown-key"),
+        pytest.param(
+            "SL_FCU",
+            _bitmask_string_command_type,
+            id="bitmask-config-string-command-type",
+        ),
+        pytest.param("SL_FCU", _bitmask_non_int_bit, id="bitmask-config-non-int-bit"),
     ],
 )
 def test_root_check_rejects(devtype: str, corrupt: Callable[[Spec], None]) -> None:
