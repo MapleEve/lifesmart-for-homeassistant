@@ -1463,6 +1463,57 @@ async def setup_integration_thermostats_2_9(
 
 
 @pytest.fixture
+def mock_appendix_devices_c3():
+    """
+    创建附录 3.1 门锁与附录 3.6 第三方温控的 6 台模拟数据列表（每次返回新列表）。
+
+    附录 3.1 门锁 SL_LK_SWIFTE、OD_JIUWANLI_LOCK1、SL_P_BDLK、V_DUNJIA_P，
+    附录 3.6 温控 V_SZJSXR_P、V_T8600_P。全部取 C3 命名工厂。
+    """
+    from .utils.typed_factories import (
+        create_lock_od_jiuwanli,
+        create_lock_sl_lk_swifte,
+        create_lock_sl_p_bdlk,
+        create_lock_v_dunjia_p,
+        create_thermostat_v_szjsxr_p,
+        create_thermostat_v_t8600_p,
+    )
+
+    return [
+        create_lock_sl_lk_swifte(),
+        create_lock_od_jiuwanli(),
+        create_lock_sl_p_bdlk(),
+        create_lock_v_dunjia_p(),
+        create_thermostat_v_szjsxr_p(),
+        create_thermostat_v_t8600_p(),
+    ]
+
+
+@pytest.fixture
+async def setup_integration_appendix_c3(
+    hass: HomeAssistant,
+    mock_config_entry: ConfigEntry,
+    mock_client: AsyncMock,
+    mock_hub_class: MagicMock,
+    mock_appendix_devices_c3: list,
+):
+    """
+    专用的 setup fixture，仅加载附录 3.1 的 4 个门锁与附录 3.6 的 2 个温控各一台。
+
+    用于逐 IO 验证附录门锁的 sensor 实体与附录 3.6 温控的 climate 实体。
+    """
+    async for result in _setup_integration_platform_generic(
+        hass,
+        mock_config_entry,
+        mock_client,
+        mock_hub_class,
+        mock_appendix_devices_c3,
+        "appendix_c3",
+    ):
+        yield result
+
+
+@pytest.fixture
 def mock_controller_devices_2_10_to_2_12():
     """
     创建规格基线 2.10–2.12 的 10 台设备的模拟数据列表（每次返回新列表）。

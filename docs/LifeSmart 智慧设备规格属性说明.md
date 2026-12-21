@@ -1420,12 +1420,15 @@ function getIoFriendVal(ioType, ioVal) {
 |                              | 0.0.0.21  | 000015 | THT420B        | 开利空调面板THT420B           |
 |                              | 0.0.0.24  | 000018 | NetproDual     | NetPro Dual DAIKIN      |
 |                              | 0.0.0.31  | 00001F | CLP5DO         | 三恒系统                    |
-| V_SZJSXR_P (该规格属性参考 V_AIR_P) | 0.0.0.008 | 000008 | SZJSXR         | 新风                      |
+| V_SZJSXR_P (该规格属性参考 V_AIR_P) | 0.0.0.4   | 000004 | SZJSXR         | 新风                      |
 | V_T8600_P (该规格属性参考 V_AIR_P)  | 0.0.0.5   | 000005 | T8600          | YORK温控器T8600            |
 |                              | 0.0.0.11  | 00000B | T8610          | YORK温控器T8610            |
 | V_FRESH_P                    | 0.0.0.3   | 000003 | KV11_RTU       | 艾弗纳KV11                 |
 |                              | 0.0.0.8   | 000008 | CA-S2          | 森德                      |
-|                              | 0.0.0.9   | 000009 |                |                         |
+|                              | 0.0.0.9   | 000009 | TJ802          | 约克新风TJ802               |
+|                              | 0.0.0.14  | 00000E | ECSEAL-610X    | ECSEAL新风机控制器T2N.610X   |
+|                              | 0.0.0.16  | 000010 | FY-RS15ZDP2C   | 松下新风FY-RS15ZDP2C        |
+|                              | 0.0.0.20  | 000014 | Q-TOUCH-E      | 百朗新风控制器Q-TOUCH-E        |
 |                              | 0.0.0.22  | 000016 | NAVIEN-TAC550  | NAVIEN新风主机NAVIEN-TAC550 |
 |                              | 0.0.0.23  | 000017 | KD-1-E         | 兰舍新风控制器KD-1-E           |
 |                              | 0.0.0.31  | 00001F | CLP5DO         | 三恒系统                    |

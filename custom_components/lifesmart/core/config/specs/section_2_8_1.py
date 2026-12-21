@@ -1,6 +1,9 @@
 """2.8.1 智能门锁（Smart Door Lock）
 
 仓库规格 md「#### 2.8.1 智能门锁（Smart Door Lock）」一节的设备规格。
+
+附录 3.1 的门锁 SL_LK_SWIFTE、OD_JIUWANLI_LOCK1、SL_P_BDLK、V_DUNJIA_P（PDF v2.32
+第 82 页）无独立 IO 表，按 PM 2026-12-21 裁定沿用本节门锁规格，排在 DEVICES 末尾。
 """
 
 from typing import Any, Final
@@ -121,13 +124,17 @@ def build_lock_features() -> dict[str, Any]:
                             "start_bit": 12,
                             "end_bit": 15,
                             "mapping": {
+                                0: "未定义",
                                 1: "密码",
                                 2: "指纹",
-                                3: "卡片",
-                                4: "钥匙",
-                                5: "手机",
-                                6: "组合开锁",
-                                7: "其他",
+                                3: "NFC",
+                                4: "机械钥匙",
+                                5: "远程开锁",
+                                6: "一键开启(12V开锁信号开锁)",
+                                7: "APP开启",
+                                8: "蓝牙开锁",
+                                9: "手动开锁",
+                                15: "出错",
                             },
                         },
                         "friendly_name": "开锁方式",
@@ -231,6 +238,30 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     },
     "SL_LK_YL": {
         "name": "Yale智能门锁",
+        "category": "lock",
+        "lock_features": build_lock_features(),
+        "platforms": {"sensor": {"io_configs": _lock_sensor_ios()}},
+    },
+    "SL_LK_SWIFTE": {
+        "name": "SWIFTE门锁模块",
+        "category": "lock",
+        "lock_features": build_lock_features(),
+        "platforms": {"sensor": {"io_configs": _lock_sensor_ios()}},
+    },
+    "OD_JIUWANLI_LOCK1": {
+        "name": "九万里门锁",
+        "category": "lock",
+        "lock_features": build_lock_features(),
+        "platforms": {"sensor": {"io_configs": _lock_sensor_ios()}},
+    },
+    "SL_P_BDLK": {
+        "name": "必达门锁模块",
+        "category": "lock",
+        "lock_features": build_lock_features(),
+        "platforms": {"sensor": {"io_configs": _lock_sensor_ios()}},
+    },
+    "V_DUNJIA_P": {
+        "name": "X100人脸识别可视门锁",
         "category": "lock",
         "lock_features": build_lock_features(),
         "platforms": {"sensor": {"io_configs": _lock_sensor_ios()}},

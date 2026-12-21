@@ -2746,3 +2746,77 @@ def create_virtual_test_devices() -> List[Dict[str, Any]]:
 def create_mock_config_data_with_validation() -> Dict[str, Any]:
     """Return the standard mock config data used by integration tests."""
     return create_mock_config_data()
+
+
+# ============================================================================
+# === 附录 3.1 门锁与 3.6 第三方温控（规格基线 C3 命名工厂，不登记进 GEN2） ===
+# ============================================================================
+
+
+def _appendix_lock(
+    me: str, devtype: str, name: str, bat: int, alm: int
+) -> Dict[str, Any]:
+    """附录门锁沿用 2.8.1 的 5 个 IO，EVTOP 取 32 位 type（0x7E）。"""
+    data = _lock_2_8_1_data(bat, alm)
+    data["EVTOP"] = {"type": 0x7E, "val": 0x01000203}
+    return _device(me, devtype, name, data)
+
+
+def create_lock_sl_lk_swifte() -> Dict[str, Any]:
+    """创建 SL_LK_SWIFTE SWIFTE 门锁模块（附录 3.1，电量 84，无告警）。"""
+    return _appendix_lock(
+        "lock_sl_lk_swifte", "SL_LK_SWIFTE", "SWIFTE Lock Module", 84, 0
+    )
+
+
+def create_lock_od_jiuwanli() -> Dict[str, Any]:
+    """创建 OD_JIUWANLI_LOCK1 九万里门锁（附录 3.1，电量 78，告警值 4）。"""
+    return _appendix_lock(
+        "lock_od_jiuwanli_lock1", "OD_JIUWANLI_LOCK1", "Jiuwanli Lock", 78, 4
+    )
+
+
+def create_lock_sl_p_bdlk() -> Dict[str, Any]:
+    """创建 SL_P_BDLK 必达门锁模块（附录 3.1，电量 91，无告警）。"""
+    return _appendix_lock("lock_sl_p_bdlk", "SL_P_BDLK", "Bida Lock Module", 91, 0)
+
+
+def create_lock_v_dunjia_p() -> Dict[str, Any]:
+    """创建 V_DUNJIA_P X100 人脸识别可视门锁（附录 3.1，电量 72，无告警）。"""
+    return _appendix_lock("lock_v_dunjia_p", "V_DUNJIA_P", "X100 Face Lock", 72, 0)
+
+
+def create_thermostat_v_szjsxr_p() -> Dict[str, Any]:
+    """创建 V_SZJSXR_P SZJSXR 新风（附录 3.6，ver 0.0.0.4，制冷、中档风）。"""
+    device = _device(
+        "thermostat_v_szjsxr_p",
+        "V_SZJSXR_P",
+        "SZJSXR Fresh Air",
+        {
+            "O": {"type": CMD_TYPE_ON, "val": 1},
+            "MODE": {"type": CMD_TYPE_SET_CONFIG, "val": 3},
+            "F": {"type": CMD_TYPE_SET_CONFIG, "val": 45},
+            "tT": {"v": 24.0, "val": 240, "type": 0x88},
+            "T": {"v": 26.5, "val": 265, "type": 0x08},
+        },
+    )
+    device["ver"] = "0.0.0.4"
+    return device
+
+
+def create_thermostat_v_t8600_p() -> Dict[str, Any]:
+    """创建 V_T8600_P YORK 温控器 T8600（附录 3.6，ver 0.0.0.5，制热、低档风）。"""
+    device = _device(
+        "thermostat_v_t8600_p",
+        "V_T8600_P",
+        "YORK Thermostat T8600",
+        {
+            "O": {"type": CMD_TYPE_ON, "val": 1},
+            "MODE": {"type": CMD_TYPE_SET_CONFIG, "val": 4},
+            "F": {"type": CMD_TYPE_SET_CONFIG, "val": 15},
+            "tT": {"v": 22.0, "val": 220, "type": 0x88},
+            "T": {"v": 19.5, "val": 195, "type": 0x08},
+        },
+    )
+    device["ver"] = "0.0.0.5"
+    return device
