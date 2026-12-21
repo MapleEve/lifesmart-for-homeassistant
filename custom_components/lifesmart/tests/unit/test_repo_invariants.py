@@ -57,11 +57,11 @@ VALID_CMD_TYPES = frozenset(
 # closed. Never add new entries.
 KNOWN_MISSING_PROCESSOR_TYPE_RATCHET: frozenset[tuple[str, str, str, str]] = frozenset()
 
-# Pre-existing invalid command types on HEAD 1790f5a: _UNSPLIT_DEVICES platform IOs
-# plus SL_FCU bitmask_config bit definitions (21 entries). A3-6 fixed the 5 SL_FCU
-# climate command types, B7-1 fixed SL_SC_CH P2 set_sensitivity (0x8D), and B12-1
-# replaced the 20 SL_FCU bit_definitions "CMD_TYPE_SET_CFG_FCU" strings with the int
-# constant, so every ratchet entry is closed. Never add new entries.
+# Pre-existing invalid command types on HEAD 1790f5a: 26 entries across
+# _UNSPLIT_DEVICES platform IOs and SL_FCU bitmask_config bit definitions. A3-6 fixed
+# the 5 SL_FCU climate command types, B7-1 fixed SL_SC_CH P2 set_sensitivity (0x8D),
+# and B12-1 removed the 20 unverified SL_FCU P6 bitmask_config "CMD_TYPE_SET_CFG_FCU"
+# entries per PDF v2.32 p.75, so every ratchet entry is closed. Never add new entries.
 KNOWN_INVALID_COMMAND_TYPES_RATCHET: frozenset[tuple[str, str, str, Any]] = frozenset()
 
 DELETED_LEGACY_SYMBOLS: dict[str, str] = {
@@ -351,8 +351,13 @@ def test_all_spec_command_types_match_ratchet() -> None:
 def test_command_type_check_rejects_invalid_in_bitmask_config() -> None:
     """Negative test: invalid type in nested bitmask_config commands fails RED."""
     mutated = copy.deepcopy(_load_unmutated_device_specs())
-    bit_definitions = mutated["SL_FCU"]["bitmask_config"]["P6"]["bit_definitions"]
-    bit_definitions[0]["commands"]["on"]["type"] = "CMD_TYPE_BAD"
+    mutated["SL_FCU"]["bitmask_config"] = {
+        "P6": {
+            "bit_definitions": {
+                0: {"commands": {"on": {"type": "CMD_TYPE_BAD"}}},
+            }
+        }
+    }
     with pytest.raises(AssertionError, match="Invalid command type"):
         check_all_spec_command_types(mutated)
 
