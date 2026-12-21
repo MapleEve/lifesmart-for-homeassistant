@@ -51,37 +51,18 @@ VALID_CMD_TYPES = frozenset(
     value for name, value in vars(const).items() if name.startswith("CMD_TYPE_")
 )
 
-# Pre-existing raw gaps: the 3 switch IOs filled by
-# extended_static_config_preprocessor.py (A3a-0 filled or deleted the other 24 of
-# the 33 on HEAD 1790f5a; B11-1 fixed the 6 SL_P and SL_JEMA entries). Tighten
-# whenever a chapter batch fixes entries; never add new entries.
-KNOWN_MISSING_PROCESSOR_TYPE_RATCHET: frozenset[tuple[str, str, str, str]] = frozenset(
-    {
-        ("SL_NATURE", "switch_mode", "switch", "P1"),
-        ("SL_NATURE", "switch_mode", "switch", "P2"),
-        ("SL_NATURE", "switch_mode", "switch", "P3"),
-    }
-)
+# Pre-existing raw gaps: 33 IOs missing processor_type on HEAD 1790f5a. A3a-0 filled
+# or deleted 24, B11-1 fixed the 6 SL_P and SL_JEMA entries, and B12-1 added
+# processor_type to the 3 SL_NATURE switch_mode switch IOs, so every ratchet entry is
+# closed. Never add new entries.
+KNOWN_MISSING_PROCESSOR_TYPE_RATCHET: frozenset[tuple[str, str, str, str]] = frozenset()
 
-# Pre-existing invalid command types on HEAD 1790f5a: _UNSPLIT_DEVICES platform
-# IOs plus SL_FCU bitmask_config bit definitions (21 entries; A3-6 fixed the 5
-# SL_FCU climate command types). B7-1 fixed SL_SC_CH P2 set_sensitivity (0x8D), so
-# only the 20 SL_FCU bit_definitions entries remain. Remove entries as their chapter
-# batches fix them; never add new entries.
-KNOWN_INVALID_COMMAND_TYPES_RATCHET: frozenset[tuple[str, str, str, Any]] = (
-    frozenset(
-        {
-            (
-                "SL_FCU",
-                f"bitmask_config.P6.bit_definitions.{bit}",
-                cmd_name,
-                "CMD_TYPE_SET_CFG_FCU",
-            )
-            for bit in range(10)
-            for cmd_name in ("on", "off")
-        }
-    )
-)
+# Pre-existing invalid command types on HEAD 1790f5a: _UNSPLIT_DEVICES platform IOs
+# plus SL_FCU bitmask_config bit definitions (21 entries). A3-6 fixed the 5 SL_FCU
+# climate command types, B7-1 fixed SL_SC_CH P2 set_sensitivity (0x8D), and B12-1
+# replaced the 20 SL_FCU bit_definitions "CMD_TYPE_SET_CFG_FCU" strings with the int
+# constant, so every ratchet entry is closed. Never add new entries.
+KNOWN_INVALID_COMMAND_TYPES_RATCHET: frozenset[tuple[str, str, str, Any]] = frozenset()
 
 DELETED_LEGACY_SYMBOLS: dict[str, str] = {
     "UPDATE_LISTENER": (
