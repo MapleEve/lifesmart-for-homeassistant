@@ -832,6 +832,53 @@ class TestSwitchA32Contracts:
             )
             client.async_send_single_command.assert_called_with(agt, me, "P2", 0x80, 0)
 
+    @pytest.mark.asyncio
+    async def test_v_485_p_wildcard_switch_expands_numeric_lx_only(
+        self, hass: HomeAssistant
+    ):
+        """V_485_P 规格 ``Lx(x取值为数字)``：L* 只按数据里的 L1/L2 展开。
+
+        创建 O、L1、L2；不创建字面量 L*，也不匹配无数字后缀的 L 与 LX。
+        """
+        agt, me = get_hub_id(0), "rs485_a32"
+        device = {
+            "agt": agt,
+            "me": me,
+            "devtype": "V_485_P",
+            "name": "RS485",
+            "data": {
+                "O": {"type": 0x80, "val": 0},
+                "L1": {"type": 0x80, "val": 0},
+                "L2": {"type": 0x81, "val": 1},
+                "L": {"type": 0x80, "val": 0},
+                "LX": {"type": 0x80, "val": 0},
+            },
+        }
+        client = _a32_client()
+
+        async with _a32_loaded_entry(hass, [device], client):
+            for io_key in ("O", "L1", "L2"):
+                assert _a32_entity_id(hass, device, io_key) is not None
+            for io_key in ("L*", "L", "LX"):
+                assert _a32_entity_id(hass, device, io_key) is None
+
+            entity_id = _a32_entity_id(hass, device, "L1")
+            await hass.services.async_call(
+                SWITCH_DOMAIN,
+                SERVICE_TURN_ON,
+                {ATTR_ENTITY_ID: entity_id},
+                blocking=True,
+            )
+            client.async_send_single_command.assert_called_with(agt, me, "L1", 0x81, 1)
+
+            await hass.services.async_call(
+                SWITCH_DOMAIN,
+                SERVICE_TURN_OFF,
+                {ATTR_ENTITY_ID: entity_id},
+                blocking=True,
+            )
+            client.async_send_single_command.assert_called_with(agt, me, "L1", 0x80, 0)
+
 
 class TestBuildSwitchDescriptionEntityCategory:
     """build_switch_description 的 entity_category 取值规则。"""
@@ -869,3 +916,54 @@ class TestBuildSwitchDescriptionEntityCategory:
             build_switch_description("P2", io_config).entity_category
             is EntityCategory.CONFIG
         )
+
+
+class TestBuildSwitchDescriptionCommands:
+    """build_switch_description 的命令构造：type_from_state 与非 bool 拒绝。"""
+
+    @staticmethod
+    def _config(**cmd_meta) -> dict:
+        return {
+            "processor_type": "type_bit_0_switch",
+            "commands": {"set_config_keep": cmd_meta},
+        }
+
+    def test_type_from_state_command_has_no_fixed_type(self):
+        description = build_switch_description(
+            "P1", self._config(type_from_state=True)
+        )
+
+        command = description.ios["P1"].commands["set_config_keep"]
+        assert command.type_from_state is True
+        assert command.cmd_type is None
+        assert command.val is None
+        assert command.non_volatile is False
+
+    def test_fixed_type_command_defaults(self):
+        description = build_switch_description(
+            "P1", self._config(type=CMD_TYPE_ON, val=1)
+        )
+
+        command = description.ios["P1"].commands["set_config_keep"]
+        assert command.type_from_state is False
+        assert command.cmd_type == CMD_TYPE_ON
+        assert command.val == 1
+        assert command.non_volatile is False
+
+    @pytest.mark.parametrize("bad_value", [1, 0, "true", None])
+    def test_non_bool_type_from_state_is_rejected(self, bad_value):
+        with pytest.raises(ValueError, match="non-bool type_from_state"):
+            build_switch_description("P1", self._config(type_from_state=bad_value))
+
+    @pytest.mark.parametrize("bad_value", [1, 0, "true", None])
+    def test_non_bool_non_volatile_is_rejected(self, bad_value):
+        with pytest.raises(ValueError, match="non-bool non_volatile"):
+            build_switch_description(
+                "P1", self._config(type=CMD_TYPE_ON, non_volatile=bad_value)
+            )
+
+    def test_type_and_type_from_state_together_are_rejected(self):
+        with pytest.raises(ValueError, match="declares both type and type_from_state"):
+            build_switch_description(
+                "P1", self._config(type=CMD_TYPE_ON, type_from_state=True)
+            )

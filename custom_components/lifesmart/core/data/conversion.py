@@ -10,7 +10,8 @@ LifeSmart 数据转换工具模块。
 - IO数据类型转换
 - 风扇模式转换
 - 友好值转换
-- 规格基线附录 3.5.1 IO 实际值换算（get_io_friendly_val_spec，仅供 v_field 处理器）
+- 规格基线附录 3.5.1 IO 实际值换算（get_io_precision / get_io_friendly_val，
+  get_io_friendly_val_spec 为其别名）
 """
 
 import struct
@@ -56,23 +57,18 @@ def get_io_precision(io_type: int) -> int:
         io_type: IO口的type值
 
     Returns:
-        精度系数，用于数据转换
+        精度系数 10/100/1000/10000；非 int（含 bool）或不属于
+        ``(io_type & 0x78) == 0x08`` 的类型返回 1
 
     Reference:
-        根据官方文档附录3.5，不同IO类型有不同的精度系数
+        规格基线附录 3.5.1 Java 样例 getIoValPrecision（p.88）：
+        ``(ioType & 0x78) == 0x08`` 时精度为 ``10 ** (((ioType & 0x06) / 2) + 1)``
     """
-    # 根据type值的低位确定精度系数
-    precision_bits = (io_type >> 8) & 0xFF
-    if precision_bits == 0:
+    if not isinstance(io_type, int) or isinstance(io_type, bool):
         return 1
-    elif precision_bits == 1:
-        return 10
-    elif precision_bits == 2:
-        return 100
-    elif precision_bits == 3:
-        return 1000
-    else:
-        return 1
+    if (io_type & IO_TYPE_PRECISION_MASK) == IO_TYPE_PRECISION_BASE:
+        return 10 ** (((io_type & IO_TYPE_PRECISION_BITS) // 2) + 1)
+    return 1
 
 
 def convert_ieee754_float(io_val: int) -> float:
@@ -101,32 +97,36 @@ def get_io_friendly_val(io_type: int, io_val: int) -> float | None:
         io_val: IO口的val值
 
     Returns:
-        转换后的实际值，异常时返回None
+        转换后的实际值；非 int（含 bool）入参、异常数据（type 0x1E）或
+        IEEE754 解码失败时返回None。IEEE754 解码结果可能为 NaN/Inf，
+        由调用方按需过滤。
 
     Reference:
-        官方文档附录3.5 IO实际值转换及Type定义说明
+        规格基线附录 3.5.1 Java 样例 getIoFriendVal（p.88）
     """
-    # 参数类型检查，防止运行时错误
-    if not isinstance(io_type, int) or not isinstance(io_val, int):
+    if (
+        not isinstance(io_type, int)
+        or isinstance(io_type, bool)
+        or not isinstance(io_val, int)
+        or isinstance(io_val, bool)
+    ):
         return None
 
-    # 异常数据返回None
+    # 附录：if (ioType == 0x1E) return null;
     if io_type == IO_TYPE_EXCEPTION:
         return None
 
-    # 浮点类型特殊处理
+    # 附录：if ((ioType & 0x7e) == 0x2) return Float.intBitsToFloat(ioVal);
     if is_ieee754_float_type(io_type):
         try:
             return convert_ieee754_float(io_val)
         except (struct.error, ValueError):
             return None
 
-    # 普通整型数据，根据精度系数转换
-    try:
-        precision = get_io_precision(io_type)
-        return float(io_val) / precision if precision > 1 else float(io_val)
-    except (ValueError, ZeroDivisionError):
-        return None
+    # 附录：(ioVal>0x7fff ? (ioVal-0x10000) : ioVal)/(double)precision
+    precision = get_io_precision(io_type)
+    signed_val = io_val - 0x10000 if io_val > 0x7FFF else io_val
+    return float(signed_val) / precision
 
 
 def get_f_fan_mode(val: int) -> str:
@@ -353,58 +353,9 @@ def get_binary_sensor_attributes(io_data: dict) -> dict:
 
 def get_io_friendly_val_spec(io_type: int, io_val: int) -> float | None:
     """
-    按规格基线附录 3.5.1 的 Java 样例换算 IO 实际值，只供 v_field 处理器使用。
+    规格基线附录 3.5.1 IO 实际值换算，等同 ``get_io_friendly_val``。
 
-    规格基线《LifeSmart 智慧设备规格属性说明》附录 3.5.1（该节在 PDF 中另编号
-    3.4.2「如何转换IO的实际值」）的 Java 样例 getIoValPrecision / getIoFriendVal：
-
-    1. ``io_type == 0x1E``（异常数据）返回 None（Java 返回 null）。
-    2. ``(io_type & 0x7e) == 0x2`` 时按 IEEE754 解码 ``io_val``。
-    3. 其余按精度换算：``(io_type & 0x78) == 0x08`` 时精度为
-       10/100/1000/10000（按 ``(io_type & 0x06) / 2`` 取 0–3），否则为 1；
-       返回 ``(io_val > 0x7fff ? io_val - 0x10000 : io_val) / precision``。
-
-    Java 签名为 ``(int ioType, int ioVal)``，Python 样例也对非 int 入参做
-    isinstance 检查，所以 ``io_type``、``io_val`` 不是 int（含 bool）时返回 None。
-
-    与 ``get_io_friendly_val`` 的差别：``get_io_friendly_val`` 经
-    ``get_io_precision`` 按 ``(io_type >> 8)`` 取精度，且没有 0x7fff 符号处理；
-    本函数按附录 Java 样例取精度（``& 0x78`` / ``& 0x06``）并做符号处理。
-    ``get_io_friendly_val`` 及其调用方（friendly_value 处理器）不受本函数影响，
-    其修正另由章节批次处理；本函数只给 v_field 处理器使用。
-
-    Args:
-        io_type: IO 口的 type 值
-        io_val: IO 口的 val 值
-
-    Returns:
-        换算后的实际值；异常数据、非 int 入参或 IEEE754 解码失败时返回 None
+    保留本名称供 climate 与 v_field 处理器沿用，换算逻辑见
+    ``get_io_friendly_val``。
     """
-    # 附录 Java 签名为 int；bool 是 int 的子类，但附录没有布尔取值
-    if (
-        not isinstance(io_type, int)
-        or isinstance(io_type, bool)
-        or not isinstance(io_val, int)
-        or isinstance(io_val, bool)
-    ):
-        return None
-
-    # 附录：if (ioType == 0x1E) return null;
-    if io_type == IO_TYPE_EXCEPTION:
-        return None
-
-    # 附录：if ((ioType & 0x7e) == 0x2) return Float.intBitsToFloat(ioVal);
-    if is_ieee754_float_type(io_type):
-        try:
-            return convert_ieee754_float(io_val)
-        except (struct.error, ValueError):
-            return None
-
-    # 附录：getIoValPrecision(ioType)
-    precision = 1
-    if (io_type & IO_TYPE_PRECISION_MASK) == IO_TYPE_PRECISION_BASE:
-        precision = 10 ** ((io_type & IO_TYPE_PRECISION_BITS) // 2 + 1)
-
-    # 附录：(ioVal>0x7fff ? (ioVal-0x10000) : ioVal)/(double)precision
-    signed_val = io_val - 0x10000 if io_val > 0x7FFF else io_val
-    return float(signed_val) / precision
+    return get_io_friendly_val(io_type, io_val)

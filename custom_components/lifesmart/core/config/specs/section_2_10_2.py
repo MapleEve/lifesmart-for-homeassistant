@@ -72,13 +72,23 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "P6": _status_io(),
                         "P7": _status_io(),
                     },
+                    "switch": {
+                        "P8": _switch_io(),
+                        "P9": _switch_io(),
+                        "P10": _switch_io(),
+                    },
                 },
                 "cover_mode": {
-                    "condition": "(P1>>24)&0xe in [2,4]",
+                    "condition": "(P1>>24)&0xe in [2,4,6]",
                     "cover": {
                         "P2": _curtain_io("open"),
                         "P3": _curtain_io("close"),
                         "P4": _curtain_io("stop"),
+                    },
+                    "switch": {
+                        "P8": _switch_io(),
+                        "P9": _switch_io(),
+                        "P10": _switch_io(),
                     },
                 },
                 "switch_mode": {
@@ -87,6 +97,9 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "P2": _switch_io(),
                         "P3": _switch_io(),
                         "P4": _switch_io(),
+                        "P8": _switch_io(),
+                        "P9": _switch_io(),
+                        "P10": _switch_io(),
                     },
                 },
             },

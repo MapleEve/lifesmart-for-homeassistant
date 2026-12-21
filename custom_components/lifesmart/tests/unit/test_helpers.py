@@ -968,13 +968,13 @@ class TestDeviceTypeAdvancedScenarios:
 
     def test_is_cover_advanced_work_modes(self):
         """测试通用控制器高级工作模式的窗帘判断。"""
-        # 边界工作模式测试
-        for mode in [2, 4]:
+        # PDF v2.32 p.62-63：二线窗帘 2、三线窗帘 4、直流电机 6
+        for mode in [2, 4, 6]:
             device = {"devtype": "SL_P", "data": {"P1": {"val": mode << 24}}}
             assert is_cover(device) is True, f"工作模式{mode}应该是窗帘"
 
         # 非窗帘工作模式
-        for mode in [0, 6, 8, 10]:
+        for mode in [0, 8, 10, 12]:
             device = {"devtype": "SL_P", "data": {"P1": {"val": mode << 24}}}
             assert is_cover(device) is False, f"工作模式{mode}不应该是窗帘"
 
@@ -1617,11 +1617,17 @@ class TestHelpersCoverageEnhancement:
 
     def test_generic_controller_work_mode_boundary_cases(self):
         """测试通用控制器工作模式的边界情况。"""
-        # 测试工作模式6（应该不匹配任何功能）
+        # PDF v2.32 p.62-63：工作模式6是直流电机，按窗帘处理
         generic_mode_6 = {"devtype": "SL_P", "data": {"P1": {"val": 6 << 24}}}
         assert is_binary_sensor(generic_mode_6) is False, "工作模式6不应该是二元传感器"
-        assert is_cover(generic_mode_6) is False, "工作模式6不应该是窗帘"
+        assert is_cover(generic_mode_6) is True, "工作模式6(直流电机)应该是窗帘"
         assert is_switch(generic_mode_6) is False, "工作模式6不应该是开关"
+
+        # 工作模式12不在 PDF 的 0/2/4/6/8/10 之内，不匹配任何功能
+        generic_mode_12 = {"devtype": "SL_P", "data": {"P1": {"val": 12 << 24}}}
+        assert is_binary_sensor(generic_mode_12) is False, "未定义模式不应是二元传感器"
+        assert is_cover(generic_mode_12) is False, "未定义模式不应该是窗帘"
+        assert is_switch(generic_mode_12) is False, "未定义模式不应该是开关"
 
         # 测试边界值（高位数据）
         generic_with_high_bits = {

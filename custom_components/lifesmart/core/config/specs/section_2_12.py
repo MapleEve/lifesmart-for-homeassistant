@@ -8,7 +8,6 @@ from typing import Any, Final
 from .command_types import (
     CMD_TYPE_OFF,
     CMD_TYPE_ON,
-    CMD_TYPE_SET_CONFIG,
     CMD_TYPE_SET_RAW_OFF,
     CMD_TYPE_SET_RAW_ON,
 )
@@ -29,6 +28,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                             "off": {"type": CMD_TYPE_OFF, "val": 0},
                             "set_config_on": {"type": CMD_TYPE_SET_RAW_ON},
                             "set_config_off": {"type": CMD_TYPE_SET_RAW_OFF},
+                            "set_config_keep": {"type_from_state": True},
                         },
                     },
                     "P2": {
@@ -40,7 +40,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                             "off": {"type": CMD_TYPE_OFF, "val": 0},
                             "unmute": {"type": CMD_TYPE_ON, "val": 1},
                             "mute": {"type": CMD_TYPE_OFF, "val": 0},
-                            "set_volume": {"type": CMD_TYPE_SET_CONFIG},
+                            "set_volume": {"type_from_state": True},
                         },
                     },
                 },

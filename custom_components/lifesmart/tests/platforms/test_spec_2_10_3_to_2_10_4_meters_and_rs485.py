@@ -14,28 +14,24 @@ p85（附录 3.4 IEEE754 例值 1024913643 → 0.03685085102915764）、p86-p88�
 
 通用做法：
 - 设备取自 B11 命名工厂（经 setup_integration_controllers_2_10_to_2_12 装载 10 台设备，
-  本文件取 V_DLT645_P 与 V_485_P 两台，共 29 个实体）；
+  本文件取 V_DLT645_P 与 V_485_P 两台，共 30 个实体）；
 - 状态解析覆盖三条路径：初始装载、逐实体信号 f"{SIGNAL}_{unique_id}"、全局刷新；
 - 全局刷新一律模拟 hub 整表替换：hub.get_devices 返回深拷贝后改目标 IO 的新列表，
   装载时交给 hub 的设备列表（夹具对象）保持不动；
 - 下发断言 mock_client.async_send_single_command 的 (agt, me, idx, type, val)；
-- 〔配置〕V_485_P 的 Lx 在设备配置里是字面 IO 键 "L*"：switch 不展开通配符，数据里的
-  L1 不出实体，switch.L* 没有对应数据，状态为 unknown（switch.py:98）；
-- 〔配置〕sensor 的 EE*、EPF*、EF*、EI*、EV* 只按设备数据里实际存在的 IO 展开
-  （sensor.py:121-125、platform_detection.py:360-388）：展开先于 generate_unique_id，
-  例如 "EE*" 会先展开出 ["EE", "EE1"]，其中的 "EE" 与精确键 "EE" 重复，HA 忽略重复实体，
-  因此注册表里只有精确与展开的实体，共 25 个 sensor；
-- 〔配置〕PDF p67 列出 EP/EPx（x 取值为数字），但 section_2_10_4.py 仅有 EP、缺 EP*
-  （既有缺口，报 PM 跟踪）；
-- 〔配置〕sensor 的 PMx 含小写 x，sensor.py:123-124 经 expand_wildcard_ios 退回精确匹配
-  （platform_detection.py:376-377），设备数据没有 PMx 时不出实体；
-- 〔配置〕IEEE754 处理器（P1、EE、EE1、EP）val 存在时只取 val（非有限 val 也不退回 v），
-  缺 val 时才取 v，与 PDF p65-p67「v值可以直接使用，若不存在v值，则需要手动转换」相反
-  （既有缺口）；
-- 〔配置〕友好值处理器（其余 21 个）在 type 与 val 都存在时先按 type 换算，换不出才退回
-  v，再退回 val，与附录 3.5.1 p87「只有IO数据中IO.v的值不存在时需要进行转换」相反；且精度
-  取 (type >> 8)（conversion.py:65，超出 p86 的 8 位 TYPE 范围），与 p88 的
-  (type & 0x78) == 0x08 不同（既有缺口，报 PM 裁定）。
+- 〔基线〕V_485_P 的 Lx、EEx、EPx、EPFx、EFx、EIx、EVx 的 x 取值为数字：设备配置里的
+  L*、EE*、EP*、EPF*、EF*、EI*、EV* 只按设备数据里实际存在的纯 ASCII 数字后缀 IO 展开
+  （switch.py:134-158、sensor.py:120-143、platform_detection.py:360-393），不匹配无后缀
+  的精确键（EP）与带字母后缀的 IO（EPF1）；精确键先于通配符建实体，每个 IO 只建一次，
+  因此 switch 为 O 与 L1，sensor 为 26 个，没有字面量 L* 实体；
+- 〔配置〕sensor 的 PMx 含小写 x，sensor.py:129-130 经 expand_wildcard_ios 退回精确匹配
+  （platform_detection.py:380-381），设备数据没有 PMx 时不出实体；
+- 〔基线〕p65-p67「v值可以直接使用，若不存在v值，则需要手动转换」：IEEE754 处理器（P1、
+  EE、EE1、EP、EP1）先取 v，缺 v 才按 val 解码；v 为布尔或非有限、无 v 时解码为 NaN 或
+  无穷，都为 unknown（logic_processors.py:275-306）；
+- 〔附录〕p87-p88 附录 3.5.1：友好值处理器（其余 21 个）先取 v，缺 v 按 type 与 val 换算
+  （(type & 0x78) == 0x08 时精度为 10、100、1000、10000，conversion.py:52-71，
+  conversion.py:91-129），换不出取 val（logic_processors.py:232-269）。
 """
 
 from __future__ import annotations
@@ -94,8 +90,8 @@ MICRO_G_M3 = "μg/m³"
 # 〔附录〕p85 例值：1024913643 对应 0.03685085102915764（Python 返回值）。
 PDF_EE = 0.03685085102915764
 
-# 全部 27 个 sensor (me, IO 键, 处理器, 设备类, 单位, 状态类, 工厂值)。〔基线〕p65-p68
-# 单位列；〔配置〕设备类、状态类与处理器。EE1、EPF1、EF1、EI1、EV1 由通配符展开。
+# 全部 28 个 sensor (me, IO 键, 处理器, 设备类, 单位, 状态类, 工厂值)。〔基线〕p65-p68
+# 单位列；〔配置〕设备类、状态类与处理器。EE1、EP1、EPF1、EF1、EI1、EV1 由通配符展开。
 SENSOR_META: list[tuple[str, str, str, str | None, str | None, str | None, float]] = [
     (METER, "EE", IEEE, "energy", "kWh", TOTAL_INCREASING, PDF_EE),
     (METER, "EP", IEEE, "power", "W", MEASUREMENT, 100.0),
@@ -103,6 +99,7 @@ SENSOR_META: list[tuple[str, str, str, str | None, str | None, str | None, float
     (RS485, "EE", IEEE, "energy", "kWh", TOTAL_INCREASING, PDF_EE),
     (RS485, "EE1", IEEE, "energy", "kWh", TOTAL_INCREASING, 25.0),
     (RS485, "EP", IEEE, "power", "W", MEASUREMENT, 100.0),
+    (RS485, "EP1", IEEE, "power", "W", MEASUREMENT, 80.0),
     (RS485, "EPF", FRIENDLY, "power_factor", None, MEASUREMENT, 0.95),
     (RS485, "EPF1", FRIENDLY, "power_factor", None, MEASUREMENT, 0.92),
     (RS485, "EF", FRIENDLY, "frequency", "Hz", MEASUREMENT, 50.0),
@@ -136,20 +133,17 @@ SENSOR_META: list[tuple[str, str, str, str | None, str | None, str | None, float
 SENSOR_IDS = [
     f"{SHORT_NAMES[me]}-{io_key.lower()}" for me, io_key, *_ in SENSOR_META
 ]
-# 通配符展开出来的 5 个 sensor 与设备数据里没有就不出实体的 PMx。
-EXPANDED_KEYS = ["EE1", "EPF1", "EF1", "EI1", "EV1"]
+# 通配符展开出来的 6 个 sensor 与设备数据里没有就不出实体的 PMx。
+EXPANDED_KEYS = ["EE1", "EP1", "EPF1", "EF1", "EI1", "EV1"]
 
-# 按处理器分组的 sensor (me, IO 键, 工厂值)。IEEE 组含不要求数值的 P1；友好值组 21 个。
+# 按处理器分组的 sensor (me, IO 键, 工厂值)。IEEE 组 7 个含不要求数值的 P1；友好值组
+# 21 个。
 IEEE_ROWS = [
     (me, io_key, factory)
     for me, io_key, processor, _, _, _, factory in SENSOR_META
     if processor == IEEE
 ]
 IEEE_IDS = [f"{SHORT_NAMES[me]}-{io_key.lower()}" for me, io_key, _ in IEEE_ROWS]
-NUMERIC_IEEE_ROWS = [row for row in IEEE_ROWS if row[1] != "P1"]
-NUMERIC_IEEE_IDS = [
-    f"{SHORT_NAMES[me]}-{io_key.lower()}" for me, io_key, _ in NUMERIC_IEEE_ROWS
-]
 FRIENDLY_ROWS = [
     (me, io_key, factory)
     for me, io_key, processor, _, _, _, factory in SENSOR_META
@@ -158,44 +152,53 @@ FRIENDLY_ROWS = [
 FRIENDLY_IDS = [io_key.lower() for _, io_key, _ in FRIENDLY_ROWS]
 SENSOR_ROWS = [(me, io_key, factory) for me, io_key, _, _, _, _, factory in SENSOR_META]
 
-# IEEE754 处理器逐实体信号 (IO 数据, 期望值)。〔附录〕3.4 val 为 IEEE754 浮点数的 32 位
-# 整数表示；〔基线〕p65 例 1024913643 为 0.03685085；〔配置〕val 存在时只取 val、缺 val
-# 取 v，与 PDF p65-p67 的 v 优先相反（既有缺口）。
+# IEEE754 处理器逐实体信号 (IO 数据, 期望值)。〔基线〕p65-p67 v 值可以直接使用，不存在
+# v 值才需要手动转换；〔附录〕3.4 val 为 IEEE754 浮点数的 32 位整数表示，例 1024913643
+# 为 0.03685085。
 IEEE_PUSH_CASES: list[tuple[dict[str, Any], float]] = [
-    ({"val": 1103626240, "v": 99.0}, 25.0),
+    ({"val": 1103626240, "v": 99.0}, 99.0),
     ({"val": 1095237632}, 12.5),
-    ({"val": 1024913643, "v": 0.5}, PDF_EE),
+    ({"val": 1024913643}, PDF_EE),
     ({"v": 7.5}, 7.5),
+    ({"val": 0x7F800000, "v": 1.0}, 1.0),
 ]
-IEEE_PUSH_IDS = ["val-wins-over-v", "val-only", "pdf-example", "v-only"]
-# 非有限值：0x7F800000 为正无穷、0x7FC00000 为 NaN。〔附录〕p85 例码对 0xFF 指数的处理；
-# 数值型 sensor 过滤为 unknown 且不退回 v〔配置〕（与 p65-p67 v 优先相反，既有缺口）。
+IEEE_PUSH_IDS = ["v-wins-over-val", "val-only", "pdf-example", "v-only", "v-wins-inf"]
+# 缺 v 时 val 解码为非有限值：0x7F800000 为正无穷、0x7FC00000 为 NaN。〔附录〕p85；
+# 〔推论〕非有限值不是有效实际值，所有 IEEE754 sensor（含 P1）都为 unknown。
 NON_FINITE_CASES = [
-    {"val": 0x7F800000, "v": 1.0},
-    {"val": 0x7FC00000, "v": 1.0},
+    {"val": 0x7F800000},
+    {"val": 0x7FC00000},
 ]
 NON_FINITE_IDS = ["positive-infinity", "nan"]
 
-# 友好值处理器 type 与 val 同在时的换算 (IO 数据, 期望值)。〔配置〕（既有缺口）：
-# logic_processors.py:242-248 先按 type+val 换算再退回 v，与 PDF p87 相反；且精度取
-# (type >> 8)（0x100/0x200/0x300 超出 p86 的 8 位 TYPE 范围）；0x02 为 IEEE754 浮点；
-# 0x1E 为异常数据，退回 v，再退回 val。
+# 友好值处理器缺 v 时按 type 与 val 换算 (IO 数据, 期望值)。〔附录〕p88 getIoFriendVal：
+# (type & 0x78) == 0x08 时精度为 10（0x88）、100（0x0A）、1000（0x8C）、10000（0x8E），
+# val 大于 0x7FFF 按 16 位有符号处理；0x02 为 IEEE754 浮点；0x1E 为异常数据，
+# 先取 v（5.5），没有 v 时退回 val（77）。
 FRIENDLY_TYPE_CASES: list[tuple[dict[str, Any], float]] = [
-    ({"type": 0x100, "val": 255}, 25.5),
-    ({"type": 0x200, "val": 255}, 2.55),
-    ({"type": 0x300, "val": 255}, 0.255),
+    ({"type": 136, "val": 250}, 25.0),
+    ({"type": 10, "val": 23}, 0.23),
+    ({"type": 0x8C, "val": 1000}, 1.0),
+    ({"type": 0x8E, "val": 10000}, 1.0),
+    ({"type": 136, "val": 65526}, -1.0),
     ({"type": 0x02, "val": 1103626240}, 25.0),
     ({"type": 0x1E, "val": 77, "v": 5.5}, 5.5),
     ({"type": 0x1E, "val": 77}, 77.0),
 ]
-# PDF 附录 3.5.1 p87 的 V_485_P 原始载荷样例 (IO 键, 载荷, 现状输出)。
-# 〔配置〕既有缺口（报 PM 裁定）：p87 预期取 v（0.05 / 0.23），现状先按 type=10 换算
-# 得到 5.0 / 23.0。
-PDF_P87_GAP_CASES: list[tuple[str, dict[str, Any], float]] = [
-    ("H2SPPM", {"type": 10, "val": 5, "v": 0.05}, 5.0),
-    ("TVOC", {"type": 10, "val": 23, "v": 0.23}, 23.0),
+# PDF 附录 3.5.1 p87 的 V_485_P 原始载荷样例 (IO 键, 载荷, 期望值)：有 v 直接取 v
+# （0.05 / 0.23）；去掉 v 后按 type=10 精度 100 换算，得到同样的 0.05 / 0.23。
+PDF_P87_SAMPLES: list[tuple[str, dict[str, Any], float]] = [
+    ("H2SPPM", {"type": 10, "val": 5, "v": 0.05}, 0.05),
+    ("TVOC", {"type": 10, "val": 23, "v": 0.23}, 0.23),
+    ("H2SPPM", {"type": 10, "val": 5}, 0.05),
+    ("TVOC", {"type": 10, "val": 23}, 0.23),
 ]
-PDF_P87_GAP_IDS = ["h2sppm-pdf-p87-sample", "tvoc-pdf-p87-sample"]
+PDF_P87_IDS = [
+    "h2sppm-pdf-p87-sample",
+    "tvoc-pdf-p87-sample",
+    "h2sppm-without-v",
+    "tvoc-without-v",
+]
 # 友好值处理器的非数值与布尔：数值型 sensor 过滤为 unknown。〔配置〕_coerce_numeric_value。
 FRIENDLY_INVALID_CASES: list[dict[str, Any]] = [
     {"v": "abc"},
@@ -205,18 +208,19 @@ FRIENDLY_INVALID_CASES: list[dict[str, Any]] = [
 ]
 FRIENDLY_INVALID_IDS = ["non-numeric-string", "bool", "nan", "infinity"]
 
-# 全部 29 个实体 (me, domain, IO 键, 工厂初始状态)。〔基线〕IO idx 列；O 打开为 on；
-# 〔配置〕字面 IO 键 L* 没有数据，状态为 unknown。
+# 全部 30 个实体 (me, domain, IO 键, 工厂初始状态)。〔基线〕IO idx 列；O 打开为 on，
+# 数据里的 L1 工厂 type 为关闭 → off（L* 展开为 L1，没有字面量 L* 实体）。
 ENTITIES: list[tuple[str, str, str, Any]] = [
     (RS485, SWITCH_DOMAIN, "O", STATE_ON),
-    (RS485, SWITCH_DOMAIN, "L*", STATE_UNKNOWN),
+    (RS485, SWITCH_DOMAIN, "L1", STATE_OFF),
     *[(me, SENSOR_DOMAIN, io_key, factory) for me, io_key, factory in SENSOR_ROWS],
 ]
-ENTITY_IDS = [
-    f"{SHORT_NAMES[me]}-{io_key.lower().replace('*', 'star')}"
-    for me, _, io_key, _ in ENTITIES
-]
+ENTITY_IDS = [f"{SHORT_NAMES[me]}-{io_key.lower()}" for me, _, io_key, _ in ENTITIES]
 ENTITY_KEYS = [(me, domain, io_key) for me, domain, io_key, _ in ENTITIES]
+# V_485_P 的两个 switch (IO 键, 工厂 type, 工厂状态)。
+SWITCH_ROWS = [("O", TYPE_ON, STATE_ON), ("L1", TYPE_OFF, STATE_OFF)]
+SWITCH_KEYS = [io_key for io_key, _, _ in SWITCH_ROWS]
+SWITCH_ROW_IDS = ["o", "l1"]
 
 # type 奇偶决定开关状态，与 val 无关。〔基线〕p66 type%2=1 表示打开，type%2=0 表示关闭。
 PARITY_CASES = [
@@ -231,9 +235,10 @@ PARITY_IDS = ["type-0x81", "type-0x80", "odd-val-0", "even-val-1"]
 PUSH_ON = {"type": TYPE_ON, "val": 1}
 PUSH_VALUE = {"v": 9.5}
 
-# 只有 EE2、EV2 两个 IO 的稀疏 V_485_P 数据。
+# 只有 EE2、EP2、EV2 三个 IO 的稀疏 V_485_P 数据。EP2 缺 v，val 1117782016 解码为 80.0。
 SPARSE_DATA = {
     "EE2": {"val": 1103626240, "v": 25.0},
+    "EP2": {"val": 1117782016},
     "EV2": {"v": 222.0},
 }
 
@@ -388,6 +393,16 @@ def _registry_entities(
     }
 
 
+def _switch_keys(hass: HomeAssistant, device: dict[str, Any]) -> set[str]:
+    """取设备已注册 switch 实体的 IO 键集合（来自实体描述 key）。"""
+    device_id = _device_entry(hass, device).id
+    return {
+        _entity_object(hass, SWITCH_DOMAIN, entry.entity_id).entity_description.key
+        for entry in er.async_entries_for_device(er.async_get(hass), device_id)
+        if entry.domain == SWITCH_DOMAIN
+    }
+
+
 def _assert_commands(
     mock_client: AsyncMock,
     device: dict[str, Any],
@@ -426,7 +441,7 @@ def entry(setup_integration_controllers_2_10_to_2_12: ConfigEntry) -> ConfigEntr
 
 @pytest.fixture
 def sparse_device() -> dict[str, Any]:
-    """只有 EE2、EV2 两个 IO 的 V_485_P（取自 B11 命名工厂后整体替换 data）。"""
+    """只有 EE2、EP2、EV2 三个 IO 的 V_485_P（取自 B11 命名工厂后整体替换 data）。"""
     device = create_controller_v_485_p()
     device["data"] = copy.deepcopy(SPARSE_DATA)
     return device
@@ -482,26 +497,24 @@ class TestDeviceLevel:
     async def test_g2_rs485_entity_registry_set(
         self, hass: HomeAssistant, devices: list[dict[str, Any]]
     ):
-        """G2 V_485_P 的实体注册表集合恰为 2 个 switch（O 与字面 L*）加 25 个 sensor
-        （20 个精确键加 EE1、EPF1、EF1、EI1、EV1 共 5 个展开键）；数据里的 L1 不出
-        switch。
+        """G2 V_485_P 的实体注册表集合恰为 2 个 switch（O 与展开的 L1）加 26 个 sensor
+        （20 个精确键加 EE1、EP1、EPF1、EF1、EI1、EV1 共 6 个展开键），没有字面量
+        L* 实体。
 
-        〔基线〕p66-p68 IO idx 列；〔配置〕switch 不展开通配符，L* 为字面 IO 键。
+        〔基线〕p66-p68 IO idx 列，Lx、EEx、EPx 等 x 取值为数字；〔配置〕通配符按数据
+        展开，每个 IO 只建一次。
         """
         device = _find_device(devices, RS485)
-        registry = er.async_get(hass)
         expected = {
             (domain, _unique_id(device, io_key))
             for me, domain, io_key, _ in ENTITIES
             if me == RS485
         }
 
-        l1_unique_id = _unique_id(device, "L1")
-
         assert _registry_entities(hass, device) == expected
-        assert len(expected) == 27
-        assert sum(1 for domain, _ in expected if domain == SENSOR_DOMAIN) == 25
-        assert registry.async_get_entity_id(SWITCH_DOMAIN, DOMAIN, l1_unique_id) is None
+        assert len(expected) == 28
+        assert sum(1 for domain, _ in expected if domain == SENSOR_DOMAIN) == 26
+        assert _switch_keys(hass, device) == {"O", "L1"}
 
     @pytest.mark.parametrize("me", [METER, RS485], ids=["dlt645", "v485"])
     async def test_g3_device_registry_model_and_name(
@@ -520,7 +533,7 @@ class TestDeviceLevel:
 
 
 # ============================================================================
-# === sensor 描述与初始值（27 个） ===
+# === sensor 描述与初始值（28 个） ===
 # ============================================================================
 
 
@@ -546,8 +559,8 @@ class TestSensorDescriptions:
         factory: float,
     ):
         """D1 sensor 实体描述与状态属性：key 为 IO 键、处理器、device_class、单位、
-        state_class；P1 三项均为空；初始值：IEEE754 组按 val 解码（EE 为 0.03685085
-        而不是 v），友好值组取 v。
+        state_class；P1 三项均为空；初始值：工厂数据的 v 与 val 解码一致（EE 为
+        0.03685085，EP1 为 80.0），IEEE754 组与友好值组都取 v。
 
         〔基线〕p65-p68 单位列（EE kWh、EP W、EF Hz、EI A、EV V、T ℃、H %、PM 与 PMx
         ug/m³、COPPM 等 ppm、O2VOL vol%、TVOC mg/m³、PHM dB）；〔附录〕3.4 例值；设备
@@ -570,20 +583,20 @@ class TestSensorDescriptions:
 
 
 # ============================================================================
-# === IEEE754 处理器：P1、EE、EE1、EP（V_DLT645_P 的 EE、EP 同） ===
+# === IEEE754 处理器：P1、EE、EE1、EP、EP1（V_DLT645_P 的 EE、EP 同） ===
 # ============================================================================
 
 
 @pytest.mark.usefixtures("setup_integration_controllers_2_10_to_2_12")
 class TestIeee754Sensors:
-    """PDF p65-p67 规定 v 可直接使用、缺 v 时手动转换；现状 ieee754_or_friendly 优先取
-    val，缺 val 才退回 v（〔配置〕既有缺口）。"""
+    """PDF p65-p67 规定 v 可直接使用、缺 v 时手动转换：ieee754_or_friendly 先取 v，
+    缺 v 才按 val 解码 IEEE754，非有限值为 unknown。"""
 
     @pytest.mark.parametrize(
         ("io_data", "expected"), IEEE_PUSH_CASES, ids=IEEE_PUSH_IDS
     )
     @pytest.mark.parametrize(("me", "io_key", "factory"), IEEE_ROWS, ids=IEEE_IDS)
-    async def test_i1_entity_update_decodes_val(
+    async def test_i1_entity_update_prefers_v_then_decodes_val(
         self,
         hass: HomeAssistant,
         devices: list[dict[str, Any]],
@@ -593,28 +606,25 @@ class TestIeee754Sensors:
         io_data: dict[str, Any],
         expected: float,
     ):
-        """I1 逐实体信号：val 存在时按 IEEE754 解码并忽略 v（含 PDF 例值
-        1024913643 → 0.03685085），缺 val 时取 v。
+        """I1 逐实体信号：v 存在时直接取 v（v 99.0 压过 val，v 1.0 压过无穷 val），
+        缺 v 时按 IEEE754 解码 val（含 PDF 例值 1024913643 → 0.03685085）。
 
-        先推送 v 1.0 使状态与工厂值和期望都不同，确保每条用例都观察到一次变化。
-        〔基线〕p65 例 1024913643 为 0.03685085；〔附录〕3.4；val 优先〔配置〕（与 p65-p67
-        v 优先相反，既有缺口）。
+        先推送 v 3.0 使状态与工厂值和期望都不同，确保每条用例都观察到一次变化。
+        〔基线〕p65-p67 v 值可以直接使用，若不存在 v 值则需要手动转换；〔附录〕3.4。
         """
         device = _find_device(devices, me)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
         _assert_state_matches(hass, entity_id, factory)
-        await _push_entity_update(hass, device, io_key, {"v": 1.0})
-        _assert_state_matches(hass, entity_id, 1.0)
+        await _push_entity_update(hass, device, io_key, {"v": 3.0})
+        _assert_state_matches(hass, entity_id, 3.0)
 
         await _push_entity_update(hass, device, io_key, io_data)
 
         _assert_state_matches(hass, entity_id, expected)
 
     @pytest.mark.parametrize("io_data", NON_FINITE_CASES, ids=NON_FINITE_IDS)
-    @pytest.mark.parametrize(
-        ("me", "io_key", "factory"), NUMERIC_IEEE_ROWS, ids=NUMERIC_IEEE_IDS
-    )
-    async def test_i2_non_finite_val_is_unknown(
+    @pytest.mark.parametrize(("me", "io_key", "factory"), IEEE_ROWS, ids=IEEE_IDS)
+    async def test_i2_non_finite_val_without_v_is_unknown(
         self,
         hass: HomeAssistant,
         devices: list[dict[str, Any]],
@@ -623,11 +633,10 @@ class TestIeee754Sensors:
         factory: float,
         io_data: dict[str, Any],
     ):
-        """I2 逐实体信号 val 为 0x7F800000（正无穷）或 0x7FC00000（NaN）：数值型
-        sensor 为 unknown，实体保持可用，不退回 v。
+        """I2 逐实体信号无 v 且 val 为 0x7F800000（正无穷）或 0x7FC00000（NaN）：全部
+        IEEE754 sensor（含 P1）都为 unknown，实体保持可用。
 
-        〔配置〕_coerce_numeric_value 过滤非有限值；不退回 v 与 p65-p67 v 优先相反
-        （既有缺口）；P1 不要求数值，不在此列。
+        〔推论〕处理器把非有限的解码结果当作无效值，P1 不要求数值也不例外。
         """
         device = _find_device(devices, me)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
@@ -666,8 +675,8 @@ class TestIeee754Sensors:
 
 @pytest.mark.usefixtures("setup_integration_controllers_2_10_to_2_12")
 class TestFriendlySensors:
-    """PDF p87 附录 3.5.1 规定仅缺 v 时按 type 与 val 换算；现状 friendly_value 先按
-    type 与 val 换算再退回 v，且精度取 (type >> 8)（〔配置〕既有缺口）。"""
+    """PDF p87-p88 附录 3.5.1：friendly_value 先取 v，缺 v 才按 type 与 val 换算，
+    换不出取 val。"""
 
     @pytest.mark.parametrize(
         ("me", "io_key", "factory"), FRIENDLY_ROWS, ids=FRIENDLY_IDS
@@ -705,13 +714,13 @@ class TestFriendlySensors:
         io_key: str,
         factory: float,
     ):
-        """F2 逐实体信号 {type, val}：type 0x100 → val 除以 10（255 → 25.5），0x200 →
-        除以 100（2.55），0x300 → 除以 1000（0.255），0x02 → IEEE754 浮点（25.0）；
-        type 0x1E 为异常数据，退回 v（5.5），没有 v 时退回 val（77）。
+        """F2 逐实体信号缺 v 的 {type, val}：type 136 → 除以 10（250 → 25.0），10 →
+        除以 100（23 → 0.23），0x8C → 除以 1000，0x8E → 除以 10000，val 65526 按
+        16 位有符号为 -1.0，0x02 → IEEE754 浮点（25.0）；type 0x1E 为异常数据，取 v
+        （5.5），没有 v 时取 val（77）。
 
-        每条前先推送 v 3.0，确保观察到一次变化。〔附录〕3.5.1 type 0x1E 为异常数据，
-        0x02 为浮点；〔配置〕（既有缺口，报 PM 裁定）：type+val 优先于 v（违背 p87），且
-        精度取 (type >> 8)（0x100/0x200/0x300 超出 p86 的 8 位 TYPE 范围，与 p88 不同）。
+        每条前先推送 v 3.0，确保观察到一次变化。〔附录〕p88 getIoValPrecision 与
+        getIoFriendVal：(type & 0x78) == 0x08 取精度，type 0x1E 为异常数据，0x02 为浮点。
         """
         device = _find_device(devices, me)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
@@ -755,10 +764,10 @@ class TestFriendlySensors:
 
     @pytest.mark.parametrize(
         ("io_key", "io_data", "expected"),
-        PDF_P87_GAP_CASES,
-        ids=PDF_P87_GAP_IDS,
+        PDF_P87_SAMPLES,
+        ids=PDF_P87_IDS,
     )
-    async def test_f4_pdf_p87_sample_documents_type_priority_gap(
+    async def test_f4_pdf_p87_sample_payloads(
         self,
         hass: HomeAssistant,
         devices: list[dict[str, Any]],
@@ -766,12 +775,11 @@ class TestFriendlySensors:
         io_data: dict[str, Any],
         expected: float,
     ):
-        """F4 PDF p87 原始载荷样例：先推 v 3.0 再推 {type:10, val, v}，现状按 type=10
-        与 val 换算返回 5.0 / 23.0，而非 p87 的 v 值 0.05 / 0.23。
+        """F4 PDF p87 原始载荷样例：先推 v 3.0 再推 {type:10, val, v}，状态取 v（0.05
+        / 0.23）；去掉 v 后按 type=10 精度 100 换算，同样得到 0.05 / 0.23。
 
-        〔配置〕既有缺口（报 PM 裁定，本批不改生产）：logic_processors.py:242-248 先按
-        type+val 换算，违背 PDF 附录 3.5.1 p87「只有IO数据中IO.v的值不存在时需要进行
-        转换」，且 conversion.py:65 按 (type >> 8) 取精度，违背 p88。
+        〔附录〕p87 只有 IO 数据中 IO.v 的值不存在时需要进行转换；p88 getIoValPrecision
+        的 type 10 精度为 100。
         """
         device = _find_device(devices, RS485)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
@@ -784,7 +792,7 @@ class TestFriendlySensors:
 
 
 # ============================================================================
-# === 全局刷新与缺 IO（27 个 sensor） ===
+# === 全局刷新与缺 IO（28 个 sensor） ===
 # ============================================================================
 
 
@@ -826,133 +834,157 @@ class TestSensorRefresh:
 
 
 # ============================================================================
-# === V_485_P switch：O 与字面 L* ===
+# === V_485_P switch：O 与展开的 L1 ===
 # ============================================================================
 
 
 @pytest.mark.usefixtures("setup_integration_controllers_2_10_to_2_12")
 class TestRs485Switches:
-    """O：type 为奇数表示打开，为偶数表示关闭，与 val 无关；L* 为字面 IO 键。"""
+    """O 与 Lx（数据里的 L1）：type 为奇数表示打开，为偶数表示关闭，与 val 无关；
+    设备配置的 L* 展开为 L1，不注册字面量 L* 实体。"""
 
-    async def test_w1_o_description_and_initial_state(
-        self, hass: HomeAssistant, devices: list[dict[str, Any]]
+    @pytest.mark.parametrize(
+        ("io_key", "factory_type", "factory_state"), SWITCH_ROWS, ids=SWITCH_ROW_IDS
+    )
+    async def test_w1_description_and_initial_state(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        io_key: str,
+        factory_type: int,
+        factory_state: str,
     ):
-        """W1 switch O 实体描述：key O、device_class switch、处理器
-        type_bit_0_switch；命令只有 on 为 (0x81, 1)、off 为 (0x80, 0)；初始：工厂
-        type 0x81 → on。
+        """W1 switch O、L1 实体描述：key 为 IO 键、device_class switch、处理器
+        type_bit_0_switch；命令只有 on 为 (0x81, 1)、off 为 (0x80, 0)；初始为工厂 type
+        的奇偶（O 的 0x81 → on，L1 的 0x80 → off）。
 
         〔基线〕p66 打开下发 type=0x81,val=1，关闭下发 type=0x80,val=0；设备类与处理器
         〔配置〕。
         """
-        entity_id = _entity_id(
-            hass, SWITCH_DOMAIN, _find_device(devices, RS485), "O"
-        )
+        device = _find_device(devices, RS485)
+        entity_id = _entity_id(hass, SWITCH_DOMAIN, device, io_key)
         description = _entity_object(hass, SWITCH_DOMAIN, entity_id).entity_description
-        commands = description.ios["O"].commands
+        commands = description.ios[io_key].commands
         state = _state(hass, entity_id)
 
-        assert description.key == "O"
+        assert device["data"][io_key]["type"] == factory_type
+        assert description.key == io_key
         assert description.device_class == "switch"
-        assert description.ios["O"].processor_type == "type_bit_0_switch"
+        assert description.ios[io_key].processor_type == "type_bit_0_switch"
         assert set(commands) == {"on", "off"}
         assert (commands["on"].cmd_type, commands["on"].val) == (TYPE_ON, 1)
         assert (commands["off"].cmd_type, commands["off"].val) == (TYPE_OFF, 0)
-        assert state.state == STATE_ON
+        assert state.state == factory_state
         assert state.attributes.get("device_class") == "switch"
 
     @pytest.mark.parametrize(
         ("io_type", "val", "expected"), PARITY_CASES, ids=PARITY_IDS
     )
-    async def test_w2_o_entity_update_follows_type_parity(
+    @pytest.mark.parametrize("io_key", SWITCH_KEYS, ids=SWITCH_ROW_IDS)
+    async def test_w2_entity_update_follows_type_parity(
         self,
         hass: HomeAssistant,
         devices: list[dict[str, Any]],
+        io_key: str,
         io_type: int,
         val: int,
         expected: str,
     ):
-        """W2 逐实体信号 O {type, val}：type 为奇数 → on，为偶数 → off，与 val 无关。
+        """W2 逐实体信号 {type, val}：type 为奇数 → on，为偶数 → off，与 val 无关。
 
         先推送与期望相反的 type，确保每条用例都观察到一次状态变化。〔基线〕p66
         type%2=1 表示打开，type%2=0 表示关闭，val 值忽略。
         """
         device = _find_device(devices, RS485)
-        entity_id = _entity_id(hass, SWITCH_DOMAIN, device, "O")
+        entity_id = _entity_id(hass, SWITCH_DOMAIN, device, io_key)
         seed_type = TYPE_OFF if expected == STATE_ON else TYPE_ON
-        await _push_entity_update(hass, device, "O", {"type": seed_type, "val": 0})
+        await _push_entity_update(hass, device, io_key, {"type": seed_type, "val": 0})
         assert _state(hass, entity_id).state != expected
 
-        await _push_entity_update(hass, device, "O", {"type": io_type, "val": val})
+        await _push_entity_update(hass, device, io_key, {"type": io_type, "val": val})
 
         assert _state(hass, entity_id).state == expected
 
-    async def test_w3_o_global_refresh_and_missing_io(
+    @pytest.mark.parametrize(
+        ("io_key", "factory_type", "factory_state"), SWITCH_ROWS, ids=SWITCH_ROW_IDS
+    )
+    async def test_w3_global_refresh_and_missing_io(
         self,
         hass: HomeAssistant,
         entry: ConfigEntry,
         devices: list[dict[str, Any]],
+        io_key: str,
+        factory_type: int,
+        factory_state: str,
     ):
-        """W3 全局刷新：hub 整表替换，O 改为 {type 0x80, val 0} → off；去掉 O →
-        unknown（不是 unavailable）；换回原表 → 回到 on。装载时交给 hub 的设备列表
-        （夹具对象）不变（type 仍为 0x81）。
+        """W3 全局刷新：hub 整表替换，IO 翻转为与初始相反的 type → 状态翻转；去掉该
+        IO → unknown（不是 unavailable）；换回原表 → 回到初始状态。装载时交给 hub 的
+        设备列表（夹具对象）不变。
 
         〔基线〕p66 type%2=0 表示关闭；缺 IO 为未知〔配置〕。
         """
         device = _find_device(devices, RS485)
-        entity_id = _entity_id(hass, SWITCH_DOMAIN, device, "O")
+        entity_id = _entity_id(hass, SWITCH_DOMAIN, device, io_key)
+        flipped_type = TYPE_OFF if factory_type == TYPE_ON else TYPE_ON
+        flipped_state = STATE_OFF if factory_state == STATE_ON else STATE_ON
 
         await _global_refresh_with_replaced_table(
-            hass, entry, _set_ios(RS485, {"O": {"type": TYPE_OFF, "val": 0}})
+            hass, entry, _set_ios(RS485, {io_key: {"type": flipped_type, "val": 0}})
         )
-        assert _state(hass, entity_id).state == STATE_OFF
-        assert device["data"]["O"]["type"] == TYPE_ON
+        assert _state(hass, entity_id).state == flipped_state
+        assert device["data"][io_key]["type"] == factory_type
         await _global_refresh_with_replaced_table(
-            hass, entry, _drop_ios(RS485, ("O",))
+            hass, entry, _drop_ios(RS485, (io_key,))
         )
         assert _state(hass, entity_id).state == STATE_UNKNOWN
         await _refresh_with_table(hass, entry, devices)
 
-        assert _state(hass, entity_id).state == STATE_ON
+        assert _state(hass, entity_id).state == factory_state
 
-    async def test_w4_o_turn_on_sends_on_command(
+    @pytest.mark.parametrize("io_key", SWITCH_KEYS, ids=SWITCH_ROW_IDS)
+    async def test_w4_turn_on_sends_on_command(
         self,
         hass: HomeAssistant,
         devices: list[dict[str, Any]],
         mock_client: AsyncMock,
+        io_key: str,
     ):
-        """W4 经 HA switch.turn_on：下发恰一条单命令 (O, 0x81, 1)，val 为 int，成功后
-        状态为 on。
+        """W4 经 HA switch.turn_on：下发恰一条单命令 (IO 键, 0x81, 1)，val 为 int，
+        成功后状态为 on。
 
         先推送 type 0x80 使状态为 off。〔基线〕p66 打开下发 type=0x81,val=1。
         """
         device = _find_device(devices, RS485)
-        entity_id = _entity_id(hass, SWITCH_DOMAIN, device, "O")
-        await _push_entity_update(hass, device, "O", {"type": TYPE_OFF, "val": 0})
+        entity_id = _entity_id(hass, SWITCH_DOMAIN, device, io_key)
+        await _push_entity_update(hass, device, io_key, {"type": TYPE_OFF, "val": 0})
         assert _state(hass, entity_id).state == STATE_OFF
 
         await _switch_call(hass, SERVICE_TURN_ON, entity_id)
 
-        _assert_commands(mock_client, device, [("O", TYPE_ON, 1)])
+        _assert_commands(mock_client, device, [(io_key, TYPE_ON, 1)])
         assert _state(hass, entity_id).state == STATE_ON
 
-    async def test_w5_o_turn_off_sends_off_command(
+    @pytest.mark.parametrize("io_key", SWITCH_KEYS, ids=SWITCH_ROW_IDS)
+    async def test_w5_turn_off_sends_off_command(
         self,
         hass: HomeAssistant,
         devices: list[dict[str, Any]],
         mock_client: AsyncMock,
+        io_key: str,
     ):
-        """W5 经 HA switch.turn_off：下发恰一条单命令 (O, 0x80, 0)，val 为 int，成功后
-        状态为 off。
+        """W5 经 HA switch.turn_off：下发恰一条单命令 (IO 键, 0x80, 0)，val 为 int，
+        成功后状态为 off。
 
-        初始即 on。〔基线〕p66 关闭下发 type=0x80,val=0。
+        先推送 type 0x81 使状态为 on。〔基线〕p66 关闭下发 type=0x80,val=0。
         """
         device = _find_device(devices, RS485)
-        entity_id = _entity_id(hass, SWITCH_DOMAIN, device, "O")
+        entity_id = _entity_id(hass, SWITCH_DOMAIN, device, io_key)
+        await _push_entity_update(hass, device, io_key, {"type": TYPE_ON, "val": 1})
         assert _state(hass, entity_id).state == STATE_ON
 
         await _switch_call(hass, SERVICE_TURN_OFF, entity_id)
 
-        _assert_commands(mock_client, device, [("O", TYPE_OFF, 0)])
+        _assert_commands(mock_client, device, [(io_key, TYPE_OFF, 0)])
         assert _state(hass, entity_id).state == STATE_OFF
 
     @pytest.mark.parametrize(
@@ -963,11 +995,13 @@ class TestRs485Switches:
         ],
         ids=["turn-on-from-off", "turn-off-from-on"],
     )
-    async def test_w6_o_command_failure_keeps_state(
+    @pytest.mark.parametrize("io_key", SWITCH_KEYS, ids=SWITCH_ROW_IDS)
+    async def test_w6_command_failure_keeps_state(
         self,
         hass: HomeAssistant,
         devices: list[dict[str, Any]],
         mock_client: AsyncMock,
+        io_key: str,
         service: str,
         start_type: int,
         start_state: str,
@@ -978,8 +1012,8 @@ class TestRs485Switches:
         〔配置〕命令成功之后才更新本地状态。
         """
         device = _find_device(devices, RS485)
-        entity_id = _entity_id(hass, SWITCH_DOMAIN, device, "O")
-        await _push_entity_update(hass, device, "O", {"type": start_type, "val": 0})
+        entity_id = _entity_id(hass, SWITCH_DOMAIN, device, io_key)
+        await _push_entity_update(hass, device, io_key, {"type": start_type, "val": 0})
         before = _state(hass, entity_id)
         assert before.state == start_state
         mock_client.async_send_single_command.return_value = 1
@@ -992,23 +1026,21 @@ class TestRs485Switches:
         assert after.state == before.state
         assert dict(after.attributes) == dict(before.attributes)
 
-    async def test_w7_literal_l_star_is_registered_without_data(
+    async def test_w7_no_literal_l_star_entity(
         self, hass: HomeAssistant, devices: list[dict[str, Any]]
     ):
-        """W7 switch L* 已注册为字面 IO 键 L*：key 为 L*、没有数据，状态为 unknown
-        （不是 unavailable）；数据里的 L1 不出 switch，也不影响 L*。
+        """W7 L* 展开为数据里的 L1，不注册字面量 L* 实体：switch 的 IO 键恰为 O 与 L1。
 
-        〔基线〕p66 Lx 为第 x 位开关；〔配置〕switch.py:98 不展开通配符。
+        〔基线〕p66 Lx（x 取值为数字）为第 x 位开关；〔配置〕switch.py:134-158 按设备数据
+        展开通配符。
         """
         device = _find_device(devices, RS485)
-        entity_id = _entity_id(hass, SWITCH_DOMAIN, device, "L*")
-        description = _entity_object(hass, SWITCH_DOMAIN, entity_id).entity_description
-        state = _state(hass, entity_id)
 
-        assert description.key == "L*"
-        assert "L*" in description.ios
+        keys = _switch_keys(hass, device)
+
         assert "L1" in device["data"]
-        assert state.state == STATE_UNKNOWN
+        assert keys == {"O", "L1"}
+        assert not any("*" in io_key for io_key in keys)
 
 
 # ============================================================================
@@ -1034,7 +1066,7 @@ class TestAvailability:
         initial: Any,
     ):
         """A1 缺设备：hub 整表替换去掉该设备 → 实体 unavailable；表恢复后全局刷新 →
-        回到工厂状态（L* 为 unknown）。
+        回到工厂状态。
 
         〔配置〕设备缺失即不可用，刷新恢复。
         """
@@ -1075,23 +1107,25 @@ class TestAvailability:
 
 
 # ============================================================================
-# === 稀疏数据：只有 EE2、EV2 的 V_485_P ===
+# === 稀疏数据：只有 EE2、EP2、EV2 的 V_485_P ===
 # ============================================================================
 
 
 @pytest.mark.usefixtures("sparse_entry")
 class TestSparseData:
-    """设备数据只有 EE2 与 EV2：通配符只展开存在的 IO，PMx 不出实体，缺的精确键
-    为 unknown 且保持可用。"""
+    """设备数据只有 EE2、EP2 与 EV2：通配符只展开存在的 IO，PMx 不出实体，缺的精确键
+    为 unknown 且保持可用；数据里没有 Lx，switch 只有 O。"""
 
     async def test_x1_wildcards_expand_only_present_ios(
         self, hass: HomeAssistant, sparse_device: dict[str, Any]
     ):
-        """X1 sensor 恰为 19 个精确键（不含 PMx）加展开的 EE2、EV2 共 21 个；EE1、EPF1、
-        EF1、EI1、EV1 与 PMx 都没有实体；switch 仍是 O 与字面 L* 两个。
+        """X1 sensor 恰为 19 个精确键（不含 PMx）加展开的 EE2、EP2、EV2 共 22 个；
+        EE1、EP1、EPF1、EF1、EI1、EV1 与 PMx 都没有实体；switch 只有 O（没有 L*，数据
+        里没有 Lx 也没有 L1）。
 
-        〔配置〕EE*、EV* 按数据展开出 EE2、EV2，EPF*、EF*、EI* 没有数据则不展开；PMx
-        含小写 x，数据里没有就不出实体（sensor.py:121）。
+        〔基线〕p66-p67 Lx、EEx、EPx、EVx 的 x 取值为数字；〔配置〕EE*、EP*、EV* 按数据
+        展开出 EE2、EP2、EV2，EPF*、EF*、EI* 没有数据则不展开；PMx 含小写 x，数据里
+        没有就不出实体（sensor.py:129-130）。
         """
         registry = er.async_get(hass)
         exact = [
@@ -1101,13 +1135,12 @@ class TestSparseData:
         ]
         expected = {
             (SENSOR_DOMAIN, _unique_id(sparse_device, io_key))
-            for io_key in [*exact, "EE2", "EV2"]
-        } | {
-            (SWITCH_DOMAIN, _unique_id(sparse_device, io_key)) for io_key in ("O", "L*")
-        }
+            for io_key in [*exact, "EE2", "EP2", "EV2"]
+        } | {(SWITCH_DOMAIN, _unique_id(sparse_device, "O"))}
 
         assert len(exact) == 19
         assert _registry_entities(hass, sparse_device) == expected
+        assert _switch_keys(hass, sparse_device) == {"O"}
         for io_key in [*EXPANDED_KEYS, "PMx"]:
             assert (
                 registry.async_get_entity_id(
@@ -1115,29 +1148,42 @@ class TestSparseData:
                 )
                 is None
             )
+        for io_key in ("L1", "L*"):
+            assert (
+                registry.async_get_entity_id(
+                    SWITCH_DOMAIN, DOMAIN, _unique_id(sparse_device, io_key)
+                )
+                is None
+            )
 
     async def test_x2_expanded_sensors_read_their_data(
         self, hass: HomeAssistant, sparse_device: dict[str, Any]
     ):
-        """X2 展开的 EE2 按 val 解码为 25.0（IEEE754 组），EV2 取 v 为 222.0（友好值
-        组）；单位与设备类取自通配符配置（kWh 与 energy、V 与 voltage）。
+        """X2 展开的 EE2 取 v 为 25.0，EP2 缺 v 按 val 解码为 80.0（IEEE754 组），EV2
+        取 v 为 222.0（友好值组）；单位与设备类取自通配符配置（kWh 与 energy、W 与
+        power、V 与 voltage）。
 
-        〔基线〕p67 EEx、EVx（x 取值为数字）；〔配置〕展开键沿用通配符配置。
+        〔基线〕p67 EEx、EPx、EVx（x 取值为数字）；p65-p67 缺 v 时手动转换；〔配置〕展开
+        键沿用通配符配置。
         """
         ee2 = _entity_id(hass, SENSOR_DOMAIN, sparse_device, "EE2")
+        ep2 = _entity_id(hass, SENSOR_DOMAIN, sparse_device, "EP2")
         ev2 = _entity_id(hass, SENSOR_DOMAIN, sparse_device, "EV2")
 
         _assert_state_matches(hass, ee2, 25.0)
+        _assert_state_matches(hass, ep2, 80.0)
         _assert_state_matches(hass, ev2, 222.0)
         assert _state(hass, ee2).attributes.get("device_class") == "energy"
         assert _state(hass, ee2).attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "kWh"
+        assert _state(hass, ep2).attributes.get("device_class") == "power"
+        assert _state(hass, ep2).attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "W"
         assert _state(hass, ev2).attributes.get("device_class") == "voltage"
         assert _state(hass, ev2).attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "V"
 
     async def test_x3_missing_exact_ios_are_unknown_and_available(
         self, hass: HomeAssistant, sparse_device: dict[str, Any]
     ):
-        """X3 数据里没有的精确键（19 个 sensor 与 switch O、L*）都是 unknown，不是
+        """X3 数据里没有的精确键（19 个 sensor 与 switch O）都是 unknown，不是
         unavailable。
 
         〔配置〕设备在表中而 IO 缺失，状态为未知，实体保持可用。
@@ -1151,6 +1197,5 @@ class TestSparseData:
         for io_key in exact:
             entity_id = _entity_id(hass, SENSOR_DOMAIN, sparse_device, io_key)
             assert _state(hass, entity_id).state == STATE_UNKNOWN
-        for io_key in ("O", "L*"):
-            entity_id = _entity_id(hass, SWITCH_DOMAIN, sparse_device, io_key)
-            assert _state(hass, entity_id).state == STATE_UNKNOWN
+        entity_id = _entity_id(hass, SWITCH_DOMAIN, sparse_device, "O")
+        assert _state(hass, entity_id).state == STATE_UNKNOWN

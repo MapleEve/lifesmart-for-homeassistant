@@ -47,8 +47,8 @@ p76（P7、P9 选项说明）、附录 3.5.1（p86-88）。
   section_2_14_4.py:17-24 的阀门 IO 与 SL_NATURE（section_2_14_1.py:49-56）一样按
   type 最低位取开关；
 - sensor.P4（section_2_14_4.py:85-92）声明 state_class 为 measurement，进入长期统计；
-  sensor.P4 走 v_field（缺 v 时按附录 3.5.1 换算，conversion.py:354-410，type 为 0x08
-  时精度为 10，val 大于 0x7FFF 按有符号 16 位取负）；climate 的当前温度走
+  sensor.P4 走 v_field（缺 v 时按附录 3.5.1 换算，conversion.py:91-129、:354-361，
+  type 为 0x08 时精度为 10，val 大于 0x7FFF 按有符号 16 位取负）；climate 的当前温度走
   climate.py:474-497，type 为温度类时同样经 conversion.py 的换算，缺 type 时 val 除以
   10；两者对同一份 P4 数据：type 为 0x08、val 为 0xFFE7 时同为 -2.5。
 
@@ -1240,7 +1240,7 @@ class TestSharedSensors:
 
         PM 缺口：缺 type 时（sensor 235、climate 23.5）两个实体对同一份 P4 数据不一
         致。〔基线〕p75 P4 写明 type==0x08，v 为温度值、val 为温度值乘 10；〔附录〕
-        3.5.1 精度与 0x7FFF 符号处理见 conversion.py:405-410，climate 当前温度见
+        3.5.1 精度与 0x7FFF 符号处理见 conversion.py:52-71、:126-129，climate 当前温度见
         climate.py:474-497。
         """
         sensor_id = _entity_id(hass, SENSOR_DOMAIN, device, "P4")

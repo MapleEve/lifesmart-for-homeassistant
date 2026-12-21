@@ -35,11 +35,13 @@ from custom_components.lifesmart.core.hub import LifeSmartHub
 from custom_components.lifesmart.sensor import (
     _coerce_numeric_value,
     _expects_numeric,
+    async_setup_entry as async_setup_sensor_entry,
     build_sensor_description,
 )
 
 from ..utils.constants import TEST_HUB_IDS
 from ..utils.helpers import (
+    attach_hub,
     create_mock_hub,
     get_attached_hub,
     filter_devices_by_hub,
@@ -590,6 +592,29 @@ async def _a33_loaded_entry(hass, devices, *, register_gateways=False):
             yield entry, get_devices
 
 
+def _a33_v485_power_device() -> dict:
+    """V_485_P：EP/EPx 功率、EPF/EPFx 功率因数、EE/EEx 用电量与非 ASCII 数字 EP²。
+
+    值取自 PDF p65-p67、p87-p88：EP 的 val 1120403456 为 100.0，EP1 的 val
+    1117782016 为 80.0；EPF1 缺 v，type 10 的 val 92 按 p88 换算为 0.92。
+    """
+    return {
+        "agt": get_hub_id(1),
+        "me": "v485_ep_a33",
+        "devtype": "V_485_P",
+        "name": "RS485 Power",
+        "data": {
+            "EP": {"val": 1120403456},
+            "EP1": {"val": 1117782016},
+            "EPF": {"v": 0.95},
+            "EPF1": {"type": 10, "val": 92},
+            "EE": {"val": 1103626240},
+            "EE1": {"val": 1103626240},
+            "EP²": {"val": 1120403456},
+        },
+    }
+
+
 async def _a33_refresh(hass: HomeAssistant) -> None:
     """发全局刷新信号。"""
     async_dispatcher_send(hass, lifesmart_const.LIFESMART_SIGNAL_UPDATE_ENTITY)
@@ -716,6 +741,56 @@ class TestSensorA33Contracts:
             assert {"EE1", "EV2", "EE", "EV"} <= names
             assert not any("*" in (name or "") or name == "PMX" for name in names)
             assert len(names) == 21
+
+    @pytest.mark.asyncio
+    async def test_ep_wildcard_creates_each_io_once(self, hass: HomeAssistant):
+        """EP* 只展开数字后缀的 EP1：EP、EPF、EE 不被通配符重复创建，EPF/EPF1 不被
+        EP* 抢走，EP² 不匹配。
+
+        直接调用 async_setup_entry，按实体 unique_id 与 key 断言零重复。
+        """
+        device = _a33_v485_power_device()
+        hub = create_mock_hub([device], _a33_client())
+        entry = attach_hub(hass, hub, entry_id="ep_dedup")
+        async_add_entities = MagicMock()
+
+        await async_setup_sensor_entry(hass, entry, async_add_entities)
+
+        created = async_add_entities.call_args[0][0]
+        keys = [entity.entity_description.key for entity in created]
+        assert len(keys) == len(set(keys))
+        assert len({entity.unique_id for entity in created}) == len(created)
+        assert {"EP", "EP1", "EPF", "EPF1", "EE", "EE1"} <= set(keys)
+        assert "EP²" not in keys
+        assert not any("*" in key for key in keys)
+
+    @pytest.mark.asyncio
+    async def test_ep_wildcard_sensor_states_and_processors(self, hass: HomeAssistant):
+        """EP、EP1 为 power（W，ieee754_or_friendly），按 val 解码；EPF、EPF1 为
+        power_factor（friendly_value）；EP² 不出实体。"""
+        device = _a33_v485_power_device()
+
+        async with _a33_loaded_entry(hass, [device]):
+            expected = {
+                "EP": ("power", "W", "ieee754_or_friendly", 100.0),
+                "EP1": ("power", "W", "ieee754_or_friendly", 80.0),
+                "EPF": ("power_factor", None, "friendly_value", 0.95),
+                "EPF1": ("power_factor", None, "friendly_value", 0.92),
+            }
+            for io_key, (device_class, unit, processor, value) in expected.items():
+                entity_id = _a33_entity_id(hass, device, io_key)
+                assert entity_id is not None
+                state = hass.states.get(entity_id)
+                assert state.attributes.get("device_class") == device_class
+                assert state.attributes.get("unit_of_measurement") == unit
+                assert float(state.state) == pytest.approx(value)
+                description = (
+                    hass.data["entity_components"]["sensor"]
+                    .get_entity(entity_id)
+                    .entity_description
+                )
+                assert description.ios[io_key].processor_type == processor
+            assert _a33_entity_id(hass, device, "EP²") is None
 
     def test_expects_numeric_and_coerce_numeric_value_boundaries(self):
         """按 HA SensorEntity 规则判定数值型 sensor，并过滤非数值、bool 与非有限值。"""

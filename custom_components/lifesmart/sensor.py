@@ -118,13 +118,22 @@ async def async_setup_entry(
         if not sensor_configs:
             continue
         device_data = device.get(DEVICE_DATA_KEY, {})
-        for io_key in get_sensor_subdevices(device):
+        mapped_keys = get_sensor_subdevices(device)
+        # 精确声明的 IO 先于通配符/占位 IO，已创建的 IO 不被展开重复创建
+        ordered_keys = [k for k in mapped_keys if "*" not in k and "x" not in k] + [
+            k for k in mapped_keys if "*" in k or "x" in k
+        ]
+        seen_ios: set[str] = set()
+        for io_key in ordered_keys:
             io_config = sensor_configs[io_key]
             if "*" in io_key or "x" in io_key:
                 io_keys = expand_wildcard_ios(io_key, device_data)
             else:
                 io_keys = [io_key]
             for expanded_io in io_keys:
+                if expanded_io in seen_ios:
+                    continue
+                seen_ios.add(expanded_io)
                 sensors.append(
                     LifeSmartSensor(
                         config_entry,

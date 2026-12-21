@@ -74,7 +74,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     },
                 },
                 "cover_mode": {
-                    "condition": "(P1>>24)&0xe in [2,4]",
+                    "condition": "(P1>>24)&0xe in [2,4,6]",
                     "cover": {
                         "P2": _curtain_io("open_curtain", "open"),
                         "P3": _curtain_io("close_curtain", "close"),
