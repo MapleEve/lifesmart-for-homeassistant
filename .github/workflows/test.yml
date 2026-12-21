@@ -38,15 +38,17 @@ jobs:
           
           # 根据HA版本安装兼容的pytest-homeassistant-custom-component版本
           # pytest-homeassistant-custom-component插件会自动安装pytest和HA
+          # 锁定 habluetooth<10：0.13.354/0.13.375 的 mock_bluetooth_adapters 仍 patch
+          # 已在 habluetooth 10.0.0 移除的 habluetooth.util.recover_adapter
           if [[ "${{ matrix.homeassistant-version }}" == "2026.8.0" ]]; then
             # HA 2026.8.0 - 使用插件 0.13.354 (自动安装pytest和HA)
-            pip install "pytest-homeassistant-custom-component==0.13.354"
+            pip install "pytest-homeassistant-custom-component==0.13.354" "habluetooth<10"
           elif [[ "${{ matrix.homeassistant-version }}" == "latest" ]]; then
             # HA 最新 - 使用最新插件 (自动安装pytest和HA)
-            pip install "pytest-homeassistant-custom-component"
+            pip install "pytest-homeassistant-custom-component" "habluetooth<10"
           else
             # 回退到通用版本
-            pip install pytest-homeassistant-custom-component
+            pip install pytest-homeassistant-custom-component "habluetooth<10"
           fi
           
           # 安装其他测试依赖
