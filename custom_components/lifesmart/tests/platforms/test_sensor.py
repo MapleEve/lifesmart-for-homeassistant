@@ -41,7 +41,6 @@ from custom_components.lifesmart.sensor import (
 
 from ..utils.constants import TEST_HUB_IDS
 from ..utils.helpers import (
-    attach_hub,
     create_mock_hub,
     get_attached_hub,
     filter_devices_by_hub,
@@ -750,11 +749,10 @@ class TestSensorA33Contracts:
         直接调用 async_setup_entry，按实体 unique_id 与 key 断言零重复。
         """
         device = _a33_v485_power_device()
-        hub = create_mock_hub([device], _a33_client())
-        entry = attach_hub(hass, hub, entry_id="ep_dedup")
         async_add_entities = MagicMock()
 
-        await async_setup_sensor_entry(hass, entry, async_add_entities)
+        async with _a33_loaded_entry(hass, [device]) as (entry, _):
+            await async_setup_sensor_entry(hass, entry, async_add_entities)
 
         created = async_add_entities.call_args[0][0]
         keys = [entity.entity_description.key for entity in created]
