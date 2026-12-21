@@ -77,9 +77,21 @@ def test_logic_processors_cover_registered_processor_values_and_types(monkeypatc
     assert processors["evtlo_lock"].process_value("bad") is None
     evt = processors["evtlo_lock"].process_value((0x22 << 16) | (2 << 12) | 42)
     assert evt["user_id"] == 42
-    assert evt["unlock_method"] == "password"
+    assert evt["unlock_method"] == "fingerprint"
     assert evt["lock_status"] == "unlocked"
+    for method_id, method in {
+        1: "password",
+        2: "fingerprint",
+        3: "nfc",
+        6: "one_touch",
+        7: "app",
+        8: "bluetooth",
+        9: "manual",
+    }.items():
+        method_evt = processors["evtlo_lock"].process_value((method_id << 12) | 42)
+        assert method_evt["unlock_method"] == method
     invalid_evt = processors["evtlo_lock"].process_value((15 << 12) | 42)
+    assert invalid_evt["unlock_method"] == "error"
     assert invalid_evt["event_type"] == "status"
 
     assert processors["door_window_sensor"].process_value(0) is True

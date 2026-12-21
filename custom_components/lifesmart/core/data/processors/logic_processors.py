@@ -442,17 +442,19 @@ class EVTLOProcessor(DirectProcessor):
         unlock_method_id = (val >> 12) & 0xF  # 4位解锁方法 (0-15)
         status_flags = (val >> 16) & 0xFFFF  # 16位状态标志
 
-        # 解锁方法映射 - 实用版本
+        # 解锁方法映射 - PDF v2.32 第 50 页
         unlock_methods = {
             0: "unknown",
-            1: "fingerprint",
-            2: "password",
-            3: "card",
+            1: "password",
+            2: "fingerprint",
+            3: "nfc",
             4: "key",
             5: "remote",
-            6: "indoor",
-            7: "emergency",
-            15: "invalid",
+            6: "one_touch",
+            7: "app",
+            8: "bluetooth",
+            9: "manual",
+            15: "error",
         }
 
         # 状态判断 - 简化版本
