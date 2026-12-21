@@ -13,7 +13,7 @@ from __future__ import annotations
 import copy
 import re
 import types
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
 
 import pytest
@@ -67,10 +67,10 @@ Spec = dict[str, Any]
 # platform_detection.py:183；lock_features 同为平台级元数据，复制见
 # extended_static_config_preprocessor.py:59，消费见 tests/platforms/test_lock.py:342；
 # climate_config 为 climate 平台级元数据，复制见
-# extended_static_config_preprocessor.py:57，消费见 climate.py:337；
+# extended_static_config_preprocessor.py:57，消费见 climate.py:424；
 # dynamic 为动态模式开关，消费见 extended_static_config_preprocessor.py:69、:91；
 # switch_mode 与 climate_mode 为动态模式块，消费见
-# extended_static_config_preprocessor.py:196-204。
+# extended_static_config_preprocessor.py:196-206。
 _ROOT_KEYS = frozenset(
     {
         "name",
@@ -86,7 +86,7 @@ _ROOT_KEYS = frozenset(
         "climate_mode",
     }
 )
-# cover_features.control_modes 的消费见 extended_static_config_preprocessor.py:213-225。
+# cover_features.control_modes 的消费见 extended_static_config_preprocessor.py:215-227。
 _COVER_FEATURE_KEYS = frozenset(
     {"position_feedback", "optimistic_mode", "control_mapping", "control_modes"}
 )
@@ -96,7 +96,9 @@ _CONTROL_MODE_PLATFORMS = frozenset(
 _LOCK_FEATURE_KEYS = frozenset({"virtual_entities"})
 _LOCK_VIRTUAL_ENTITY_KEYS = frozenset({"alm_bitmask", "evtlo_data"})
 _COVER_ACTIONS = frozenset({"open", "close", "stop", "set_position"})
-_CLIMATE_CONFIG_KEYS = frozenset({"template", "hvac_modes", "fan_modes", "temperature"})
+_CLIMATE_CONFIG_KEYS = frozenset(
+    {"template", "hvac_modes", "fan_modes", "temperature", "cfg_mode_gating"}
+)
 _CLIMATE_HVAC_KEYS = frozenset({"io_field", "modes", "bit_shift", "bit_mask"})
 _CLIMATE_FAN_KEYS = frozenset(
     {"io_field", "status_io", "modes", "bit_shift", "bit_mask"}
@@ -105,7 +107,10 @@ _CLIMATE_TEMP_KEYS = frozenset({"target_io", "current_io", "range", "precision"}
 _CLIMATE_HVAC_MODE_NAMES = frozenset(
     {"auto", "cool", "heat", "dry", "fan_only", "heat_cool"}
 )
-_CLIMATE_FAN_MODE_NAMES = frozenset({"low", "medium", "high", "auto"})
+_CLIMATE_FAN_MODE_NAMES = frozenset({"off", "low", "medium", "high", "auto"})
+_CLIMATE_CFG_GATING_KEYS = frozenset({"io_field", "bit_shift", "bit_mask", "modes"})
+_CLIMATE_CFG_GATING_MODE_KEYS = frozenset({"hvac_modes", "fan_modes"})
+_DYNAMIC_MODE_META_KEYS = frozenset({"condition", "default_when_missing"})
 _REQUIRED_ROOT_KEYS = frozenset({"name", "category", "platforms"})
 _VERSION_ITEM_KEYS = frozenset({"name", "platforms"})
 _VERSION_KEY = re.compile(r"V\d+")
@@ -239,16 +244,19 @@ def check_sections_disjoint(
 
 
 def _check_dynamic_mode(mode_name: str, mode: Any) -> None:
-    """动态模式：有非空 condition 与至少一个平台，平台内 IO 逐个过处理器、命令与
-    实体属性检查。"""
+    """动态模式：有非空 condition 与至少一个平台，可选的 default_when_missing 为
+    bool，平台内 IO 逐个过处理器、命令与实体属性检查。"""
     assert isinstance(mode, dict) and mode, f"{mode_name} 须为非空 dict"
-    unknown = set(mode) - _CONTROL_MODE_PLATFORMS - {"condition"}
+    unknown = set(mode) - _CONTROL_MODE_PLATFORMS - _DYNAMIC_MODE_META_KEYS
     assert not unknown, f"{mode_name} 出现未登记的键：{sorted(unknown)}"
     condition = mode.get("condition")
     assert (
         isinstance(condition, str) and condition
     ), f"{mode_name}.condition 须为非空 str"
-    platforms = set(mode) - {"condition"}
+    if "default_when_missing" in mode:
+        flag = mode["default_when_missing"]
+        assert type(flag) is bool, f"{mode_name}.default_when_missing 须为 bool：{flag!r}"
+    platforms = set(mode) - _DYNAMIC_MODE_META_KEYS
     assert platforms, f"{mode_name} 没有任何平台"
     for platform in platforms:
         ios = mode[platform]
@@ -347,6 +355,37 @@ def _check_climate_modes(
             assert type(value) is int and value >= 0, f"{name}.{key} 须为非负 int"
 
 
+def _check_climate_cfg_mode_gating(
+    config: Any,
+    hvac_codes: Collection[int],
+    fan_codes: Collection[int],
+    known_ios: set[str],
+) -> None:
+    """cfg_mode_gating：键集合、CFG IO、位段参数，以及每个 CFG 取值下的 hvac_modes、
+    fan_modes 模式码都登记在 climate_config 对应的 modes 里。"""
+    name = "cfg_mode_gating"
+    assert isinstance(config, dict) and config, f"{name} 须为非空 dict"
+    unknown = set(config) - _CLIMATE_CFG_GATING_KEYS
+    assert not unknown, f"{name} 出现未登记的键：{sorted(unknown)}"
+    assert "io_field" in config, f"{name} 缺 io_field"
+    _check_climate_io(name, config, "io_field", known_ios)
+    shift, mask = config.get("bit_shift"), config.get("bit_mask")
+    assert type(shift) is int and shift >= 0, f"{name}.bit_shift 须为非负 int"
+    assert type(mask) is int and mask > 0, f"{name}.bit_mask 须为正 int"
+    modes = config.get("modes")
+    assert isinstance(modes, dict) and modes, f"{name}.modes 须为非空 dict"
+    for cfg_value, entry in modes.items():
+        assert type(cfg_value) is int, f"{name}.modes 的键须为 int：{cfg_value!r}"
+        assert (
+            isinstance(entry, dict) and set(entry) == _CLIMATE_CFG_GATING_MODE_KEYS
+        ), f"{name}.modes[{cfg_value}] 键集合须为 hvac_modes 与 fan_modes"
+        for key, known in (("hvac_modes", hvac_codes), ("fan_modes", fan_codes)):
+            codes = entry[key]
+            assert isinstance(codes, list) and all(
+                type(code) is int and code in known for code in codes
+            ), f"{name}.modes[{cfg_value}].{key} 须为已登记模式码的 int 列表：{codes!r}"
+
+
 def _check_climate_temperature(config: Any, known_ios: set[str]) -> None:
     """temperature：键集合、目标与当前温度 IO、范围与精度。"""
     assert isinstance(config, dict) and config, "temperature 须为非空 dict"
@@ -406,6 +445,13 @@ def _check_climate_config(spec: Spec) -> None:
         )
     if "temperature" in config:
         _check_climate_temperature(config["temperature"], available_ios)
+    if "cfg_mode_gating" in config:
+        _check_climate_cfg_mode_gating(
+            config["cfg_mode_gating"],
+            config.get("hvac_modes", {}).get("modes", {}),
+            config.get("fan_modes", {}).get("modes", {}),
+            set(climate_ios),
+        )
     if climate_ios:
         build_climate_description(
             climate_ios, sensor_ios=sensor_ios, climate_config=config
@@ -940,6 +986,23 @@ def _bool_bit_shift(spec: Spec) -> None:
     spec["climate_config"]["hvac_modes"]["bit_shift"] = True
 
 
+def _non_int_cfg_gating_value(spec: Spec) -> None:
+    modes = spec["climate_config"]["cfg_mode_gating"]["modes"]
+    modes["1"] = modes.pop(1)
+
+
+def _unknown_cfg_gating_hvac_code(spec: Spec) -> None:
+    spec["climate_config"]["cfg_mode_gating"]["modes"][1]["hvac_modes"].append(9)
+
+
+def _bool_cfg_gating_bit_shift(spec: Spec) -> None:
+    spec["climate_config"]["cfg_mode_gating"]["bit_shift"] = True
+
+
+def _non_bool_default_when_missing(spec: Spec) -> None:
+    spec["switch_mode"]["default_when_missing"] = 1
+
+
 def _switch_mode_missing_condition(spec: Spec) -> None:
     del spec["switch_mode"]["condition"]
 
@@ -1049,6 +1112,22 @@ def _add_lock_virtual_entity(spec: Spec) -> None:
         ),
         pytest.param(
             "SL_NATURE", _hvac_io_missing, id="climate-mode-config-missing-hvac-io"
+        ),
+        pytest.param(
+            "SL_NATURE", _non_int_cfg_gating_value, id="cfg-mode-gating-bad-cfg-key"
+        ),
+        pytest.param(
+            "SL_NATURE",
+            _unknown_cfg_gating_hvac_code,
+            id="cfg-mode-gating-unknown-hvac-code",
+        ),
+        pytest.param(
+            "SL_NATURE", _bool_cfg_gating_bit_shift, id="cfg-mode-gating-non-int-shift"
+        ),
+        pytest.param(
+            "SL_NATURE",
+            _non_bool_default_when_missing,
+            id="default-when-missing-non-bool",
         ),
         pytest.param(
             "SL_NATURE",

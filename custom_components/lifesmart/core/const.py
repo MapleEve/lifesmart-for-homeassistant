@@ -159,7 +159,6 @@ CMD_TYPE_SET_TEMP_FCU = 0x89  # FCU温控器设置目标温度 - 用于温控设
 CMD_TYPE_SET_VAL = 0xCF  # 设置数值/启用功能 (如亮度、窗帘位置、功率门限启用)
 CMD_TYPE_SET_CONFIG = 0xCE  # 设置配置/禁用功能 (如空调模式、风速、功率门限禁用)
 CMD_TYPE_SET_TEMP_DECIMAL = 0x88  # 设置温度 (值为实际温度*10)
-CMD_TYPE_SET_CFG_FCU = 0xEF  # FCU温控器专用配置设置 - 用于SL_FCU设备P6口
 CMD_TYPE_SET_RAW_ON = 0xFF  # 开灯亮度/配置设置开始(颜色、动态、配置值等)
 CMD_TYPE_SET_RAW_OFF = 0xFE  # 关灯亮度设置/配置设置停止（颜色、动态、配置值等）
 

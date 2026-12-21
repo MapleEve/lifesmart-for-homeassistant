@@ -86,6 +86,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                 "io_field": "P9",
                 "status_io": "P10",
                 "modes": {
+                    0: "off",
                     15: "low",
                     45: "medium",
                     75: "high",
@@ -98,11 +99,34 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                 "range": [5, 35],
                 "precision": 0.1,
             },
+            # PDF p.72-74：P6 (val>>6)&0x7 决定 P7 可选模式与 P9 可选风速
+            "cfg_mode_gating": {
+                "io_field": "P6",
+                "bit_shift": 6,
+                "bit_mask": 0x7,
+                "modes": {
+                    0: {"hvac_modes": [], "fan_modes": [0, 15, 45, 75, 101]},
+                    1: {"hvac_modes": [2, 3, 4], "fan_modes": [0, 15, 45, 75, 101]},
+                    2: {"hvac_modes": [], "fan_modes": []},
+                    3: {
+                        "hvac_modes": [2, 3, 4, 7, 8],
+                        "fan_modes": [0, 15, 45, 75, 101],
+                    },
+                    4: {
+                        "hvac_modes": [1, 2, 3, 4, 7],
+                        "fan_modes": [0, 15, 45, 75, 101],
+                    },
+                    5: {"hvac_modes": [2, 7], "fan_modes": [0, 15, 45, 75, 101]},
+                    6: {"hvac_modes": [2, 3, 4], "fan_modes": [0, 15]},
+                },
+            },
         },
         "platforms": {},
         "dynamic": True,
         "switch_mode": {
             "condition": "P5&0xFF==1",
+            # PDF p.74 2.14.2：不存在 P5 属性时缺省认为是超能开关面板
+            "default_when_missing": True,
             "switch": {
                 "P1": _switch_io(),
                 "P2": _switch_io(),
@@ -142,6 +166,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "set_config": {
                             "type": CMD_TYPE_SET_CONFIG,
                             "fan_modes": {
+                                "off": 0,
                                 "low": 15,
                                 "medium": 45,
                                 "high": 75,
