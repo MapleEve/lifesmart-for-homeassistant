@@ -1609,9 +1609,11 @@ class TestHelpersCoverageEnhancement:
             is_sensor(nature_non_climate) is True
         ), "P5=1的超能面板当前暴露P4/P5传感器"
 
-        # 测试缺少P5数据的超能面板
+        # PDF v2.32 p.74 2.14.2：缺 P5 缺省为开关面板（暴露 sensor.P5），P5=2（PoE）不匹配
         nature_no_p5 = {"devtype": "SL_NATURE", "data": {}}
-        assert is_sensor(nature_no_p5) is False, "缺少P5数据的超能面板不应该是传感器"
+        assert is_sensor(nature_no_p5) is True, "缺P5的超能面板缺省为开关面板并暴露P5"
+        nature_poe = {"devtype": "SL_NATURE", "data": {"P5": {"val": 2}}}
+        assert is_sensor(nature_poe) is False, "P5=2(PoE)的超能面板不应匹配开关面板"
 
     def test_generic_controller_work_mode_boundary_cases(self):
         """测试通用控制器工作模式的边界情况。"""
@@ -1734,10 +1736,15 @@ class TestMissingCodePathsCoverage:
         # 测试缺少P5数据的超能面板
         nature_no_p5 = {"devtype": "SL_NATURE", "data": {}}  # 没有P5数据
 
-        # 缺少P5时 strict resolver 不匹配任何动态模式
-        assert is_switch(nature_no_p5) is False, "没有P5数据的超能面板不应该是开关"
-        assert is_climate(nature_no_p5) is False, "没有P5数据的超能面板不应该是温控设备"
-        assert is_sensor(nature_no_p5) is False, "没有P5数据的超能面板不应该是传感器"
+        # PDF v2.32 p.74 2.14.2：缺 P5 缺省视为开关面板（switch_mode 含 P1-P3 与 sensor.P5）
+        assert is_switch(nature_no_p5) is True, "缺P5的超能面板缺省应该是开关面板"
+        assert is_climate(nature_no_p5) is False, "缺P5的超能面板不应该是温控设备"
+        assert is_sensor(nature_no_p5) is True, "缺P5的超能面板缺省应暴露P5传感器"
+
+        nature_poe = {"devtype": "SL_NATURE", "data": {"P5": {"val": 2}}}
+        assert is_switch(nature_poe) is False, "P5=2(PoE)不应缺省为开关面板"
+        assert is_climate(nature_poe) is False, "P5=2(PoE)不应匹配温控模式"
+        assert is_sensor(nature_poe) is False, "P5=2(PoE)不应暴露传感器"
 
     def test_get_switch_subdevices_nature_panel_p5_filtering(self):
         """测试超能面板在get_switch_subdevices中的P5值过滤"""
@@ -1878,10 +1885,10 @@ class TestDeviceTypeDetectionEdgeCases:
         # 超能面板但没有P5数据
         nature_no_p5 = {"devtype": "SL_NATURE", "data": {}}
 
-        # 缺少P5时 strict resolver 不匹配任何动态模式
-        assert is_switch(nature_no_p5) is False, "没有P5数据的超能面板不是开关"
-        assert is_climate(nature_no_p5) is False, "没有P5数据的超能面板不是温控版"
-        assert is_sensor(nature_no_p5) is False, "没有P5数据的超能面板不产生传感器"
+        # PDF v2.32 p.74 2.14.2：缺 P5 缺省视为开关面板（含 P1-P3 与 sensor.P5）
+        assert is_switch(nature_no_p5) is True, "缺P5的超能面板缺省是开关"
+        assert is_climate(nature_no_p5) is False, "缺P5的超能面板不是温控版"
+        assert is_sensor(nature_no_p5) is True, "缺P5的超能面板应暴露P5传感器"
 
     def test_device_data_key_access_patterns(self):
         """测试设备数据键访问模式。"""
