@@ -1596,6 +1596,83 @@ def create_smart_alarm_sl_alm() -> Dict[str, Any]:
     )
 
 
+def create_nature_panel_climate_p5_3() -> Dict[str, Any]:
+    """创建 SL_NATURE 超级面板PRO(温控)（规格基线 2.14.1，P5 为 3，开机、制冷）。"""
+    return _device(
+        "nature_panel_2_14_1_p5_3",
+        "SL_NATURE",
+        "Nature Panel Climate P5 3",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 1},
+            "P2": {"type": CMD_TYPE_ON, "val": 1},
+            "P3": {"type": CMD_TYPE_OFF, "val": 0},
+            "P4": {"v": 24.5, "val": 245},
+            "P5": {"val": 3},
+            "P6": {"val": 3 << 6},
+            "P7": {"val": 3},
+            "P8": {"v": 22.0, "val": 220},
+            "P9": {"val": 45},
+            "P10": {"val": 15},
+        },
+    )
+
+
+def create_nature_panel_climate_p5_6() -> Dict[str, Any]:
+    """创建 SL_NATURE 超级面板PRO(温控)（规格基线 2.14.1，P5 低字节为 6，关机、制热）。"""
+    return _device(
+        "nature_panel_2_14_1_p5_6",
+        "SL_NATURE",
+        "Nature Panel Climate P5 6",
+        {
+            "P1": {"type": CMD_TYPE_OFF, "val": 0},
+            "P2": {"type": CMD_TYPE_OFF, "val": 0},
+            "P3": {"type": CMD_TYPE_ON, "val": 1},
+            "P4": {"v": 21.0, "val": 210},
+            "P5": {"val": 0x0106},
+            "P6": {"val": 4 << 6},
+            "P7": {"val": 4},
+            "P8": {"v": 25.0, "val": 250},
+            "P9": {"val": 75},
+            "P10": {"val": 75},
+        },
+    )
+
+
+def create_nature_panel_switch_p5_1() -> Dict[str, Any]:
+    """创建 SL_NATURE 超级面板PRO（规格基线 2.14.2，P5 低字节为 1，一路开两路关）。"""
+    return _device(
+        "nature_panel_2_14_2_p5_1",
+        "SL_NATURE",
+        "Nature Panel Switch P5 1",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 1},
+            "P2": {"type": CMD_TYPE_OFF, "val": 0},
+            "P3": {"type": CMD_TYPE_ON, "val": 1},
+            "P5": {"val": 0x0201},
+        },
+    )
+
+
+def create_fcu_thermostat_sl_fcu() -> Dict[str, Any]:
+    """创建 SL_FCU 星玉温控面板（规格基线 2.14.4，开机、制冷、低风速）。"""
+    return _device(
+        "fcu_thermostat_2_14_4_sl_fcu",
+        "SL_FCU",
+        "Nature Thermostat",
+        {
+            "P1": {"type": CMD_TYPE_ON, "val": 1},
+            "P2": {"val": 1},
+            "P3": {"val": 0},
+            "P4": {"type": 0x08, "v": 23.5, "val": 235},
+            "P6": {"val": 1 << 6},
+            "P7": {"val": 3},
+            "P8": {"v": 24.0, "val": 240},
+            "P9": {"val": 45},
+            "P10": {"val": 15},
+        },
+    )
+
+
 # 10. SL_LK_LS - 智能门锁 (Lock平台，安全设备)
 def create_smart_lock() -> Dict[str, Any]:
     """
