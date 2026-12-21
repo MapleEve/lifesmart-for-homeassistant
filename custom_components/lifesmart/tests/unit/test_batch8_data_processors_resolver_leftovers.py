@@ -183,34 +183,25 @@ def test_native_scalar_processor_types_cover_success_and_invalid_inputs():
         is None
     )
 
-    assert (
-        logic.process_io_data(
-            {"processor_type": "friendly_value"}, {"type": 1 << 8, "val": 235}
-        )
-        == 23.5
-    )
-    assert (
-        logic.process_io_data({"processor_type": "friendly_value"}, {"v": 8, "val": 9})
-        == 8
-    )
-    assert (
-        logic.process_io_data(
-            {"processor_type": "friendly_value"}, {"type": "bad", "val": 1}
-        )
-        is None
-    )
+    # PDF v2.32 附录 3.5.1 p.87-88：v 存在直接取用，缺 v 按 type/val 换算，
+    # 换算不出取 val
+    friendly = {"processor_type": "friendly_value"}
+    assert logic.process_io_data(friendly, {"type": 136, "val": 250}) == 25.0
+    assert logic.process_io_data(friendly, {"type": 10, "val": 5, "v": 0.05}) == 0.05
+    assert logic.process_io_data(friendly, {"v": 8, "val": 9}) == 8.0
+    assert logic.process_io_data(friendly, {"type": "bad", "val": 1}) == 1
+    assert logic.process_io_data(friendly, {"v": True}) is None
+    assert logic.process_io_data(friendly, {"v": float("nan")}) is None
+    assert logic.process_io_data(friendly, {}) is None
 
-    assert logic.process_io_data(
-        {"processor_type": "ieee754_or_friendly"}, {"v": 9999, "val": 1069547520}
-    ) == pytest.approx(1.5)
-    assert (
-        logic.process_io_data({"processor_type": "ieee754_or_friendly"}, {"v": 12.5})
-        == 12.5
-    )
-    assert (
-        logic.process_io_data({"processor_type": "ieee754_or_friendly"}, {"val": "bad"})
-        is None
-    )
+    # PDF p.65-67：v 值可以直接使用，若不存在 v 值则手动转换 IEEE754 val
+    ieee = {"processor_type": "ieee754_or_friendly"}
+    assert logic.process_io_data(ieee, {"v": 9999, "val": 1069547520}) == 9999.0
+    assert logic.process_io_data(ieee, {"val": 1069547520}) == pytest.approx(1.5)
+    assert logic.process_io_data(ieee, {"v": 12.5}) == 12.5
+    assert logic.process_io_data(ieee, {"val": "bad"}) is None
+    assert logic.process_io_data(ieee, {"val": 0x7FC00000}) is None
+    assert logic.process_io_data(ieee, {"val": 0x7F800000}) is None
 
     assert (
         logic.process_io_data({"processor_type": "co2_scaled"}, {"v": 800, "val": 80})

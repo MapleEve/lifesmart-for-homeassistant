@@ -20,8 +20,9 @@
 - 〔基线〕p70 P1 的 val 为 32 位值 0xAABBCCDD（AABB 为时间或循环次数、CC 为音量、DD
   为音频序号），P2 的 val 为音量，有效位为 0x000000F0；两者的开关状态只看 type 的
   奇偶，不看 val；
-- 〔配置〕switch 实体只表达播放与静音的开关：P1 的 set_config_on、set_config_off 与
-  P2 的 set_volume 只在实体描述里声明，switch 平台没有对应的服务入口。
+- 〔配置〕switch 实体只表达播放与静音的开关：P1 的 set_config_on、set_config_off、
+  set_config_keep 与 P2 的 set_volume 只在实体描述里声明，switch 平台没有对应的服务
+  入口。
 """
 
 from __future__ import annotations
@@ -66,12 +67,11 @@ IO_IDS = ["p1-playback", "p2-volume"]
 
 # 规格基线下发命令字面值。〔基线〕p70 P1 播放 type=0x81,val=1、停止 type=0x80,val=0、设置
 # 值并播放 type=0xff、设置值并停止 type=0xfe；P2 取消静音 type=0x81,val=1、设置静音
-# type=0x80,val=0。
+# type=0x80,val=0；设置值并保持当前播放状态与设置音量都是 type=保持当前值。
 TYPE_ON = 0x81
 TYPE_OFF = 0x80
 TYPE_SET_RAW_ON = 0xFF
 TYPE_SET_RAW_OFF = 0xFE
-TYPE_SET_CONFIG = 0xCE
 
 # (IO 键, 工厂初始状态)。〔基线〕p70 type%2==1 P1 表示正在播放、P2 表示正常模式；工厂
 # P1 为 type 0x80（没有播放）、P2 为 type 0x81（正常模式）。
@@ -334,31 +334,40 @@ class TestAlarmDeviceLevel:
         self, hass: HomeAssistant, alarm: dict[str, Any]
     ):
         """G4 P1 声明的命令恰为 on (0x81, 1)、off (0x80, 0)、set_config_on (0xFF)、
-        set_config_off (0xFE)；后两者的 val 须由调用方给出。
+        set_config_off (0xFE)、set_config_keep（type 取该 IO 当前 type）；后三者的 val
+        须由调用方给出。
 
         〔基线〕p70 播放 type=0x81,val=1，停止 type=0x80,val=0，设置值并播放
-        type=0xff，设置值并停止 type=0xfe；〔配置〕p70 的「设置值并保持当前播放状态」
-        在设备配置里没有声明（既有缺口）。
+        type=0xff，设置值并停止 type=0xfe，设置值并保持当前播放状态 type=保持当前值。
         """
         entity_id = _entity_id(hass, alarm, "P1")
         commands = _entity_object(hass, entity_id).entity_description.ios["P1"].commands
 
-        assert set(commands) == {"on", "off", "set_config_on", "set_config_off"}
+        assert set(commands) == {
+            "on",
+            "off",
+            "set_config_on",
+            "set_config_off",
+            "set_config_keep",
+        }
         assert (commands["on"].cmd_type, commands["on"].val) == (TYPE_ON, 1)
         assert (commands["off"].cmd_type, commands["off"].val) == (TYPE_OFF, 0)
         assert commands["set_config_on"].cmd_type == TYPE_SET_RAW_ON
         assert commands["set_config_on"].val is None
         assert commands["set_config_off"].cmd_type == TYPE_SET_RAW_OFF
         assert commands["set_config_off"].val is None
+        assert commands["set_config_keep"].type_from_state is True
+        assert commands["set_config_keep"].cmd_type is None
+        assert commands["set_config_keep"].val is None
 
     async def test_g5_p2_declared_commands(
         self, hass: HomeAssistant, alarm: dict[str, Any]
     ):
         """G5 P2 声明的命令恰为 on 与 unmute (0x81, 1)、off 与 mute (0x80, 0)、
-        set_volume (0xCE)；set_volume 的 val 须由调用方给出。
+        set_volume（type 取该 IO 当前 type）；set_volume 的 val 须由调用方给出。
 
-        〔基线〕p70 取消静音 type=0x81,val=1，设置静音 type=0x80,val=0；〔配置〕p70 设置
-        音量写「type=保持当前值」，设备配置固定为 0xCE（既有缺口）。
+        〔基线〕p70 取消静音 type=0x81,val=1，设置静音 type=0x80,val=0，设置音量
+        type=保持当前值。
         """
         entity_id = _entity_id(hass, alarm, "P2")
         commands = _entity_object(hass, entity_id).entity_description.ios["P2"].commands
@@ -368,7 +377,8 @@ class TestAlarmDeviceLevel:
             assert (commands[name].cmd_type, commands[name].val) == (TYPE_ON, 1)
         for name in ("off", "mute"):
             assert (commands[name].cmd_type, commands[name].val) == (TYPE_OFF, 0)
-        assert commands["set_volume"].cmd_type == TYPE_SET_CONFIG
+        assert commands["set_volume"].type_from_state is True
+        assert commands["set_volume"].cmd_type is None
         assert commands["set_volume"].val is None
 
 

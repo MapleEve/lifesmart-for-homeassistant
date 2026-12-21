@@ -1,6 +1,8 @@
 """LifeSmart 开关平台。
 
 - 每个映射为 switch 的 IO 对应一个实体，配置取自 hub 已解析的设备配置。
+- 通配符 IO（如 `L*`）只按设备数据中实际存在的数字后缀 IO 展开，已声明的精确
+  IO 优先且不重复创建。
 - 状态由 IO 数据经处理器得到；设备数据里没有该 IO 时状态为未知，实体保持可用。
 - 命令来自 IO 配置里的 commands；press 命令仅在配置声明时可用。
 
@@ -23,7 +25,10 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .core.command_dispatch import resolve_command_type
 from .core.const import DEVICE_DATA_KEY, DEVICE_NAME_KEY
 from .core.hub import LifeSmartConfigEntry
-from .core.platform.platform_detection import get_device_platform_mapping
+from .core.platform.platform_detection import (
+    expand_wildcard_ios,
+    get_device_platform_mapping,
+)
 from .entity import (
     LifeSmartCommand,
     LifeSmartDeviceEntity,
@@ -41,6 +46,41 @@ class LifeSmartSwitchEntityDescription(
     """LifeSmart switch 实体描述。"""
 
 
+def _build_command(
+    io_key: str, cmd_name: str, cmd_meta: Mapping[str, Any]
+) -> LifeSmartCommand:
+    """由命令配置构造命令；type_from_state 命令不得同时声明 type。"""
+    type_from_state = cmd_meta.get("type_from_state", False)
+    if type(type_from_state) is not bool:
+        raise ValueError(
+            f"Command {cmd_name} for {io_key} has non-bool type_from_state: "
+            f"{type_from_state!r}"
+        )
+    non_volatile = cmd_meta.get("non_volatile", False)
+    if type(non_volatile) is not bool:
+        raise ValueError(
+            f"Command {cmd_name} for {io_key} has non-bool non_volatile: "
+            f"{non_volatile!r}"
+        )
+    cmd_type: int | None
+    if type_from_state:
+        if "type" in cmd_meta:
+            raise ValueError(
+                f"Command {cmd_name} for {io_key} declares both type and "
+                "type_from_state"
+            )
+        cmd_type = None
+    else:
+        cmd_type = resolve_command_type(cmd_meta["type"])
+    return LifeSmartCommand(
+        idx=cmd_meta.get("idx", io_key),
+        cmd_type=cmd_type,
+        val=cmd_meta.get("val"),
+        type_from_state=type_from_state,
+        non_volatile=non_volatile,
+    )
+
+
 def build_switch_description(
     io_key: str, io_config: Mapping[str, Any]
 ) -> LifeSmartSwitchEntityDescription:
@@ -48,7 +88,7 @@ def build_switch_description(
 
     device_class 未声明时为 SWITCH，声明值不合法时抛 ValueError；
     entity_category 未声明时为 None，声明值不合法时抛 ValueError；
-    缺 processor_type 时抛 ValueError。
+    缺 processor_type 时抛 ValueError；命令配置不合法时抛 ValueError。
     """
     declared_class = io_config.get("device_class")
     device_class = (
@@ -62,11 +102,7 @@ def build_switch_description(
     if not processor_type:
         raise ValueError(f"Missing processor_type in switch IO config for {io_key}")
     commands = {
-        cmd_name: LifeSmartCommand(
-            idx=cmd_meta.get("idx", io_key),
-            cmd_type=resolve_command_type(cmd_meta["type"]),
-            val=cmd_meta.get("val"),
-        )
+        cmd_name: _build_command(io_key, cmd_name, cmd_meta)
         for cmd_name, cmd_meta in io_config.get("commands", {}).items()
     }
     return LifeSmartSwitchEntityDescription(
@@ -95,15 +131,31 @@ async def async_setup_entry(
         switch_configs = config.platforms.get("switch")
         if not switch_configs:
             continue
-        for io_key in get_device_platform_mapping(device).get("switch", []):
-            switches.append(
-                LifeSmartSwitch(
-                    config_entry,
-                    device,
-                    config.model,
-                    build_switch_description(io_key, switch_configs[io_key]),
+        device_data = device.get(DEVICE_DATA_KEY, {})
+        mapped_keys = get_device_platform_mapping(device).get("switch", [])
+        # 精确声明的 IO 先于通配符 IO，已创建的 IO 不被通配符展开重复创建
+        ordered_keys = [k for k in mapped_keys if "*" not in k] + [
+            k for k in mapped_keys if "*" in k
+        ]
+        seen_ios: set[str] = set()
+        for io_key in ordered_keys:
+            io_config = switch_configs[io_key]
+            if "*" in io_key:
+                io_keys = expand_wildcard_ios(io_key, device_data)
+            else:
+                io_keys = [io_key]
+            for expanded_io in io_keys:
+                if expanded_io in seen_ios:
+                    continue
+                seen_ios.add(expanded_io)
+                switches.append(
+                    LifeSmartSwitch(
+                        config_entry,
+                        device,
+                        config.model,
+                        build_switch_description(expanded_io, io_config),
+                    )
                 )
-            )
     async_add_entities(switches)
 
 

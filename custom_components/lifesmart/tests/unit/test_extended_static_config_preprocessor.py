@@ -1,5 +1,6 @@
 """ExtendedStaticConfigPreprocessor unit tests."""
 
+import copy
 from typing import Any, Dict
 
 import pytest
@@ -235,3 +236,78 @@ class TestExtendedStaticConfigPreprocessor:
         assert condition["field"] == "P5"
         assert condition["values"] == [3, 6]
         assert condition["evaluation_method"] == "bitwise_and"
+
+    def test_dynamic_modes_merge_only_root_sensor_and_never_mutate_raw_config(self):
+        """PURE UNIT/SYNTHETIC 输入：SL_JEMA 形态的根级 platforms 合并规则。
+
+        根级 ``sensor`` IO（模式选择/状态元数据）并入每个模式；根级 ``switch``
+        ``P2-P4`` 不得漏入自行声明了 ``switch: P8-P10`` 的 free/cover 模式；预处理
+        不改写传入的 raw_config。
+        """
+
+        def _switch() -> Dict[str, Any]:
+            return {"data_type": "binary_switch", "processor_type": "type_bit_0_switch"}
+
+        data = {
+            "TEST_JEMA": {
+                "name": "测试HA控制器",
+                "category": "cover",
+                "dynamic": True,
+                "cover_features": {
+                    "control_modes": {
+                        "free_mode": {
+                            "condition": "(P1>>24)&0xe == 0",
+                            "switch": {"P8": _switch(), "P9": _switch()},
+                        },
+                        "cover_mode": {
+                            "condition": "(P1>>24)&0xe in [2,4,6]",
+                            "cover": {"P2": {"processor_type": "type_bit_0_switch"}},
+                            "switch": {"P8": _switch(), "P9": _switch()},
+                        },
+                        "switch_mode": {
+                            "condition": "(P1>>24)&0xe in [8,10]",
+                            "switch": {
+                                "P2": _switch(),
+                                "P3": _switch(),
+                                "P8": _switch(),
+                                "P9": _switch(),
+                            },
+                        },
+                    }
+                },
+                "platforms": {
+                    "switch": {
+                        "io_configs": {
+                            "P2": _switch(),
+                            "P3": _switch(),
+                            "P4": _switch(),
+                            "P8": _switch(),
+                            "P9": _switch(),
+                        }
+                    },
+                    "sensor": {
+                        "io_configs": {"P1": {"processor_type": "direct_value"}}
+                    },
+                },
+            }
+        }
+        snapshot = copy.deepcopy(data)
+
+        config = ExtendedStaticConfigPreprocessor(data).generate_static_configs()[
+            "TEST_JEMA"
+        ]
+        modes = config["_mode_configs"]
+
+        assert data == snapshot
+        assert set(modes["free_mode"]["platforms"]["switch"]) == {"P8", "P9"}
+        assert set(modes["cover_mode"]["platforms"]["switch"]) == {"P8", "P9"}
+        assert set(modes["switch_mode"]["platforms"]["switch"]) == {
+            "P2",
+            "P3",
+            "P8",
+            "P9",
+        }
+        for mode in modes.values():
+            assert set(mode["platforms"]["sensor"]) == {"P1"}
+        assert modes["free_mode"]["condition"]["value"] == 0
+        assert modes["cover_mode"]["condition"]["values"] == [2, 4, 6]

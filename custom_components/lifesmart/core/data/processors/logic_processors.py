@@ -15,6 +15,7 @@ LifeSmart O(1)直接映射处理器
 """
 
 import logging
+import math
 import struct
 from abc import ABC, abstractmethod
 from typing import Any, Optional
@@ -229,47 +230,80 @@ class ValDiv1000Processor(DirectProcessor):
 
 
 class FriendlyValueProcessor(DirectProcessor):
-    """LifeSmart friendly IO value processor with ``v``/``val`` fallback."""
+    """按规格基线附录 3.5.1 取 IO 实际值：优先 ``v``，缺 ``v`` 按附录换算，
+    换算不出取 ``val``（``if (not IO.v) then IO.v = IO_VAL``）。"""
 
     use_raw_data = True
 
     def process_value(self, raw_value: Any, type_value: int = 0) -> Any:
         if not isinstance(raw_value, dict):
             return None
-        raw_type = raw_value.get("type")
-        raw_val = raw_value.get("val")
-        try:
-            if raw_type is not None and raw_val is not None:
-                friendly_value = get_io_friendly_val(int(raw_type), int(raw_val))
-                if friendly_value is not None:
-                    return friendly_value
-        except (TypeError, ValueError):
+
+        # 附录：IO 数据存在实际值 IO.v 时不需要手动转换（v=0 也算存在）
+        friendly_value = raw_value.get("v")
+        if isinstance(friendly_value, bool):
             return None
-        return raw_value.get("v") if raw_value.get("v") is not None else raw_val
+        if friendly_value is not None:
+            try:
+                parsed = float(friendly_value)
+            except (TypeError, ValueError, OverflowError):
+                pass
+            else:
+                return parsed if math.isfinite(parsed) else None
+
+        raw_val = raw_value.get("val")
+        if raw_val is None:
+            return None
+
+        # 附录：IO.v = getIoFriendVal(IO_TYPE, IO_VAL)；非法时 IO.v = IO_VAL
+        raw_type = raw_value.get("type")
+        if (
+            isinstance(raw_type, int)
+            and not isinstance(raw_type, bool)
+            and isinstance(raw_val, int)
+            and not isinstance(raw_val, bool)
+        ):
+            converted = get_io_friendly_val(raw_type, raw_val)
+            if converted is not None:
+                return converted
+        return raw_val
 
     def get_processor_type(self) -> str:
         return "friendly_value"
 
 
 class IEEE754OrFriendlyProcessor(DirectProcessor):
-    """Decode IEEE754 raw ``val`` when present, otherwise use friendly ``v``."""
+    """Use friendly ``v`` when present, otherwise decode IEEE754 raw ``val``.
+
+    规格基线 2.10.3/2.10.4：``v值可以直接使用，若不存在v值，则需要手动转换``。
+    NaN/Inf 解码结果视为无效值返回 None。
+    """
 
     use_raw_data = True
 
     def process_value(self, raw_value: Any, type_value: int = 0) -> float | None:
         if not isinstance(raw_value, dict):
             return None
-        raw_val = raw_value.get("val")
-        if raw_val is not None:
-            try:
-                return convert_ieee754_float(int(raw_val))
-            except (TypeError, ValueError, struct.error):
-                return None
+
         friendly_value = raw_value.get("v")
-        try:
-            return float(friendly_value) if friendly_value is not None else None
-        except (TypeError, ValueError):
+        if isinstance(friendly_value, bool):
             return None
+        if friendly_value is not None:
+            try:
+                parsed = float(friendly_value)
+            except (TypeError, ValueError, OverflowError):
+                pass
+            else:
+                return parsed if math.isfinite(parsed) else None
+
+        raw_val = raw_value.get("val")
+        if not isinstance(raw_val, int) or isinstance(raw_val, bool):
+            return None
+        try:
+            decoded = convert_ieee754_float(raw_val)
+        except (TypeError, ValueError, struct.error):
+            return None
+        return decoded if math.isfinite(decoded) else None
 
     def get_processor_type(self) -> str:
         return "ieee754_or_friendly"

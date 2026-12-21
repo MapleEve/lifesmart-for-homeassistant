@@ -633,11 +633,11 @@ echo 'Installing fresh dependencies...' &&
 "
 
   if [[ "$ha_version" == "2026.8.0" ]]; then
-    install_cmd_common+="pip install --force-reinstall -q 'pytest-homeassistant-custom-component==0.13.354' &&"
+    install_cmd_common+="pip install --force-reinstall -q 'pytest-homeassistant-custom-component==0.13.354' 'habluetooth<10' &&"
   elif [[ "$ha_version" == "latest" ]]; then
-    install_cmd_common+="pip install --force-reinstall -q 'pytest-homeassistant-custom-component' &&"
+    install_cmd_common+="pip install --force-reinstall -q 'pytest-homeassistant-custom-component' 'habluetooth<10' &&"
   else
-    install_cmd_common+="pip install --force-reinstall -q pytest-homeassistant-custom-component &&"
+    install_cmd_common+="pip install --force-reinstall -q pytest-homeassistant-custom-component 'habluetooth<10' &&"
   fi
 
   install_cmd_common+="

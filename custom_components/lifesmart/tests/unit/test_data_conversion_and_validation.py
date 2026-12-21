@@ -77,18 +77,32 @@ def test_io_precision_and_friendly_value_cover_float_exception_and_scaled_ints()
     assert is_ieee754_float_type(0x02) is True
     assert is_ieee754_float_type(0x00) is False
 
-    assert get_io_precision(0 << 8) == 1
-    assert get_io_precision(1 << 8) == 10
-    assert get_io_precision(2 << 8) == 100
-    assert get_io_precision(3 << 8) == 1000
-    assert get_io_precision(9 << 8) == 1
+    # PDF v2.32 附录 3.5.1 p.88 getIoValPrecision：(type & 0x78) == 0x08 时
+    # 按 (type & 0x06) / 2 取 10/100/1000/10000，否则为 1
+    assert get_io_precision(0x08) == 10
+    assert get_io_precision(136) == 10
+    assert get_io_precision(0x0A) == 100
+    assert get_io_precision(10) == 100
+    assert get_io_precision(0x0C) == 1000
+    assert get_io_precision(0x8C) == 1000
+    assert get_io_precision(0x0E) == 10000
+    assert get_io_precision(0x8E) == 10000
+    assert get_io_precision(0) == 1
+    assert get_io_precision(94) == 1
+    assert get_io_precision(1 << 8) == 1
+    assert get_io_precision(True) == 1
 
+    # p.88 getIoFriendVal 与 Python 样例
     assert convert_ieee754_float(1024913643) == pytest.approx(0.03685085)
     assert get_io_friendly_val(0x02, 1024913643) == pytest.approx(0.03685085)
-    assert get_io_friendly_val(1 << 8, 235) == 23.5
+    assert get_io_friendly_val(136, 250) == 25.0
+    assert get_io_friendly_val(10, 23) == 0.23
+    assert get_io_friendly_val(136, 65526) == -1.0
     assert get_io_friendly_val(0, 42) == 42.0
     assert get_io_friendly_val(IO_TYPE_EXCEPTION, 42) is None
     assert get_io_friendly_val("bad", 42) is None
+    assert get_io_friendly_val(True, 42) is None
+    assert get_io_friendly_val(136, True) is None
     assert get_io_friendly_val(0x02, 1 << 40) is None
 
 
@@ -126,6 +140,12 @@ def test_io_friendly_val_spec_follows_appendix_3_5_1_java_sample():
     assert get_io_friendly_val_spec(136, "23") is None
     # 推论（编排层）：bool 不算 int，附录没有布尔取值
     assert get_io_friendly_val_spec(136, True) is None
+
+    # get_io_friendly_val_spec 直接委托 get_io_friendly_val，两者结果一致
+    for io_type, io_val in ((136, 250), (10, 23), (0x02, 1024913643), (0x1E, 1)):
+        assert get_io_friendly_val_spec(io_type, io_val) == get_io_friendly_val(
+            io_type, io_val
+        )
 
 
 def test_fan_mode_conversions_cover_boundaries():

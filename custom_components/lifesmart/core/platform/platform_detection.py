@@ -363,6 +363,9 @@ def expand_wildcard_ios(io_pattern: str, device_data: dict) -> list[str]:
 
     从helpers.py迁移，用于处理IO口通配符扩展。
 
+    规格中的 ``Lx`` / ``EPx`` 的 x 取值为数字：``*`` 只匹配前缀后的纯 ASCII
+    数字后缀，不匹配前缀本身（``EP``）或带字母后缀的 IO（``EPF``、``EPF1``）。
+
     Args:
         io_pattern: IO模式，如"P*"或"L*"
         device_data: 设备数据字典
@@ -372,16 +375,19 @@ def expand_wildcard_ios(io_pattern: str, device_data: dict) -> list[str]:
 
     Example:
         expand_wildcard_ios("P*", {"P1": {}, "P2": {}, "L1": {}}) -> ["P1", "P2"]
+        expand_wildcard_ios("EP*", {"EP": {}, "EP1": {}, "EPF1": {}}) -> ["EP1"]
     """
     if "*" not in io_pattern:
         return [io_pattern] if io_pattern in device_data else []
 
-    # 简单的通配符匹配
     prefix = io_pattern.rstrip("*")
     matching_ios = []
 
     for io_key in device_data.keys():
-        if io_key.startswith(prefix):
+        if not io_key.startswith(prefix):
+            continue
+        suffix = io_key[len(prefix) :]
+        if suffix.isascii() and suffix.isdigit():
             matching_ios.append(io_key)
 
     return sorted(matching_ios)

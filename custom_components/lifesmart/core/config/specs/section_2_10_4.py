@@ -82,6 +82,9 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "EP": _ieee754_io(
                         "power", "power", **_measurement_attrs("W", "power")
                     ),
+                    "EP*": _ieee754_io(
+                        "power", "power", **_measurement_attrs("W", "power")
+                    ),
                     "EPF": _friendly_io(
                         "power_factor",
                         "power_factor",

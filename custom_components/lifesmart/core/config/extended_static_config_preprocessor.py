@@ -230,29 +230,31 @@ class DeviceSpecProcessor:
     def _merge_root_dynamic_platform_ios(
         self, raw_config: Dict[str, Any], platforms: Dict[str, Any]
     ) -> None:
-        """Preserve root-level dynamic IOs that belong to each resolved mode.
+        """Preserve root-level ``sensor`` IOs for each resolved mode.
 
         Dynamic devices keep the canonical IO metadata at the root ``platforms``
-        block while mode descriptors select the platform subset to expose.  The
-        resolver consumes mode descriptors, so merge root IO metadata into a
-        mode when that mode already exposes the same platform.  Root ``sensor``
-        IOs are mode selector/status metadata and must be available in every
-        resolved mode.
+        block while mode descriptors select the platform subset to expose.  Root
+        ``sensor`` IOs are mode selector/status metadata and must be available in
+        every resolved mode.  Every other platform is declared explicitly by each
+        mode, so root switch/cover/etc. IOs are never copied into a mode (they
+        would leak IOs the mode does not expose, e.g. ``SL_JEMA`` ``P2-P4``).
+        ``raw_config`` is never mutated; the mode sensor block is a fresh dict.
         """
         root_platforms = raw_config.get("platforms", {})
         if not isinstance(root_platforms, dict):
             return
 
-        for platform, root_platform in root_platforms.items():
-            root_ios = root_platform.get("io_configs", {})
-            if not isinstance(root_ios, dict) or not root_ios:
-                continue
-            if platform != "sensor" and platform not in platforms:
-                continue
+        root_sensor = root_platforms.get("sensor")
+        if not isinstance(root_sensor, dict):
+            return
+        root_ios = root_sensor.get("io_configs", {})
+        if not isinstance(root_ios, dict) or not root_ios:
+            return
 
-            mode_platform = platforms.setdefault(platform, {})
-            for io_key, io_config in root_ios.items():
-                mode_platform.setdefault(io_key, io_config)
+        mode_sensor = dict(platforms.get("sensor", {}))
+        for io_key, io_config in root_ios.items():
+            mode_sensor.setdefault(io_key, io_config)
+        platforms["sensor"] = mode_sensor
 
     def _extract_static_condition(self, mode_config: Dict[str, Any]) -> Dict[str, Any]:
         condition_str = mode_config.get("condition", "")
@@ -316,7 +318,7 @@ class DeviceSpecProcessor:
             "fan",
         ]:
             if platform_type in mode_config:
-                platforms[platform_type] = mode_config[platform_type]
+                platforms[platform_type] = dict(mode_config[platform_type])
         if "io" in mode_config:
             platforms["switch"] = {
                 io_key: {
