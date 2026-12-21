@@ -310,11 +310,20 @@ class StaticDeviceResolver:
             device_data: 设备数据
 
         Returns:
-            匹配的模式名称或None
+            匹配的模式名称或None。所有条件都不匹配时，选择声明
+            ``default_when_missing`` 且条件字段在设备数据中缺失（键不存在）的模式。
         """
         for mode_name, mode_config in mode_configs.items():
             condition = mode_config["condition"]
             if self._check_static_condition(condition, device_data):
+                return mode_name
+        for mode_name, mode_config in mode_configs.items():
+            field = mode_config["condition"].get("field")
+            if (
+                mode_config.get("default_when_missing") is True
+                and field
+                and field not in device_data
+            ):
                 return mode_name
         return None
 

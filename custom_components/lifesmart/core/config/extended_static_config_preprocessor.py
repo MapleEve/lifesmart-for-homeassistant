@@ -202,6 +202,8 @@ class DeviceSpecProcessor:
                     "condition": self._extract_static_condition(mode_config),
                     "platforms": platforms,
                 }
+                if mode_config.get("default_when_missing") is True:
+                    mode_configs[mode_name]["default_when_missing"] = True
         if "control_modes" in raw_config:
             for mode_name, mode_config in raw_config["control_modes"].items():
                 platforms = self._process_mode_platforms(mode_config)

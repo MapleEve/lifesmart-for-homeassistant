@@ -1661,8 +1661,8 @@ def create_fcu_thermostat_sl_fcu() -> Dict[str, Any]:
         "Nature Thermostat",
         {
             "P1": {"type": CMD_TYPE_ON, "val": 1},
-            "P2": {"val": 1},
-            "P3": {"val": 0},
+            "P2": {"type": CMD_TYPE_ON, "val": 1},
+            "P3": {"type": CMD_TYPE_OFF, "val": 0},
             "P4": {"type": 0x08, "v": 23.5, "val": 235},
             "P6": {"val": 1 << 6},
             "P7": {"val": 3},

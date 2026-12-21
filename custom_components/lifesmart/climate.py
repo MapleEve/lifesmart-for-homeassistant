@@ -6,6 +6,7 @@
   模式，数据里没有对应 IO 时状态为未知，实体保持可用。
 - 规格书里没有定义的能力不暴露：没有 climate_config 的设备只有开关机，没有下发
   命令的风速、温度也不会出现在界面上。
+- 声明了 cfg_mode_gating 的设备，可选模式与风速随配置 IO（如 P6）的位段变化。
 - 命令成功之后才更新状态；模式与风速写入时保留同一 IO 上其余位。
 
 作者: @MapleEve
@@ -26,6 +27,7 @@ from homeassistant.components.climate import (
     ClimateEntityFeature,
     HVACMode,
 )
+from homeassistant.components.climate.const import FAN_OFF
 from homeassistant.const import ATTR_TEMPERATURE, PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -35,7 +37,18 @@ from .core.command_dispatch import resolve_command_type
 from .core.config.device_specs import (
     LIFESMART_CP_AIR_HVAC_MODE_MAP as RAW_LIFESMART_CP_AIR_HVAC_MODE_MAP,
 )
-from .core.const import CMD_TYPE_OFF, CMD_TYPE_ON, DEVICE_DATA_KEY, DOMAIN
+from .core.const import (
+    CMD_TYPE_OFF,
+    CMD_TYPE_ON,
+    DEVICE_DATA_KEY,
+    DOMAIN,
+    IO_TYPE_EXCEPTION,
+    IO_TYPE_FLOAT_MASK,
+    IO_TYPE_FLOAT_VALUE,
+    IO_TYPE_PRECISION_BASE,
+    IO_TYPE_PRECISION_MASK,
+)
+from .core.data.conversion import get_io_friendly_val_spec
 from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_device_platform_mapping
 from .entity import (
@@ -56,16 +69,20 @@ _HVAC_MODES = {
     "heat_cool": HVACMode.HEAT_COOL,
 }
 _FAN_SPEEDS = {
+    "off": FAN_OFF,
     "low": FAN_LOW,
     "medium": FAN_MEDIUM,
     "high": FAN_HIGH,
     "auto": FAN_AUTO,
 }
-# 规格书 v2.32 第 73 页：风速 val 的区间（0 为停止，101 为自动）
-_FAN_RANGE_STOP_MIN = 1
+# 规格书 v2.32 第 73/75 页：风速 val 的区间（0 为停止，101 为自动，100 未定义）
 _FAN_RANGE_MEDIUM_MIN = 30
 _FAN_RANGE_HIGH_MIN = 65
-_FAN_RANGE_AUTO_MIN = 100
+_FAN_RANGE_HIGH_END = 100
+_FAN_VAL_AUTO = 101
+# 规格书 v2.32 附录 3.5.1：16 位定点值的符号换算
+_INT16_MAX = 0x7FFF
+_INT16_RANGE = 0x10000
 _WORD_MASK = 0xFFFFFFFF
 
 
@@ -106,6 +123,11 @@ class LifeSmartClimateEntityDescription(
     reverse_fan_mode_map: Mapping[str, int] = field(default_factory=dict)
     fan_modes: tuple[str, ...] = ()
     fan_uses_ranges: bool = False
+    cfg_io: str | None = None
+    cfg_bit_shift: int = 0
+    cfg_bit_mask: int = 0
+    cfg_hvac_modes: Mapping[int, tuple[int, ...]] = field(default_factory=dict)
+    cfg_fan_modes: Mapping[int, tuple[int, ...]] = field(default_factory=dict)
     target_temp_io: str | None = None
     current_temp_io: str | None = None
     min_temp: float | None = None
@@ -131,6 +153,12 @@ def _build_io(io_key: str, io_config: Mapping[str, Any]) -> LifeSmartIO:
             for cmd_name, cmd_meta in io_config.get("commands", {}).items()
         },
     )
+
+
+def _is_int(value: Any) -> bool:
+    """严格整数（不接受 bool）。"""
+    # 值来自设备规格数据或设备推送，这里是外部数据边界
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _raw_code(key: Any) -> int:
@@ -167,6 +195,57 @@ def _temperature_range(temp_cfg: Mapping[str, Any]) -> tuple[float, float]:
     if not low < high:
         raise ValueError("climate_config.temperature.range must have min < max")
     return float(low), float(high)
+
+
+def _code_tuple(codes: Any, known: Mapping[int, Any], label: str) -> tuple[int, ...]:
+    """cfg_mode_gating 的一组模式码：整数序列，且都在对应映射表里。"""
+    # 配置来自设备规格数据，这里是外部数据边界
+    if isinstance(codes, str) or not isinstance(codes, Sequence):
+        raise ValueError(f"climate_config.cfg_mode_gating {label} must be a list")
+    for code in codes:
+        if not _is_int(code) or code not in known:
+            raise ValueError(
+                f"climate_config.cfg_mode_gating {label} has unknown code {code!r}"
+            )
+    return tuple(codes)
+
+
+def _cfg_gating_fields(
+    gating: Any,
+    hvac_map: Mapping[int, HVACMode],
+    fan_map: Mapping[int, str],
+) -> dict[str, Any]:
+    """校验 climate_config.cfg_mode_gating，返回对应的描述字段。"""
+    # 配置来自设备规格数据，这里是外部数据边界
+    if not isinstance(gating, Mapping):
+        raise ValueError("climate_config.cfg_mode_gating must be a mapping")
+    cfg_io = gating.get("io_field")
+    if not isinstance(cfg_io, str) or not cfg_io:
+        raise ValueError("climate_config.cfg_mode_gating.io_field must be a string")
+    bit_shift, bit_mask = gating.get("bit_shift"), gating.get("bit_mask")
+    if not _is_int(bit_shift) or bit_shift < 0:
+        raise ValueError("climate_config.cfg_mode_gating.bit_shift must be int >= 0")
+    if not _is_int(bit_mask) or bit_mask <= 0:
+        raise ValueError("climate_config.cfg_mode_gating.bit_mask must be int > 0")
+    modes = gating.get("modes")
+    if not isinstance(modes, Mapping) or not modes:
+        raise ValueError("climate_config.cfg_mode_gating.modes must be a mapping")
+    hvac_by_cfg: dict[int, tuple[int, ...]] = {}
+    fan_by_cfg: dict[int, tuple[int, ...]] = {}
+    for cfg_code, entry in modes.items():
+        if not _is_int(cfg_code) or not isinstance(entry, Mapping):
+            raise ValueError(f"Invalid cfg_mode_gating mode {cfg_code!r}")
+        hvac_by_cfg[cfg_code] = _code_tuple(
+            entry.get("hvac_modes"), hvac_map, "hvac_modes"
+        )
+        fan_by_cfg[cfg_code] = _code_tuple(entry.get("fan_modes"), fan_map, "fan_modes")
+    return {
+        "cfg_io": cfg_io,
+        "cfg_bit_shift": bit_shift,
+        "cfg_bit_mask": bit_mask,
+        "cfg_hvac_modes": hvac_by_cfg,
+        "cfg_fan_modes": fan_by_cfg,
+    }
 
 
 def build_climate_description(
@@ -265,6 +344,14 @@ def build_climate_description(
         if fan_io in ios and fan_command is not None and fan_modes:
             features |= ClimateEntityFeature.FAN_MODE
 
+    gating = climate_config.get("cfg_mode_gating") if climate_config else None
+    if gating is not None:
+        gating_fields = _cfg_gating_fields(
+            gating, fields.get("hvac_mode_map", {}), fields.get("fan_mode_map", {})
+        )
+        include(gating_fields["cfg_io"])
+        fields.update(gating_fields)
+
     temp_cfg = _section(climate_config, "temperature") if climate_config else None
     if temp_cfg is not None:
         min_temp, max_temp = _temperature_range(temp_cfg)
@@ -359,15 +446,16 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
         description: LifeSmartClimateEntityDescription,
     ) -> None:
         self._io_data: dict[str, dict[str, Any]] = {}
+        # 当前生效的模式/风速表；父类构造时会经 _recompute_state 按 CFG 重算
+        self._active_hvac_codes: frozenset[int] | None = None
+        self._active_reverse_hvac_mode_map = description.reverse_hvac_mode_map
+        self._active_fan_codes: frozenset[int] | None = None
+        self._active_reverse_fan_mode_map = description.reverse_fan_mode_map
         super().__init__(entry, device, model, description)
-        self._attr_hvac_modes = list(description.hvac_modes)
-        if description.fan_modes:
-            self._attr_fan_modes = list(description.fan_modes)
         if description.min_temp is not None:
             self._attr_min_temp = description.min_temp
         if description.max_temp is not None:
             self._attr_max_temp = description.max_temp
-        self._attr_supported_features = description.supported_features
 
     def _update_from_device(self, device: dict[str, Any]) -> None:
         data = device.get(DEVICE_DATA_KEY, {})
@@ -384,30 +472,85 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
 
     @staticmethod
     def _read_temperature(raw: Mapping[str, Any] | None) -> float | None:
-        """优先取实际值 v；没有 v 时 val 为原始值的 10 倍。"""
+        """优先取实际值 v；没有 v 时按规格书附录 3.5.1 由 type 与 val 换算。"""
         if raw is None:
             return None
         if raw.get("v") is not None:
             return _to_float(raw["v"])
-        if raw.get("val") is not None:
-            value = _to_float(raw["val"])
-            return None if value is None else value / 10.0
-        return None
+        raw_val = raw.get("val")
+        if raw_val is None:
+            return None
+        raw_type = raw.get("type")
+        if (
+            _is_int(raw_type)
+            and _is_int(raw_val)
+            and (
+                raw_type == IO_TYPE_EXCEPTION
+                or raw_type & IO_TYPE_FLOAT_MASK == IO_TYPE_FLOAT_VALUE
+                or raw_type & IO_TYPE_PRECISION_MASK == IO_TYPE_PRECISION_BASE
+            )
+        ):
+            return get_io_friendly_val_spec(raw_type, raw_val)
+        value = _to_float(raw_val)
+        if _is_int(raw_val) and raw_val > _INT16_MAX:
+            value = float(raw_val - _INT16_RANGE)
+        return None if value is None else value / 10.0
 
     def _decode_fan_mode(self, raw_val: int) -> str | None:
-        """区间型风速按规格书第 73 页的区间解析，其余按映射表精确查找。"""
+        """区间型风速按规格书第 73/75 页的区间解析，其余按映射表精确查找。"""
         desc = self.entity_description
         if not desc.fan_uses_ranges:
             return desc.fan_mode_map.get(raw_val)
-        if raw_val < _FAN_RANGE_STOP_MIN:
+        if raw_val < 0:
             return None
+        if raw_val == 0:
+            return FAN_OFF if FAN_OFF in desc.fan_modes else None
         if raw_val < _FAN_RANGE_MEDIUM_MIN:
             return FAN_LOW
         if raw_val < _FAN_RANGE_HIGH_MIN:
             return FAN_MEDIUM
-        if raw_val < _FAN_RANGE_AUTO_MIN:
+        if raw_val < _FAN_RANGE_HIGH_END:
             return FAN_HIGH
-        return FAN_AUTO if FAN_AUTO in desc.fan_modes else FAN_HIGH
+        if FAN_AUTO in desc.fan_modes:
+            return FAN_AUTO if raw_val == _FAN_VAL_AUTO else None
+        return FAN_HIGH
+
+    def _apply_cfg_gating(self) -> None:
+        """按 CFG IO 的位段限定可选模式与风速；无法判定时放开描述里的全部表。"""
+        desc = self.entity_description
+        raw_cfg = _int_val(self._io_data.get(desc.cfg_io)) if desc.cfg_io else None
+        cfg = (
+            None
+            if raw_cfg is None
+            else _bits(raw_cfg, desc.cfg_bit_shift, desc.cfg_bit_mask)
+        )
+        if cfg is None or cfg not in desc.cfg_hvac_modes:
+            self._active_hvac_codes = None
+            self._active_reverse_hvac_mode_map = desc.reverse_hvac_mode_map
+            self._attr_hvac_modes = list(desc.hvac_modes)
+            self._active_fan_codes = None
+            self._active_reverse_fan_mode_map = desc.reverse_fan_mode_map
+            self._attr_fan_modes = list(desc.fan_modes) if desc.fan_modes else None
+            self._attr_supported_features = desc.supported_features
+            return
+        hvac_codes = desc.cfg_hvac_modes[cfg]
+        reverse_modes: dict[HVACMode, int] = {}
+        for code in hvac_codes:
+            reverse_modes.setdefault(desc.hvac_mode_map[code], code)
+        self._active_hvac_codes = frozenset(hvac_codes)
+        self._active_reverse_hvac_mode_map = reverse_modes
+        self._attr_hvac_modes = [HVACMode.OFF, *reverse_modes]
+        fan_codes = desc.cfg_fan_modes[cfg]
+        reverse_fans: dict[str, int] = {}
+        for code in fan_codes:
+            reverse_fans.setdefault(desc.fan_mode_map[code], code)
+        self._active_fan_codes = frozenset(fan_codes)
+        self._active_reverse_fan_mode_map = reverse_fans
+        self._attr_fan_modes = list(reverse_fans)
+        features = desc.supported_features & ~ClimateEntityFeature.FAN_MODE
+        if desc.fan_io in desc.ios and desc.fan_command is not None and reverse_fans:
+            features |= ClimateEntityFeature.FAN_MODE
+        self._attr_supported_features = features
 
     def _read_hvac_mode(self) -> HVACMode | None:
         desc = self.entity_description
@@ -424,10 +567,14 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
         if raw_val is None:
             return None
         code = _bits(raw_val, desc.hvac_bit_shift, desc.hvac_bit_mask)
+        if self._active_hvac_codes is not None and code not in self._active_hvac_codes:
+            return None
         return desc.hvac_mode_map.get(code)
 
     def _read_fan_mode(self) -> str | None:
         desc = self.entity_description
+        if self._active_fan_codes is not None and not self._active_fan_codes:
+            return None
         if desc.fan_status_io in self._io_data:
             io_key = desc.fan_status_io
         elif desc.fan_io in self._io_data:
@@ -439,10 +586,14 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
             return None
         if io_key == desc.fan_io:
             raw_val = _bits(raw_val, desc.fan_bit_shift, desc.fan_bit_mask)
-        return self._decode_fan_mode(raw_val)
+        speed = self._decode_fan_mode(raw_val)
+        if self._active_fan_codes is not None and speed not in self._attr_fan_modes:
+            return None
+        return speed
 
     def _recompute_state(self) -> None:
         desc = self.entity_description
+        self._apply_cfg_gating()
         self._attr_hvac_mode = self._read_hvac_mode()
         self._attr_fan_mode = self._read_fan_mode()
         self._attr_current_temperature = self._read_temperature(
@@ -490,7 +641,7 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
             await self.async_turn_off()
             return
         if (
-            hvac_mode not in desc.reverse_hvac_mode_map
+            hvac_mode not in self._active_reverse_hvac_mode_map
             or desc.hvac_io is None
             or desc.hvac_command is None
         ):
@@ -499,7 +650,7 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
             _int_val(self._io_data.get(desc.hvac_io)) or 0,
             desc.hvac_bit_shift,
             desc.hvac_bit_mask,
-            desc.reverse_hvac_mode_map[hvac_mode],
+            self._active_reverse_hvac_mode_map[hvac_mode],
         )
         power_on = desc.power_io is not None and self._supports(desc.power_io, "on")
         if power_on:
@@ -514,7 +665,7 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         desc = self.entity_description
         if (
-            fan_mode not in desc.reverse_fan_mode_map
+            fan_mode not in self._active_reverse_fan_mode_map
             or desc.fan_io is None
             or desc.fan_command is None
         ):
@@ -523,7 +674,7 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
             _int_val(self._io_data.get(desc.fan_io)) or 0,
             desc.fan_bit_shift,
             desc.fan_bit_mask,
-            desc.reverse_fan_mode_map[fan_mode],
+            self._active_reverse_fan_mode_map[fan_mode],
         )
         await self._async_send(desc.fan_io, desc.fan_command, send_val)
         self._io_data.setdefault(desc.fan_io, {})["val"] = send_val
