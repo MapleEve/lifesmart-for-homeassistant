@@ -1522,6 +1522,53 @@ async def setup_integration_controllers_2_10_to_2_12(
         yield result
 
 
+@pytest.fixture
+def mock_nature_panel_devices_2_14():
+    """
+    创建规格基线 2.14 的 4 台设备的模拟数据列表（每次返回新列表）。
+
+    按规格基线章节顺序：2.14.1 SL_NATURE 的 P5 为 3 与 P5 低字节为 6 各一台，
+    2.14.2 SL_NATURE 的 P5 低字节为 1 一台，2.14.4 SL_FCU 一台。全部取 B12 命名工厂。
+    """
+    from .utils.typed_factories import (
+        create_fcu_thermostat_sl_fcu,
+        create_nature_panel_climate_p5_3,
+        create_nature_panel_climate_p5_6,
+        create_nature_panel_switch_p5_1,
+    )
+
+    return [
+        create_nature_panel_climate_p5_3(),
+        create_nature_panel_climate_p5_6(),
+        create_nature_panel_switch_p5_1(),
+        create_fcu_thermostat_sl_fcu(),
+    ]
+
+
+@pytest.fixture
+async def setup_integration_nature_panels_2_14(
+    hass: HomeAssistant,
+    mock_config_entry: ConfigEntry,
+    mock_client: AsyncMock,
+    mock_hub_class: MagicMock,
+    mock_nature_panel_devices_2_14: list,
+):
+    """
+    专用的 setup fixture，仅加载规格基线 2.14 的 4 台设备。
+
+    用于逐 IO 验证超级面板PRO（温控与开关两种模式）与星玉温控面板的实体。
+    """
+    async for result in _setup_integration_platform_generic(
+        hass,
+        mock_config_entry,
+        mock_client,
+        mock_hub_class,
+        mock_nature_panel_devices_2_14,
+        "nature_panels_2_14",
+    ):
+        yield result
+
+
 # ============================================================================
 # === 为隔离测试专用的 Setup Fixtures ===
 # ============================================================================

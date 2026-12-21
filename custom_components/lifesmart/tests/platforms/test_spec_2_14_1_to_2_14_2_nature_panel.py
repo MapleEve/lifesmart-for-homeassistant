@@ -1,0 +1,2192 @@
+"""
+规格基线 2.14.1、2.14.2 逐 IO 测试（SL_NATURE 超级面板PRO 的温控模式与开关模式）。
+
+依据：规格基线 PDF v2.32 p72（2.14.1 表）、p73（P7、P9 选项说明与风速区间）、
+p74（2.14.2 与 2.14.3 说明、P5 取值）、附录 3.5.1（p86-88）。
+
+每条用例的期望来源标在注释中：
+- 〔基线〕规格基线 PDF 字面值；
+- 〔附录〕规格基线附录（3.5.1 IO 实际值）；
+- 〔推论〕编排层推论（PM 可否决）；
+- 〔配置〕配置设计值，非规格来源。
+
+通用做法：
+- 设备取自 B12 命名工厂（经 setup_integration_nature_panels_2_14 装载 4 台，本文件取
+  其中 3 台 SL_NATURE，共 10 个实体：P5 为 3 与 P5 低字节为 6 各 1 个 climate 加 2 个
+  binary_sensor，P5 低字节为 1 有 3 个 switch 加 1 个 sensor）；
+- 状态解析覆盖三条路径：初始装载、逐实体信号 f"{SIGNAL}_{unique_id}"、全局刷新；
+- 全局刷新一律模拟 hub 整表替换：hub.get_devices 返回深拷贝后改目标 IO 的新列表，
+  装载时交给 hub 的设备列表（夹具对象）保持不动；
+- 需要观察状态变化的用例先把状态推到与期望不同的值，再推期望值；
+- 目标温度越界由 HA 服务层拦截，夹取直调实体的 async_set_temperature；下发断言
+  mock_client 的 async_send_single_command。
+
+模式与映射：
+- 〔基线〕p72 P5 的 val&0xFF 为 1 是开关面板、2 是 PoE 面板、3 或 6 是温控面板；
+  section_2_14_1.py:105 与 :116 按此选 switch_mode 与 climate_mode，静态解析器
+  static_device_resolver.py:340-367 按位与掩码比较，高字节不影响；
+- 〔基线〕p72 P7 为 1 Auto、2 Fan、3 Cool、4 Heat、7 DN、8 DN_Heat；〔配置〕
+  section_2_14_1.py:77-82 映射为 auto、fan_only、cool、heat、heat、heat_cool，4 与 7
+  同为 heat，climate.py:212 的 setdefault 保留先出现的 4，所以制热下发 4；
+- 〔基线〕p73 P9、P10 的 val 0 为 Stop，0 至 29 为 Low，30 至 64 为 Medium，65 至 99 为
+  High，101 为 Auto；climate.py:64-68 的区间常量与 :397-410 的解析按此，P10 在数据里
+  时状态取 P10（climate.py:431-432），否则取 P9；
+- 〔基线〕p72 P1、p73 P8、P9 的下发：P1 打开 (0x81, 1)、关闭 (0x80, 0)；P7 与 P9
+  的 type 为 0xCE，P8 的 type 为 0x88，val 为原始温度值（目标温度乘 10）。
+
+PM 缺口（本文件按生产现状断言，不改生产）：
+- 〔基线〕p74 写明「不存在 P5 属性则缺省认为是超能开关面板」，生产解析器没有 P5
+  时报「No matching strict dynamic mode」（static_device_resolver.py:211-213），该设备
+  没有任何实体；
+- 〔基线〕p74 的 P5 低字节为 2 的 PoE 面板（2.14.3）没有 IO 表，同样不解析、没有实体；
+- 〔基线〕p72 P6 的 (val>>6)&0x7 设备类型与 newCfg&0x7<<6 读改写、p73 按 P6 限定的
+  P7 与 P9 可选项：生产没有写 P6 的入口，hvac_modes 与 fan_modes 也不随 P6 变化；
+  section_2_14_1.py:121-126 只声明了 P6 的 0xFF 命令；
+- 〔基线〕p73 P9 与 P10 的 0 为 Stop：状态解析为 None（climate.py:402-403），没有对应
+  的 HA 风速，也没有下发 Stop 的入口；
+- 〔基线〕p73 的风速区间没有定义 val 100：生产把 100 当 auto（climate.py:68 与 :408-410
+  把 val 大于等于 100 视为自动），与 p73 的 65 至 99 为 High、101 为 Auto 不一致处只有
+  100 一个点。
+"""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Callable
+from typing import Any
+from unittest.mock import AsyncMock, call
+
+import pytest
+from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
+from homeassistant.components.climate import (
+    DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityFeature,
+    HVACMode,
+)
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    ATTR_TEMPERATURE,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
+from homeassistant.core import HomeAssistant, State
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+
+from custom_components.lifesmart.core.config.specs import section_2_14_1
+from custom_components.lifesmart.core.const import (
+    CMD_TYPE_SET_RAW_ON,
+    DOMAIN,
+    LIFESMART_SIGNAL_UPDATE_ENTITY,
+)
+from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.platform.platform_detection import (
+    get_device_platform_mapping,
+)
+from custom_components.lifesmart.core.resolver import (
+    ResolutionStatus,
+    get_device_resolver,
+)
+
+from ..utils.helpers import get_attached_hub
+from ..utils.typed_factories import (
+    create_nature_panel_climate_p5_3,
+    create_nature_panel_climate_p5_6,
+    create_nature_panel_switch_p5_1,
+)
+
+# ============================================================================
+# === 规格基线 2.14.1、2.14.2 参数表 ===
+# ============================================================================
+
+# 3 台 SL_NATURE 的设备标识 me；〔配置〕工厂按 P5 取值命名。
+CLIMATE_3 = "nature_panel_2_14_1_p5_3"
+CLIMATE_6 = "nature_panel_2_14_1_p5_6"
+SWITCH_1 = "nature_panel_2_14_2_p5_1"
+ALL_MES = [CLIMATE_3, CLIMATE_6, SWITCH_1]
+ALL_ME_IDS = ["p5-3", "p5-6", "p5-1"]
+CLIMATE_MES = [CLIMATE_3, CLIMATE_6]
+CLIMATE_ME_IDS = ["p5-3", "p5-6"]
+SWITCH_KEYS = ["P1", "P2", "P3"]
+
+# 规格基线下发命令字面值。〔基线〕p72 打开 type=0x81,val=1，关闭 type=0x80,val=0；P7、
+# P9 的 type 为 0xCE，P8 的 type 为 0x88。
+TYPE_ON = 0x81
+TYPE_OFF = 0x80
+TYPE_SET_CONFIG = 0xCE
+TYPE_SET_TEMP = 0x88
+
+SERVICE_SET_HVAC_MODE = "set_hvac_mode"
+SERVICE_SET_FAN_MODE = "set_fan_mode"
+SERVICE_SET_TEMPERATURE = "set_temperature"
+
+# 实体 (domain, IO 键)；climate 为设备级实体，IO 键为 None。〔基线〕IO idx 列；平台归属
+# 与设备类〔配置〕。
+SPEC_ENTITIES: dict[str, tuple[tuple[str, str | None], ...]] = {
+    CLIMATE_3: (
+        (CLIMATE_DOMAIN, None),
+        (BINARY_SENSOR_DOMAIN, "P2"),
+        (BINARY_SENSOR_DOMAIN, "P3"),
+    ),
+    CLIMATE_6: (
+        (CLIMATE_DOMAIN, None),
+        (BINARY_SENSOR_DOMAIN, "P2"),
+        (BINARY_SENSOR_DOMAIN, "P3"),
+    ),
+    SWITCH_1: (
+        (SWITCH_DOMAIN, "P1"),
+        (SWITCH_DOMAIN, "P2"),
+        (SWITCH_DOMAIN, "P3"),
+        (SENSOR_DOMAIN, "P5"),
+    ),
+}
+
+# 工厂的初始状态。〔配置〕工厂值：P5 为 3 开机制冷，P5 低字节为 6 关机制热。
+ON_MODE = {CLIMATE_3: HVACMode.COOL, CLIMATE_6: HVACMode.HEAT}
+INITIAL_POWER_TYPE = {CLIMATE_3: TYPE_ON, CLIMATE_6: TYPE_OFF}
+INITIAL_FAN = {CLIMATE_3: "low", CLIMATE_6: "high"}
+INITIAL_TEMPS = {
+    CLIMATE_3: {"P4": 24.5, "P8": 22.0},
+    CLIMATE_6: {"P4": 21.0, "P8": 25.0},
+}
+TEMP_ATTRS = {"P4": "current_temperature", "P8": "temperature"}
+BINARY_INITIAL = {
+    (CLIMATE_3, "P2"): STATE_ON,
+    (CLIMATE_3, "P3"): STATE_OFF,
+    (CLIMATE_6, "P2"): STATE_OFF,
+    (CLIMATE_6, "P3"): STATE_ON,
+}
+SWITCH_INITIAL = {"P1": STATE_ON, "P2": STATE_OFF, "P3": STATE_ON}
+SWITCH_P5_INITIAL = "513"
+
+POWER_ON = {"type": TYPE_ON, "val": 1}
+
+# 动态模式解析：(P5 的 val, 期望模式)。〔基线〕p72、p74 val&0xFF；高字节不影响〔推论〕。
+MODE_BY_P5 = [
+    (1, "switch_mode"),
+    (0x0201, "switch_mode"),
+    (3, "climate_mode"),
+    (0x0103, "climate_mode"),
+    (6, "climate_mode"),
+    (0x0106, "climate_mode"),
+]
+MODE_BY_P5_IDS = [
+    "p5-1",
+    "p5-0x0201",
+    "p5-3",
+    "p5-0x0103",
+    "p5-6",
+    "p5-0x0106",
+]
+# 不匹配任何模式的 P5。〔基线〕2 为 PoE 面板（2.14.3），0、4、5 不在表中。
+UNRESOLVED_P5 = [0, 2, 4, 5, 0x0102]
+UNRESOLVED_P5_IDS = ["p5-0", "p5-2-poe", "p5-4", "p5-5", "p5-0x0102-poe"]
+
+# P1 的 (type, val, 是否开机)。〔基线〕p72 type%2==1 表示打开，忽略 val。
+POWER_CASES = [
+    (TYPE_OFF, 1, False),
+    (TYPE_OFF, 0, False),
+    (TYPE_ON, 0, True),
+    (TYPE_ON, 1, True),
+]
+POWER_IDS = [
+    "type-0x80-val-1-off",
+    "type-0x80-val-0-off",
+    "type-0x81-val-0-on",
+    "type-0x81-val-1-on",
+]
+# type 缺失或不是 int 的 P1。〔推论〕无法判断开关，状态为 unknown。
+BAD_POWER_IOS = [{"val": 1}, {"type": "bad", "val": 1}, {"type": True, "val": 1}]
+BAD_POWER_IDS = ["missing-type", "string-type", "bool-type"]
+
+# P7 的 (val, 期望状态)。〔基线〕p72 的 1、2、3、4、7、8；〔配置〕映射见模块说明；
+# 0、5、6、9 没有映射，状态为 unknown。
+MODE_CASES = [
+    (1, HVACMode.AUTO),
+    (2, HVACMode.FAN_ONLY),
+    (3, HVACMode.COOL),
+    (4, HVACMode.HEAT),
+    (7, HVACMode.HEAT),
+    (8, HVACMode.HEAT_COOL),
+    (0, STATE_UNKNOWN),
+    (5, STATE_UNKNOWN),
+    (6, STATE_UNKNOWN),
+    (9, STATE_UNKNOWN),
+]
+MODE_IDS = [
+    "p7-1-auto",
+    "p7-2-fan-only",
+    "p7-3-cool",
+    "p7-4-heat",
+    "p7-7-heat",
+    "p7-8-heat-cool",
+    "p7-0-unknown",
+    "p7-5-unknown",
+    "p7-6-unknown",
+    "p7-9-unknown",
+]
+
+# P4、P8 的 (IO 数据, 期望温度)。〔基线〕p72 v 为温度值，val 为温度值乘 10；v 为 0 也
+# 算存在〔附录〕。
+TEMP_CASES = [
+    ({"v": 22.5, "val": 225}, 22.5),
+    ({"v": 22.5, "val": 999}, 22.5),
+    ({"val": 235}, 23.5),
+    ({"v": 0, "val": 235}, 0.0),
+    ({"val": -25}, -2.5),
+]
+TEMP_IDS = ["v-and-val", "v-wins-over-val", "val-only", "v-zero", "val-negative"]
+
+# 风速 val 的 (val, 期望 fan_mode)。〔基线〕p73 区间：0 为 Stop（解析为 None）、
+# 0 至 29 Low、30 至 64 Medium、65 至 99 High、101 Auto；100 在 p73 没有定义，
+# 〔配置〕climate.py:68 把它当 auto。
+FAN_CASES = [
+    (0, None),
+    (1, "low"),
+    (15, "low"),
+    (29, "low"),
+    (30, "medium"),
+    (45, "medium"),
+    (64, "medium"),
+    (65, "high"),
+    (75, "high"),
+    (99, "high"),
+    (100, "auto"),
+    (101, "auto"),
+]
+FAN_IDS = [f"val-{raw}-{name or 'none'}" for raw, name in FAN_CASES]
+FAN_REFRESH_CASES = [(0, None), (15, "low"), (101, "auto")]
+FAN_REFRESH_IDS = ["val-0-none", "val-15-low", "val-101-auto"]
+
+# set_hvac_mode 的 (模式, 下发 P7 的 val)。〔基线〕p72 P7 的 1、2、3、4、8；制热下发 4
+# 而不是 7（climate.py:212 的 setdefault）〔配置〕。
+HVAC_COMMAND_CASES = [
+    (HVACMode.AUTO, 1),
+    (HVACMode.FAN_ONLY, 2),
+    (HVACMode.COOL, 3),
+    (HVACMode.HEAT, 4),
+    (HVACMode.HEAT_COOL, 8),
+]
+HVAC_COMMAND_IDS = ["auto-1", "fan-only-2", "cool-3", "heat-4", "heat-cool-8"]
+# set_fan_mode 的 (风速, 下发 P9 的 val)。〔基线〕p73 下发 15、45、75、101。
+FAN_COMMAND_CASES = [("low", 15), ("medium", 45), ("high", 75), ("auto", 101)]
+FAN_COMMAND_IDS = ["low-15", "medium-45", "high-75", "auto-101"]
+
+# 全部实体 (me, domain, IO 键)。
+ENTITY_CASES = [
+    (me, domain, io_key) for me in ALL_MES for domain, io_key in SPEC_ENTITIES[me]
+]
+ENTITY_IDS = [
+    f"{me[len('nature_panel_') :]}-{domain}-{(io_key or 'device').lower()}".replace(
+        "_", "-"
+    )
+    for me, domain, io_key in ENTITY_CASES
+]
+
+# 缺设备后用来恢复可用的推送 (推送 IO 键, 推送值, 期望状态)。
+AVAIL_PUSH: dict[tuple[str, str, str | None], tuple[str, dict[str, Any], Any]] = {
+    (CLIMATE_3, CLIMATE_DOMAIN, None): (
+        "P1",
+        {"type": TYPE_OFF, "val": 0},
+        HVACMode.OFF,
+    ),
+    (CLIMATE_3, BINARY_SENSOR_DOMAIN, "P2"): (
+        "P2",
+        {"type": TYPE_OFF, "val": 0},
+        STATE_OFF,
+    ),
+    (CLIMATE_3, BINARY_SENSOR_DOMAIN, "P3"): (
+        "P3",
+        {"type": TYPE_ON, "val": 1},
+        STATE_ON,
+    ),
+    (CLIMATE_6, CLIMATE_DOMAIN, None): ("P1", POWER_ON, HVACMode.HEAT),
+    (CLIMATE_6, BINARY_SENSOR_DOMAIN, "P2"): ("P2", POWER_ON, STATE_ON),
+    (CLIMATE_6, BINARY_SENSOR_DOMAIN, "P3"): (
+        "P3",
+        {"type": TYPE_OFF, "val": 0},
+        STATE_OFF,
+    ),
+    (SWITCH_1, SWITCH_DOMAIN, "P1"): ("P1", {"type": TYPE_OFF, "val": 0}, STATE_OFF),
+    (SWITCH_1, SWITCH_DOMAIN, "P2"): ("P2", POWER_ON, STATE_ON),
+    (SWITCH_1, SWITCH_DOMAIN, "P3"): ("P3", {"type": TYPE_OFF, "val": 0}, STATE_OFF),
+    (SWITCH_1, SENSOR_DOMAIN, "P5"): ("P5", {"val": 3}, "3"),
+}
+AVAIL_PUSH_CASES = [(*case, *AVAIL_PUSH[case]) for case in ENTITY_CASES]
+
+# 设备回到表中并带新值的全局刷新 (IO 替换表, 实体期望状态)。
+REFRESHED_IOS: dict[str, dict[str, dict[str, Any]]] = {
+    CLIMATE_3: {
+        "P1": POWER_ON,
+        "P2": {"type": TYPE_OFF, "val": 0},
+        "P3": POWER_ON,
+        "P7": {"val": 2},
+    },
+    CLIMATE_6: {
+        "P1": POWER_ON,
+        "P2": POWER_ON,
+        "P3": {"type": TYPE_OFF, "val": 0},
+        "P7": {"val": 8},
+    },
+    SWITCH_1: {
+        "P1": {"type": TYPE_OFF, "val": 0},
+        "P2": POWER_ON,
+        "P3": {"type": TYPE_OFF, "val": 0},
+        "P5": {"val": 0x0301},
+    },
+}
+REFRESHED_STATES: dict[tuple[str, str, str | None], Any] = {
+    (CLIMATE_3, CLIMATE_DOMAIN, None): HVACMode.FAN_ONLY,
+    (CLIMATE_3, BINARY_SENSOR_DOMAIN, "P2"): STATE_OFF,
+    (CLIMATE_3, BINARY_SENSOR_DOMAIN, "P3"): STATE_ON,
+    (CLIMATE_6, CLIMATE_DOMAIN, None): HVACMode.HEAT_COOL,
+    (CLIMATE_6, BINARY_SENSOR_DOMAIN, "P2"): STATE_ON,
+    (CLIMATE_6, BINARY_SENSOR_DOMAIN, "P3"): STATE_OFF,
+    (SWITCH_1, SWITCH_DOMAIN, "P1"): STATE_OFF,
+    (SWITCH_1, SWITCH_DOMAIN, "P2"): STATE_ON,
+    (SWITCH_1, SWITCH_DOMAIN, "P3"): STATE_OFF,
+    (SWITCH_1, SENSOR_DOMAIN, "P5"): "769",
+}
+
+
+# ============================================================================
+# === 辅助函数 ===
+# ============================================================================
+
+
+def _find_device(devices: list[dict[str, Any]], me: str) -> dict[str, Any]:
+    """按设备标识 me 在设备列表中取出唯一一台设备。"""
+    matched = [device for device in devices if device["me"] == me]
+    assert len(matched) == 1, f"设备列表中应恰有一台 {me}"
+    return matched[0]
+
+
+def _unique_id(device: dict[str, Any], io_key: str | None) -> str:
+    """按生产公式生成实体 unique_id（io_key 为 None 表示设备级 climate）。"""
+    return generate_unique_id(device["devtype"], device["agt"], device["me"], io_key)
+
+
+def _entity_id(
+    hass: HomeAssistant, domain: str, device: dict[str, Any], io_key: str | None
+) -> str:
+    """经实体注册表按 unique_id 取 entity_id。"""
+    entity_id = er.async_get(hass).async_get_entity_id(
+        domain, DOMAIN, _unique_id(device, io_key)
+    )
+    assert entity_id is not None, f"{device['me']} 的 {domain}.{io_key} 应已注册"
+    return entity_id
+
+
+def _climate_id(hass: HomeAssistant, device: dict[str, Any]) -> str:
+    """取设备级 climate 实体的 entity_id。"""
+    return _entity_id(hass, CLIMATE_DOMAIN, device, None)
+
+
+def _entity_object(hass: HomeAssistant, domain: str, entity_id: str) -> Any:
+    """取已加载的实体对象。"""
+    entity = hass.data["entity_components"][domain].get_entity(entity_id)
+    assert entity is not None, f"{entity_id} 实体对象应存在"
+    return entity
+
+
+def _state(hass: HomeAssistant, entity_id: str) -> State:
+    """取实体状态（必须存在）。"""
+    state = hass.states.get(entity_id)
+    assert state is not None, f"{entity_id} 应有状态"
+    return state
+
+
+def _attr(hass: HomeAssistant, entity_id: str, name: str) -> Any:
+    """取实体状态属性；没有该属性时为 None。"""
+    return _state(hass, entity_id).attributes.get(name)
+
+
+async def _push_entity_update(
+    hass: HomeAssistant,
+    device: dict[str, Any],
+    io_key: str,
+    io_data: dict[str, Any],
+) -> None:
+    """模拟 hub 的逐实体信号（按 IO 的 unique_id 拼信号名）。"""
+    async_dispatcher_send(
+        hass,
+        f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{_unique_id(device, io_key)}",
+        dict(io_data),
+    )
+    await hass.async_block_till_done()
+
+
+async def _global_refresh_with_replaced_table(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    mutate: Callable[[list[dict[str, Any]]], None],
+) -> None:
+    """
+    模拟 hub 整表替换后发全局刷新信号。
+
+    hub 当前表换成新列表（深拷贝后由 mutate 修改），装载时交给 hub 的设备列表
+    （夹具对象）保持不动。
+    """
+    hub = get_attached_hub(entry)
+
+    new_devices = copy.deepcopy(hub.get_devices())
+    mutate(new_devices)
+    hub.get_devices.return_value = new_devices
+
+    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    await hass.async_block_till_done()
+
+
+async def _refresh_with_table(
+    hass: HomeAssistant, entry: ConfigEntry, devices: list[dict[str, Any]]
+) -> None:
+    """把 hub 当前表整表换成 devices 并发全局刷新信号。"""
+    get_attached_hub(entry).get_devices.return_value = devices
+    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    await hass.async_block_till_done()
+
+
+def _table_with(
+    devices: list[dict[str, Any]], mutate: Callable[[list[dict[str, Any]]], None]
+) -> list[dict[str, Any]]:
+    """返回 devices 深拷贝后经 mutate 修改的新表，夹具列表保持不动。"""
+    new_devices = copy.deepcopy(devices)
+    mutate(new_devices)
+    return new_devices
+
+
+def _set_ios(me: str, io_map: dict[str, dict[str, Any]]):
+    """返回 mutate 函数：把新表中目标设备的若干 IO 整个替换为 io_map 给的值。"""
+
+    def _mutate(devices: list[dict[str, Any]]) -> None:
+        data = _find_device(devices, me)["data"]
+        for io_key, io_data in io_map.items():
+            data[io_key] = dict(io_data)
+
+    return _mutate
+
+
+def _drop_ios(me: str, io_keys: tuple[str, ...]):
+    """返回 mutate 函数：从新表中去掉目标设备的若干 IO。"""
+
+    def _mutate(devices: list[dict[str, Any]]) -> None:
+        data = _find_device(devices, me)["data"]
+        for io_key in io_keys:
+            del data[io_key]
+
+    return _mutate
+
+
+def _empty_data(me: str):
+    """返回 mutate 函数：把新表中目标设备的 data 换成空字典。"""
+
+    def _mutate(devices: list[dict[str, Any]]) -> None:
+        _find_device(devices, me)["data"] = {}
+
+    return _mutate
+
+
+def _drop_device(me: str):
+    """返回 mutate 函数：从新表中去掉目标设备。"""
+
+    def _mutate(devices: list[dict[str, Any]]) -> None:
+        devices[:] = [device for device in devices if device["me"] != me]
+
+    return _mutate
+
+
+def _compose(*mutates: Callable[[list[dict[str, Any]]], None]):
+    """返回 mutate 函数：按顺序依次执行 mutates。"""
+
+    def _mutate(devices: list[dict[str, Any]]) -> None:
+        for mutate in mutates:
+            mutate(devices)
+
+    return _mutate
+
+
+def _device_entry(hass: HomeAssistant, device: dict[str, Any]) -> dr.DeviceEntry:
+    """取设备注册表中 (lifesmart, agt, me) 对应的唯一设备条目。"""
+    identifier = (DOMAIN, device["agt"], device["me"])
+    matched = [
+        entry
+        for entry in dr.async_get(hass).devices.values()
+        if identifier in entry.identifiers
+    ]
+    assert len(matched) == 1, f"{identifier} 应恰有一个设备条目"
+    return matched[0]
+
+
+def _registry_entities(
+    hass: HomeAssistant, device: dict[str, Any]
+) -> set[tuple[str, str]]:
+    """取设备注册表条目下全部实体的 (domain, unique_id) 集合。"""
+    device_id = _device_entry(hass, device).id
+    return {
+        (entry.domain, entry.unique_id)
+        for entry in er.async_entries_for_device(er.async_get(hass), device_id)
+    }
+
+
+def _assert_commands(
+    mock_client: AsyncMock,
+    device: dict[str, Any],
+    expected: list[tuple[str, int, int]],
+) -> None:
+    """断言按顺序下发恰好 expected 列出的单命令 (IO 键, type, val)，每个 val 为
+    int；多命令接口未被调用。"""
+    sent = mock_client.async_send_single_command.await_args_list
+    assert sent == [
+        call(device["agt"], device["me"], io_key, cmd_type, val)
+        for io_key, cmd_type, val in expected
+    ]
+    for item in sent:
+        assert type(item.args[4]) is int, f"下发 val 应为 int，实际为 {item.args[4]!r}"
+    mock_client.async_send_multi_command.assert_not_called()
+
+
+async def _climate_call(
+    hass: HomeAssistant, service: str, entity_id: str, **data: Any
+) -> None:
+    """调用 climate 服务（阻塞到执行完成）。"""
+    await hass.services.async_call(
+        CLIMATE_DOMAIN, service, {ATTR_ENTITY_ID: entity_id, **data}, blocking=True
+    )
+
+
+async def _switch_call(hass: HomeAssistant, service: str, entity_id: str) -> None:
+    """调用 switch 服务（阻塞到执行完成）。"""
+    await hass.services.async_call(
+        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True
+    )
+
+
+async def _power_on(hass: HomeAssistant, device: dict[str, Any]) -> None:
+    """推送 P1 开机，使 P7 的模式解析可见。"""
+    await _push_entity_update(hass, device, "P1", POWER_ON)
+
+
+def _seed_mode_code(expected: str) -> int:
+    """取一个解析结果与 expected 不同的 P7 val，用来先把状态推走。"""
+    return 8 if expected == HVACMode.FAN_ONLY else 2
+
+
+def _seed_fan_val(expected: str | None) -> int:
+    """取一个解析结果与 expected 不同的风速 val，用来先把状态推走。"""
+    return 15 if expected == "auto" else 101
+
+
+def _assert_state_matches(hass: HomeAssistant, entity_id: str, expected: Any) -> None:
+    """按字符串比较实体状态（HVACMode 为 StrEnum，与字符串相等）。"""
+    assert _state(hass, entity_id).state == expected
+
+
+@pytest.fixture
+def devices(mock_nature_panel_devices_2_14: list) -> list[dict[str, Any]]:
+    """装载时交给 hub 的 4 台设备（夹具对象）。"""
+    return mock_nature_panel_devices_2_14
+
+
+@pytest.fixture
+def entry(setup_integration_nature_panels_2_14: ConfigEntry) -> ConfigEntry:
+    """装载完成的 config entry。"""
+    return setup_integration_nature_panels_2_14
+
+
+# ============================================================================
+# === 动态模式解析：P5 低字节选择 switch_mode 或 climate_mode ===
+# ============================================================================
+
+
+class TestDynamicModeResolver:
+    """直接调用静态解析器：P5&0xFF 为 1 → switch_mode，3 或 6 → climate_mode，其余与
+    缺 P5 都不解析。"""
+
+    @pytest.mark.parametrize(
+        ("p5_val", "expected_mode"), MODE_BY_P5, ids=MODE_BY_P5_IDS
+    )
+    def test_r1_p5_low_byte_selects_mode(self, p5_val: int, expected_mode: str):
+        """R1 P5 的 val&0xFF 为 1 → switch_mode；为 3 或 6 → climate_mode；高字节
+        （0x0201、0x0103、0x0106）不影响。
+
+        〔基线〕p72 P5 val&0xFF 为 3 或 6 是温控面板，p74 val&0xFF 为 1 是开关面板；
+        section_2_14_1.py:105、:116 的条件与静态解析器的位与比较。
+        """
+        device = create_nature_panel_climate_p5_3()
+        device["data"]["P5"] = {"val": p5_val}
+
+        result = get_device_resolver().resolve_device_config(device)
+
+        assert result.success is True
+        assert result.device_config.device_mode == expected_mode
+
+    @pytest.mark.parametrize("p5_val", UNRESOLVED_P5, ids=UNRESOLVED_P5_IDS)
+    def test_r2_other_p5_values_do_not_resolve(self, p5_val: int):
+        """R2 P5 的 val&0xFF 为 0、2（PoE 面板）、4、5 → 解析失败，没有设备配置，
+        错误信息为未匹配动态模式。
+
+        〔基线〕p74 PoE 面板（2.14.3）没有 IO 表；〔推论〕不在表中的取值不解析。
+        """
+        device = create_nature_panel_climate_p5_3()
+        device["data"]["P5"] = {"val": p5_val}
+
+        result = get_device_resolver().resolve_device_config(device)
+
+        assert result.success is False
+        assert result.status == ResolutionStatus.ERROR
+        assert result.device_config is None
+        assert result.error_message == (
+            "No matching strict dynamic mode for device SL_NATURE"
+        )
+        assert get_device_platform_mapping(device) == {}
+
+    @pytest.mark.parametrize(
+        "data",
+        [{"P1": POWER_ON}, {"P1": POWER_ON, "P5": {}}],
+        ids=["no-p5", "empty-p5"],
+    )
+    def test_r3_missing_p5_does_not_resolve_pm_gap(self, data: dict[str, Any]):
+        """R3 没有 P5（或 P5 为空字典）→ 解析失败，设备没有任何平台映射。
+
+        PM 缺口：〔基线〕p74「若不存在 P5 属性，则缺省认为是超能开关面板」，生产
+        解析器在 static_device_resolver.py:211-213 报未匹配动态模式，该设备不会创建
+        开关实体。
+        """
+        device = create_nature_panel_switch_p5_1()
+        device["data"] = copy.deepcopy(data)
+
+        result = get_device_resolver().resolve_device_config(device)
+
+        assert result.success is False
+        assert result.error_message == (
+            "No matching strict dynamic mode for device SL_NATURE"
+        )
+        assert get_device_platform_mapping(device) == {}
+
+    def test_r4_resolved_platforms_per_mode(self):
+        """R4 解析后的平台与 IO：climate_mode 为 climate（P1、P4、P5、P6、P7、P8、P9、
+        P10）加 binary_sensor（P2、P3）；switch_mode 为 switch（P1、P2、P3）加 sensor
+        （P5）。
+
+        〔基线〕p72 与 p74 的 IO idx 列；平台归属〔配置〕。
+        """
+        climate_map = get_device_platform_mapping(create_nature_panel_climate_p5_3())
+        climate_map_6 = get_device_platform_mapping(create_nature_panel_climate_p5_6())
+        switch_map = get_device_platform_mapping(create_nature_panel_switch_p5_1())
+
+        assert climate_map_6 == climate_map
+        assert {key: set(ios) for key, ios in climate_map.items()} == {
+            "climate": {"P1", "P4", "P5", "P6", "P7", "P8", "P9", "P10"},
+            "binary_sensor": {"P2", "P3"},
+        }
+        assert {key: set(ios) for key, ios in switch_map.items()} == {
+            "switch": {"P1", "P2", "P3"},
+            "sensor": {"P5"},
+        }
+
+
+# ============================================================================
+# === 设备层：实体集合、实体描述与初始状态 ===
+# ============================================================================
+
+
+@pytest.mark.usefixtures("setup_integration_nature_panels_2_14")
+class TestDeviceLevel:
+    """3 台 SL_NATURE：实体注册表集合、设备注册表条目、实体属性与初始状态。"""
+
+    @pytest.mark.parametrize("me", ALL_MES, ids=ALL_ME_IDS)
+    async def test_g1_entity_registry_set(
+        self, hass: HomeAssistant, devices: list[dict[str, Any]], me: str
+    ):
+        """G1 实体注册表集合恰为 SPEC_ENTITIES：P5 为 3 与 6 各 3 个实体（climate、
+        binary_sensor P2、P3），P5 低字节为 1 有 4 个实体（switch P1、P2、P3、sensor
+        P5），不多不少。
+
+        〔基线〕p72、p74 IO idx 列；平台归属〔配置〕。
+        """
+        device = _find_device(devices, me)
+        expected = {
+            (domain, _unique_id(device, io_key))
+            for domain, io_key in SPEC_ENTITIES[me]
+        }
+
+        assert _registry_entities(hass, device) == expected
+
+    async def test_g2_ten_entities_for_three_devices(
+        self, hass: HomeAssistant, devices: list[dict[str, Any]]
+    ):
+        """G2 3 台 SL_NATURE 共 10 个实体（3 加 3 加 4）。
+
+        〔配置〕各模式的平台归属。
+        """
+        total = sum(
+            len(_registry_entities(hass, _find_device(devices, me))) for me in ALL_MES
+        )
+
+        assert total == 10
+
+    @pytest.mark.parametrize("me", ALL_MES, ids=ALL_ME_IDS)
+    async def test_g3_device_registry_name(
+        self, hass: HomeAssistant, devices: list[dict[str, Any]], me: str
+    ):
+        """G3 设备注册表条目的 name 为设备名。
+
+        〔推论〕name 取工厂设备名。
+        """
+        device = _find_device(devices, me)
+
+        assert _device_entry(hass, device).name == device["name"]
+
+    @pytest.mark.parametrize(
+        ("me", "state", "fan", "target", "current"),
+        [
+            (CLIMATE_3, HVACMode.COOL, "low", 22.0, 24.5),
+            (CLIMATE_6, HVACMode.OFF, "high", 25.0, 21.0),
+        ],
+        ids=CLIMATE_ME_IDS,
+    )
+    async def test_g4_climate_metadata_and_initial_state(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        me: str,
+        state: str,
+        fan: str,
+        target: float,
+        current: float,
+    ):
+        """G4 climate：hvac_modes 为 off、auto、fan_only、cool、heat、heat_cool，
+        fan_modes 为 low、medium、high、auto，温度范围 5 至 35，特性为开关机加风速加
+        目标温度；初始：P5 为 3 开机 P7 为 3 P10 为 15 → cool、low、目标 22.0、当前
+        24.5；P5 低字节为 6 关机 P10 为 75 → off、high、目标 25.0、当前 21.0。
+
+        〔基线〕p72 P1、P4、P7、P8 与 p73 P10；hvac_modes 与 fan_modes 顺序、温度范围
+        与特性〔配置〕。
+        """
+        entity_id = _climate_id(hass, _find_device(devices, me))
+        entity = _entity_object(hass, CLIMATE_DOMAIN, entity_id)
+        features = (
+            ClimateEntityFeature.TURN_ON
+            | ClimateEntityFeature.TURN_OFF
+            | ClimateEntityFeature.FAN_MODE
+            | ClimateEntityFeature.TARGET_TEMPERATURE
+        )
+        expected_modes = [
+            HVACMode.OFF,
+            HVACMode.AUTO,
+            HVACMode.FAN_ONLY,
+            HVACMode.COOL,
+            HVACMode.HEAT,
+            HVACMode.HEAT_COOL,
+        ]
+        expected_fans = ["low", "medium", "high", "auto"]
+        attributes = _state(hass, entity_id).attributes
+
+        assert list(entity.hvac_modes) == expected_modes
+        assert list(entity.fan_modes) == expected_fans
+        assert (entity.min_temp, entity.max_temp) == (5.0, 35.0)
+        assert entity.supported_features == features
+        assert _state(hass, entity_id).state == state
+        assert attributes["fan_mode"] == fan
+        assert attributes["temperature"] == target
+        assert attributes["current_temperature"] == current
+        assert list(attributes["hvac_modes"]) == expected_modes
+        assert list(attributes["fan_modes"]) == expected_fans
+        assert attributes["min_temp"] == 5.0
+        assert attributes["max_temp"] == 35.0
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    @pytest.mark.parametrize("io_key", ["P2", "P3"])
+    async def test_g5_binary_sensor_description_and_initial_state(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        me: str,
+        io_key: str,
+    ):
+        """G5 binary_sensor P2、P3：key 为 IO 键、device_class opening、处理器
+        type_bit_0_switch；初始状态取工厂 type 的最低位。
+
+        〔基线〕p72 P2、P3 阀门状态；设备类与处理器〔配置〕。
+        """
+        device = _find_device(devices, me)
+        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, io_key)
+        description = _entity_object(
+            hass, BINARY_SENSOR_DOMAIN, entity_id
+        ).entity_description
+
+        assert description.key == io_key
+        assert description.device_class == "opening"
+        assert description.ios[io_key].processor_type == "type_bit_0_switch"
+        assert _state(hass, entity_id).state == BINARY_INITIAL[(me, io_key)]
+        assert _attr(hass, entity_id, "device_class") == "opening"
+
+    @pytest.mark.parametrize("io_key", SWITCH_KEYS)
+    async def test_g6_switch_description_and_initial_state(
+        self, hass: HomeAssistant, devices: list[dict[str, Any]], io_key: str
+    ):
+        """G6 switch P1、P2、P3：key 为 IO 键、device_class switch、处理器
+        type_bit_0_switch、on 与 off 命令为 (0x81, 1) 与 (0x80, 0)；初始状态取工厂
+        type 的最低位（P1 开、P2 关、P3 开）。
+
+        〔基线〕p74 P1、P2、P3 开关与下发命令；设备类与处理器〔配置〕。
+        """
+        device = _find_device(devices, SWITCH_1)
+        entity_id = _entity_id(hass, SWITCH_DOMAIN, device, io_key)
+        io = _entity_object(hass, SWITCH_DOMAIN, entity_id).entity_description.ios[
+            io_key
+        ]
+
+        assert io.processor_type == "type_bit_0_switch"
+        assert (io.commands["on"].cmd_type, io.commands["on"].val) == (TYPE_ON, 1)
+        assert (io.commands["off"].cmd_type, io.commands["off"].val) == (TYPE_OFF, 0)
+        assert _state(hass, entity_id).state == SWITCH_INITIAL[io_key]
+        assert _attr(hass, entity_id, "device_class") == "switch"
+
+    async def test_g7_p5_sensor_description_and_initial_state(
+        self, hass: HomeAssistant, devices: list[dict[str, Any]]
+    ):
+        """G7 sensor P5（设备种类）：key P5、处理器 direct_value，没有设备类、单位与
+        状态类；初始 val 为 0x0201 → 原样显示 "513"。
+
+        〔基线〕p72 P5 设备种类的 val 为原始值；设备类、单位与状态类为空〔配置〕。
+        """
+        device = _find_device(devices, SWITCH_1)
+        entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P5")
+        description = _entity_object(hass, SENSOR_DOMAIN, entity_id).entity_description
+
+        assert description.key == "P5"
+        assert description.ios["P5"].processor_type == "direct_value"
+        assert description.device_class is None
+        assert description.native_unit_of_measurement is None
+        assert description.state_class is None
+        assert _state(hass, entity_id).state == SWITCH_P5_INITIAL
+
+
+# ============================================================================
+# === climate：P1 开关 ===
+# ============================================================================
+
+
+@pytest.mark.usefixtures("setup_integration_nature_panels_2_14")
+class TestClimatePower:
+    """P1：type 最低位为开关，忽略 val；关机时状态为 off，开机时按 P7 解析模式。"""
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    @pytest.mark.parametrize(
+        ("io_type", "io_val", "expect_on"), POWER_CASES, ids=POWER_IDS
+    )
+    async def test_p1_entity_update_follows_type_ignoring_val(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        me: str,
+        io_type: int,
+        io_val: int,
+        expect_on: bool,
+    ):
+        """P1 逐实体信号 P1：type 0x80 → off，type 0x81 → 开机后按 P7 解析模式
+        （P5 为 3 为 cool，P5 低字节为 6 为 heat），与 val 无关。
+
+        先推送与期望相反的 type，确保每条用例都观察到一次状态变化。〔基线〕p72 P1
+        type%2==1 表示打开、type%2==0 表示关闭，忽略 val。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+        expected = ON_MODE[me] if expect_on else HVACMode.OFF
+        seed_type = TYPE_OFF if expect_on else TYPE_ON
+        await _push_entity_update(hass, device, "P1", {"type": seed_type, "val": 0})
+        assert _state(hass, entity_id).state != expected
+
+        await _push_entity_update(
+            hass, device, "P1", {"type": io_type, "val": io_val}
+        )
+
+        assert _state(hass, entity_id).state == expected
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    @pytest.mark.parametrize(
+        ("io_type", "io_val", "expect_on"), POWER_CASES, ids=POWER_IDS
+    )
+    async def test_p2_global_refresh_follows_type_ignoring_val(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+        me: str,
+        io_type: int,
+        io_val: int,
+        expect_on: bool,
+    ):
+        """P2 全局刷新：hub 整表替换，先刷成与期望相反的 type，再刷成目标 type 与
+        val → 同逐实体信号的解析。装载时交给 hub 的设备列表（夹具对象）不变。
+
+        〔基线〕p72 P1 type%2。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+        expected = ON_MODE[me] if expect_on else HVACMode.OFF
+        seed_type = TYPE_OFF if expect_on else TYPE_ON
+        await _global_refresh_with_replaced_table(
+            hass, entry, _set_ios(me, {"P1": {"type": seed_type, "val": 0}})
+        )
+        assert _state(hass, entity_id).state != expected
+
+        await _global_refresh_with_replaced_table(
+            hass, entry, _set_ios(me, {"P1": {"type": io_type, "val": io_val}})
+        )
+
+        assert _state(hass, entity_id).state == expected
+        assert device["data"]["P1"]["type"] == INITIAL_POWER_TYPE[me]
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    @pytest.mark.parametrize("bad_io", BAD_POWER_IOS, ids=BAD_POWER_IDS)
+    async def test_p3_invalid_type_is_unknown_and_stays_available(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        me: str,
+        bad_io: dict[str, Any],
+    ):
+        """P3 逐实体信号 P1：type 缺失或不是 int（字符串、bool）→ unknown，实体保持
+        可用（不是 unavailable）。
+
+        先推送关机使状态为 off。〔基线〕p72 type 最低位表示开关；非 int 的 type
+        〔推论〕。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+        await _push_entity_update(hass, device, "P1", {"type": TYPE_OFF, "val": 0})
+        assert _state(hass, entity_id).state == HVACMode.OFF
+
+        await _push_entity_update(hass, device, "P1", bad_io)
+
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    async def test_p4_power_off_hides_mode_until_power_on(
+        self, hass: HomeAssistant, devices: list[dict[str, Any]], me: str
+    ):
+        """P4 关机后推送 P7 为 1 状态仍为 off；再开机 → auto（P7 的值已保留）。
+
+        〔基线〕p72 P1 关闭、P7 模式；关机优先于模式〔推论〕。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+        await _push_entity_update(hass, device, "P1", {"type": TYPE_OFF, "val": 0})
+
+        await _push_entity_update(hass, device, "P7", {"val": 1})
+        assert _state(hass, entity_id).state == HVACMode.OFF
+        await _power_on(hass, device)
+
+        assert _state(hass, entity_id).state == HVACMode.AUTO
+
+
+# ============================================================================
+# === climate：P7 模式 ===
+# ============================================================================
+
+
+@pytest.mark.usefixtures("setup_integration_nature_panels_2_14")
+class TestClimateMode:
+    """P7：1 auto、2 fan_only、3 cool、4 heat、7 heat、8 heat_cool；没有映射为 unknown。"""
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    @pytest.mark.parametrize(("code", "expected"), MODE_CASES, ids=MODE_IDS)
+    async def test_m1_entity_update_decodes_mode(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        me: str,
+        code: int,
+        expected: str,
+    ):
+        """M1 开机后逐实体信号 P7 {val}：1 → auto、2 → fan_only、3 → cool、4 与 7 →
+        heat、8 → heat_cool；0、5、6、9 没有映射 → unknown。
+
+        先推送另一个模式使状态变化可见。〔基线〕p72 P7 的 1、2、3、4、7、8；映射
+        〔配置〕。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+        await _power_on(hass, device)
+        await _push_entity_update(
+            hass, device, "P7", {"val": _seed_mode_code(expected)}
+        )
+        assert _state(hass, entity_id).state != expected
+
+        await _push_entity_update(hass, device, "P7", {"val": code})
+
+        assert _state(hass, entity_id).state == expected
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    @pytest.mark.parametrize(("code", "expected"), MODE_CASES, ids=MODE_IDS)
+    async def test_m2_global_refresh_decodes_mode(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+        me: str,
+        code: int,
+        expected: str,
+    ):
+        """M2 全局刷新：hub 整表替换，开机并先刷成另一个模式，再刷成目标 val → 同
+        逐实体信号的解析。装载时交给 hub 的设备列表（夹具对象）不变。
+
+        〔基线〕p72 P7。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+        await _global_refresh_with_replaced_table(
+            hass,
+            entry,
+            _set_ios(me, {"P1": POWER_ON, "P7": {"val": _seed_mode_code(expected)}}),
+        )
+        assert _state(hass, entity_id).state != expected
+
+        await _global_refresh_with_replaced_table(
+            hass, entry, _set_ios(me, {"P1": POWER_ON, "P7": {"val": code}})
+        )
+
+        assert _state(hass, entity_id).state == expected
+        assert device["data"]["P1"]["type"] == INITIAL_POWER_TYPE[me]
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    async def test_m3_missing_or_non_int_p7_is_unknown(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+        me: str,
+    ):
+        """M3 开机时数据里没有 P7 → unknown（不是 unavailable）；换回原表 → 回到
+        工厂状态；再推送 P7 为字符串或 bool → unknown。
+
+        〔配置〕IO 缺失值为未知，实体保持可用；非 int 的 val〔推论〕。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+        initial = _state(hass, entity_id).state
+
+        await _global_refresh_with_replaced_table(
+            hass,
+            entry,
+            _compose(_set_ios(me, {"P1": POWER_ON}), _drop_ios(me, ("P7",))),
+        )
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
+        await _refresh_with_table(hass, entry, devices)
+        assert _state(hass, entity_id).state == initial
+        await _power_on(hass, device)
+        for bad_val in ("bad", True):
+            await _push_entity_update(hass, device, "P7", {"val": 3})
+            assert _state(hass, entity_id).state == HVACMode.COOL
+            await _push_entity_update(hass, device, "P7", {"val": bad_val})
+            assert _state(hass, entity_id).state == STATE_UNKNOWN
+
+
+# ============================================================================
+# === climate：P4 当前温度、P8 目标温度 ===
+# ============================================================================
+
+
+@pytest.mark.usefixtures("setup_integration_nature_panels_2_14")
+class TestClimateTemperature:
+    """P4 当前温度与 P8 目标温度：有 v 取 v，缺 v 时 val 除以 10，缺 IO 为 None。"""
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    @pytest.mark.parametrize("io_key", ["P4", "P8"])
+    @pytest.mark.parametrize(("io_data", "expected"), TEMP_CASES, ids=TEMP_IDS)
+    async def test_t1_entity_update_reads_v_or_val(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        me: str,
+        io_key: str,
+        io_data: dict[str, Any],
+        expected: float,
+    ):
+        """T1 逐实体信号 P4（当前温度）与 P8（目标温度）：有 v 取 v（v 与 val 不一致
+        时以 v 为准，v 为 0 也算存在）；缺 v 时 val 除以 10（235 → 23.5，-25 → -2.5）。
+
+        工厂值均不同于推送值。〔基线〕p72 v 为温度值，val 为温度值乘 10；v 的优先级
+        〔附录〕。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+        attr = TEMP_ATTRS[io_key]
+        assert _attr(hass, entity_id, attr) == INITIAL_TEMPS[me][io_key]
+
+        await _push_entity_update(hass, device, io_key, io_data)
+
+        assert _attr(hass, entity_id, attr) == expected
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    @pytest.mark.parametrize("io_key", ["P4", "P8"])
+    @pytest.mark.parametrize(("io_data", "expected"), TEMP_CASES, ids=TEMP_IDS)
+    async def test_t2_global_refresh_reads_replaced_hub_table(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+        me: str,
+        io_key: str,
+        io_data: dict[str, Any],
+        expected: float,
+    ):
+        """T2 全局刷新：hub 整表替换，P4 与 P8 同逐实体信号的解析。装载时交给 hub
+        的设备列表（夹具对象）不变。
+
+        〔基线〕p72 v 与 val 的关系。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+
+        await _global_refresh_with_replaced_table(
+            hass, entry, _set_ios(me, {io_key: io_data})
+        )
+
+        assert _attr(hass, entity_id, TEMP_ATTRS[io_key]) == expected
+        assert device["data"][io_key]["v"] == INITIAL_TEMPS[me][io_key]
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    async def test_t3_missing_or_invalid_is_none_and_stays_available(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+        me: str,
+    ):
+        """T3 缺 IO：设备仍在表中但数据里没有 P4、P8 → 当前温度与目标温度为 None，
+        实体保持可用；换回原表 → 回到工厂值；推送 {} 或 val 为非数值字符串 → None。
+
+        〔配置〕IO 缺失值为未知，实体保持可用；无效值不伪造为 0〔推论〕。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+        initial = _state(hass, entity_id).state
+
+        await _global_refresh_with_replaced_table(
+            hass, entry, _drop_ios(me, ("P4", "P8"))
+        )
+        assert _attr(hass, entity_id, "current_temperature") is None
+        assert _attr(hass, entity_id, "temperature") is None
+        assert _state(hass, entity_id).state == initial
+        await _refresh_with_table(hass, entry, devices)
+        assert _attr(hass, entity_id, "current_temperature") == (
+            INITIAL_TEMPS[me]["P4"]
+        )
+        for bad_io in ({}, {"val": "bad"}):
+            for io_key, attr in TEMP_ATTRS.items():
+                await _push_entity_update(hass, device, io_key, bad_io)
+                assert _attr(hass, entity_id, attr) is None
+        assert _state(hass, entity_id).state == initial
+
+
+# ============================================================================
+# === climate：P9 目标风速、P10 当前风速 ===
+# ============================================================================
+
+
+@pytest.mark.usefixtures("setup_integration_nature_panels_2_14")
+class TestClimateFan:
+    """P10 当前风速在数据里时决定 fan_mode，否则取 P9 目标风速；按 p73 区间解析。"""
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    @pytest.mark.parametrize(("raw", "expected"), FAN_CASES, ids=FAN_IDS)
+    async def test_f1_p10_entity_update_decodes_ranges(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        me: str,
+        raw: int,
+        expected: str | None,
+    ):
+        """F1 逐实体信号 P10 {val}：0 → None（Stop 没有对应风速）、1 至 29 → low、
+        30 至 64 → medium、65 至 99 → high、100 与 101 → auto。
+
+        先推送另一个风速使状态变化可见。〔基线〕p73 区间：0 Stop、0 至 29 Low、30 至
+        64 Medium、65 至 99 High、101 Auto；0 为 Stop 没有对应风速，100 在 p73 没有
+        定义，climate.py:68、:408-410 当作 auto（PM 缺口）。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+        await _push_entity_update(
+            hass, device, "P10", {"val": _seed_fan_val(expected)}
+        )
+        assert _attr(hass, entity_id, "fan_mode") != expected
+
+        await _push_entity_update(hass, device, "P10", {"val": raw})
+
+        assert _attr(hass, entity_id, "fan_mode") == expected
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    @pytest.mark.parametrize(("raw", "expected"), FAN_CASES, ids=FAN_IDS)
+    async def test_f2_p10_global_refresh_decodes_ranges(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+        me: str,
+        raw: int,
+        expected: str | None,
+    ):
+        """F2 全局刷新：hub 整表替换，P10 先刷成另一个风速，再刷成目标 val → 同逐
+        实体信号的区间解析。装载时交给 hub 的设备列表（夹具对象）不变。
+
+        〔基线〕p73 P10 区间。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+        await _global_refresh_with_replaced_table(
+            hass, entry, _set_ios(me, {"P10": {"val": _seed_fan_val(expected)}})
+        )
+        assert _attr(hass, entity_id, "fan_mode") != expected
+
+        await _global_refresh_with_replaced_table(
+            hass, entry, _set_ios(me, {"P10": {"val": raw}})
+        )
+
+        assert _attr(hass, entity_id, "fan_mode") == expected
+        assert device["data"]["P10"]["val"] == (15 if me == CLIMATE_3 else 75)
+
+    async def test_f3_p10_takes_precedence_over_p9(
+        self, hass: HomeAssistant, devices: list[dict[str, Any]]
+    ):
+        """F3 P10 在数据里时 fan_mode 取 P10：工厂 P9 为 45（medium）、P10 为 15 →
+        low；推送 P9 为 75 状态仍为 low；推送 P10 为 75 → high。
+
+        〔配置〕climate.py:431-432 优先取状态 IO（P10）；〔基线〕p73 P9 为目标风速、
+        P10 为当前风速。
+        """
+        device = _find_device(devices, CLIMATE_3)
+        entity_id = _climate_id(hass, device)
+        assert _attr(hass, entity_id, "fan_mode") == "low"
+
+        await _push_entity_update(hass, device, "P9", {"val": 75})
+        assert _attr(hass, entity_id, "fan_mode") == "low"
+        await _push_entity_update(hass, device, "P10", {"val": 75})
+
+        assert _attr(hass, entity_id, "fan_mode") == "high"
+
+    @pytest.mark.parametrize(
+        ("me", "expected"),
+        [(CLIMATE_3, "medium"), (CLIMATE_6, "high")],
+        ids=CLIMATE_ME_IDS,
+    )
+    async def test_f4_without_p10_p9_drives_fan_mode(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+        me: str,
+        expected: str,
+    ):
+        """F4 数据里没有 P10 时 fan_mode 取 P9：工厂 P9 为 45 → medium，P9 为 75 →
+        high；换回原表 → 回到按 P10 解析（low 与 high）。
+
+        〔配置〕climate.py:431-435 在没有状态 IO 时取目标风速 IO。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+
+        await _global_refresh_with_replaced_table(
+            hass, entry, _drop_ios(me, ("P10",))
+        )
+        assert _attr(hass, entity_id, "fan_mode") == expected
+        await _refresh_with_table(hass, entry, devices)
+
+        assert _attr(hass, entity_id, "fan_mode") == INITIAL_FAN[me]
+
+    @pytest.mark.parametrize(("raw", "expected"), FAN_CASES, ids=FAN_IDS)
+    async def test_f5_without_p10_p9_entity_update_decodes_ranges(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+        raw: int,
+        expected: str | None,
+    ):
+        """F5 没有 P10 时逐实体信号 P9 {val}：同 P10 的区间解析（0 → None，1 至 29 →
+        low，30 至 64 → medium，65 至 99 → high，100 与 101 → auto）。
+
+        先推送另一个风速使状态变化可见。〔基线〕p73 P9 区间；0 与 100 的说明同 F1。
+        """
+        device = _find_device(devices, CLIMATE_3)
+        entity_id = _climate_id(hass, device)
+        await _global_refresh_with_replaced_table(
+            hass, entry, _drop_ios(CLIMATE_3, ("P10",))
+        )
+        await _push_entity_update(
+            hass, device, "P9", {"val": _seed_fan_val(expected)}
+        )
+        assert _attr(hass, entity_id, "fan_mode") != expected
+
+        await _push_entity_update(hass, device, "P9", {"val": raw})
+
+        assert _attr(hass, entity_id, "fan_mode") == expected
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"), FAN_REFRESH_CASES, ids=FAN_REFRESH_IDS
+    )
+    async def test_f6_without_p10_p9_global_refresh_decodes_ranges(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+        raw: int,
+        expected: str | None,
+    ):
+        """F6 没有 P10 时全局刷新：P9 改为目标 val → 按区间解析（0 → None、15 →
+        low、101 → auto）。装载时交给 hub 的设备列表不变。
+
+        〔基线〕p73 P9 区间。
+        """
+        device = _find_device(devices, CLIMATE_3)
+        entity_id = _climate_id(hass, device)
+
+        await _global_refresh_with_replaced_table(
+            hass,
+            entry,
+            _compose(
+                _drop_ios(CLIMATE_3, ("P10",)),
+                _set_ios(CLIMATE_3, {"P9": {"val": raw}}),
+            ),
+        )
+
+        assert _attr(hass, entity_id, "fan_mode") == expected
+        assert device["data"]["P9"]["val"] == 45
+        assert "P10" in device["data"]
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    async def test_f7_missing_or_invalid_fan_is_none_and_stays_available(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+        me: str,
+    ):
+        """F7 数据里没有 P9 与 P10 → fan_mode 为 None，实体保持可用；换回原表 → 回到
+        工厂风速；推送 P10 为字符串或 bool → None。
+
+        〔配置〕IO 缺失值为未知，实体保持可用；非 int 的 val〔推论〕。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+        initial = _state(hass, entity_id).state
+
+        await _global_refresh_with_replaced_table(
+            hass, entry, _drop_ios(me, ("P9", "P10"))
+        )
+        assert _attr(hass, entity_id, "fan_mode") is None
+        assert _state(hass, entity_id).state == initial
+        await _refresh_with_table(hass, entry, devices)
+        assert _attr(hass, entity_id, "fan_mode") == INITIAL_FAN[me]
+        for bad_val in ("bad", True):
+            await _push_entity_update(hass, device, "P10", {"val": bad_val})
+            assert _attr(hass, entity_id, "fan_mode") is None
+            await _push_entity_update(hass, device, "P10", {"val": 45})
+            assert _attr(hass, entity_id, "fan_mode") == "medium"
+
+
+# ============================================================================
+# === climate：P5 与 P6 配置（P6 读改写与按 P6 限定选项为 PM 缺口） ===
+# ============================================================================
+
+
+@pytest.mark.usefixtures("setup_integration_nature_panels_2_14")
+class TestClimateConfigGaps:
+    """P6 的规格声明与运行时现状：只声明了 0xFF 命令，没有读改写，也不限定选项。"""
+
+    def test_c1_p6_spec_declares_raw_on_command(self):
+        """C1 section_2_14_1 的 climate_mode.climate.P6：data_type config_bitmask、
+        处理器 direct_value、set_config 命令的 type 为 0xFF（CMD_TYPE_SET_RAW_ON）。
+
+        〔基线〕p72 P6 下发 type 保持原样或为 0xFF，val 为需要设置的值；规格声明
+        〔配置〕。
+        """
+        p6 = section_2_14_1.DEVICES["SL_NATURE"]["climate_mode"]["climate"]["P6"]
+
+        assert CMD_TYPE_SET_RAW_ON == 0xFF
+        assert p6["data_type"] == "config_bitmask"
+        assert p6["processor_type"] == "direct_value"
+        assert p6["commands"] == {"set_config": {"type": CMD_TYPE_SET_RAW_ON}}
+
+    async def test_c2_climate_description_carries_p6_without_value(
+        self, hass: HomeAssistant, devices: list[dict[str, Any]]
+    ):
+        """C2 climate 实体描述的 P6：处理器 direct_value，set_config 命令的类型为 0xFF、
+        没有预设 val（须由调用方给出运行时值）；climate 实体没有写 P6 的方法。
+
+        PM 缺口：〔基线〕p72 要求保留其它位、仅改 newCfg&0x7<<6；生产没有 P6 读改写。
+        """
+        device = _find_device(devices, CLIMATE_3)
+        entity = _entity_object(hass, CLIMATE_DOMAIN, _climate_id(hass, device))
+        command = entity.entity_description.ios["P6"].commands["set_config"]
+
+        assert entity.entity_description.ios["P6"].processor_type == "direct_value"
+        assert (command.cmd_type, command.val) == (CMD_TYPE_SET_RAW_ON, None)
+
+    @pytest.mark.parametrize("cfg", range(7), ids=[f"cfg-{cfg}" for cfg in range(7)])
+    async def test_c3_p6_push_does_not_filter_modes(
+        self, hass: HomeAssistant, devices: list[dict[str, Any]], cfg: int
+    ):
+        """C3 推送 P6 为 cfg<<6（0 新风、1 单阀盘管、2 水地暖、3 盘管加水地暖、4 双阀
+        盘管、5 水地暖加新风、6 冷热风独立）：hvac_modes 与 fan_modes 不变，状态仍为
+        cool，P9 与 P10 的解析不变。
+
+        PM 缺口：〔基线〕p73 P7 与 P9 的可选项依赖 P6（如 0 新风模式不支持 MODE）；
+        生产按固定的 climate_config 列出全部模式，不随 P6 过滤。
+        """
+        device = _find_device(devices, CLIMATE_3)
+        entity_id = _climate_id(hass, device)
+        before = _state(hass, entity_id)
+
+        await _push_entity_update(hass, device, "P6", {"val": cfg << 6})
+
+        after = _state(hass, entity_id)
+        assert after.state == HVACMode.COOL
+        assert list(after.attributes["hvac_modes"]) == list(
+            before.attributes["hvac_modes"]
+        )
+        assert list(after.attributes["fan_modes"]) == list(
+            before.attributes["fan_modes"]
+        )
+        assert after.attributes["fan_mode"] == "low"
+
+
+# ============================================================================
+# === climate：命令 ===
+# ============================================================================
+
+
+@pytest.mark.usefixtures("setup_integration_nature_panels_2_14")
+class TestClimateCommands:
+    """开关机 (P1)、模式 (P7，type 0xCE)、风速 (P9，type 0xCE)、目标温度 (P8，type
+    0x88)；命令成功之后才更新状态。"""
+
+    @pytest.mark.parametrize(
+        ("me", "service", "cmd_type", "cmd_val", "expected"),
+        [
+            (CLIMATE_3, SERVICE_TURN_ON, TYPE_ON, 1, HVACMode.COOL),
+            (CLIMATE_3, SERVICE_TURN_OFF, TYPE_OFF, 0, HVACMode.OFF),
+            (CLIMATE_6, SERVICE_TURN_ON, TYPE_ON, 1, HVACMode.HEAT),
+            (CLIMATE_6, SERVICE_TURN_OFF, TYPE_OFF, 0, HVACMode.OFF),
+        ],
+        ids=["p5-3-on", "p5-3-off", "p5-6-on", "p5-6-off"],
+    )
+    async def test_c1_turn_on_and_turn_off(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+        me: str,
+        service: str,
+        cmd_type: int,
+        cmd_val: int,
+        expected: str,
+    ):
+        """C1 climate.turn_on 下发 (P1, 0x81, 1)，turn_off 下发 (P1, 0x80, 0)；成功后
+        开机状态为按 P7 解析的模式（cool 或 heat），关机状态为 off。
+
+        〔基线〕p72 P1 打开下发 type=0x81,val=1，关闭下发 type=0x80,val=0。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+
+        await _climate_call(hass, service, entity_id)
+
+        _assert_commands(mock_client, device, [("P1", cmd_type, cmd_val)])
+        assert _state(hass, entity_id).state == expected
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    async def test_c2_set_hvac_mode_off_sends_single_power_off(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+        me: str,
+    ):
+        """C2 climate.set_hvac_mode(off) 只下发 (P1, 0x80, 0)，不下发 P7，状态为
+        off。
+
+        〔基线〕p72 P1 关闭下发 type=0x80,val=0；P7 没有关机取值。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+
+        await _climate_call(
+            hass, SERVICE_SET_HVAC_MODE, entity_id, hvac_mode=HVACMode.OFF.value
+        )
+
+        _assert_commands(mock_client, device, [("P1", TYPE_OFF, 0)])
+        assert _state(hass, entity_id).state == HVACMode.OFF
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    @pytest.mark.parametrize(
+        ("mode", "code"), HVAC_COMMAND_CASES, ids=HVAC_COMMAND_IDS
+    )
+    async def test_c3_set_hvac_mode_sends_power_on_then_mode(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+        me: str,
+        mode: HVACMode,
+        code: int,
+    ):
+        """C3 climate.set_hvac_mode(auto、fan_only、cool、heat、heat_cool) 先下发开机
+        (P1, 0x81, 1)，再下发 (P7, 0xCE, 1、2、3、4、8)；制热下发 4 而不是 7；成功后
+        状态为该模式（P5 低字节为 6 的设备从关机变为开机）。
+
+        〔基线〕p72 P7 下发 type 为 0xCE，val 为模式值 1、2、3、4、8；制热取 4 而不是 7
+        〔配置〕（climate.py:212 的 setdefault 保留先出现的键）。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+
+        await _climate_call(
+            hass, SERVICE_SET_HVAC_MODE, entity_id, hvac_mode=mode.value
+        )
+
+        _assert_commands(
+            mock_client,
+            device,
+            [("P1", TYPE_ON, 1), ("P7", TYPE_SET_CONFIG, code)],
+        )
+        assert _state(hass, entity_id).state == mode
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    @pytest.mark.parametrize(
+        ("fan_mode", "val"), FAN_COMMAND_CASES, ids=FAN_COMMAND_IDS
+    )
+    async def test_c4_set_fan_mode_sends_p9_and_p10_keeps_status(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+        me: str,
+        fan_mode: str,
+        val: int,
+    ):
+        """C4 climate.set_fan_mode(low、medium、high、auto) 下发恰一条 (P9, 0xCE, 15、
+        45、75、101)；P10 在数据里时 fan_mode 仍取 P10（命令不改变状态）；设备回报
+        P10 为同值后状态变为该风速。
+
+        〔基线〕p73 P9 下发 type 为 0xCE，val 为 15、45、75、101；P10 为当前风速
+        〔基线〕；状态取 P10 见 climate.py:431-432〔配置〕。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+
+        await _climate_call(
+            hass, SERVICE_SET_FAN_MODE, entity_id, fan_mode=fan_mode
+        )
+
+        _assert_commands(mock_client, device, [("P9", TYPE_SET_CONFIG, val)])
+        assert _attr(hass, entity_id, "fan_mode") == INITIAL_FAN[me]
+        await _push_entity_update(hass, device, "P10", {"val": val})
+        assert _attr(hass, entity_id, "fan_mode") == fan_mode
+
+    @pytest.mark.parametrize(
+        ("fan_mode", "val"), FAN_COMMAND_CASES, ids=FAN_COMMAND_IDS
+    )
+    async def test_c5_set_fan_mode_without_p10_updates_state(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+        fan_mode: str,
+        val: int,
+    ):
+        """C5 数据里没有 P10 时 climate.set_fan_mode 下发 (P9, 0xCE, val)，成功后
+        fan_mode 取 P9 → 为设定的风速。
+
+        〔基线〕p73 P9 下发；没有 P10 时取目标风速〔配置〕。
+        """
+        device = _find_device(devices, CLIMATE_3)
+        entity_id = _climate_id(hass, device)
+        await _global_refresh_with_replaced_table(
+            hass, entry, _drop_ios(CLIMATE_3, ("P10",))
+        )
+
+        await _climate_call(
+            hass, SERVICE_SET_FAN_MODE, entity_id, fan_mode=fan_mode
+        )
+
+        _assert_commands(mock_client, device, [("P9", TYPE_SET_CONFIG, val)])
+        assert _attr(hass, entity_id, "fan_mode") == fan_mode
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    @pytest.mark.parametrize(
+        ("temperature", "val"),
+        [(25.5, 255), (5.0, 50), (35.0, 350)],
+        ids=["25-5", "min-5", "max-35"],
+    )
+    async def test_c6_set_temperature_sends_val_times_ten(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+        me: str,
+        temperature: float,
+        val: int,
+    ):
+        """C6 经 climate.set_temperature：下发恰一条单命令 (P8, 0x88, 实际值乘 10)，
+        val 为 int，成功后目标温度为设定值。
+
+        〔基线〕p73 P8 下发 type 为 0x88，val 为目标温度乘 10（25 度下发 250）；范围
+        5 至 35〔配置〕。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_SET_TEMPERATURE,
+            {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: temperature},
+            blocking=True,
+        )
+
+        _assert_commands(mock_client, device, [("P8", TYPE_SET_TEMP, val)])
+        assert _attr(hass, entity_id, "temperature") == temperature
+
+    @pytest.mark.parametrize(
+        ("temperature", "val", "clamped"),
+        [(2.0, 50, 5.0), (45.0, 350, 35.0)],
+        ids=["below-min", "above-max"],
+    )
+    async def test_c7_direct_set_temperature_clamps_to_range(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+        temperature: float,
+        val: int,
+        clamped: float,
+    ):
+        """C7 直调实体 async_set_temperature（HA 服务层会先拦截越界值）：2.0 夹到
+        5.0 下发 50，45.0 夹到 35.0 下发 350，目标温度为夹取后的值。
+
+        〔配置〕温度范围 5 至 35，越界值夹取（climate.py:544）。
+        """
+        device = _find_device(devices, CLIMATE_3)
+        entity_id = _climate_id(hass, device)
+        entity = _entity_object(hass, CLIMATE_DOMAIN, entity_id)
+
+        await entity.async_set_temperature(temperature=temperature)
+        await hass.async_block_till_done()
+
+        _assert_commands(mock_client, device, [("P8", TYPE_SET_TEMP, val)])
+        assert _attr(hass, entity_id, "temperature") == clamped
+
+    @pytest.mark.parametrize(
+        ("me", "service", "data"),
+        [
+            (CLIMATE_3, SERVICE_TURN_OFF, {}),
+            (CLIMATE_6, SERVICE_TURN_ON, {}),
+            (CLIMATE_3, SERVICE_SET_HVAC_MODE, {"hvac_mode": HVACMode.HEAT.value}),
+            (CLIMATE_3, SERVICE_SET_FAN_MODE, {"fan_mode": "high"}),
+            (CLIMATE_3, SERVICE_SET_TEMPERATURE, {ATTR_TEMPERATURE: 25.5}),
+        ],
+        ids=["turn-off", "turn-on", "set-hvac-mode", "set-fan-mode", "set-temperature"],
+    )
+    async def test_c8_command_failure_keeps_state(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+        me: str,
+        service: str,
+        data: dict[str, Any],
+    ):
+        """C8 下发返回非 0：各命令都抛 command_failed，状态与属性保持原值。
+
+        〔配置〕命令成功之后才更新本地状态。
+        """
+        device = _find_device(devices, me)
+        entity_id = _climate_id(hass, device)
+        before = _state(hass, entity_id)
+        mock_client.async_send_single_command.return_value = 1
+
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await _climate_call(hass, service, entity_id, **data)
+
+        assert exc_info.value.translation_key == "command_failed"
+        after = _state(hass, entity_id)
+        assert after.state == before.state
+        assert dict(after.attributes) == dict(before.attributes)
+
+    async def test_c9_set_hvac_mode_mode_command_failure_keeps_power_state(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+    ):
+        """C9 关机设备 climate.set_hvac_mode(cool)：开机命令成功、P7 命令返回非 0 →
+        抛 command_failed，两条命令都已下发，状态仍为 off（不提前更新开机状态）。
+
+        〔配置〕两条命令都成功之后才更新本地状态。
+        """
+        device = _find_device(devices, CLIMATE_6)
+        entity_id = _climate_id(hass, device)
+        before = _state(hass, entity_id)
+        assert before.state == HVACMode.OFF
+        mock_client.async_send_single_command.side_effect = [0, 1]
+
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await _climate_call(
+                hass, SERVICE_SET_HVAC_MODE, entity_id, hvac_mode=HVACMode.COOL.value
+            )
+
+        assert exc_info.value.translation_key == "command_failed"
+        _assert_commands(
+            mock_client,
+            device,
+            [("P1", TYPE_ON, 1), ("P7", TYPE_SET_CONFIG, 3)],
+        )
+        after = _state(hass, entity_id)
+        assert after.state == HVACMode.OFF
+        assert dict(after.attributes) == dict(before.attributes)
+
+
+# ============================================================================
+# === climate 模式下的 binary_sensor P2、P3（阀门状态） ===
+# ============================================================================
+
+
+@pytest.mark.usefixtures("setup_integration_nature_panels_2_14")
+class TestValveBinarySensors:
+    """P2 阀门 1、P3 阀门 2：type 最低位为开关，忽略 val。"""
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    @pytest.mark.parametrize("io_key", ["P2", "P3"])
+    @pytest.mark.parametrize(
+        ("io_type", "io_val", "expected"),
+        [
+            (TYPE_OFF, 1, STATE_OFF),
+            (TYPE_ON, 0, STATE_ON),
+        ],
+        ids=["type-0x80-val-1-off", "type-0x81-val-0-on"],
+    )
+    async def test_v1_entity_update_follows_type_ignoring_val(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        me: str,
+        io_key: str,
+        io_type: int,
+        io_val: int,
+        expected: str,
+    ):
+        """V1 逐实体信号 P2、P3：type 0x80 与 val 1 → off，type 0x81 与 val 0 → on，
+        与 val 无关；P2 与 P3 的实体互相独立。
+
+        先推送与期望相反的 type。〔基线〕p72 P2、P3 阀门状态没有写 type 规则；按
+        type%2 解析且忽略 val 为〔配置〕。
+        """
+        device = _find_device(devices, me)
+        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, io_key)
+        other_key = "P3" if io_key == "P2" else "P2"
+        other_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, other_key)
+        other_before = _state(hass, other_id).state
+        seed_type = TYPE_ON if expected == STATE_OFF else TYPE_OFF
+        await _push_entity_update(
+            hass, device, io_key, {"type": seed_type, "val": io_val}
+        )
+        assert _state(hass, entity_id).state != expected
+
+        await _push_entity_update(
+            hass, device, io_key, {"type": io_type, "val": io_val}
+        )
+
+        assert _state(hass, entity_id).state == expected
+        assert _state(hass, other_id).state == other_before
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    @pytest.mark.parametrize("io_key", ["P2", "P3"])
+    async def test_v2_global_refresh_and_missing_io(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+        me: str,
+        io_key: str,
+    ):
+        """V2 全局刷新：IO 改为与工厂相反的 type → 状态翻转；去掉 IO → unknown（不是
+        unavailable）；换回原表 → 回到工厂状态。装载时交给 hub 的设备列表不变。
+
+        〔基线〕p72 P2、P3；缺 IO 为未知〔配置〕。
+        """
+        device = _find_device(devices, me)
+        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, io_key)
+        initial = BINARY_INITIAL[(me, io_key)]
+        flipped = STATE_OFF if initial == STATE_ON else STATE_ON
+        flipped_type = TYPE_OFF if initial == STATE_ON else TYPE_ON
+
+        await _global_refresh_with_replaced_table(
+            hass, entry, _set_ios(me, {io_key: {"type": flipped_type, "val": 0}})
+        )
+        assert _state(hass, entity_id).state == flipped
+        await _global_refresh_with_replaced_table(
+            hass, entry, _drop_ios(me, (io_key,))
+        )
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
+        await _refresh_with_table(hass, entry, devices)
+
+        assert _state(hass, entity_id).state == initial
+
+
+# ============================================================================
+# === 开关模式（P5 低字节为 1）：switch P1、P2、P3 与 sensor P5 ===
+# ============================================================================
+
+
+@pytest.mark.usefixtures("setup_integration_nature_panels_2_14")
+class TestSwitchMode:
+    """P1、P2、P3 开关（type 最低位，忽略 val）与 P5 设备种类（原样显示）。"""
+
+    @pytest.mark.parametrize("io_key", SWITCH_KEYS)
+    @pytest.mark.parametrize(
+        ("io_type", "io_val", "expected"),
+        [
+            (TYPE_OFF, 1, STATE_OFF),
+            (TYPE_ON, 0, STATE_ON),
+        ],
+        ids=["type-0x80-val-1-off", "type-0x81-val-0-on"],
+    )
+    async def test_w1_entity_update_follows_type_ignoring_val(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        io_key: str,
+        io_type: int,
+        io_val: int,
+        expected: str,
+    ):
+        """W1 逐实体信号 P1、P2、P3：type 0x80 与 val 1 → off，type 0x81 与 val 0 →
+        on，与 val 无关。
+
+        先推送与期望相反的 type。〔基线〕p74 type%2==1 表示打开、type%2==0 表示关闭，
+        忽略 val。
+        """
+        device = _find_device(devices, SWITCH_1)
+        entity_id = _entity_id(hass, SWITCH_DOMAIN, device, io_key)
+        seed_type = TYPE_ON if expected == STATE_OFF else TYPE_OFF
+        await _push_entity_update(
+            hass, device, io_key, {"type": seed_type, "val": io_val}
+        )
+        assert _state(hass, entity_id).state != expected
+
+        await _push_entity_update(
+            hass, device, io_key, {"type": io_type, "val": io_val}
+        )
+
+        assert _state(hass, entity_id).state == expected
+
+    @pytest.mark.parametrize("io_key", SWITCH_KEYS)
+    async def test_w2_global_refresh_and_missing_io(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+        io_key: str,
+    ):
+        """W2 全局刷新：IO 改为与工厂相反的 type → 状态翻转；去掉 IO → unknown（不是
+        unavailable）；换回原表 → 回到工厂状态。装载时交给 hub 的设备列表不变。
+
+        〔基线〕p74 P1、P2、P3；缺 IO 为未知〔配置〕。
+        """
+        device = _find_device(devices, SWITCH_1)
+        entity_id = _entity_id(hass, SWITCH_DOMAIN, device, io_key)
+        initial = SWITCH_INITIAL[io_key]
+        flipped = STATE_OFF if initial == STATE_ON else STATE_ON
+        flipped_type = TYPE_OFF if initial == STATE_ON else TYPE_ON
+
+        await _global_refresh_with_replaced_table(
+            hass,
+            entry,
+            _set_ios(SWITCH_1, {io_key: {"type": flipped_type, "val": 0}}),
+        )
+        assert _state(hass, entity_id).state == flipped
+        await _global_refresh_with_replaced_table(
+            hass, entry, _drop_ios(SWITCH_1, (io_key,))
+        )
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
+        await _refresh_with_table(hass, entry, devices)
+
+        assert _state(hass, entity_id).state == initial
+
+    @pytest.mark.parametrize("io_key", SWITCH_KEYS)
+    @pytest.mark.parametrize(
+        ("service", "cmd_type", "cmd_val", "expected"),
+        [
+            (SERVICE_TURN_ON, TYPE_ON, 1, STATE_ON),
+            (SERVICE_TURN_OFF, TYPE_OFF, 0, STATE_OFF),
+        ],
+        ids=["turn-on", "turn-off"],
+    )
+    async def test_w3_turn_on_and_turn_off_send_commands(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+        io_key: str,
+        service: str,
+        cmd_type: int,
+        cmd_val: int,
+        expected: str,
+    ):
+        """W3 switch.turn_on 下发 (Pn, 0x81, 1)，turn_off 下发 (Pn, 0x80, 0)，成功后
+        状态为 on 或 off；其余两路的状态不变。
+
+        〔基线〕p74 P1、P2、P3 打开下发 type=0x81,val=1，关闭下发 type=0x80,val=0。
+        """
+        device = _find_device(devices, SWITCH_1)
+        entity_ids = {
+            key: _entity_id(hass, SWITCH_DOMAIN, device, key) for key in SWITCH_KEYS
+        }
+        others = {
+            key: _state(hass, entity_id).state
+            for key, entity_id in entity_ids.items()
+            if key != io_key
+        }
+
+        await _switch_call(hass, service, entity_ids[io_key])
+
+        _assert_commands(mock_client, device, [(io_key, cmd_type, cmd_val)])
+        assert _state(hass, entity_ids[io_key]).state == expected
+        for key, state in others.items():
+            assert _state(hass, entity_ids[key]).state == state
+
+    @pytest.mark.parametrize(
+        ("io_key", "service"),
+        [
+            ("P1", SERVICE_TURN_OFF),
+            ("P2", SERVICE_TURN_ON),
+            ("P3", SERVICE_TURN_OFF),
+        ],
+        ids=["p1-turn-off", "p2-turn-on", "p3-turn-off"],
+    )
+    async def test_w4_command_failure_keeps_state(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+        io_key: str,
+        service: str,
+    ):
+        """W4 下发返回非 0：turn_on 或 turn_off 抛 command_failed，状态保持原值。
+
+        〔配置〕命令成功之后才更新本地状态。
+        """
+        device = _find_device(devices, SWITCH_1)
+        entity_id = _entity_id(hass, SWITCH_DOMAIN, device, io_key)
+        before = _state(hass, entity_id)
+        mock_client.async_send_single_command.return_value = 1
+
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await _switch_call(hass, service, entity_id)
+
+        assert exc_info.value.translation_key == "command_failed"
+        assert _state(hass, entity_id).state == before.state
+
+    @pytest.mark.parametrize(
+        ("val", "expected"),
+        [(1, "1"), (3, "3"), (0, "0"), (0x0301, "769")],
+        ids=["val-1", "val-3", "val-0", "val-0x0301"],
+    )
+    async def test_w5_p5_entity_update_shows_raw_value(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        val: int,
+        expected: str,
+    ):
+        """W5 sensor.P5 逐实体信号 {val}：原样显示为字符串（含高字节，0 不是缺值），
+        推送 {} → unknown，实体保持可用。
+
+        工厂值为 513，推送值均不同。〔基线〕p72 P5 的 val 为设备种类原始值；不经数值
+        过滤〔配置〕。
+        """
+        device = _find_device(devices, SWITCH_1)
+        entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P5")
+        assert _state(hass, entity_id).state == SWITCH_P5_INITIAL
+
+        await _push_entity_update(hass, device, "P5", {"val": val})
+        assert _state(hass, entity_id).state == expected
+        await _push_entity_update(hass, device, "P5", {})
+
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
+
+    async def test_w6_p5_global_refresh_and_missing_io(
+        self, hass: HomeAssistant, entry: ConfigEntry, devices: list[dict[str, Any]]
+    ):
+        """W6 全局刷新：P5 改为 val 0x0301 → "769"；去掉 P5 → unknown（不是
+        unavailable）；换回原表 → 回到 "513"。装载时交给 hub 的设备列表不变。
+
+        〔基线〕p72 P5；缺 IO 为未知〔配置〕。
+        """
+        device = _find_device(devices, SWITCH_1)
+        entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P5")
+
+        await _global_refresh_with_replaced_table(
+            hass, entry, _set_ios(SWITCH_1, {"P5": {"val": 0x0301}})
+        )
+        assert _state(hass, entity_id).state == "769"
+        await _global_refresh_with_replaced_table(
+            hass, entry, _drop_ios(SWITCH_1, ("P5",))
+        )
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
+        await _refresh_with_table(hass, entry, devices)
+
+        assert _state(hass, entity_id).state == SWITCH_P5_INITIAL
+        assert device["data"]["P5"]["val"] == 0x0201
+
+
+# ============================================================================
+# === 可用性：设备缺失、推送恢复、刷新恢复、空数据 ===
+# ============================================================================
+
+
+@pytest.mark.usefixtures("setup_integration_nature_panels_2_14")
+class TestAvailability:
+    """缺设备 → 该设备全部实体 unavailable，推送或刷新恢复；设备 data 为空 → unknown。"""
+
+    @pytest.mark.parametrize("me", ALL_MES, ids=ALL_ME_IDS)
+    async def test_a1_missing_device_makes_its_entities_unavailable(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+        me: str,
+    ):
+        """A1 缺设备：hub 整表替换去掉该设备 → 该设备的全部实体 unavailable，其余
+        设备的实体不受影响。
+
+        〔配置〕设备缺失即不可用。
+        """
+        device = _find_device(devices, me)
+        entity_ids = [
+            _entity_id(hass, domain, device, io_key)
+            for domain, io_key in SPEC_ENTITIES[me]
+        ]
+        other_ids = [
+            _entity_id(hass, domain, _find_device(devices, other), io_key)
+            for other in ALL_MES
+            if other != me
+            for domain, io_key in SPEC_ENTITIES[other]
+        ]
+
+        await _global_refresh_with_replaced_table(hass, entry, _drop_device(me))
+
+        for entity_id in entity_ids:
+            assert _state(hass, entity_id).state == STATE_UNAVAILABLE
+        for entity_id in other_ids:
+            assert _state(hass, entity_id).state != STATE_UNAVAILABLE
+
+    @pytest.mark.parametrize(
+        ("me", "domain", "io_key", "push_io", "io_data", "expected"),
+        AVAIL_PUSH_CASES,
+        ids=ENTITY_IDS,
+    )
+    async def test_a2_push_restores_only_the_pushed_entity(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+        me: str,
+        domain: str,
+        io_key: str | None,
+        push_io: str,
+        io_data: dict[str, Any],
+        expected: Any,
+    ):
+        """A2 缺设备后该实体 IO 的逐实体推送让它恢复可用并按推送值更新，同设备的其余
+        实体仍为 unavailable。
+
+        〔配置〕_handle_push 先置可用再更新；climate 订阅其全部 IO 的信号。
+        """
+        device = _find_device(devices, me)
+        entity_id = _entity_id(hass, domain, device, io_key)
+        others = [
+            _entity_id(hass, other_domain, device, other_key)
+            for other_domain, other_key in SPEC_ENTITIES[me]
+        ]
+        others = [other for other in others if other != entity_id]
+        await _global_refresh_with_replaced_table(hass, entry, _drop_device(me))
+        assert _state(hass, entity_id).state == STATE_UNAVAILABLE
+
+        await _push_entity_update(hass, device, push_io, io_data)
+
+        _assert_state_matches(hass, entity_id, expected)
+        for other_id in others:
+            assert _state(hass, other_id).state == STATE_UNAVAILABLE
+
+    @pytest.mark.parametrize("me", ALL_MES, ids=ALL_ME_IDS)
+    async def test_a3_device_back_refresh_restores_all_entities(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+        me: str,
+    ):
+        """A3 设备回到表中并带新值的全局刷新：先去掉设备（全部 unavailable），再换成
+        带新值的表 → 全部实体可用且取刷新后的值。装载时的设备列表不变。
+
+        〔配置〕设备缺失即不可用，刷新恢复。
+        """
+        device = _find_device(devices, me)
+        entity_ids = {
+            (domain, io_key): _entity_id(hass, domain, device, io_key)
+            for domain, io_key in SPEC_ENTITIES[me]
+        }
+        await _global_refresh_with_replaced_table(hass, entry, _drop_device(me))
+        assert all(
+            _state(hass, entity_id).state == STATE_UNAVAILABLE
+            for entity_id in entity_ids.values()
+        )
+
+        await _refresh_with_table(
+            hass, entry, _table_with(devices, _set_ios(me, REFRESHED_IOS[me]))
+        )
+
+        for (domain, io_key), entity_id in entity_ids.items():
+            _assert_state_matches(
+                hass, entity_id, REFRESHED_STATES[(me, domain, io_key)]
+            )
+
+    @pytest.mark.parametrize("me", ALL_MES, ids=ALL_ME_IDS)
+    async def test_a4_empty_device_data_is_unknown_and_stays_available(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+        me: str,
+    ):
+        """A4 设备仍在表中但 data 为空字典 → 全部实体 unknown（不是 unavailable）；
+        换回原表后全局刷新 → 回到工厂状态。
+
+        〔配置〕IO 缺失值为未知，实体保持可用。
+        """
+        device = _find_device(devices, me)
+        entity_ids = [
+            _entity_id(hass, domain, device, io_key)
+            for domain, io_key in SPEC_ENTITIES[me]
+        ]
+        initial = [_state(hass, entity_id).state for entity_id in entity_ids]
+
+        await _global_refresh_with_replaced_table(hass, entry, _empty_data(me))
+        for entity_id in entity_ids:
+            assert _state(hass, entity_id).state == STATE_UNKNOWN
+
+        await _refresh_with_table(hass, entry, devices)
+        assert [_state(hass, entity_id).state for entity_id in entity_ids] == initial
