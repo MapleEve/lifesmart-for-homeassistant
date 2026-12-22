@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, create_autospec
 
 import pytest
+from homeassistant.components.diagnostics import REDACTED
 from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH, CONN_CLASS_LOCAL_PUSH
 from homeassistant.const import (
     CONF_HOST,
@@ -24,6 +25,11 @@ from custom_components.lifesmart.core.client import (
     LifeSmartTCPClient,
 )
 from custom_components.lifesmart.core.const import (
+    CONF_LIFESMART_APPTOKEN,
+    CONF_LIFESMART_AUTH_METHOD,
+    CONF_LIFESMART_USERID,
+    CONF_LIFESMART_USERPASSWORD,
+    CONF_LIFESMART_USERTOKEN,
     DEVICE_DATA_KEY,
     DEVICE_FULLCLS_KEY,
     DEVICE_ID_KEY,
@@ -190,6 +196,107 @@ class TestBatch14Diagnostics:
 
         assert result["client_status"]["connected"] is None
         assert result["hub_info"]["type"] == "unknown"
+
+    @pytest.mark.asyncio
+    async def test_password_login_entry_hides_credentials_keeps_device_ids(self, hass):
+        """密码登录的云端 entry：凭据与 userid 被遮，设备 ID、hub ID 原样保留。"""
+        from custom_components.lifesmart.diagnostics import (
+            async_get_config_entry_diagnostics,
+            async_get_device_diagnostics,
+        )
+
+        secrets = {
+            CONF_LIFESMART_USERPASSWORD: "FAKE-userpassword",
+            CONF_LIFESMART_USERTOKEN: "FAKE-usertoken",
+            CONF_LIFESMART_APPTOKEN: "FAKE-apptoken",
+            CONF_LIFESMART_USERID: "FAKE-userid",
+        }
+        data = {
+            **create_mock_config_data(),
+            **secrets,
+            CONF_LIFESMART_AUTH_METHOD: "password",
+        }
+        entry = MockConfigEntry(
+            domain=DOMAIN, data=data, entry_id="batch14_password_diag"
+        )
+        client = create_mock_oapi_client(spec=LifeSmartOpenAPIClient)
+        hub = create_mock_hub([_device(me="FAKE-me", hub="FAKE-agt")], client)
+        hub.connection_type = CONN_CLASS_CLOUD_PUSH
+        attach_hub(hass, hub, entry)
+
+        result = await async_get_config_entry_diagnostics(hass, entry)
+
+        exported = json.dumps(result, ensure_ascii=False, default=str)
+        for key, secret in secrets.items():
+            assert result["config_entry"]["data"][key] == REDACTED
+            assert secret not in exported
+        assert result["config_entry"]["data"][CONF_LIFESMART_AUTH_METHOD] == "password"
+        assert result["hubs"] == [{"hub_id": "FAKE-agt"}]
+        assert result["devices"][0]["device_id"] == "FAKE-me"
+        assert result["devices"][0]["hub_id"] == "FAKE-agt"
+        assert entry.data[CONF_LIFESMART_USERPASSWORD] == "FAKE-userpassword"
+
+        device = SimpleNamespace(
+            identifiers={(DOMAIN, "FAKE-agt", "FAKE-me")},
+            name="HA Device",
+            model="Model",
+            manufacturer=None,
+            sw_version=None,
+            hw_version=None,
+            entry_type=None,
+            via_device_id=None,
+            area_id=None,
+            disabled_by=None,
+        )
+        device_diag = await async_get_device_diagnostics(hass, entry, device)
+        assert device_diag["device_info"]["identifiers"] == [
+            (DOMAIN, "FAKE-agt", "FAKE-me")
+        ]
+        assert device_diag["raw_device_data"]["device_id"] == "FAKE-me"
+        assert device_diag["raw_device_data"]["hub_id"] == "FAKE-agt"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("username", "password", "expected_username", "expected_password"),
+        [
+            ("admin", "admin", "admin", "admin"),
+            ("admin", "FAKE-local-pass", "admin", REDACTED),
+            ("FAKE-local-user", "admin", REDACTED, "admin"),
+            ("FAKE-local-user", "FAKE-local-pass", REDACTED, REDACTED),
+        ],
+    )
+    async def test_local_entry_keeps_only_vendor_default_login(
+        self, hass, username, password, expected_username, expected_password
+    ):
+        """本地 entry：账号与密码各自仅在等于缺省值 admin 时保留原值。"""
+        from custom_components.lifesmart.diagnostics import (
+            async_get_config_entry_diagnostics,
+        )
+
+        login = {CONF_USERNAME: username, CONF_PASSWORD: password}
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={
+                CONF_TYPE: CONN_CLASS_LOCAL_PUSH,
+                CONF_HOST: "192.0.2.20",
+                CONF_PORT: 8888,
+                **login,
+            },
+            options=login,
+            entry_id="batch14_local_login_diag",
+        )
+        client = create_autospec(LifeSmartTCPClient, instance=True)
+        type(client).is_connected = PropertyMock(return_value=True)
+        hub = create_mock_hub([_device()], client)
+        hub.connection_type = CONN_CLASS_LOCAL_PUSH
+        attach_hub(hass, hub, entry)
+
+        result = await async_get_config_entry_diagnostics(hass, entry)
+
+        for section in ("data", "options"):
+            exported = result["config_entry"][section]
+            assert exported[CONF_USERNAME] == expected_username
+            assert exported[CONF_PASSWORD] == expected_password
 
 
 class TestBatch14Remote:

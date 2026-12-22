@@ -13,12 +13,13 @@
 2. 参数代入后的整条消息、异常回溯与调用栈按文本扫描“键 + 分隔符 + 值”，覆盖 JSON
    字符串（含截断与嵌套转义）、签名原始串（key:value 或 key=value）与 f-string。
 
-判断依据是键名或“密码/令牌/签名”标签。写日志时，敏感值必须写成“键名 + 冒号或等号 + 值”，
+只遮 ``_CREDENTIAL_KEYS`` 列出的凭据键，键名须整体相等（忽略大小写）；设备标识、账号标识与
+厂商缺省密码对排障有用，一律原样写出。写日志时，凭据必须写成“键名 + 冒号或等号 + 值”，
 例如 ``_LOGGER.debug("usertoken: %s", value)``。以下写法识别不了，值会原样写出：
 
 - 旁边没有任何名字的裸值；
 - 键值对元组列表，如 ``[("usertoken", value)]``；
-- 标签与分隔符之间还夹着其他字的中文写法，如 ``令牌已更新为: 值``；
+- 键名不在列表中，包括中文标签，如 ``user_token: 值``、``令牌: 值``；
 - 键名与值之间没有分隔符，如 ``usertoken 值``。
 
 不要用 ``getChild`` 建子 logger：子 logger 没有挂 Filter，写出的内容不会脱敏。
@@ -34,32 +35,29 @@ from typing import Any
 # 与 homeassistant.components.diagnostics 的占位符一致
 REDACTED = "**REDACTED**"
 
-# 凭据：键名含其一
-_CREDENTIAL_PARTS = ("password", "passwd", "pwd")
-# 凭据：键名以其一结尾，如 usertoken、apptoken、user_token
-_CREDENTIAL_SUFFIXES = ("token", "tokens", "_sign", "-sign", "_signature", "-signature")
-# 凭据：键名或中文标签等于其一；sign 由凭据算出
-_CREDENTIAL_NAMES = frozenset({"sign", "signature", "密码", "令牌", "签名"})
+# 厂商缺省密码：本地登录 admin 账号的缺省密码为 admin。出处：《LifeSmart 云平台服务接口》
+# PDF 第 100 页、《LifeSmart 智慧中心本地web服务接口》PDF 第 49 页。
+# 凭据恰为此值时不遮，以便看出用户是否仍在用缺省密码
+VENDOR_DEFAULT_PASSWORD = "admin"
 
-# 身份与网络标识：与 diagnostics.TO_REDACT 的非凭据项一致；uid 是登录请求中的 userid
-_IDENTITY_NAMES = frozenset(
+# 凭据键名（小写），整体相等才算；sign 由凭据算出
+_CREDENTIAL_KEYS = frozenset(
     {
-        "userid",
-        "uid",
-        "username",
-        "email",
-        "phone",
-        "deviceid",
-        "serial",
-        "mac",
-        "ip",
+        "usertoken",
+        "apptoken",
+        "token",
+        "sign",
+        "password",
+        "userpassword",
+        "pwd",
+        "userpwd",
+        "userpwdraw",
     }
 )
 
-# 键名（或中文标签）、可选的收尾引号与括号、分隔符。量词用占有型，避免长文本回溯
+# 键名、可选的收尾引号与括号、分隔符。量词用占有型，避免长文本回溯
 _KEY_RE = re.compile(
-    r"(?:(?<![A-Za-z0-9_])(?<![A-Za-z0-9_]-)"
-    r"(?P<key>[A-Za-z0-9_]++(?:-[A-Za-z0-9_]++)*+)|(?P<label>密码|令牌|签名))"
+    r"(?<![A-Za-z0-9_])(?<![A-Za-z0-9_]-)([A-Za-z0-9_]++(?:-[A-Za-z0-9_]++)*+)"
     r"[\\\"')\]]*+\s*+(?:->|<-|=>|[:=：])\s*+"
 )
 _OPEN_QUOTE_RE = re.compile(r"(\\*+)([\"'])")
@@ -68,30 +66,17 @@ _ASCII_WORD_RE = re.compile(r"[A-Za-z0-9_]")
 _VALUE_FOLLOW_RE = re.compile(r"\s*+(?:[,}\])]|$)")
 _BRACKET_OR_QUOTE_RE = re.compile(r"[\[{(]|[\]})]|(?<!\\)(\\*+)([\"'])")
 _NULL_RE = re.compile(r"(?:None|null)(?=\s*+(?:[,}\])]|$))")
-_IDENTITY_VALUE_RE = re.compile(r"[^\s,&;}\])\"'\\]*+")
 # 无引号凭据的终点：换行，或下一个“,键:” / “&键=”
 _NEXT_KEY_RE = re.compile(
     r"[\r\n]|[,&;]\s*+[\\\"'(\[{]*+[A-Za-z0-9_.-]++[\\\"')\]]*+\s*+[:=]"
 )
 
 
-def _is_credential(key: str) -> bool:
-    """键名（小写）是否属于凭据。"""
-    return (
-        key in _CREDENTIAL_NAMES
-        or key.endswith(_CREDENTIAL_SUFFIXES)
-        or any(part in key for part in _CREDENTIAL_PARTS)
-    )
-
-
-def _is_sensitive_key(key: Any) -> bool:
-    """结构化数据的键是否需要替换其值。"""
+def _is_credential_key(key: Any) -> bool:
+    """结构化数据的键是否属于凭据。"""
     if isinstance(key, bytes):
         key = key.decode("utf-8", "replace")
-    if not isinstance(key, str):
-        return False
-    key = key.lower()
-    return key in _IDENTITY_NAMES or _is_credential(key)
+    return isinstance(key, str) and key.lower() in _CREDENTIAL_KEYS
 
 
 def _quoted_end(text: str, begin: int, quote: str, depth: int) -> int:
@@ -129,7 +114,7 @@ def _bracketed_end(text: str, begin: int) -> int:
     return len(text)
 
 
-def _value_span(text: str, pos: int, credential: bool) -> tuple[int, int]:
+def _value_span(text: str, pos: int) -> tuple[int, int]:
     """返回从 pos 开始的值的起止位置；空值与 None/null 返回空区间。
 
     无引号的凭据没有可靠的结束标记，宁可多遮：直到下一个键或行尾。
@@ -143,30 +128,29 @@ def _value_span(text: str, pos: int, credential: bool) -> tuple[int, int]:
         end = _bracketed_end(text, pos)
         if _VALUE_FOLLOW_RE.match(text, end):
             return pos, end
-    if not credential:
-        return pos, _IDENTITY_VALUE_RE.match(text, end).end()
     match = _NEXT_KEY_RE.search(text, end)
     return pos, match.start() if match else len(text)
 
 
 def redact_text(text: str) -> str:
-    """把文本中敏感键的值替换为占位符；没有敏感键时原样返回。"""
+    """把文本中凭据键的值替换为占位符；没有需要替换的值时原样返回。"""
     parts: list[str] = []
     copied = scan = 0
     while match := _KEY_RE.search(text, scan):
         scan = match.end()
-        key = (match["key"] or match["label"]).lower()
+        key = match[1].lower()
         # 转义换行（字面 \n）紧贴键名时，n 会被并入键名
         if match.start() and text[match.start() - 1] == "\\" and key[0] in "nrt":
             names = (key, key[1:])
         else:
             names = (key,)
-        credential = any(map(_is_credential, names))
-        if not credential and _IDENTITY_NAMES.isdisjoint(names):
+        if _CREDENTIAL_KEYS.isdisjoint(names):
             continue
-        start, end = _value_span(text, scan, credential)
+        start, end = _value_span(text, scan)
         if text.startswith(REDACTED, start):
             scan = start + len(REDACTED)
+        elif text[start:end] == VENDOR_DEFAULT_PASSWORD:
+            scan = end
         elif start < end:
             parts += (text[copied:start], REDACTED)
             copied = scan = end
@@ -196,10 +180,12 @@ def redact_value(value: Any) -> Any:
 
 
 def _redact_item(key: Any, item: Any) -> Any:
-    """脱敏一个键值对的值；敏感键的空值保留，便于看出凭据缺失。"""
-    if not _is_sensitive_key(key):
+    """脱敏一个键值对的值；凭据键的空值保留，便于看出凭据缺失，厂商缺省密码也保留。"""
+    if not _is_credential_key(key):
         return redact_value(item)
-    if item is None or (isinstance(item, str) and not item):
+    if item is None or (
+        isinstance(item, str) and item in ("", VENDOR_DEFAULT_PASSWORD)
+    ):
         return item
     return REDACTED
 
