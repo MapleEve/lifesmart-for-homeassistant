@@ -15,7 +15,6 @@ LifeSmart O(1)配置驱动IO处理器 - 零硬编码纯新架构
 """
 
 import datetime
-import logging
 from abc import ABC, abstractmethod
 from typing import Any, Optional
 
@@ -23,8 +22,9 @@ from .logic_processors import process_io_data, get_processor_registry
 from ...const import (
     UNLOCK_METHOD,
 )
+from ...log_redaction import get_logger
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 
 # ================= 配置驱动属性生成器 =================

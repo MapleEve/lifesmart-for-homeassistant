@@ -62,7 +62,6 @@
 由 @MapleEve 创建，作为 LifeSmart 集成的网络适应性优化核心组件。
 """
 
-import logging
 import random
 import time
 from datetime import datetime
@@ -81,8 +80,9 @@ from .const import (
     WS_LATENCY_THRESHOLD_GOOD,
     WS_LATENCY_THRESHOLD_POOR,
 )
+from .log_redaction import get_logger
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 _AUTO_NETWORK_MODE = "auto"
 _MANUAL_NETWORK_QUALITY_LEVELS = frozenset({"fast", "normal", "slow"})

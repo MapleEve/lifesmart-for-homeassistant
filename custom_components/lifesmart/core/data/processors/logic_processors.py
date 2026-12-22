@@ -14,19 +14,19 @@ LifeSmart O(1)直接映射处理器
 - 零硬编码设备逻辑
 """
 
-import logging
 import math
 import struct
 from abc import ABC, abstractmethod
 from typing import Any, Optional
 
+from ...log_redaction import get_logger
 from ..conversion import (
     convert_ieee754_float,
     get_io_friendly_val,
     get_io_friendly_val_spec,
 )
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 
 def _coerce_optional_int(raw_value: Any) -> int | None:

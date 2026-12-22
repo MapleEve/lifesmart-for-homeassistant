@@ -11,14 +11,14 @@
 
 import asyncio
 import inspect
-import logging
 import time
 from collections import defaultdict
 from typing import Any, Callable, Dict, Optional, Set
 
 from .const import CONCURRENCY_QUEUE_TIMEOUT
+from .log_redaction import get_logger
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 
 class ConcurrencyManager:

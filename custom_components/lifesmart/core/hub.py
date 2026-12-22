@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
@@ -65,13 +64,14 @@ from .const import (
 from .error_mapping import ERROR_CODE_MAPPING
 from .exceptions import LifeSmartAPIError, LifeSmartAuthError
 from .helpers import generate_unique_id
+from .log_redaction import get_logger
 from .network_quality_detector import NetworkQualityDetector, calculate_reconnect_delay
 from .resolver import get_device_resolver
 
 if TYPE_CHECKING:
     from .resolver.static_device_resolver import DeviceConfig, StaticDeviceResolver
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 
 def is_credential_error(err: Exception) -> bool:

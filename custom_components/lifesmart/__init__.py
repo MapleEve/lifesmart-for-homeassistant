@@ -5,7 +5,6 @@
 - async_unload_entry：卸载已转发的平台，成功后释放 hub。
 """
 
-import logging
 from collections.abc import Mapping
 from typing import Any
 
@@ -18,9 +17,10 @@ from homeassistant.helpers.typing import ConfigType
 from .core.const import DOMAIN, HUB_ID_KEY, SUPPORTED_PLATFORMS
 from .core.helpers import get_supported_platforms
 from .core.hub import LifeSmartConfigEntry, LifeSmartHub
+from .core.log_redaction import get_logger
 from .services import async_setup_services
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 # 只支持经 UI 创建的 config entry，不接受 YAML 配置。
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)

@@ -6,7 +6,6 @@
 """
 
 import asyncio
-import logging
 import re
 from typing import Callable, Any
 
@@ -16,9 +15,10 @@ from .protocol import LifeSmartPacketFactory, LifeSmartProtocol
 from ..client_base import LifeSmartClientBase
 from ..const import DOMAIN, TCP_CONNECT_TIMEOUT, TCP_READ_TIMEOUT, TCP_DEFAULT_TIMEOUT
 from ..data.conversion import normalize_device_names
+from ..log_redaction import get_logger
 from ..platform.platform_detection import safe_get
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 # _schg 推送路径: {agt}/me/ep/{devid}/m/{idx}
 # 兼容旧格式（省略 me 段）: {agt}/ep/{devid}/m/{idx}

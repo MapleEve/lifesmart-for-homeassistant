@@ -15,12 +15,13 @@ BitmaskPlatformMappingRegistry - 统一的bitmask→platform映射注册表
 - 可扩展设计：动态注册新bitmask配置
 """
 
-import logging
 import re
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Any, Pattern
 
-_LOGGER = logging.getLogger(__name__)
+from ..log_redaction import get_logger
+
+_LOGGER = get_logger(__name__)
 
 
 @dataclass
