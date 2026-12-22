@@ -225,13 +225,30 @@ class TestSceneA35Contracts:
             assert _a35_scene_entries(hass) == []
 
     @pytest.mark.asyncio
-    async def test_turn_on_sets_scene_by_name(self, hass: HomeAssistant):
-        """N38：scene.turn_on 以网关 ID 与场景名调用 SceneSet 一次。"""
+    async def test_turn_on_sets_scene_by_id(self, hass: HomeAssistant):
+        """N38：scene.turn_on 以网关 ID 与场景 ID 调用 SceneSet 一次（云平台 PDF p47）。"""
         client = _a35_client()
         async with _a35_loaded_scene_entry(hass, client):
             await _a35_turn_on(hass, _a35_entity_id(hass, _HUB_A, "s2"))
 
-            client.async_set_scene.assert_awaited_once_with(_HUB_A, "Away")
+            client.async_set_scene.assert_awaited_once_with(_HUB_A, "s2")
+
+    @pytest.mark.asyncio
+    async def test_same_name_scenes_activate_their_own_id(self, hass: HomeAssistant):
+        """两个同名场景各自触发自己的 ID。"""
+        client = _a35_client(
+            {
+                _HUB_A: [
+                    {"cls": "scene", "id": "s1", "name": "Home"},
+                    {"cls": "scene", "id": "s2", "name": "Home"},
+                ],
+                _HUB_B: [],
+            }
+        )
+        async with _a35_loaded_scene_entry(hass, client):
+            for scene_id in ("s2", "s1"):
+                await _a35_turn_on(hass, _a35_entity_id(hass, _HUB_A, scene_id))
+                client.async_set_scene.assert_awaited_with(_HUB_A, scene_id)
 
     @pytest.mark.parametrize(
         ("error", "translation_key", "reauth", "placeholders"),

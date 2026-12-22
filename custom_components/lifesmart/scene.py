@@ -2,7 +2,7 @@
 
 - 仅云端 entry 创建场景实体：对每个未排除的网关调用 SceneGet 取场景列表，
   只保留 cls 为 scene 的项；本地 entry 不创建场景实体。
-- 激活场景调用 SceneSet，按场景名称触发。
+- 激活场景调用 SceneSet，按场景 ID 触发。
 - 场景实体挂在所属网关设备下。
 
 作者: @MapleEve
@@ -68,7 +68,7 @@ async def async_setup_entry(
 
 
 class LifeSmartScene(LifeSmartEntity, Scene):
-    """LifeSmart 场景实体：激活时按场景名称调用 SceneSet。"""
+    """LifeSmart 场景实体：激活时按场景 ID 调用 SceneSet。"""
 
     def __init__(
         self,
@@ -80,10 +80,9 @@ class LifeSmartScene(LifeSmartEntity, Scene):
         super().__init__(entry)
         self._agt = agt
         self._scene_id = scene_id
-        self._scene_name = scene_name
         self._attr_unique_id = f"{agt}_scene_{scene_id}"
         self._attr_name = scene_name
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, agt)})
 
     async def async_activate(self, **kwargs: Any) -> None:
-        await self._async_run(self._client.async_set_scene(self._agt, self._scene_name))
+        await self._async_run(self._client.async_set_scene(self._agt, self._scene_id))

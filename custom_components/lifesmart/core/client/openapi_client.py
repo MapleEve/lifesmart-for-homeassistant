@@ -377,19 +377,21 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
     async def set_multi_eps_async(self, agt: str, me: str, io_list: list[dict]) -> int:
         """向设备端点同时发送多个IO口的命令。(API: EpsSet)
 
-        根据官方文档，此方法使用 EpsSet 接口，并将操作列表作为JSON字符串
-        在 'args' 参数中传递。
+        云平台服务接口 PDF p43-44：params 只有 args（另有可选的 nonVolatile、
+        bandResult），值是列表的 JSON 字符串；列表每一项参照 EpSet 的 params，
+        所以 agt、me 写在每一项里，不写在 params 顶层。
 
         Args:
             agt: 中枢ID。
             me: 设备ID。
             io_list: 一个包含多个IO设置的列表，
-                     例如: [{"idx": "DYN", "type": "0xff", "val": 123},
-                            {"idx": "RGBW", "type": "0x81", "val": 1}]
+                     例如: [{"idx": "RGBW", "type": 255, "val": 65535},
+                            {"idx": "DYN", "type": 128, "val": 0}]
         """
-        args_str = json.dumps(io_list)
-        params = {HUB_ID_KEY: agt, DEVICE_ID_KEY: me, "args": args_str}
-        response = await self._async_call_api("EpsSet", params, api_path="/api")
+        args = [{HUB_ID_KEY: agt, DEVICE_ID_KEY: me, **io} for io in io_list]
+        response = await self._async_call_api(
+            "EpsSet", {"args": self._dump_json_param(args)}, api_path="/api"
+        )
         return self._get_code_from_response(response, "EpsSet")
 
     async def get_epget_async(self, agt: str, me: str) -> dict[str, Any]:
@@ -575,31 +577,8 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         """
         return await self.set_multi_eps_async(agt, me, io_list)
 
-    async def _async_set_scene(self, agt: str, scene_name: str) -> int:
-        """
-        [云端实现] 激活一个场景。(API: SceneSet)
-
-        由于云端API需要场景ID而不是名字，这里会先获取场景列表，
-        根据场景名字查找对应的ID，然后触发场景。
-        """
-        # 首先获取场景列表以找到对应的场景ID
-        scenes = await self._async_get_scene_list(agt)
-
-        scene_id = next(
-            (
-                scene.get("id")
-                for scene in scenes
-                if scene.get("name") == scene_name
-            ),
-            None,
-        )
-        if not scene_id:
-            _LOGGER.error("未找到名为 '%s' 的场景", scene_name)
-            return -1
-
-        _LOGGER.info("找到场景 '%s'，ID: %s，正在触发...", scene_name, scene_id)
-
-        # 使用场景ID触发场景
+    async def _async_set_scene(self, agt: str, scene_id: str) -> int:
+        """[云端实现] 按场景 ID 激活场景。(API: SceneSet，云平台服务接口 PDF p47-48)"""
         response = await self._async_call_api(
             "SceneSet", {HUB_ID_KEY: agt, "id": scene_id}, api_path="/api"
         )
@@ -611,7 +590,7 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         me: str,
         category: str,
         brand: str,
-        keys: str,
+        keys: str | list[str],
         ai: str = "",
         idx: str = "",
     ) -> int:
@@ -624,7 +603,7 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
             DEVICE_ID_KEY: me,
             "category": category,
             "brand": brand,
-            "keys": keys,
+            "keys": self._dump_ir_keys(keys),
         }
 
         # 根据官方API文档，ai和idx二选一
@@ -644,17 +623,13 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         注意：此方法可能需要特殊权限，如果API不支持将返回错误。
         """
         # 由于缺乏具体的API文档，我们尝试使用可能的端点
-        try:
-            params = {
-                HUB_ID_KEY: agt,
-                "name": scene_name,
-                "actions": actions,
-            }
-            response = await self._async_call_api("SceneAdd", params, api_path="/api")
-            return self._get_code_from_response(response, "SceneAdd")
-        except LifeSmartAPIError as e:
-            _LOGGER.warning("场景创建可能不被支持: %s", e)
-            return -1
+        params = {
+            HUB_ID_KEY: agt,
+            "name": scene_name,
+            "actions": actions,
+        }
+        response = await self._async_call_api("SceneAdd", params, api_path="/api")
+        return self._get_code_from_response(response, "SceneAdd")
 
     async def _async_delete_scene(self, agt: str, scene_name: str) -> int:
         """
@@ -664,37 +639,26 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         根据场景名字查找对应的ID，然后删除场景。
         注意：此方法可能需要特殊权限，如果API不支持将返回错误。
         """
-        try:
-            # 首先获取场景列表以找到对应的场景ID
-            scenes = await self._async_get_scene_list(
-                agt
-            )  # 使用带缓存的场景列表获取方法
+        # 首先获取场景列表以找到对应的场景ID
+        scenes = await self._async_get_scene_list(agt)
 
-            scene_id = next(
-                (
-                    scene.get("id")
-                    for scene in scenes
-                    if scene.get("name") == scene_name
-                ),
-                None,
-            )
-            if not scene_id:
-                _LOGGER.error("未找到名为 '%s' 的场景", scene_name)
-                return -1
-
-            _LOGGER.info("找到场景 '%s'，ID: %s，正在删除...", scene_name, scene_id)
-
-            # 使用场景ID删除场景
-            params = {
-                HUB_ID_KEY: agt,
-                "id": scene_id,
-            }
-            response = await self._async_call_api("SceneDel", params, api_path="/api")
-            return self._get_code_from_response(response, "SceneDel")
-
-        except LifeSmartAPIError as e:
-            _LOGGER.warning("场景删除可能不被支持: %s", e)
+        scene_id = next(
+            (scene.get("id") for scene in scenes if scene.get("name") == scene_name),
+            None,
+        )
+        if not scene_id:
+            _LOGGER.error("未找到名为 '%s' 的场景", scene_name)
             return -1
+
+        _LOGGER.info("找到场景 '%s'，ID: %s，正在删除...", scene_name, scene_id)
+
+        # 使用场景ID删除场景
+        params = {
+            HUB_ID_KEY: agt,
+            "id": scene_id,
+        }
+        response = await self._async_call_api("SceneDel", params, api_path="/api")
+        return self._get_code_from_response(response, "SceneDel")
 
     async def _async_get_scene_list(self, agt: str) -> list[dict[str, Any]]:
         """
@@ -722,17 +686,13 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         [云端实现] 修改设备图标。
         注意：此功能可能需要特殊权限，如果API不支持将返回错误。
         """
-        try:
-            # 尝试使用可能的API端点进行设备图标修改
-            params = {
-                DEVICE_ID_KEY: device_id,
-                "icon": icon,
-            }
-            response = await self._async_call_api("EpSetIcon", params, api_path="/api")
-            return self._get_code_from_response(response, "EpSetIcon")
-        except LifeSmartAPIError as e:
-            _LOGGER.warning("设备图标修改可能不被支持: %s", e)
-            return -1
+        # 尝试使用可能的API端点进行设备图标修改
+        params = {
+            DEVICE_ID_KEY: device_id,
+            "icon": icon,
+        }
+        response = await self._async_call_api("EpSetIcon", params, api_path="/api")
+        return self._get_code_from_response(response, "EpSetIcon")
 
     async def _async_set_device_eeprom(
         self, device_id: str, key: str, value: Any
@@ -741,19 +701,13 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         [云端实现] 设置设备EEPROM。
         注意：此功能可能需要特殊权限，如果API不支持将返回错误。
         """
-        try:
-            params = {
-                DEVICE_ID_KEY: device_id,
-                "key": key,
-                "value": value,
-            }
-            response = await self._async_call_api(
-                "EpSetEeprom", params, api_path="/api"
-            )
-            return self._get_code_from_response(response, "EpSetEeprom")
-        except LifeSmartAPIError as e:
-            _LOGGER.warning("设备EEPROM设置可能不被支持: %s", e)
-            return -1
+        params = {
+            DEVICE_ID_KEY: device_id,
+            "key": key,
+            "value": value,
+        }
+        response = await self._async_call_api("EpSetEeprom", params, api_path="/api")
+        return self._get_code_from_response(response, "EpSetEeprom")
 
     async def _async_add_device_timer(
         self, device_id: str, cron_info: str, key: str
@@ -762,68 +716,53 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         [云端实现] 为设备添加定时器。
         注意：此功能可能需要特殊权限，如果API不支持将返回错误。
         """
-        try:
-            params = {
-                DEVICE_ID_KEY: device_id,
-                "cron": cron_info,
-                "key": key,
-            }
-            response = await self._async_call_api("EpAddTimer", params, api_path="/api")
-            return self._get_code_from_response(response, "EpAddTimer")
-        except LifeSmartAPIError as e:
-            _LOGGER.warning("设备定时器添加可能不被支持: %s", e)
-            return -1
+        params = {
+            DEVICE_ID_KEY: device_id,
+            "cron": cron_info,
+            "key": key,
+        }
+        response = await self._async_call_api("EpAddTimer", params, api_path="/api")
+        return self._get_code_from_response(response, "EpAddTimer")
 
     async def _async_ir_control(self, device_id: str, options: dict) -> int:
         """
         [云端实现] 通过SuperBowl红外API控制红外设备。
         使用documented SendKeys或SendACKeys API根据设备类型发送控制命令。
         """
-        try:
-            # 从options中提取必要参数
-            agt = options.get("agt")
-            me = options.get("me") or device_id
-            category = options.get("category")
-            brand = options.get("brand")
+        # 从options中提取必要参数
+        agt = options.get("agt")
+        me = options.get("me") or device_id
+        category = options.get("category")
+        brand = options.get("brand")
 
-            if not all([agt, category, brand]):
-                _LOGGER.error(
-                    "红外控制缺少必要参数: agt=%s, category=%s, brand=%s",
-                    agt,
-                    category,
-                    brand,
-                )
-                return -1
-
-            # 确保options中包含正确的me参数
-            options = dict(options)  # 创建副本避免修改原始字典
-            options["me"] = me
-
-            # 如果是空调类型，使用SendACKeys API
-            if category == "ac":
-                return await self._send_ac_keys_api(options)
-            else:
-                # 普通设备使用SendKeys API
-                return await self._send_ir_keys_api(options)
-
-        except LifeSmartAPIError as e:
-            _LOGGER.error("红外设备控制失败: %s", e)
+        if not all([agt, category, brand]):
+            _LOGGER.error(
+                "红外控制缺少必要参数: agt=%s, category=%s, brand=%s",
+                agt,
+                category,
+                brand,
+            )
             return -1
+
+        # 确保options中包含正确的me参数
+        options = dict(options)  # 创建副本避免修改原始字典
+        options["me"] = me
+
+        # 如果是空调类型，使用SendACKeys API
+        if category == "ac":
+            return await self._send_ac_keys_api(options)
+        else:
+            # 普通设备使用SendKeys API
+            return await self._send_ir_keys_api(options)
 
     async def _send_ir_keys_api(self, options: dict) -> int:
         """发送普通红外按键API调用。"""
-        keys = options.get("keys", "POWER")
-        if isinstance(keys, list):
-            keys_str = json.dumps(keys)
-        else:
-            keys_str = f'["{keys}"]'
-
         send_params = {
             "agt": options["agt"],
             "me": options["me"],
             "category": options["category"],
             "brand": options["brand"],
-            "keys": keys_str,
+            "keys": self._dump_ir_keys(options.get("keys", "POWER")),
         }
 
         # 如果指定了ai参数，使用已有遥控器
@@ -875,80 +814,67 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         根据文档，此API用于发射获取到的红外码数据，且必须提供超级碗
         agt 和 me。没有 agt 时不能构造合法请求。
         """
-        try:
-            agt = ""
-            me = device_id
-            raw_codes = ir_data
+        agt = ""
+        me = device_id
+        raw_codes = ir_data
 
-            if isinstance(ir_data, dict):
-                agt = str(ir_data.get("agt") or "")
-                me = str(ir_data.get("me") or device_id)
-                raw_codes = ir_data.get(
-                    "codes", ir_data.get("data", ir_data.get("keys", b""))
-                )
-
-            if not agt:
-                _LOGGER.error(
-                    "SendCodes requires documented SuperBowl agt; refusing to send "
-                    "raw IR code for me=%s without agt",
-                    me,
-                )
-                return -1
-
-            # 准备红外码数据格式
-            if isinstance(raw_codes, str):
-                keys_data = raw_codes
-            elif isinstance(raw_codes, bytes):
-                hex_data = raw_codes.hex().upper()
-                keys_data = json.dumps(
-                    [{"param": {"data": hex_data, "type": IR_CODE_TYPE_STANDARD}}]
-                )
-            elif isinstance(raw_codes, list):
-                if raw_codes and all(isinstance(item, dict) for item in raw_codes):
-                    keys_data = json.dumps(raw_codes)
-                else:
-                    hex_data = "".join(f"{int(b):02X}" for b in raw_codes)
-                    keys_data = json.dumps(
-                        [{"param": {"data": hex_data, "type": IR_CODE_TYPE_STANDARD}}]
-                    )
-            else:
-                hex_data = str(raw_codes)
-                keys_data = json.dumps(
-                    [{"param": {"data": hex_data, "type": IR_CODE_TYPE_STANDARD}}]
-                )
-
-            params = {
-                "agt": agt,
-                "me": me,
-                "keys": keys_data,
-            }
-
-            response = await self._async_call_api(
-                "SendCodes", params, api_path="/irapi"
+        if isinstance(ir_data, dict):
+            agt = str(ir_data.get("agt") or "")
+            me = str(ir_data.get("me") or device_id)
+            raw_codes = ir_data.get(
+                "codes", ir_data.get("data", ir_data.get("keys", b""))
             )
-            return self._get_code_from_response(response, "SendCodes")
 
-        except LifeSmartAPIError as e:
-            _LOGGER.error("原始红外码发送失败: %s", e)
+        if not agt:
+            _LOGGER.error(
+                "SendCodes requires documented SuperBowl agt; refusing to send "
+                "raw IR code for me=%s without agt",
+                me,
+            )
             return -1
+
+        # 准备红外码数据格式
+        if isinstance(raw_codes, str):
+            keys_data = raw_codes
+        elif isinstance(raw_codes, bytes):
+            hex_data = raw_codes.hex().upper()
+            keys_data = json.dumps(
+                [{"param": {"data": hex_data, "type": IR_CODE_TYPE_STANDARD}}]
+            )
+        elif isinstance(raw_codes, list):
+            if raw_codes and all(isinstance(item, dict) for item in raw_codes):
+                keys_data = json.dumps(raw_codes)
+            else:
+                hex_data = "".join(f"{int(b):02X}" for b in raw_codes)
+                keys_data = json.dumps(
+                    [{"param": {"data": hex_data, "type": IR_CODE_TYPE_STANDARD}}]
+                )
+        else:
+            hex_data = str(raw_codes)
+            keys_data = json.dumps(
+                [{"param": {"data": hex_data, "type": IR_CODE_TYPE_STANDARD}}]
+            )
+
+        params = {
+            "agt": agt,
+            "me": me,
+            "keys": keys_data,
+        }
+
+        response = await self._async_call_api("SendCodes", params, api_path="/irapi")
+        return self._get_code_from_response(response, "SendCodes")
 
     async def _async_ir_raw_control(self, device_id: str, raw_data: str) -> int:
         """
         [云端实现] 发送原始红外控制数据。
         注意：此功能可能需要特殊权限，如果API不支持将返回错误。
         """
-        try:
-            params = {
-                DEVICE_ID_KEY: device_id,
-                "rawdata": raw_data,
-            }
-            response = await self._async_call_api(
-                "IrRawControl", params, api_path="/irapi"
-            )
-            return self._get_code_from_response(response, "IrRawControl")
-        except LifeSmartAPIError as e:
-            _LOGGER.warning("红外原始控制可能不被支持: %s", e)
-            return -1
+        params = {
+            DEVICE_ID_KEY: device_id,
+            "rawdata": raw_data,
+        }
+        response = await self._async_call_api("IrRawControl", params, api_path="/irapi")
+        return self._get_code_from_response(response, "IrRawControl")
 
     async def _async_get_ir_remote_list(self, agt: str) -> dict[str, Any]:
         """
@@ -991,6 +917,26 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         if not self._region or self._region.upper() == "AUTO":
             return "https://api.ilifesmart.com/app"
         return f"https://api.{self._region.lower()}.ilifesmart.com/app"
+
+    @staticmethod
+    def _dump_json_param(value: list) -> str:
+        """把列表参数转成 JSON 字符串；与 PDF 签名范例一致，不含空格。"""
+        return json.dumps(value, separators=(",", ":"))
+
+    @classmethod
+    def _dump_ir_keys(cls, keys: str | list[str]) -> str:
+        """把按键转成 SendKeys 要求的 JSON 列表字符串（超级碗 PDF p20-22）。
+
+        已经是 JSON 列表的字符串原样使用，其他字符串视为单个按键名。
+        """
+        if isinstance(keys, list):
+            return cls._dump_json_param(keys)
+        try:
+            if isinstance(json.loads(keys), list):
+                return keys
+        except json.JSONDecodeError:
+            pass
+        return cls._dump_json_param([keys])
 
     @staticmethod
     def _get_code_from_response(response: dict, method_name: str) -> int:

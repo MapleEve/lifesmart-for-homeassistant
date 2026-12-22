@@ -540,6 +540,12 @@
     },
     "non_volatile_unsupported": {
       "message": "该配置需要掉电保存（nonVolatile），本地 TCP 连接不支持此参数。"
+    },
+    "scene_not_found": {
+      "message": "该中枢下没有名为“{name}”的场景。"
+    },
+    "scene_name_ambiguous": {
+      "message": "该中枢下有多个名为“{name}”的场景（ID：{ids}），请改用场景 ID。"
     }
   }
 }

@@ -357,11 +357,15 @@ async def test_openapi_leftover_success_and_error_wrappers(hass):
         raise LifeSmartAPIError("unsupported")
 
     client._async_call_api = api_error
-    assert await client._async_delete_scene("agt", "Scene") == -1
-    assert await client._async_change_device_icon("me", "icon") == -1
-    assert await client._async_set_device_eeprom("me", "key", "value") == -1
-    assert await client._async_add_device_timer("me", "* * * * *", "P1") == -1
-    assert await client._async_ir_raw_control("me", "raw") == -1
+    for method, args in (
+        ("_async_delete_scene", ("agt", "Scene")),
+        ("_async_change_device_icon", ("me", "icon")),
+        ("_async_set_device_eeprom", ("me", "key", "value")),
+        ("_async_add_device_timer", ("me", "* * * * *", "P1")),
+        ("_async_ir_raw_control", ("me", "raw")),
+    ):
+        with pytest.raises(LifeSmartAPIError, match="unsupported"):
+            await getattr(client, method)(*args)
 
     client._async_call_api = AsyncMock(return_value={"code": "0"})
     assert (

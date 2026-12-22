@@ -525,9 +525,9 @@ class LifeSmartPacketFactory:
         args = {"opt": opt, "id": f"AI_IR_{devid}"}
         return self._build_packet(args, act="RunA", node_suffix="/ai")
 
-    def build_set_scene_packet(self, scene_name: str) -> bytes:
+    def build_set_scene_packet(self, scene_id: str) -> bytes:
         """构建运行场景（通过RunA执行AI场景）的指令包。"""
-        args = {"id": scene_name}
+        args = {"id": scene_id}
         return self._build_packet(args, act="RunA", node_suffix="/ai")
 
     def build_send_code_packet(self, devid: str, data: list | bytes) -> bytes:

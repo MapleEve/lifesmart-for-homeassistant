@@ -140,13 +140,14 @@ LifeSmart 客户端抽象基类模块 (Abstract Base Class Module)
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from typing import Any
 
 from homeassistant.components.climate import HVACMode
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from . import const as lifesmart_const
-from .const import HTTP_TIMEOUT
+from .const import DOMAIN, HTTP_TIMEOUT
 from .config.device_specs import (
     REVERSE_F_HVAC_MODE_MAP,
     REVERSE_LIFESMART_CP_AIR_HVAC_MODE_MAP,
@@ -537,7 +538,7 @@ class LifeSmartClientBase(ABC):
         """
         return await self._async_send_multi_command(agt, me, io_list)
 
-    async def async_set_scene(self, agt: str, scene_name: str) -> int:
+    async def async_set_scene(self, agt: str, scene_id: str) -> int:
         """
         激活场景的公共接口 - 智能场景控制
 
@@ -546,12 +547,38 @@ class LifeSmartClientBase(ABC):
 
         Args:
             agt (str): 智慧中心ID，场景所属的中心
-            scene_name (str): 场景名称，必须是已存在的场景
+            scene_id (str): 场景 ID；只有名称时先用 async_get_scene_id 查出 ID
 
         Returns:
             int: 场景激活状态码，0表示场景成功触发
         """
-        return await self._async_set_scene(agt, scene_name)
+        return await self._async_set_scene(agt, scene_id)
+
+    async def async_get_scene_id(self, agt: str, scene_name: str) -> str:
+        """按名称查出场景 ID；没有匹配或有多个同名场景时报错，不任选其一。"""
+        scene_ids = {
+            str(scene["id"])
+            for scene in await self._async_get_scene_list(agt)
+            if isinstance(scene, Mapping)
+            and scene.get("name") == scene_name
+            and scene.get("id")
+        }
+        if not scene_ids:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="scene_not_found",
+                translation_placeholders={"name": scene_name},
+            )
+        if len(scene_ids) > 1:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="scene_name_ambiguous",
+                translation_placeholders={
+                    "name": scene_name,
+                    "ids": ", ".join(sorted(scene_ids)),
+                },
+            )
+        return scene_ids.pop()
 
     async def async_send_ir_key(
         self,
@@ -559,7 +586,7 @@ class LifeSmartClientBase(ABC):
         me: str,
         category: str,
         brand: str,
-        keys: str,
+        keys: str | list[str],
         ai: str = "",
         idx: str = "",
     ) -> int:
@@ -574,7 +601,8 @@ class LifeSmartClientBase(ABC):
             me (str): 红外发射器设备ID
             category (str): 设备类别（如 "air_conditioner", "tv"）
             brand (str): 设备品牌
-            keys (str): 按键列表的JSON字符串
+            keys (str | list[str]): 按键列表，或按键列表的 JSON 字符串；
+                线上格式由各客户端自己转换
             ai (str, optional): 虚拟遥控器ID（与idx二选一）
             idx (str, optional): 通用码库索引（与ai二选一）
 
@@ -910,8 +938,8 @@ class LifeSmartClientBase(ABC):
         pass
 
     @abstractmethod
-    async def _async_set_scene(self, agt: str, scene_name: str) -> int:
-        """[抽象方法] 激活一个场景。"""
+    async def _async_set_scene(self, agt: str, scene_id: str) -> int:
+        """[抽象方法] 按场景 ID 激活一个场景。"""
         pass
 
     @abstractmethod
@@ -921,7 +949,7 @@ class LifeSmartClientBase(ABC):
         me: str,
         category: str,
         brand: str,
-        keys: str,
+        keys: str | list[str],
         ai: str = "",
         idx: str = "",
     ) -> int:

@@ -436,21 +436,19 @@ class LifeSmartTCPClient(LifeSmartClientBase):
         pkt = self._factory.build_multi_epset_packet(me, io_list)
         return await self._send_packet(pkt)
 
-    async def _async_set_scene(self, agt: str, scene_name: str) -> int:
+    async def _async_set_scene(self, agt: str, scene_id: str) -> int:
         """
         [本地实现] 激活一个本地场景。
         本地协议中场景通过RunA方式执行，类似红外控制的方式。
         """
         try:
-            _LOGGER.info("通过RunA方式执行本地场景: %s", scene_name)
+            _LOGGER.info("通过RunA方式执行本地场景: %s", scene_id)
             # 使用RunA方式执行场景，类似红外码执行的方式
-            result = await self.set_scene_async(scene_name)
+            result = await self.set_scene_async(scene_id)
             if result != 0:
                 from homeassistant.exceptions import HomeAssistantError
 
-                raise HomeAssistantError(
-                    f"Failed to execute scene {scene_name} via RunA"
-                )
+                raise HomeAssistantError(f"Failed to execute scene {scene_id} via RunA")
             return result
         except Exception as e:
             _LOGGER.error("本地场景执行失败: %s", e)
@@ -458,13 +456,17 @@ class LifeSmartTCPClient(LifeSmartClientBase):
 
             raise HomeAssistantError(f"Local scene execution failed: {e}") from e
 
+    async def async_get_scene_id(self, agt: str, scene_name: str) -> str:
+        """[本地实现] 本地协议查不到场景列表，名称照旧直接当 ID 发送。"""
+        return scene_name
+
     async def _async_send_ir_key(
         self,
         agt: str,
         me: str,
         category: str,
         brand: str,
-        keys: str,
+        keys: str | list[str],
         ai: str = "",
         idx: str = "",
     ) -> int:
@@ -624,9 +626,9 @@ class LifeSmartTCPClient(LifeSmartClientBase):
         pkt = self._factory.build_ir_control_packet(devid, opt)
         return await self._send_packet(pkt)
 
-    async def set_scene_async(self, scene_name: str) -> int:
+    async def set_scene_async(self, scene_id: str) -> int:
         """通过RunA方式执行本地场景。"""
-        pkt = self._factory.build_set_scene_packet(scene_name)
+        pkt = self._factory.build_set_scene_packet(scene_id)
         return await self._send_packet(pkt)
 
     async def send_ir_code_async(self, devid: str, data: list | bytes) -> int:

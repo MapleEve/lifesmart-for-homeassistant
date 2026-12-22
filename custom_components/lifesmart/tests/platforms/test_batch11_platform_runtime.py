@@ -588,7 +588,7 @@ class TestBatch11RemoteSceneRuntime:
 
     @pytest.mark.asyncio
     async def test_scene_activate_calls_set_scene_and_maps_command_errors(self, hass):
-        """激活场景调用 async_set_scene(agt, 场景名)，错误经 async_run_command 映射。"""
+        """激活场景调用 async_set_scene(agt, 场景 ID)，错误经 async_run_command 映射。"""
         from custom_components.lifesmart.scene import LifeSmartScene
 
         client = SimpleNamespace(
@@ -603,7 +603,8 @@ class TestBatch11RemoteSceneRuntime:
         assert scene.device_info["identifiers"] == {(DOMAIN, "hub1")}
 
         await scene.async_activate()
-        client.async_set_scene.assert_awaited_once_with("hub1", "Morning")
+        # SceneSet 只收场景 id（云平台服务接口 PDF p47）
+        client.async_set_scene.assert_awaited_once_with("hub1", "7")
 
         with pytest.raises(HomeAssistantError) as exc_info:
             await scene.async_activate()
