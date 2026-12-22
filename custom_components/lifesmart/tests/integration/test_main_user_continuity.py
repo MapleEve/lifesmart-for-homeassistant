@@ -1,0 +1,444 @@
+"""main 老用户升级后的实体延续对照。
+
+main 的实体集合取自 tests/utils/main_entity_baseline.py（由 main 自己的代码算出）。
+
+- 集合对照：main 有而本线没有的实体必须严格等于 KNOWN_DIFFERENCES。新的丢失会失败，
+  后续批次恢复了实体却没有删清单也会失败。
+- 注册表延续：用 main 的 unique_id 预登记自定义 entity_id，装载后 entity_id 不变、可用。
+- 推送到达：对延续的实体发一条走真实路径的推送，状态随之变化。
+"""
+
+import asyncio
+from dataclasses import dataclass
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from homeassistant.config_entries import CONN_CLASS_LOCAL_PUSH, ConfigEntryState
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_PORT,
+    CONF_TYPE,
+    CONF_USERNAME,
+    STATE_UNAVAILABLE,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.lifesmart.core.client.protocol import LifeSmartProtocol
+from custom_components.lifesmart.core.const import DOMAIN
+from custom_components.lifesmart.core.hub import LifeSmartStateManager
+from ..utils.main_entity_baseline import (
+    MAIN_ENTITY_CASES,
+    MAIN_ENTITY_CASES_BY_NAME,
+    MainEntityCase,
+)
+from ..utils.typed_factories import create_mock_config_data
+
+CLOUD_AGT = "AGT_CLOUD"
+LOCAL_NODE = "AGT_LOCAL"
+# 8888 登录回包给出的 agt 带 /me 后缀
+LOCAL_AGT = f"{LOCAL_NODE}/me"
+
+
+# ==================== 已知差异清单 ====================
+
+
+@dataclass(frozen=True)
+class KnownDifference:
+    """一条 main 有而本线没有的实体差异。"""
+
+    # 处理方式与原因
+    handling: str
+    # 依据的规格 PDF 页码；PDF 没有该型号时说明
+    pdf: str
+    # 处理批次；「说明」表示无法保留，写进发布说明
+    batch: str
+    # 用例名 → 丢失的「平台:IO 后缀」（空格分隔，整机实体后缀为空串）
+    lost: dict[str, str]
+
+
+KNOWN_DIFFERENCES: tuple[KnownDifference, ...] = (
+    KnownDifference(
+        handling="恢复原实体：门锁的二元 EVTLO 与 ALM",
+        pdf="p50-52",
+        batch="D1",
+        lost={
+            **{
+                f"cloud {model}": "binary_sensor:EVTLO binary_sensor:ALM"
+                for model in (
+                    "SL_LK_GTM",
+                    "SL_LK_AG",
+                    "SL_LK_SG",
+                    "SL_LK_YL",
+                    "SL_LK_SWIFTE",
+                    "SL_LK_TY",
+                    "SL_LK_DJ",
+                    "SL_P_BDLK",
+                    "OD_JIUWANLI_LOCK1",
+                )
+            },
+            # SL_LK_LS 的二元 ALM 本线已有
+            "cloud SL_LK_LS": "binary_sensor:EVTLO",
+            "8888 SL_LK_YL_V1": "binary_sensor:EVTLO binary_sensor:ALM",
+        },
+    ),
+    KnownDifference(
+        handling="V_FRESH_P 的温控实体，本线为开关 O 与传感器 F1、F2、T",
+        pdf="p60",
+        batch="D1",
+        lost={"cloud V_FRESH_P": "climate:"},
+    ),
+    KnownDifference(
+        handling="V_IND_S 有 P1 时的开关，本线为传感器 P1",
+        pdf="PDF 没有 V_IND_S 的表",
+        batch="D1",
+        lost={"cloud V_IND_S": "switch:P1"},
+    ),
+    KnownDifference(
+        handling="无法保留：恒星/辰星一键的 P2、二键的 P3 是只读电量",
+        pdf="p12",
+        batch="说明",
+        lost={
+            "cloud SL_SW_ND1": "switch:P2",
+            "cloud SL_MC_ND1": "switch:P2",
+            "cloud SL_SW_ND2": "switch:P3",
+            "cloud SL_MC_ND2": "switch:P3",
+        },
+    ),
+    KnownDifference(
+        handling="无法保留：SL_SW_DM1 的开关 P1 与灯重复，P3 是只读的移动检测",
+        pdf="p14",
+        batch="说明",
+        lost={
+            "cloud SL_SW_DM1": "switch:P1 switch:P3",
+            "cloud SL_SW_DM1 fullCls_V1": "switch:P1 switch:P3",
+            "cloud SL_SW_DM1 fullCls_V2": "switch:P1",
+            "cloud SL_SW_DM1 fullCls_V3": "switch:P1",
+            "8888 SL_SW_DM1_V1": "switch:P1 switch:P3",
+            "8888 SL_SW_DM1_V2": "switch:P1",
+            "8888 SL_SW_DM1_V3": "switch:P1",
+            "8888 SL_SW_DM1": "switch:P1",
+        },
+    ),
+    KnownDifference(
+        handling="无法保留：SL_SC_BB_V2 的 P1 是按键事件，本线为事件实体",
+        pdf="p17",
+        batch="说明",
+        lost={"cloud SL_SC_BB_V2": "binary_sensor:P1"},
+    ),
+    KnownDifference(
+        handling="无法保留：SL_SC_CH 的 P3 是可控的警报音，本线为开关",
+        pdf="p39",
+        batch="说明",
+        lost={"cloud SL_SC_CH": "sensor:P3"},
+    ),
+    KnownDifference(
+        handling="无法保留：SL_SC_CP、SL_SC_CN 的 P2 是可写的告警门限，本线为数值实体",
+        pdf="p39、p46",
+        batch="说明",
+        lost={"cloud SL_SC_CP": "sensor:P2", "cloud SL_SC_CN": "sensor:P2"},
+    ),
+    KnownDifference(
+        handling="无法保留：V_485_P 的 P1 是只读数值，本线为传感器",
+        pdf="p66",
+        batch="说明",
+        lost={"cloud V_485_P": "switch:P1"},
+    ),
+    KnownDifference(
+        # main 只看 devtype：8888 去掉了 cls 的后缀，云端可能只在 fullCls 里带版本
+        handling=(
+            "无法保留：main 把 8888 的 SL_P_V2、云端 devtype 为 SL_P 且 fullCls 为 "
+            "SL_P_V2 的设备当 SL_P，按 P1 建出该型号没有的状态口"
+        ),
+        pdf="p27-28",
+        batch="说明",
+        lost={
+            "cloud SL_P fullCls_V2 free": (
+                "binary_sensor:P5 binary_sensor:P6 binary_sensor:P7"
+            ),
+            "8888 SL_P_V2 free": "binary_sensor:P5 binary_sensor:P6 binary_sensor:P7",
+        },
+    ),
+    KnownDifference(
+        handling=(
+            "无法保留：SL_P_V2（8888，以及云端 devtype 为 SL_P 且 fullCls 为 SL_P_V2）"
+            "是窗帘控制器，P2~P4 是开、关、停，本线为一个窗帘"
+        ),
+        pdf="p27-28",
+        batch="说明",
+        lost={
+            "cloud SL_P fullCls_V2 mode8": "switch:P2 switch:P3 switch:P4",
+            "8888 SL_P_V2 mode8": "switch:P2 switch:P3 switch:P4",
+        },
+    ),
+)
+
+
+# ==================== 装载辅助 ====================
+
+
+def _cloud_device(case: MainEntityCase) -> dict[str, Any]:
+    """云端设备：型号字段为接口原值。"""
+    return {
+        **case.reported,
+        "agt": CLOUD_AGT,
+        "me": case.me,
+        "name": case.name,
+        "data": case.data,
+    }
+
+
+def _agt(case: MainEntityCase) -> str:
+    return LOCAL_AGT if case.is_local else CLOUD_AGT
+
+
+def _packet(payload: dict[str, Any]) -> bytes:
+    return LifeSmartProtocol().encode([{}, payload])
+
+
+def _login_packet() -> bytes:
+    node = {"base": [0, LOCAL_NODE], "agt": [0, LOCAL_AGT]}
+    return _packet({"ret": [0, 0, 0, 0, node], "act": "Login"})
+
+
+def _device_table_packet(cases: list[MainEntityCase]) -> bytes:
+    eps = {
+        case.me: {
+            **case.reported,
+            "name": case.name,
+            "_chd": {"m": {"_chd": case.data}},
+        }
+        for case in cases
+    }
+    return _packet({"ret": [0, {"eps": eps}]})
+
+
+def _push_packet(me: str, io_key: str, change: dict[str, Any]) -> bytes:
+    return _packet({"_schg": {f"{LOCAL_AGT}/ep/{me}/m/{io_key}": {"chg": change}}})
+
+
+async def _setup_cloud(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    client: MagicMock,
+    cases: list[MainEntityCase],
+):
+    """经模拟云端客户端装载 entry，返回 hub 交给 WebSocket 管理器的推送入口。"""
+    client.async_get_all_devices.return_value = [_cloud_device(case) for case in cases]
+    with patch(
+        "custom_components.lifesmart.core.hub.LifeSmartStateManager",
+        return_value=MagicMock(spec=LifeSmartStateManager),
+    ) as state_manager_class:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    return state_manager_class.call_args.kwargs["push_callback"]
+
+
+async def _setup_local(
+    hass: HomeAssistant, entry: MockConfigEntry, cases: list[MainEntityCase]
+) -> asyncio.StreamReader:
+    """经真实 LifeSmartTCPClient 解析设备表帧装载 entry，返回可继续喂帧的 reader。"""
+    reader = asyncio.StreamReader()
+    writer = MagicMock()
+    writer.drain = AsyncMock()
+    writer.wait_closed = AsyncMock()
+    writer.is_closing.return_value = False
+    reader.feed_data(_login_packet() + _device_table_packet(cases))
+    with patch("asyncio.open_connection", new=AsyncMock(return_value=(reader, writer))):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    return reader
+
+
+def _make_entry(hass: HomeAssistant, *, is_local: bool) -> MockConfigEntry:
+    data = (
+        {
+            CONF_TYPE: CONN_CLASS_LOCAL_PUSH,
+            CONF_HOST: "192.168.1.100",
+            CONF_PORT: 8888,
+            CONF_USERNAME: "admin",
+            CONF_PASSWORD: "password",
+        }
+        if is_local
+        else create_mock_config_data()
+    )
+    entry = MockConfigEntry(domain=DOMAIN, data=data, entry_id="continuity")
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def _wait_for_state(hass: HomeAssistant, entity_id: str, expected: str) -> None:
+    """等待实体变为期望状态；5 秒内没有到达时超时失败。"""
+    async with asyncio.timeout(5):
+        while hass.states.get(entity_id).state != expected:
+            await asyncio.sleep(0.01)
+
+
+# ==================== 集合对照 ====================
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_local", [False, True], ids=["cloud", "8888"])
+async def test_missing_main_entities_equal_known_differences(
+    hass: HomeAssistant, mock_client: MagicMock, caplog, is_local
+):
+    """main 集合减本线集合严格等于差异清单。"""
+    cases = [case for case in MAIN_ENTITY_CASES if case.is_local is is_local]
+    entry = _make_entry(hass, is_local=is_local)
+    if is_local:
+        await _setup_local(hass, entry, cases)
+    else:
+        await _setup_cloud(hass, entry, mock_client, cases)
+
+    assert "Error while setting up lifesmart platform for" not in caplog.text
+    assert "does not generate unique IDs" not in caplog.text
+    registered = {
+        (reg_entry.domain, reg_entry.unique_id)
+        for reg_entry in er.async_entries_for_config_entry(
+            er.async_get(hass), entry.entry_id
+        )
+    }
+    missing = {
+        case.name: lost
+        for case in cases
+        if (
+            lost := {
+                f"{platform}:{suffix}"
+                for platform, suffix in case.main_entities
+                if (platform, case.main_unique_id(_agt(case), suffix)) not in registered
+            }
+        )
+    }
+    expected = {
+        name: set(lost.split())
+        for difference in KNOWN_DIFFERENCES
+        for name, lost in difference.lost.items()
+        if MAIN_ENTITY_CASES_BY_NAME[name].is_local is is_local
+    }
+    assert missing == expected
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+def test_known_differences_are_consistent_with_main_baseline():
+    """差异清单只登记 main 真有的实体，同一用例不重复登记，且写明处理与依据。"""
+    names = [name for difference in KNOWN_DIFFERENCES for name in difference.lost]
+    assert len(names) == len(set(names))
+    for difference in KNOWN_DIFFERENCES:
+        assert difference.handling and difference.pdf
+        assert difference.batch in {"D1", "说明"}
+        for name, lost in difference.lost.items():
+            main_entities = {
+                f"{platform}:{suffix}"
+                for platform, suffix in MAIN_ENTITY_CASES_BY_NAME[name].main_entities
+            }
+            assert set(lost.split()) <= main_entities, name
+
+
+# ==================== 注册表延续与推送到达 ====================
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("case_name", "platform", "suffix", "push_io", "change", "expected_state"),
+    [
+        # 规格 PDF p14：P1 type%2==1 为打开，val 为亮度
+        pytest.param(
+            "cloud SL_SW_DM1",
+            "light",
+            "",
+            "P1",
+            {"type": 0x81, "val": 128},
+            "on",
+            id="sl_sw_dm1_light",
+        ),
+        # 规格 PDF p27：P2 type%2==1 为打开窗帘
+        pytest.param(
+            "8888 SL_P_V2 mode2",
+            "cover",
+            "P2",
+            "P2",
+            {"type": 0x81, "val": 1},
+            "opening",
+            id="8888_sl_p_v2_cover",
+        ),
+        # 规格 PDF p62：P5 type%2==1 为有状态触发
+        pytest.param(
+            "cloud SL_P_V1 free",
+            "binary_sensor",
+            "P5",
+            "P5",
+            {"type": 0x81, "val": 1},
+            "on",
+            id="cloud_sl_p_v1_p5",
+        ),
+        # 规格 PDF p72：P4 的 v 为温度，val 为温度*10
+        pytest.param(
+            "cloud SL_NATURE p5_3",
+            "sensor",
+            "P4",
+            "P4",
+            {"type": 0, "val": 235, "v": 23.5},
+            "23.5",
+            id="sl_nature_p4_sensor",
+        ),
+    ],
+)
+async def test_registered_main_entity_survives_and_receives_push(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    case_name,
+    platform,
+    suffix,
+    push_io,
+    change,
+    expected_state,
+):
+    """main 登记过的实体：装载后 entity_id 不变且可用，真实路径的推送能更新状态。"""
+    case = MAIN_ENTITY_CASES_BY_NAME[case_name]
+    assert (platform, suffix) in case.main_entities
+    entry = _make_entry(hass, is_local=case.is_local)
+    registry = er.async_get(hass)
+    unique_id = case.main_unique_id(_agt(case), suffix)
+    entity_id = registry.async_get_or_create(
+        platform,
+        DOMAIN,
+        unique_id,
+        suggested_object_id="renamed_by_user",
+        config_entry=entry,
+    ).entity_id
+    assert entity_id == f"{platform}.renamed_by_user"
+
+    if case.is_local:
+        reader = await _setup_local(hass, entry, [case])
+    else:
+        push_callback = await _setup_cloud(hass, entry, mock_client, [case])
+
+    assert registry.async_get_entity_id(platform, DOMAIN, unique_id) == entity_id
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state not in (STATE_UNAVAILABLE, expected_state)
+
+    if case.is_local:
+        reader.feed_data(_push_packet(case.me, push_io, change))
+    else:
+        await push_callback(
+            {
+                "type": "io",
+                "msg": {
+                    "agt": CLOUD_AGT,
+                    "me": case.me,
+                    "devtype": case.reported["devtype"],
+                    "idx": push_io,
+                    **change,
+                },
+            }
+        )
+    await _wait_for_state(hass, entity_id, expected_state)
+
+    assert await hass.config_entries.async_unload(entry.entry_id)

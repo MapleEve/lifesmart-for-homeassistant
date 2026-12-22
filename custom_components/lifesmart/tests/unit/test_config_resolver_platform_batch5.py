@@ -41,7 +41,11 @@ class DummyResolver:
         self.resolved_devices.append(device)
         if self.result is not None:
             return self.result
-        config = SimpleNamespace(platforms=self.platforms, source_mapping=self.source_mapping)
+        config = SimpleNamespace(
+            device_type=device.get("devtype"),
+            platforms=self.platforms,
+            source_mapping=self.source_mapping,
+        )
         return SimpleNamespace(device_config=config)
 
     def get_platform_config(self, device, platform):
@@ -105,7 +109,8 @@ def test_static_device_resolver_all_status_paths_and_native_helpers():
         },
         "BROKEN_VER": {"name": "Broken", "_features": {"is_versioned": True}},
         "SPECIAL": {"name": "Special", "_features": {"cover_type": "positional", "virtual_subdevice_type": "bitmask"}, "platforms": {}},
-        "SL_P": {"name": "Aliased", "_features": {}, "platforms": {"sensor": {"P1": {}}}},
+        "SL_P": {"name": "Aliased", "_features": {"is_versioned": False, "is_dynamic": False}, "platforms": {"sensor": {"P1": {}}}},
+        "SL_SC_BG": {"name": "Suffixed", "_features": {"is_versioned": False, "is_dynamic": False}, "platforms": {"sensor": {"V": {}}}},
     }
     resolver = StaticDeviceResolver(configs)
 
@@ -115,8 +120,11 @@ def test_static_device_resolver_all_status_paths_and_native_helpers():
 
     assert resolver.resolve_device_config({}).error_message == "Missing device type"
     assert resolver.resolve_device_config({"devtype": "UNKNOWN"}).error_message == "Unknown device type: UNKNOWN"
-    assert resolver.resolve_device_config({"devtype": "SL_P_V1"}).error_message == "Unknown device type: SL_P_V1"
-    assert resolver.resolve_device_config({"devtype": "SL_SC_BG_V1"}).error_message == "Unknown device type: SL_SC_BG_V1"
+    # PM 2026-12-22：任何型号都可能带 _Vn 后缀，未见过的后缀按基础码解析（issue #93）
+    for suffixed, base in (("SL_P_V1", "SL_P"), ("SL_SC_BG_V1", "SL_SC_BG")):
+        config = resolver.resolve_device_config({"devtype": suffixed}).device_config
+        assert config.device_type == base
+        assert config.platforms == configs[base]["platforms"]
 
     dyn_switch = resolver.resolve_device_config({"devtype": "DYN", "data": {"P5": {"val": 0x101}}})
     assert dyn_switch.device_config.device_mode == "switch_mode"

@@ -301,7 +301,8 @@ def test_production_platform_io_processor_type_migration_ledger_is_exact():
                     elif not processor_registry.get_processor(processor_type):
                         pending_registry_types.add(processor_type)
 
-    assert scanned == 701
+    # 701 + SL_P、SL_JEMA 自由模式各 3 个开关 P2~P4 + SL_NATURE 温控版传感器 P4
+    assert scanned == 708
     assert missing == EXPECTED_PLATFORM_IO_PROCESSOR_TYPE_MISSING
     assert pending_registry_types == PENDING_PROCESSOR_REGISTRY_TYPES
 

@@ -148,11 +148,18 @@ class LifeSmartTCPClient(LifeSmartClientBase):
                 self.writer.write(pkt)
                 await self.writer.drain()
                 response, stage = b"", "login"
+                load_deadline = 0.0  # 进入 loading 阶段时设置
                 while not self.disconnected:
                     # 为读取操作增加超时，防止无限期阻塞
+                    timeout = self.IDLE_TIMEOUT
+                    if stage == "loading":
+                        # 推送会不断到达，加载阶段用总时限，不能被每次读取刷新
+                        timeout = max(
+                            0.0, load_deadline - asyncio.get_running_loop().time()
+                        )
                     try:
                         buf = await asyncio.wait_for(
-                            self.reader.read(4096), timeout=self.IDLE_TIMEOUT
+                            self.reader.read(4096), timeout=timeout
                         )
                     except asyncio.TimeoutError:
                         if stage == "loaded":
@@ -233,11 +240,22 @@ class LifeSmartTCPClient(LifeSmartClientBase):
                                 self._factory.node = self.node
                                 self._factory.node_agt = self.node_agt
                                 stage = "loading"
+                                load_deadline = (
+                                    asyncio.get_running_loop().time()
+                                    + self.IDLE_TIMEOUT
+                                )
                                 pkt = self._factory.build_get_config_packet(self.node)
                                 self.writer.write(pkt)
                                 await self.writer.drain()
                             elif stage == "loading":
-                                eps = safe_get(decoded, 1, "ret", 1, "eps", default={})
+                                # 登录后网关可能先发推送或不含设备表的回包，只有
+                                # 设备表回包才算加载完成（空表 {} 仍是有效回包）
+                                eps = safe_get(decoded, 1, "ret", 1, "eps")
+                                if not isinstance(eps, dict):
+                                    _LOGGER.debug(
+                                        "加载阶段跳过不含设备表的帧，继续等待"
+                                    )
+                                    continue
                                 self.devices = {}
                                 for devid, dev in eps.items():
                                     dev = normalize_device_names(dev)

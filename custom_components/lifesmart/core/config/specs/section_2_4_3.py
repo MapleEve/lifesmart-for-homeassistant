@@ -11,7 +11,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_LI_WW": {
         "name": "白光智能灯泡",
         "category": "light",
-        "version_required": True,
+        "version_required": False,
         "version_modes": {
             "V1": {
                 "name": "智能灯泡(冷暖白)",

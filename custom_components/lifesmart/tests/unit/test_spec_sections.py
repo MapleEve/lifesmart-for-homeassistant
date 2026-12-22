@@ -62,7 +62,7 @@ Spec = dict[str, Any]
 
 # 根级键的封闭集合与各键的消费方（extended_static_config_preprocessor.py）：
 # name :49、platforms :51、version_modes :64、category :93、
-# version_required :97；cover_features 为平台级元数据，复制见
+# version_required :97、default_version :98-99；cover_features 为平台级元数据，复制见
 # extended_static_config_preprocessor.py:58，消费见 cover.py:153、
 # platform_detection.py:183；lock_features 同为平台级元数据，复制见
 # extended_static_config_preprocessor.py:59，消费见 tests/platforms/test_lock.py:342；
@@ -70,7 +70,7 @@ Spec = dict[str, Any]
 # extended_static_config_preprocessor.py:57，消费见 climate.py:424；
 # dynamic 为动态模式开关，消费见 extended_static_config_preprocessor.py:69、:91；
 # switch_mode 与 climate_mode 为动态模式块，消费见
-# extended_static_config_preprocessor.py:196-206。
+# extended_static_config_preprocessor.py:198-208。
 _ROOT_KEYS = frozenset(
     {
         "name",
@@ -79,6 +79,7 @@ _ROOT_KEYS = frozenset(
         "platforms",
         "version_modes",
         "version_required",
+        "default_version",
         "cover_features",
         "lock_features",
         "climate_config",
@@ -86,7 +87,7 @@ _ROOT_KEYS = frozenset(
         "climate_mode",
     }
 )
-# cover_features.control_modes 的消费见 extended_static_config_preprocessor.py:215-227。
+# cover_features.control_modes 的消费见 extended_static_config_preprocessor.py:217-231。
 _COVER_FEATURE_KEYS = frozenset(
     {"position_feedback", "optimistic_mode", "control_mapping", "control_modes"}
 )
@@ -459,7 +460,8 @@ def _check_climate_config(spec: Spec) -> None:
 
 
 def check_root(spec: Spec) -> None:
-    """3. 根级键：必填键、封闭键集合、version_required 与 version_modes 同在。"""
+    """3. 根级键：必填键、封闭键集合、version_required 与 version_modes 同在，
+    default_version 是已声明版本且只用于可兜底的型号。"""
     keys = set(spec)
     assert keys <= _ROOT_KEYS, f"根级出现未登记的键：{sorted(keys - _ROOT_KEYS)}"
     assert (
@@ -473,6 +475,11 @@ def check_root(spec: Spec) -> None:
     assert ("version_required" in spec) == (
         "version_modes" in spec
     ), "version_required 当且仅当存在 version_modes 时出现"
+    if "default_version" in spec:
+        assert spec["default_version"] in spec.get(
+            "version_modes", {}
+        ), f"default_version 须为已声明版本：{spec['default_version']!r}"
+        assert spec["version_required"] is False, "default_version 只用于可兜底的型号"
     if "cover_features" in spec:
         _check_cover_features(spec)
     if "lock_features" in spec:
@@ -686,7 +693,10 @@ def _check_platform_descriptions(devtype: str, config: DeviceConfig) -> None:
 def check_version_resolution(
     resolver: StaticDeviceResolver, devtype: str, spec: Spec
 ) -> None:
-    """10. 每个版本按 fullCls 解析；基础码按 version_required 回退或严格报错。"""
+    """10. 每个版本按 fullCls 解析；基础码按 version_required 回退或严格报错。
+
+    回退时取根级 platforms；声明 default_version 的型号取该版本合并后的 platforms。
+    """
     for version, item in spec["version_modes"].items():
         result = resolver.resolve_device_config(
             {"devtype": devtype, "fullCls": f"{devtype}_{version}"}
@@ -704,18 +714,22 @@ def check_version_resolution(
         {"devtype": devtype, "fullCls": f"{devtype}_V99"}
     )
     if spec["version_required"]:
-        # static_device_resolver.py:231-233、:245-248 的严格报错。
+        # static_device_resolver.py:237-244 的严格报错。
         assert not no_evidence.success
         assert no_evidence.error_message.startswith("Missing explicit version evidence")
         assert not undeclared.success
         assert "No strict configuration found" in undeclared.error_message
         return
+    fallback_platforms = (
+        _merged_platforms(spec, spec["default_version"])
+        if "default_version" in spec
+        else _root_platforms(spec)
+    )
     for result in (no_evidence, undeclared):
         assert result.success, result.error_message
         assert result.device_config.device_mode is None
-        assert _ordered(result.device_config.platforms) == _ordered(
-            _root_platforms(spec)
-        )
+        assert result.device_config.model == devtype
+        assert _ordered(result.device_config.platforms) == _ordered(fallback_platforms)
         _check_platform_descriptions(devtype, result.device_config)
 
 
@@ -918,6 +932,14 @@ def _non_bool_version_required(spec: Spec) -> None:
     spec["version_required"] = 0
 
 
+def _undeclared_default_version(spec: Spec) -> None:
+    spec["default_version"] = "V9"
+
+
+def _default_version_with_required_version(spec: Spec) -> None:
+    spec["version_required"] = True
+
+
 def _add_root_model(spec: Spec) -> None:
     spec["model"] = "SL_OL"
 
@@ -1041,6 +1063,17 @@ def _add_lock_virtual_entity(spec: Spec) -> None:
             id="required-version-without-io",
         ),
         pytest.param("SL_SW_IF3", _non_bool_version_required, id="non-bool-flag"),
+        pytest.param(
+            "SL_SW_DM1", _undeclared_default_version, id="undeclared-default-version"
+        ),
+        pytest.param(
+            "SL_OL", _undeclared_default_version, id="default-version-unversioned"
+        ),
+        pytest.param(
+            "SL_SW_DM1",
+            _default_version_with_required_version,
+            id="default-version-with-required-version",
+        ),
         pytest.param("SL_OL", _add_root_model, id="root-model"),
         pytest.param("SL_OL", _drop_category, id="missing-category"),
         pytest.param(

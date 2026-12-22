@@ -139,8 +139,14 @@ def _find_variant(devices: list[dict[str, Any]], variant: str) -> dict[str, Any]
 
 
 def _unique_id(device: dict[str, Any], sub_key: str) -> str:
-    """按生产公式生成实体 unique_id（与 hub 逐实体信号名同源）。"""
+    """按生产公式生成 IO 的 unique_id（与 hub 逐实体信号名同源）。"""
     return generate_unique_id(device["devtype"], device["agt"], device["me"], sub_key)
+
+
+def _entity_unique_id(domain: str, device: dict[str, Any], sub_key: str) -> str:
+    """实体的 unique_id：灯是整机灯，沿用 main 的标识，不带 IO 后缀（main
+    light.py:415-422）；其余实体带 IO 后缀。推送信号一律按 IO（见 _unique_id）。"""
+    return _unique_id(device, "" if domain == LIGHT_DOMAIN else sub_key)
 
 
 def _entity_id(
@@ -148,7 +154,7 @@ def _entity_id(
 ) -> str:
     """经实体注册表按 unique_id 取 entity_id。"""
     entity_id = er.async_get(hass).async_get_entity_id(
-        domain, DOMAIN, _unique_id(device, sub_key)
+        domain, DOMAIN, _entity_unique_id(domain, device, sub_key)
     )
     assert (
         entity_id is not None
@@ -291,7 +297,10 @@ def _expected_entities(
     device: dict[str, Any], entities: list[tuple[str, str]]
 ) -> set[tuple[str, str]]:
     """按 (domain, IO) 表算出应有的 (domain, unique_id) 集合。"""
-    return {(domain, _unique_id(device, sub_key)) for domain, sub_key in entities}
+    return {
+        (domain, _entity_unique_id(domain, device, sub_key))
+        for domain, sub_key in entities
+    }
 
 
 async def _service_call(
@@ -1100,15 +1109,15 @@ class TestDimmerDeviceLevel:
 
 
 # ============================================================================
-# === 版本与严格契约 ===
+# === 版本与兜底 ===
 # ============================================================================
 
 
 class TestDimmerVersions:
     """SL_SW_DM1 的 V1（动态调光开关）与 V2（星玉调光开关）。
 
-    规格 "version_required": True：必须由 fullCls 显式给出版本，缺失或未登记的版本
-    都不回退到根级配置。
+    规格 "default_version": "V1"：缺失或未登记的版本回到动态调光开关的 IO 表（PM
+    2026-12-22 对全部型号要求兜底，取代此前的严格报错）。
     """
 
     async def test_v1_v1_registers_seven_entities(
@@ -1157,37 +1166,48 @@ class TestDimmerVersions:
         assert result.device_config.name == SPEC_NAMES[variant]
         assert result.device_config.model == f"SL_SW_DM1_{variant}"
 
-    def test_v4_missing_full_cls_fails_strictly(
+    def test_v4_missing_full_cls_uses_v1_table(
         self, mock_switch_version_devices_2_2_2_to_2_2_7: list
     ):
-        """V4 缺 fullCls：解析失败，错误以「Missing explicit version evidence」开头。
+        """V4 缺 fullCls：回到动态调光开关（V1）的 IO 表，不虚构版本。
 
-        〔配置〕"version_required": True，不回退根级配置。
+        〔基线〕p14 的 P1 至 P6 表；〔附录〕p78 不带版本的 SL_SW_DM1 名称为动态调光开关。
         """
         device = copy.deepcopy(
             _find_variant(mock_switch_version_devices_2_2_2_to_2_2_7, "V1")
         )
         device.pop("fullCls")
 
-        result = get_device_resolver().resolve_device_config(device)
+        assert DEVICE_SPECS_DATA[DEVTYPE]["version_required"] is False
+        assert DEVICE_SPECS_DATA[DEVTYPE]["default_version"] == "V1"
+        self._assert_v1_table(device, mock_switch_version_devices_2_2_2_to_2_2_7)
 
-        assert DEVICE_SPECS_DATA[DEVTYPE]["version_required"] is True
-        assert not result.success
-        assert result.error_message.startswith("Missing explicit version evidence")
-
-    def test_v5_unregistered_version_fails_strictly(
+    def test_v5_unregistered_version_uses_v1_table(
         self, mock_switch_version_devices_2_2_2_to_2_2_7: list
     ):
-        """V5 未登记的 SL_SW_DM1_V3：解析失败，错误含「No strict configuration found」。
+        """V5 未登记的 SL_SW_DM1_V3：同样回到动态调光开关（V1）的 IO 表。
 
-        〔配置〕"version_required": True，规格只登记 V1、V2。
+        〔基线〕p14；〔附录〕p78；兜底依 PM 2026-12-22。
         """
         device = copy.deepcopy(
             _find_variant(mock_switch_version_devices_2_2_2_to_2_2_7, "V1")
         )
         device["fullCls"] = "SL_SW_DM1_V3"
 
-        result = get_device_resolver().resolve_device_config(device)
+        self._assert_v1_table(device, mock_switch_version_devices_2_2_2_to_2_2_7)
 
-        assert not result.success
-        assert "No strict configuration found" in result.error_message
+    @staticmethod
+    def _assert_v1_table(device: dict[str, Any], devices: list) -> None:
+        """设备解析为 SL_SW_DM1 基础码，IO 表等于 V1，没有版本号。"""
+        resolver = get_device_resolver()
+
+        result = resolver.resolve_device_config(device)
+
+        assert result.success, result.error_message
+        config = result.device_config
+        assert config.device_type == DEVTYPE
+        assert config.device_mode is None
+        assert config.model == DEVTYPE
+        assert config.name == SPEC_NAMES["V1"]
+        declared = resolver.resolve_device_config(_find_variant(devices, "V1"))
+        assert config.platforms == declared.device_config.platforms

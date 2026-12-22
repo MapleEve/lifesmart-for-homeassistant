@@ -112,7 +112,9 @@ async def test_platform_detection_output_is_io_key_list_and_event_consumer_uses_
             success=True,
             error_message=None,
             device_config=SimpleNamespace(
-                model="EVENT_DEV", platforms={"event": {"P1": event_io_config}}
+                device_type="EVENT_DEV",
+                model="EVENT_DEV",
+                platforms={"event": {"P1": event_io_config}},
             ),
         )
     )

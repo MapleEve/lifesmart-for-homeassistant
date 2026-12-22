@@ -95,6 +95,8 @@ class DeviceSpecProcessor:
         }
         if "version_modes" in raw_config:
             features["version_required"] = raw_config["version_required"]
+            if "default_version" in raw_config:
+                features["default_version"] = raw_config["default_version"]
 
         # 从capabilities字段提取能力
         if "capabilities" in raw_config:
@@ -225,6 +227,8 @@ class DeviceSpecProcessor:
                     "condition": self._extract_static_condition(mode_config),
                     "platforms": platforms,
                 }
+                if mode_config.get("default_when_missing") is True:
+                    mode_configs[mode_name]["default_when_missing"] = True
         return mode_configs
 
     def _merge_root_dynamic_platform_ios(
@@ -237,7 +241,7 @@ class DeviceSpecProcessor:
         ``sensor`` IOs are mode selector/status metadata and must be available in
         every resolved mode.  Every other platform is declared explicitly by each
         mode, so root switch/cover/etc. IOs are never copied into a mode (they
-        would leak IOs the mode does not expose, e.g. ``SL_JEMA`` ``P2-P4``).
+        would leak IOs the mode does not expose, e.g. ``SL_P`` cover ``P2-P4``).
         ``raw_config`` is never mutated; the mode sensor block is a fresh dict.
         """
         root_platforms = raw_config.get("platforms", {})
