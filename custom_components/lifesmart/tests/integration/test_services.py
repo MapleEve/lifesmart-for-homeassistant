@@ -1401,11 +1401,45 @@ class TestPressSwitch:
         assert len(_reauth_flows(hass, press_entries[0])) == 1
         assert _reauth_flows(hass, press_entries[1]) == []
 
-    @pytest.mark.parametrize("duration", [50, 20000])
+    @pytest.mark.parametrize(
+        ("duration", "val"),
+        [
+            # 规格 PDF 第 13 页的三个例子：1s、200ms、2.5s
+            (1000, 10),
+            (200, 2),
+            (2500, 25),
+            # 第 13 页没有 10 秒的上限
+            (10000, 100),
+            (30000, 300),
+            (214748364700, 0x7FFFFFFF),
+            # 第 13 页：val=1 时时长可能小于 100ms；main 对不足 100 的写法也下发 1
+            (50, 1),
+            (0, 1),
+        ],
+    )
+    async def test_press_switch_duration_to_command_val(
+        self, hass: HomeAssistant, press_entries, press_devices, clients, duration, val
+    ):
+        """规格 PDF 第 13 页：下发 type=0x89，val 为 32 位整数，单位 100ms。"""
+        device = press_devices[0]
+
+        await hass.services.async_call(
+            DOMAIN,
+            "press_switch",
+            {"duration": duration},
+            target={"entity_id": _switch_entity_id(hass, device, "P1")},
+            blocking=True,
+        )
+
+        clients[0].async_send_single_command.assert_called_once_with(
+            device["agt"], device["me"], "P1", 0x89, val
+        )
+
+    @pytest.mark.parametrize("duration", [-100, 214748364701])
     async def test_press_switch_duration_out_of_range_rejected(
         self, hass: HomeAssistant, press_entries, press_devices, clients, duration
     ):
-        """duration 超出 100–10000 被拒。"""
+        """duration 为负数，或换算后超出 32 位整数（规格 PDF 第 13 页）时被拒。"""
         entity_id = _switch_entity_id(hass, press_devices[0], "P1")
 
         with pytest.raises(vol.Invalid):

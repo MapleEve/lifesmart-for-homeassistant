@@ -63,8 +63,8 @@ Spec = dict[str, Any]
 # 根级键的封闭集合与各键的消费方（extended_static_config_preprocessor.py）：
 # name :49、platforms :51、version_modes :64、category :93、
 # version_required :97、default_version :98-99；cover_features 为平台级元数据，复制见
-# extended_static_config_preprocessor.py:58，消费见 cover.py:153、
-# platform_detection.py:183；lock_features 同为平台级元数据，复制见
+# extended_static_config_preprocessor.py:58，消费见 cover.py 的 build_cover_description、
+# platform_detection.py 的 get_cover_subdevices；lock_features 同为平台级元数据，复制见
 # extended_static_config_preprocessor.py:59，消费见 tests/platforms/test_lock.py:342；
 # climate_config 为 climate 平台级元数据，复制见
 # extended_static_config_preprocessor.py:57，消费见 climate.py:424；
@@ -89,7 +89,13 @@ _ROOT_KEYS = frozenset(
 )
 # cover_features.control_modes 的消费见 extended_static_config_preprocessor.py:217-231。
 _COVER_FEATURE_KEYS = frozenset(
-    {"position_feedback", "optimistic_mode", "control_mapping", "control_modes"}
+    {
+        "position_feedback",
+        "optimistic_mode",
+        "status_io",
+        "control_mapping",
+        "control_modes",
+    }
 )
 _CONTROL_MODE_PLATFORMS = frozenset(
     {"switch", "sensor", "binary_sensor", "light", "cover", "climate"}
@@ -291,6 +297,11 @@ def _check_cover_features(spec: Spec) -> None:
             assert type(features[key]) is bool, f"{key} 须为 bool：{features[key]!r}"
     if "control_modes" in features:
         _check_control_modes(features["control_modes"])
+    if "status_io" in features:
+        status_ios = spec["platforms"].get("cover", {}).get("io_configs", {})
+        assert (
+            features["status_io"] in status_ios
+        ), f"status_io 不在 cover：{features['status_io']!r}"
     if "control_mapping" not in features:
         return
     mapping = features["control_mapping"]
@@ -956,6 +967,10 @@ def _non_bool_position_feedback(spec: Spec) -> None:
     spec["cover_features"]["position_feedback"] = 1
 
 
+def _status_io_missing_io(spec: Spec) -> None:
+    spec["cover_features"]["status_io"] = "P9"
+
+
 def _unknown_control_action(spec: Spec) -> None:
     spec["cover_features"]["control_mapping"]["toggle"] = "OP"
 
@@ -1082,6 +1097,7 @@ def _add_lock_virtual_entity(spec: Spec) -> None:
         pytest.param(
             "SL_DOOYA", _non_bool_position_feedback, id="cover-features-non-bool"
         ),
+        pytest.param("SL_DOOYA", _status_io_missing_io, id="status-io-missing-io"),
         pytest.param(
             "SL_SW_WIN", _unknown_control_action, id="control-mapping-unknown-action"
         ),

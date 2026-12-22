@@ -459,6 +459,34 @@ class TestCurtainCover:
             assert _state(hass, entity_id).state == expected_state, (io_key, io_data)
 
     @pytest.mark.parametrize("devtype", DEVTYPES)
+    async def test_c2b_stop_io_push_stops_movement(
+        self,
+        hass: HomeAssistant,
+        mock_curtain_devices_2_3: list,
+        devtype: str,
+    ):
+        """C2b 墙上按停止：设备只上报停止 IO，开、关 IO 仍为奇数。打开、停止、再打开、
+        停止、关闭、停止依次推送，以最后到达的为准。
+
+        〔基线〕p25-27 停止 IO 的 type%2==1 表示停止当前动作；停止后按最后一次运行
+        方向判断〔配置〕。
+        """
+        device = _find_device(mock_curtain_devices_2_3, devtype)
+        open_io, close_io, stop_io = COVER_IOS[devtype]
+        entity_id = _entity_id(hass, COVER_DOMAIN, device, open_io)
+
+        for io_key, expected_state in (
+            (open_io, CoverState.OPENING),
+            (stop_io, CoverState.OPEN),
+            (open_io, CoverState.OPENING),
+            (stop_io, CoverState.OPEN),
+            (close_io, CoverState.CLOSING),
+            (stop_io, CoverState.CLOSED),
+        ):
+            await _push_entity_update(hass, device, io_key, RUNNING)
+            assert _state(hass, entity_id).state == expected_state, io_key
+
+    @pytest.mark.parametrize("devtype", DEVTYPES)
     async def test_c3_global_refresh_reads_replaced_hub_table(
         self,
         hass: HomeAssistant,

@@ -228,7 +228,7 @@
       "fields": {
         "duration": {
           "name": "Duration",
-          "description": "The press duration in milliseconds. Defaults to 1000 milliseconds (1 second)."
+          "description": "The press duration in milliseconds. Defaults to 1000 milliseconds (1 second). The resolution is 100 milliseconds, for example 30000 is 30 seconds."
         }
       }
     }

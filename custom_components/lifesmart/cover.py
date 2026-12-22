@@ -1,11 +1,13 @@
 """LifeSmart 窗帘与车库门平台。
 
-- 每个 cover 子设备对应一个实体，配置取自 hub 已解析的设备配置；描述里带有该设备
-  全部 cover IO，实体按 IO 订阅推送并响应全局刷新。
+- 一台设备的状态口、控制口合为一个实体，配置取自 hub 已解析的设备配置；描述里带有
+  该设备全部 cover IO，实体按 IO 订阅推送并响应全局刷新。
 - 有位置反馈（cover_features.position_feedback）的设备，位置与移动方向来自状态 IO
   经处理器的结果；规格书 v2.32 第 27、69 页，位置大于 100 视为未知。
-- 无位置反馈的设备由开、关 IO 的运行状态推断：运行中为 opening 或 closing，停止后按
-  最后一次运行方向判断是否关闭，没有任何 IO 数据时状态未知。
+- 无位置反馈的设备由开、关、停 IO 的 type%2==1 推断（规格书第 25-27 页）：三者以最后
+  发生的为准，运行中为 opening 或 closing，停止后按最后一次运行方向判断是否关闭，
+  没有任何 IO 数据时状态未知。规格书没有写三个 IO 是否互相清零，所以不能只看某个 IO
+  当前为奇数。
 - 命令按 IO 配置里声明的 open、close、stop、set_position 下发，成功之后才更新状态。
 
 作者: @MapleEve
@@ -105,8 +107,10 @@ def build_cover_description(
             return mapped
         return next((key for key, io in ios.items() if action in io.commands), None)
 
-    status_io = None
-    if position_feedback:
+    status_io = features.get("status_io")
+    if status_io is not None and status_io not in ios:
+        raise ValueError(f"Cover status IO {status_io} is not in the cover IO configs")
+    if position_feedback and status_io is None:
         status_io = next(
             (
                 key
@@ -139,6 +143,12 @@ def _valid_position(value: Any) -> int | None:
     if value < 0 or value > 100:
         return None
     return int(value)
+
+
+def _valts(raw: Mapping[str, Any]) -> int | None:
+    """IO 数据里的 valts；没有或不是整数时为 None。"""
+    value = raw.get("valts")
+    return value if type(value) is int else None
 
 
 async def async_setup_entry(
@@ -176,6 +186,8 @@ class LifeSmartCover(LifeSmartDeviceEntity, CoverEntity):
         description: LifeSmartCoverEntityDescription,
     ) -> None:
         self._io_data: dict[str, dict[str, Any]] = {}
+        # 无位置反馈设备正在运行的开或关 IO，停止时为 None
+        self._running_io: str | None = None
         self._last_known_is_opening: bool | None = None
         super().__init__(entry, device, model, description)
         self._attr_name = self._entity_name(device)
@@ -200,16 +212,66 @@ class LifeSmartCover(LifeSmartDeviceEntity, CoverEntity):
 
     def _update_from_device(self, device: dict[str, Any]) -> None:
         data = device.get(DEVICE_DATA_KEY, {})
+        previous = self._io_data
         self._io_data = {
             io_key: dict(data[io_key])
             for io_key in self.entity_description.ios
             if io_key in data
         }
+        if not self.entity_description.position_feedback:
+            self._track_snapshot(previous)
         self._recompute_state()
 
     def _update_from_push(self, io_key: str, io: dict[str, Any]) -> None:
         self._io_data[io_key] = dict(io)
+        if not self.entity_description.position_feedback:
+            if self._is_active(io_key, io):
+                self._set_running(io_key)
+            elif io_key == self._running_io:
+                self._running_io = None
         self._recompute_state()
+
+    def _is_active(self, io_key: str, raw: dict[str, Any] | None) -> bool:
+        """开、关、停 IO 是否为 type%2==1；没有该 IO 的数据时为 False。"""
+        return bool(self._io_value(io_key, raw))
+
+    def _set_running(self, io_key: str | None) -> None:
+        """io_key 是最后发生的动作：开、关为正在运行，停为已停止。"""
+        desc = self.entity_description
+        if io_key in (desc.open_io, desc.close_io):
+            self._running_io = io_key
+            self._last_known_is_opening = io_key == desc.open_io
+        elif io_key == desc.stop_io:
+            self._running_io = None
+
+    def _track_snapshot(self, previous: dict[str, dict[str, Any]]) -> None:
+        """按整表数据更新运行状态，补上断线期间漏掉的推送。
+
+        整表没有先后，只看比 previous 新变为奇数，或一直是奇数但 valts（取值的时间）更新
+        的 IO。同时有几个时按 valts 排先后；缺少 valts 时无法判断先后，开优先于关、关优先
+        于停。
+        """
+        desc = self.entity_description
+        started = []
+        for io_key in (desc.stop_io, desc.close_io, desc.open_io):
+            raw = self._io_data.get(io_key)
+            if not self._is_active(io_key, raw):
+                continue
+            before = previous.get(io_key)
+            if not self._is_active(io_key, before) or (
+                _valts(before) is not None
+                and _valts(raw) is not None
+                and _valts(raw) > _valts(before)
+            ):
+                started.append(io_key)
+        if all(_valts(self._io_data[io_key]) is not None for io_key in started):
+            started.sort(key=lambda io_key: _valts(self._io_data[io_key]))
+        for io_key in started:
+            self._set_running(io_key)
+        if self._running_io is not None and not self._is_active(
+            self._running_io, self._io_data.get(self._running_io)
+        ):
+            self._running_io = None
 
     def _recompute_state(self) -> None:
         if self.entity_description.position_feedback:
@@ -241,29 +303,13 @@ class LifeSmartCover(LifeSmartDeviceEntity, CoverEntity):
 
     def _recompute_non_positional(self) -> None:
         desc = self.entity_description
-        open_raw = self._io_data.get(desc.open_io)
-        close_raw = self._io_data.get(desc.close_io)
+        is_moving = self._running_io is not None
         self._attr_current_cover_position = None
-        if open_raw is None and close_raw is None:
-            self._attr_is_opening = False
-            self._attr_is_closing = False
-            self._attr_is_closed = None
-            return
-        is_opening = (
-            False if open_raw is None else bool(self._io_value(desc.open_io, open_raw))
+        self._attr_is_opening = is_moving and self._running_io == desc.open_io
+        self._attr_is_closing = is_moving and self._running_io == desc.close_io
+        self._attr_is_closed = (
+            self._idle_is_closed(is_moving) if self._io_data else None
         )
-        is_closing = (
-            False
-            if close_raw is None
-            else bool(self._io_value(desc.close_io, close_raw))
-        )
-        self._attr_is_opening = is_opening
-        self._attr_is_closing = is_closing
-        if is_opening:
-            self._last_known_is_opening = True
-        elif is_closing:
-            self._last_known_is_opening = False
-        self._attr_is_closed = self._idle_is_closed(is_opening or is_closing)
 
     def _idle_is_closed(self, is_moving: bool) -> bool | None:
         """运行中为未关闭；停止后按最后一次运行方向，从未运行过则未知。"""
@@ -291,7 +337,7 @@ class LifeSmartCover(LifeSmartDeviceEntity, CoverEntity):
     async def async_open_cover(self, **kwargs: Any) -> None:
         await self._async_send_action(self.entity_description.open_io, "open")
         if not self.entity_description.position_feedback:
-            self._last_known_is_opening = True
+            self._set_running(self.entity_description.open_io)
         self._attr_is_opening = True
         self._attr_is_closing = False
         self._attr_is_closed = False
@@ -300,7 +346,7 @@ class LifeSmartCover(LifeSmartDeviceEntity, CoverEntity):
     async def async_close_cover(self, **kwargs: Any) -> None:
         await self._async_send_action(self.entity_description.close_io, "close")
         if not self.entity_description.position_feedback:
-            self._last_known_is_opening = False
+            self._set_running(self.entity_description.close_io)
         self._attr_is_closing = True
         self._attr_is_opening = False
         self._attr_is_closed = False
@@ -311,6 +357,7 @@ class LifeSmartCover(LifeSmartDeviceEntity, CoverEntity):
         self._attr_is_opening = False
         self._attr_is_closing = False
         if not self.entity_description.position_feedback:
+            self._set_running(self.entity_description.stop_io)
             self._attr_is_closed = self._idle_is_closed(False)
         self.async_write_ha_state()
 

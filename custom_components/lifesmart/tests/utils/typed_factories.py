@@ -2559,7 +2559,15 @@ GEN2_DEVICE_FACTORIES = {
     ),
     "SL_DOOYA": create_curtain_motor,
     "SL_ETDOOR": lambda: _device(
-        "SL_ETDOOR", "SL_ETDOOR", "Garage Door", {"P1": {"val": 0}}
+        "SL_ETDOOR",
+        "SL_ETDOOR",
+        "Garage Door",
+        {
+            # 规格 PDF 第 69 页：P1 灯光、P2 车库门状态、P3 车库门控制
+            "P1": {"type": CMD_TYPE_OFF, "val": 0},
+            "P2": {"type": CMD_TYPE_OFF, "val": 0},
+            "P3": {"type": CMD_TYPE_SET_CONFIG, "val": 0},
+        },
     ),
     "SL_SW_WIN": lambda: _device(
         "SL_SW_WIN", "SL_SW_WIN", "Generic Cover", {"P1": {"val": 50}}

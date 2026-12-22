@@ -12,9 +12,9 @@
 
 通用做法：
 - 设备取自 B11 命名工厂（经 setup_integration_controllers_2_10_to_2_12 装载 10 台设备，
-  本文件取 SL_ETDOOR，共 3 个实体：light.P1、cover.P2、cover.P3）；
-- 〔配置〕P2、P3 各成一个 cover 实体，描述都含 P2 与 P3：两个实体共用 P2 的位置与
-  方向，下发都发往 P3，逐实体信号按 P2、P3 各自的 unique_id 拼信号名；
+  本文件取 SL_ETDOOR，共 2 个实体：light.P1、cover.P2）；
+- 〔基线〕p69 P2 只读、P3 只写，是同一扇门的状态口与控制口：只有 P2 一个 cover 实体
+  （main 的标识也是 P2），位置与方向取自 P2，下发都发往 P3；
 - 状态解析覆盖三条路径：初始装载、逐实体推送信号 push_signal、全局刷新；
 - 全局刷新一律模拟 hub 整表替换：hub.get_devices 返回深拷贝后改目标 IO 的新列表，
   装载时交给 hub 的设备列表（夹具对象）保持不动；
@@ -77,8 +77,8 @@ from ..utils.helpers import get_attached_hub, get_loaded_entry_id
 ME = "garage_door_sl_etdoor"
 DEVTYPE = "SL_ETDOOR"
 
-# 两个 cover 实体：P2 车库门状态口、P3 车库门控制口。〔基线〕p69 的 IO idx 列。
-COVER_KEYS = ["P2", "P3"]
+# 唯一的 cover 实体取车库门状态口 P2；P3 是控制口，不单独成实体。〔基线〕p69。
+COVER_KEYS = ["P2"]
 
 # 规格基线下发命令字面值。〔基线〕p69 P1 打开 type=0x81,val=1、关闭 type=0x80,val=0；
 # P3 完全打开 val=100、完全关闭 val=0、停止 type=0xCE,val=0x80、开到百分比 val=percent。
@@ -90,14 +90,14 @@ STOP_VAL = 0x80
 
 # P2 车库门状态：type%2==1 正在运行，val&0x80==0x80 正在开，否则正在关，
 # val&0x7F 为打开百分比 [0,100]〔基线〕p69；大于 100 视为取不到位置 → unknown
-# （cover.py:134-141）与静止时 0 为 closed、其余为 open（cover.py:240）为〔配置〕/〔推论〕。
+# （cover.py 的 _valid_position）与静止时 0 为 closed、其余为 open（cover.py 的 _recompute_positional）为〔配置〕/〔推论〕。
 # (P2 上报, 期望状态, 期望位置)
 STATUS_CASES: list[tuple[dict[str, int], str, int | None]] = [
-    # 静止（type%2==0）：位置 0 为 closed，其余为 open〔配置〕/〔推论〕（cover.py:240）
+    # 静止（type%2==0）：位置 0 为 closed，其余为 open〔配置〕/〔推论〕（cover.py 的 _recompute_positional）
     ({"type": 0x80, "val": 0}, CoverState.CLOSED, 0),
     ({"type": 0x80, "val": 60}, CoverState.OPEN, 60),
     ({"type": 0x80, "val": 100}, CoverState.OPEN, 100),
-    # 静止时位置大于 100：取不到位置，状态未知〔配置〕（cover.py:134-141）
+    # 静止时位置大于 100：取不到位置，状态未知〔配置〕（cover.py 的 _valid_position）
     ({"type": 0x80, "val": 101}, STATE_UNKNOWN, None),
     ({"type": 0x80, "val": 127}, STATE_UNKNOWN, None),
     # 运行（type%2==1）：val 最高位为 1 正在开，为 0 正在关
@@ -321,21 +321,20 @@ def garage(devices: list[dict[str, Any]]) -> dict[str, Any]:
 
 @pytest.mark.usefixtures("setup_integration_controllers_2_10_to_2_12")
 class TestGarageDeviceLevel:
-    """SL_ETDOOR 一台：light.P1、cover.P2、cover.P3 三个实体、能力与设备注册表 model。"""
+    """SL_ETDOOR 一台：light.P1、cover.P2 两个实体、能力与设备注册表 model。"""
 
     async def test_g1_entity_registry_set(
         self, hass: HomeAssistant, garage: dict[str, Any]
     ):
-        """G1 实体注册表集合恰为 light P1、cover P2、cover P3 三个，不多不少（P3 也
-        是 cover，不出 light 或 switch）。
+        """G1 实体注册表集合恰为 light P1、cover P2 两个，不多不少；控制口 P3 并入
+        cover P2。
 
-        〔基线〕p69 IO idx 列；平台归属〔配置〕。
+        〔基线〕p69 P2 车库门状态、P3 车库门控制；平台归属〔配置〕。
         """
         assert garage["me"] == ME
         assert _registry_entities(hass, garage) == {
             (LIGHT_DOMAIN, _unique_id(garage, "P1")),
             (COVER_DOMAIN, _unique_id(garage, "P2")),
-            (COVER_DOMAIN, _unique_id(garage, "P3")),
         }
 
     @pytest.mark.parametrize("sub_key", COVER_KEYS)
@@ -343,7 +342,7 @@ class TestGarageDeviceLevel:
         self, hass: HomeAssistant, garage: dict[str, Any], sub_key: str
     ):
         """G2 cover 属性：车库门类、OPEN|CLOSE|STOP|SET_POSITION、非 assumed_state；
-        初始：工厂 P2 {0x80, 0} → closed、位置 0，两个实体一致。
+        初始：工厂 P2 {0x80, 0} → closed、位置 0。
 
         〔基线〕p69 有开、关、停与开到百分比；车库门类与状态来自设备〔配置〕。
         """
@@ -562,12 +561,11 @@ class TestGarageStatus:
         expected_state: str,
         expected_position: int | None,
     ):
-        """P1 P2 逐实体信号推送：状态与位置按 STATUS_CASES 解码，cover.P2 与 cover.P3
-        两个实体一致。
+        """P1 P2 逐实体信号推送：状态与位置按 STATUS_CASES 解码。
 
         先推送一个与期望不同的静止值（位置 30），确保每条用例都观察到一次变化。
         〔基线〕p69（type%2、val&0x80、val&0x7F∈[0,100]）；大于 100 → unknown 与静止
-        0/非 0 映射为〔配置〕/〔推论〕（cover.py:134-141,240）。
+        0/非 0 映射为〔配置〕/〔推论〕（cover.py 的 _valid_position、_recompute_positional）。
         """
         entity_id = _entity_id(hass, COVER_DOMAIN, garage, sub_key)
         await _push_entity_update(hass, garage, "P2", {"type": 0x80, "val": 30})
@@ -595,11 +593,11 @@ class TestGarageStatus:
         expected_state: str,
         expected_position: int | None,
     ):
-        """P2 全局刷新：hub 整表替换，P2 按 STATUS_CASES 解码，cover.P2 与 cover.P3
-        一致；装载时交给 hub 的设备列表（夹具对象）不变（仍为 {0x80, 0}）。
+        """P2 全局刷新：hub 整表替换，P2 按 STATUS_CASES 解码；装载时交给 hub 的
+        设备列表（夹具对象）不变（仍为 {0x80, 0}）。
 
         〔基线〕p69（type%2、val&0x80、val&0x7F∈[0,100]）；大于 100 → unknown 与静止
-        0/非 0 映射为〔配置〕/〔推论〕（cover.py:134-141,240）。
+        0/非 0 映射为〔配置〕/〔推论〕（cover.py 的 _valid_position、_recompute_positional）。
         """
         entity_id = _entity_id(hass, COVER_DOMAIN, garage, sub_key)
 
@@ -643,7 +641,7 @@ class TestGarageCommands:
         val: int,
     ):
         """M1 开/关/停各恰下发一条 P3 命令：(0xCF, 100)、(0xCF, 0)、(0xCE, 128)，val
-        为 int；cover.P2 与 cover.P3 的下发都发往 P3。
+        为 int。
 
         〔基线〕p69。
         """
@@ -734,7 +732,7 @@ class TestGarageAvailability:
         devices: list[dict[str, Any]],
         garage: dict[str, Any],
     ):
-        """A1 缺设备：hub 整表替换去掉该设备 → light.P1、cover.P2、cover.P3 三个实体都
+        """A1 缺设备：hub 整表替换去掉该设备 → light.P1、cover.P2 都
         unavailable；表恢复后全局刷新 → 回到工厂状态（light off，cover closed、位置
         0）。
 
@@ -754,14 +752,14 @@ class TestGarageAvailability:
             assert state.state == CoverState.CLOSED
             assert state.attributes.get(ATTR_CURRENT_POSITION) == 0
 
-    async def test_a2_missing_device_p2_push_recovers_both_covers(
+    async def test_a2_missing_device_p2_push_recovers_cover(
         self, hass: HomeAssistant, entry: ConfigEntry, garage: dict[str, Any]
     ):
-        """A2 缺设备后 P2 的逐实体推送让 cover.P2、cover.P3 恢复可用并按推送值更新
+        """A2 缺设备后 P2 的逐实体推送让 cover.P2 恢复可用并按推送值更新
         （正在开、位置 50），light.P1 仍 unavailable。
 
-        〔配置〕entity.py 的 _handle_push 先置可用再更新；两个 cover 实体都订阅 P2 与
-        P3 的信号，light 只订阅 P1。
+        〔配置〕entity.py 的 _handle_push 先置可用再更新；cover 订阅 P2 与 P3 的信号，
+        light 只订阅 P1。
         """
         light_id = _entity_id(hass, LIGHT_DOMAIN, garage, "P1")
         cover_ids = [_entity_id(hass, COVER_DOMAIN, garage, key) for key in COVER_KEYS]
@@ -778,7 +776,7 @@ class TestGarageAvailability:
     async def test_a3_missing_device_p1_push_recovers_light(
         self, hass: HomeAssistant, entry: ConfigEntry, garage: dict[str, Any]
     ):
-        """A3 缺设备后 P1 的逐实体推送让 light.P1 恢复可用并按推送值更新（on），两个
+        """A3 缺设备后 P1 的逐实体推送让 light.P1 恢复可用并按推送值更新（on），
         cover 仍 unavailable。
 
         〔配置〕entity.py 的 _handle_push 先置可用再更新。
@@ -800,7 +798,7 @@ class TestGarageAvailability:
         devices: list[dict[str, Any]],
         garage: dict[str, Any],
     ):
-        """A4 缺 P2：设备仍在表中但数据里没有 P2 → 两个 cover 实体 unknown 且没有位置
+        """A4 缺 P2：设备仍在表中但数据里没有 P2 → cover unknown 且没有位置
         （不是 unavailable），light 不受影响；P2 重新出现后全局刷新 → 回到 closed、
         位置 0。
 

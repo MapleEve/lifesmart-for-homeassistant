@@ -336,6 +336,22 @@ class TestCurtainControllerCover:
             await _push_entity_update(hass, device, io_key, io_data)
             assert _state(hass, entity_id).state == expected_state, (io_key, io_data)
 
+    async def test_c2b_stop_io_push_stops_movement(
+        self, hass: HomeAssistant, mock_curtain_devices_2_3: list
+    ):
+        """C2b 只上报停止 IO P4，P2 仍为奇数：打开、停止、再打开依次推送，以最后到达的
+        为准。〔基线〕p27 P4 type%2==1 表示停止当前动作。"""
+        device = _find_device(mock_curtain_devices_2_3)
+        entity_id = _entity_id(hass, COVER_DOMAIN, device, OPEN_IO)
+
+        for io_key, expected_state in (
+            (OPEN_IO, CoverState.OPENING),
+            (STOP_IO, CoverState.OPEN),
+            (OPEN_IO, CoverState.OPENING),
+        ):
+            await _push_entity_update(hass, device, io_key, RUNNING)
+            assert _state(hass, entity_id).state == expected_state, io_key
+
     async def test_c3_global_refresh_reads_replaced_hub_table(
         self,
         hass: HomeAssistant,

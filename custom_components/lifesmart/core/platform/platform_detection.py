@@ -171,17 +171,20 @@ def get_climate_subdevices(device: dict) -> list[str]:
     return platforms.get("climate", [])
 
 
-def _get_cover_control_mapping(device: dict) -> dict[str, str]:
-    """从当前设备配置解析 cover 控制映射。"""
+def _get_cover_features(device: dict) -> dict[str, Any]:
+    """取当前设备配置声明的 cover_features，未声明时为空。"""
     resolver = get_device_resolver()
     resolution_result = resolver.resolve_device_config(device)
     device_config = resolution_result.device_config if resolution_result else None
     raw_mapping = device_config.source_mapping if device_config else None
     if not isinstance(raw_mapping, dict):
         return {}
+    return raw_mapping.get("cover_features", {})
 
-    cover_features = raw_mapping.get("cover_features", {})
-    control_mapping = cover_features.get("control_mapping", {})
+
+def _get_cover_control_mapping(device: dict) -> dict[str, str]:
+    """从当前设备配置解析 cover 控制映射。"""
+    control_mapping = _get_cover_features(device).get("control_mapping", {})
     if isinstance(control_mapping, dict):
         return {
             action: io_key
@@ -195,10 +198,15 @@ def _get_cover_control_mapping(device: dict) -> dict[str, str]:
 def get_cover_subdevices(device: dict) -> list[str]:
     """获取设备的cover子设备列表。
 
-    对于无位置反馈的窗帘设备，只返回主控制实体对应的开启控制口。
+    对于无位置反馈的窗帘设备，只返回主控制实体对应的开启控制口；
+    状态口与控制口分开的设备（配置声明了 status_io），只返回状态口。
     """
     platforms = get_device_platform_mapping(device)
     cover_subdevices = platforms.get("cover", [])
+
+    status_io = _get_cover_features(device).get("status_io")
+    if status_io in cover_subdevices:
+        return [status_io]
 
     control_mapping = _get_cover_control_mapping(device)
     if control_mapping:

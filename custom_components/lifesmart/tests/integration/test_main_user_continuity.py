@@ -367,6 +367,26 @@ def test_known_differences_are_consistent_with_main_baseline():
             "opening",
             id="8888_sl_p_v2_cover",
         ),
+        # 规格 PDF p27：P1 type%2==1 正在运行，val&0x80 为正在开
+        pytest.param(
+            "cloud SL_DOOYA",
+            "cover",
+            "P1",
+            "P1",
+            {"type": 0x81, "val": 0x80 | 50},
+            "opening",
+            id="cloud_sl_dooya_cover",
+        ),
+        # 规格 PDF p69：P2 的含义与 SL_DOOYA 的 P1 相同
+        pytest.param(
+            "cloud SL_ETDOOR",
+            "cover",
+            "P2",
+            "P2",
+            {"type": 0x81, "val": 0x80 | 50},
+            "opening",
+            id="cloud_sl_etdoor_cover",
+        ),
         # 规格 PDF p62：P5 type%2==1 为有状态触发
         pytest.param(
             "cloud SL_P_V1 free",

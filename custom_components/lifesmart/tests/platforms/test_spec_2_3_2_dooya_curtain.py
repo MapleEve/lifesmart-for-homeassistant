@@ -14,8 +14,8 @@
 - 设备取自 B5 命名工厂（经 setup_integration_curtains_2_3 装载 5 个型号各一台，
   本文件取 SL_DOOYA，无 fullCls）；版本用例经 setup_integration_curtains_2_3_versions
   装载 base 与 V2–V9 共 9 台；
-- P1、P2 各成一个 cover 实体，描述都含 P1 与 P2：两个实体共用 P1 的位置与方向，
-  下发都发往 P2，逐实体信号按 P1、P2 各自的 unique_id 拼信号名；
+- 〔基线〕p27 P1 只读、P2 只写，是同一台电机的状态口与控制口：只有 P1 一个 cover 实体
+  （main 的标识也是 P1），位置与方向取自 P1，下发都发往 P2；
 - 状态解析覆盖三条路径：初始装载、逐实体推送信号 push_signal、全局刷新；
 - 全局刷新一律模拟 hub 整表替换：hub.get_devices 返回深拷贝后改目标 IO 的新列表，
   装载时交给 hub 的设备列表（夹具对象）保持不动；
@@ -74,8 +74,8 @@ from ..utils.helpers import get_attached_hub, get_loaded_entry_id
 
 DEVTYPE = "SL_DOOYA"
 
-# 两个 cover 实体：P1 窗帘状态口、P2 窗帘控制口。〔基线〕p27 的 IO idx 列。
-COVER_KEYS = ["P1", "P2"]
+# 唯一的 cover 实体取窗帘状态口 P1；P2 是控制口，不单独成实体。〔基线〕p27。
+COVER_KEYS = ["P1"]
 
 # 附录 3.1 名称（p79-80；部首码位按归一后的常用汉字，V7 的逗号为全角）。〔附录〕
 VARIANTS = ["base", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9"]
@@ -302,12 +302,12 @@ def _expected_entities(device: dict[str, Any]) -> set[tuple[str, str]]:
 
 @pytest.mark.usefixtures("setup_integration_curtains_2_3")
 class TestDooyaDeviceLevel:
-    """SL_DOOYA 一台：两个 cover 实体、能力与设备注册表 model。"""
+    """SL_DOOYA 一台：一个 cover 实体、能力与设备注册表 model。"""
 
     async def test_g1_entity_registry_set(
         self, hass: HomeAssistant, mock_curtain_devices_2_3: list
     ):
-        """G1 实体注册表集合恰为 cover P1 与 cover P2。〔基线〕p27 IO idx 列。"""
+        """G1 实体注册表集合恰为 cover P1，没有 P2。〔基线〕p27 P1 状态、P2 控制。"""
         device = _find_device(mock_curtain_devices_2_3)
 
         assert _registry_entities(hass, device) == _expected_entities(device)
@@ -355,7 +355,7 @@ class TestDooyaStatus:
     async def test_p1_initial_state(
         self, hass: HomeAssistant, mock_curtain_devices_2_3: list, sub_key: str
     ):
-        """P1 初始：工厂 {0x80, 60} → open、位置 60，两个实体一致。〔基线〕p27。"""
+        """P1 初始：工厂 {0x80, 60} → open、位置 60。〔基线〕p27。"""
         device = _find_device(mock_curtain_devices_2_3)
         state = _state(hass, _entity_id(hass, device, sub_key))
 
@@ -452,7 +452,7 @@ class TestDooyaCommands:
     ):
         """M1 开/关/停各恰下发一条 P2 命令：(0xCF, 100)、(0xCF, 0)、(0xCE, 128)。
 
-        〔基线〕p27；两个实体的下发都发往 P2。
+        〔基线〕p27。
         """
         device = _find_device(mock_curtain_devices_2_3)
         entity_id = _entity_id(hass, device, sub_key)
@@ -536,7 +536,7 @@ class TestDooyaAvailability:
         setup_integration_curtains_2_3: ConfigEntry,
         mock_curtain_devices_2_3: list,
     ):
-        """A1 缺设备：hub 整表替换去掉该设备 → P1、P2 两个实体都 unavailable；
+        """A1 缺设备：hub 整表替换去掉该设备 → unavailable；
         表恢复后全局刷新 → 回到工厂状态（open、位置 60）。
         〔配置〕设备缺失即不可用，刷新恢复。"""
         device = _find_device(mock_curtain_devices_2_3)
@@ -559,9 +559,8 @@ class TestDooyaAvailability:
         setup_integration_curtains_2_3: ConfigEntry,
         mock_curtain_devices_2_3: list,
     ):
-        """A2 缺设备后 P1 的逐实体推送让 P1、P2 两个实体恢复可用并按推送值更新
-        （正在开、位置 50）。〔配置〕entity.py 的 _handle_push 先置可用再更新；
-        两个实体都订阅 P1 与 P2 的信号。"""
+        """A2 缺设备后 P1 的逐实体推送让实体恢复可用并按推送值更新
+        （正在开、位置 50）。〔配置〕entity.py 的 _handle_push 先置可用再更新。"""
         device = _find_device(mock_curtain_devices_2_3)
         entity_ids = [_entity_id(hass, device, sub_key) for sub_key in COVER_KEYS]
 
@@ -583,7 +582,7 @@ class TestDooyaAvailability:
         setup_integration_curtains_2_3: ConfigEntry,
         mock_curtain_devices_2_3: list,
     ):
-        """A3 缺 P1：设备仍在表中但数据里没有 P1 → 两个实体 unknown 且没有位置
+        """A3 缺 P1：设备仍在表中但数据里没有 P1 → unknown 且没有位置
         （不是 unavailable）；P1 重新出现后全局刷新 → 回到 open、位置 60。
         〔配置〕IO 缺失值为未知，实体保持可用。"""
         device = _find_device(mock_curtain_devices_2_3)
@@ -680,13 +679,13 @@ class TestDooyaVersionEntities:
     """SL_DOOYA 的 base 与 V2–V9 共 9 台同时装载：实体集合、model 与下发目标。"""
 
     @pytest.mark.parametrize("variant", VARIANTS)
-    async def test_v1_variant_registers_two_covers_with_model(
+    async def test_v1_variant_registers_one_cover_with_model(
         self,
         hass: HomeAssistant,
         mock_curtain_version_devices_2_3: list,
         variant: str,
     ):
-        """V1 每个变体各注册 cover P1、P2 两个实体，设备注册表 model：base 为
+        """V1 每个变体只注册 cover P1 一个实体，设备注册表 model：base 为
         SL_DOOYA，V2–V9 为 SL_DOOYA_V2–SL_DOOYA_V9。
 
         〔推论〕IO 与版本无关（版本只差 model）；model 随 fullCls 解析。
