@@ -32,11 +32,11 @@ from custom_components.lifesmart.core.exceptions import LifeSmartAPIError
 from custom_components.lifesmart.core.hub import LifeSmartStateManager
 from custom_components.lifesmart.core.log_redaction import (
     REDACTED,
+    VENDOR_DEFAULT_PASSWORD,
     get_logger,
     redact_text,
     redact_value,
 )
-from custom_components.lifesmart.diagnostics import TO_REDACT
 
 PACKAGE_LOGGER = "custom_components.lifesmart"
 
@@ -47,7 +47,46 @@ APPTOKEN = "FAKE-apptoken-0003"
 STEP1_TOKEN = "FAKE-steptoken-0004"
 USERID = "FAKE-user-0005"
 APPKEY = "FAKE-appkey-0006"
-SECRETS = (PASSWORD, USERTOKEN, NEW_USERTOKEN, APPTOKEN, STEP1_TOKEN, USERID)
+SECRETS = (PASSWORD, USERTOKEN, NEW_USERTOKEN, APPTOKEN, STEP1_TOKEN)
+
+CREDENTIAL_KEYS = (
+    "usertoken",
+    "apptoken",
+    "token",
+    "sign",
+    "password",
+    "userpassword",
+    "pwd",
+    "userpwd",
+    "userpwdRaw",
+)
+# 对排障有用、必须原样写出的键；后半部分是仅“包含”或“以…结尾”于凭据名的键
+PLAIN_KEYS = (
+    "userid",
+    "uid",
+    "username",
+    "email",
+    "phone",
+    "deviceid",
+    "uuid",
+    "lsid",
+    "me",
+    "agt",
+    "serial",
+    "mac",
+    "ip",
+    "defPwd",
+    "passwordN",
+    "passwordAdminN",
+    "appkey",
+    "user_token",
+    "x-token",
+    "passwd",
+    "signature",
+    "密码",
+    "令牌",
+    "签名",
+)
 
 
 def _assert_clean(text: str, *extra: str) -> None:
@@ -124,6 +163,8 @@ async def test_login_logs_are_redacted_and_requests_unchanged(client, debug_log)
     ):
         assert prefix in debug_log.text
     # 排障信息保留
+    assert f"'uid': '{USERID}'" in debug_log.text
+    assert f"'userid': '{USERID}'" in debug_log.text
     assert APPKEY in debug_log.text
     assert "'expiredtime': 9999999999" in debug_log.text
 
@@ -312,7 +353,7 @@ def test_structured_args_are_redacted_on_a_copy(probe):
     body = {
         "pwd": PASSWORD,
         "code": 0,
-        "nested": [{"user_token": USERTOKEN}, ("x", {"SIGN": "abc123"})],
+        "nested": [{"usertoken": USERTOKEN}, ("x", {"SIGN": "abc123"})],
         "empty": {"usertoken": "", "token": None},
     }
     snapshot = copy.deepcopy(body)
@@ -324,7 +365,7 @@ def test_structured_args_are_redacted_on_a_copy(probe):
         {
             "pwd": REDACTED,
             "code": 0,
-            "nested": [{"user_token": REDACTED}, ("x", {"SIGN": REDACTED})],
+            "nested": [{"usertoken": REDACTED}, ("x", {"SIGN": REDACTED})],
             "empty": {"usertoken": "", "token": None},
         }
     )
@@ -359,7 +400,6 @@ def test_structured_args_are_redacted_on_a_copy(probe):
         ("a=1&apptoken=FAKE&b=2", f"a=1&apptoken={REDACTED}&b=2"),
         # 自由文本；无引号密码可含空格与逗号
         ("password: FAKE one, two", f"password: {REDACTED}"),
-        ("新令牌: FAKE", f"新令牌: {REDACTED}"),
         ("usertoken -> FAKE", f"usertoken -> {REDACTED}"),
     ],
 )
@@ -385,10 +425,86 @@ def test_non_credential_text_is_unchanged(text):
     assert redact_text(text) == text
 
 
-def test_diagnostics_redaction_keys_are_covered():
-    """diagnostics 视为敏感的键在日志里同样脱敏。"""
-    for key in TO_REDACT:
-        assert redact_value({key: "FAKE"}) == {key: REDACTED}
+def _text_forms(key: str, value: str) -> tuple[str, ...]:
+    """同一键值对在日志文本中的几种写法。"""
+    data = {key: value, "code": 0}
+    return (
+        str(data),
+        json.dumps(data, ensure_ascii=False),
+        json.dumps({"args": json.dumps(data, ensure_ascii=False)}, ensure_ascii=False),
+        f"code:0,{key}:{value},step:1",
+        f"code=0&{key}={value}&step=1",
+        f"{key}: {value}",
+    )
+
+
+@pytest.mark.parametrize("key", CREDENTIAL_KEYS)
+def test_credential_keys_are_redacted(key):
+    """凭据键忽略大小写，结构化与文本形态都脱敏。"""
+    for name in (key, key.upper()):
+        assert redact_value({name: "FAKE-1"}) == {name: REDACTED}
+        assert [redact_text(text) for text in _text_forms(name, "FAKE-1")] == [
+            *_text_forms(name, REDACTED)
+        ]
+
+
+@pytest.mark.parametrize("key", PLAIN_KEYS)
+def test_other_keys_are_unchanged(key):
+    """不在凭据列表中的键原样写出，结构化数据返回原对象。"""
+    data = {key: "FAKE-1"}
+    assert redact_value(data) is data
+    for text in _text_forms(key, "FAKE-1"):
+        assert redact_text(text) == text
+
+
+@pytest.mark.parametrize("key", CREDENTIAL_KEYS)
+def test_vendor_default_password_is_kept(key):
+    """值恰为厂商缺省密码时保留；只是包含或大小写不同时仍脱敏。"""
+    data = {key: VENDOR_DEFAULT_PASSWORD}
+    assert redact_value(data) is data
+    for text in _text_forms(key, VENDOR_DEFAULT_PASSWORD):
+        assert redact_text(text) == text
+
+    for value in ("admin1", "xadmin", "Admin"):
+        assert redact_value({key: value}) == {key: REDACTED}
+        assert [redact_text(text) for text in _text_forms(key, value)] == [
+            *_text_forms(key, REDACTED)
+        ]
+
+
+def test_device_search_response_is_unchanged(probe):
+    """形如云平台服务接口 PDF 第 80 页 EpSearchIDev 返回的设备信息原样写出。"""
+    logger, last = probe
+    response = {
+        "id": 974,
+        "code": 0,
+        "message": [
+            {
+                "uuid": "00000000-fake-0000-0000-000000000001",
+                "devid": "00000000-fake-0000-0000-000000000001",
+                "devType": "iControl:iCamera2",
+                "name": "iCamera2",
+                "host": "192.0.2.222",
+                "port": 443,
+                "ttl": 0,
+                "auth": "Basic",
+                "defUser": "administrator",
+                "defPwd": "FAKE-default",
+                "exinfo": '<?xml version="1.0" encoding="UTF-8" ?>'
+                '<DeviceInfo version="1.0"><deviceName>iCamera2FAKE</deviceName>'
+                "<deviceID>00000000-fake-0000-0000-000000000001</deviceID>"
+                "<serialNumber>FAKE00000001</serialNumber>"
+                "<macAddress>00:00:5e:00:53:01</macAddress></DeviceInfo>",
+                "dhcp": True,
+            }
+        ],
+    }
+
+    logger.debug("响应 <- %s", response)
+    assert last() == f"响应 <- {response}"
+    payload = json.dumps(response)
+    logger.debug("响应 <- %s", payload)
+    assert last() == f"响应 <- {payload}"
 
 
 def test_disabled_level_does_no_redaction_work(debug_log):

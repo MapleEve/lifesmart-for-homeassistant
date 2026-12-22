@@ -6,6 +6,7 @@ from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH, ConfigEntryState
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 
 from .core.const import (
@@ -19,10 +20,12 @@ from .core.const import (
     MANUFACTURER,
 )
 from .core.hub import LifeSmartConfigEntry
+from .core.log_redaction import VENDOR_DEFAULT_PASSWORD
 
-# 需要脱敏的敏感字段
+# 需要脱敏的账号与凭据字段；设备 ID、hub ID 等设备信息对排障有用，不得加入
 TO_REDACT = {
     "password",
+    "userpassword",
     "token",
     "usertoken",
     "apptoken",
@@ -30,10 +33,6 @@ TO_REDACT = {
     "username",
     "email",
     "phone",
-    "deviceid",
-    "serial",
-    "mac",
-    "ip",
 }
 
 
@@ -125,7 +124,17 @@ async def async_get_config_entry_diagnostics(
             ),
         }
 
-    return async_redact_data(diagnostics_data, TO_REDACT)
+    result = async_redact_data(diagnostics_data, TO_REDACT)
+    # async_redact_data 只按键名遮盖；本地账号与密码的缺省值都是 admin，恰为缺省值时
+    # 写回原值，以便看出用户是否仍在用缺省密码
+    for section, source in (
+        ("data", config_entry.data),
+        ("options", config_entry.options),
+    ):
+        for key in (CONF_USERNAME, CONF_PASSWORD):
+            if source.get(key) == VENDOR_DEFAULT_PASSWORD:
+                result["config_entry"][section][key] = source[key]
+    return result
 
 
 async def async_get_device_diagnostics(
