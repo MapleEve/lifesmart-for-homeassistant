@@ -14,7 +14,7 @@ SL_LK_DJ_V1（C210），没有各自的规格表，本文件不涉及。
 通用做法：
 - 设备取自 B9 命名工厂（经 setup_integration_locks_2_8 装载 7 个型号各一台，本文件
   取 2.8.2 的 SL_LK_TY 与 SL_LK_DJ，共 10 个实体）；
-- 状态解析覆盖三条路径：初始装载、逐实体信号 f"{SIGNAL}_{unique_id}"、全局刷新；
+- 状态解析覆盖三条路径：初始装载、逐实体推送信号 push_signal、全局刷新；
 - 全局刷新一律模拟 hub 整表替换：hub.get_devices 返回深拷贝后改目标 IO 的新列表，
   装载时交给 hub 的设备列表（夹具对象）保持不动；
 - 〔配置〕每个型号出 1 个 binary_sensor（EVTBELL）与 4 个 sensor（BAT、ALM、EVTLO、
@@ -51,12 +51,15 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from custom_components.lifesmart.core.const import (
     DOMAIN,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
 )
-from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.helpers import (
+    generate_unique_id,
+    push_signal,
+    refresh_signal,
+)
 from custom_components.lifesmart.core.resolver import get_device_resolver
 
-from ..utils.helpers import get_attached_hub
+from ..utils.helpers import get_attached_hub, get_loaded_entry_id
 
 # ============================================================================
 # === 规格基线 2.8.2 参数表 ===
@@ -202,7 +205,7 @@ async def _push_entity_update(
     """模拟 hub 的逐实体信号（按 IO 的 unique_id 拼信号名）。"""
     async_dispatcher_send(
         hass,
-        f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{_unique_id(device, io_key)}",
+        push_signal(get_loaded_entry_id(hass), _unique_id(device, io_key)),
         dict(io_data),
     )
     await hass.async_block_till_done()
@@ -225,7 +228,7 @@ async def _global_refresh_with_replaced_table(
     mutate(new_devices)
     hub.get_devices.return_value = new_devices
 
-    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    async_dispatcher_send(hass, refresh_signal(entry.entry_id))
     await hass.async_block_till_done()
 
 
@@ -234,7 +237,7 @@ async def _refresh_with_table(
 ) -> None:
     """把 hub 当前表整表换成 devices 并发全局刷新信号。"""
     get_attached_hub(entry).get_devices.return_value = devices
-    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    async_dispatcher_send(hass, refresh_signal(entry.entry_id))
     await hass.async_block_till_done()
 
 

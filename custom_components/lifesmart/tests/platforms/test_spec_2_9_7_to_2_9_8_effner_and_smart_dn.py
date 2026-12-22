@@ -14,7 +14,7 @@ F2、T，2.9.8 SL_DN 的 P1 至 P3）、p61（SL_DN 的 P4、P9、P8）、附录
 通用做法：
 - 设备取自 B10 命名工厂（经 setup_integration_thermostats_2_9 装载 8 个型号各一台，
   本文件取 2.9.7 与 2.9.8 的 2 个型号，共 8 个实体）；
-- 状态解析覆盖三条路径：初始装载、逐实体信号 f"{SIGNAL}_{unique_id}"、全局刷新；
+- 状态解析覆盖三条路径：初始装载、逐实体推送信号 push_signal、全局刷新；
 - 全局刷新一律模拟 hub 整表替换：hub.get_devices 返回深拷贝后改目标 IO 的新列表，
   装载时交给 hub 的设备列表（夹具对象）保持不动；
 - 需要观察状态变化的用例先把状态推到与期望不同的值，再推期望值；
@@ -73,11 +73,14 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from custom_components.lifesmart.core.const import (
     DOMAIN,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
 )
-from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.helpers import (
+    generate_unique_id,
+    push_signal,
+    refresh_signal,
+)
 
-from ..utils.helpers import get_attached_hub
+from ..utils.helpers import get_attached_hub, get_loaded_entry_id
 
 # ============================================================================
 # === 规格基线 2.9.7、2.9.8 参数表 ===
@@ -279,7 +282,7 @@ async def _push_entity_update(
     """模拟 hub 的逐实体信号（按 IO 的 unique_id 拼信号名）。"""
     async_dispatcher_send(
         hass,
-        f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{_unique_id(device, io_key)}",
+        push_signal(get_loaded_entry_id(hass), _unique_id(device, io_key)),
         dict(io_data),
     )
     await hass.async_block_till_done()
@@ -302,7 +305,7 @@ async def _global_refresh_with_replaced_table(
     mutate(new_devices)
     hub.get_devices.return_value = new_devices
 
-    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    async_dispatcher_send(hass, refresh_signal(entry.entry_id))
     await hass.async_block_till_done()
 
 
@@ -311,7 +314,7 @@ async def _refresh_with_table(
 ) -> None:
     """把 hub 当前表整表换成 devices 并发全局刷新信号。"""
     get_attached_hub(entry).get_devices.return_value = devices
-    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    async_dispatcher_send(hass, refresh_signal(entry.entry_id))
     await hass.async_block_till_done()
 
 

@@ -23,10 +23,14 @@ from custom_components.lifesmart.core.const import (
     CMD_TYPE_ON,
     CMD_TYPE_SET_CONFIG,
     DOMAIN,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
     MANUFACTURER,
 )
-from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.helpers import (
+    generate_unique_id,
+    push_signal,
+    refresh_signal,
+)
+from custom_components.lifesmart.core.hub import LifeSmartHub
 from custom_components.lifesmart.core.resolver import get_device_resolver
 from custom_components.lifesmart.entity import (
     LifeSmartCommand,
@@ -122,10 +126,10 @@ async def _add(hass: HomeAssistant, entry, *entities):
     await hass.async_block_till_done()
 
 
-def _push_signal(io_key):
+def _push_signal(entry, io_key):
     """hub 推送分发使用的信号名（同一公式）。"""
     unique_id = generate_unique_id(DEVTYPE, HUB, ME, io_key)
-    return f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}"
+    return push_signal(entry.entry_id, unique_id)
 
 
 async def _send(hass: HomeAssistant, signal, *args):
@@ -143,17 +147,17 @@ async def test_subscribes_every_io_and_refresh_and_unsubscribes_on_remove(
     assert len(entity.updates) == 1
 
     io = {"idx": "P2", "val": 1}
-    await _send(hass, _push_signal("P2"), io)
-    await _send(hass, _push_signal("P3"), {"idx": "P3", "val": 1})
-    await _send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    await _send(hass, _push_signal(entry, "P2"), io)
+    await _send(hass, _push_signal(entry, "P3"), {"idx": "P3", "val": 1})
+    await _send(hass, refresh_signal(entry.entry_id))
 
     assert [io_key for io_key, _ in entity.pushes] == ["P2", "P3"]
     assert len(entity.updates) == 2
 
     await entity.async_remove()
-    await _send(hass, _push_signal("P2"), io)
-    await _send(hass, _push_signal("P3"), io)
-    await _send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    await _send(hass, _push_signal(entry, "P2"), io)
+    await _send(hass, _push_signal(entry, "P3"), io)
+    await _send(hass, refresh_signal(entry.entry_id))
 
     assert len(entity.pushes) == 2
     assert len(entity.updates) == 2
@@ -168,11 +172,11 @@ async def test_push_restores_availability_after_refresh_marks_unavailable(
     await _add(hass, entry, entity)
     entry.runtime_data.get_devices.return_value = []
 
-    await _send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    await _send(hass, refresh_signal(entry.entry_id))
     assert hass.states.get(entity.entity_id).state == STATE_UNAVAILABLE
 
     io = {"idx": "P2", "val": 1}
-    await _send(hass, _push_signal("P2"), io)
+    await _send(hass, _push_signal(entry, "P2"), io)
 
     assert entity.available is True
     assert entity.pushes == [("P2", io)]
@@ -189,7 +193,7 @@ async def test_multi_io_push_routes_by_io_key_and_keeps_unique_id(
     io = {"idx": "P3", "val": 7}
 
     with patch.object(entity, "async_write_ha_state") as write_state:
-        await _send(hass, _push_signal("P3"), io)
+        await _send(hass, _push_signal(entry, "P3"), io)
 
     assert entity.pushes == [("P3", io)]
     write_state.assert_called_once_with()
@@ -219,11 +223,84 @@ async def test_refresh_availability_follows_device_table(
 
     for step in steps:
         entry.runtime_data.get_devices.return_value = tables[step]
-        await _send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+        await _send(hass, refresh_signal(entry.entry_id))
 
     assert entity.available is expected_available
     assert entity.values["P3"] == expected_p3
     assert entity._io_value("P3", None) is None
+
+
+@pytest.fixture
+async def two_entry_entities(hass: HomeAssistant, client):
+    """两个 entry 各挂真实 hub、各加入一个实体，设备表里是同一台设备。
+
+    两个实体的 unique_id 相同，所以放在不同的实体域，让注册表都接受。
+    返回两组（hub, 实体）。
+    """
+    pairs = []
+    for index, domain in enumerate(("sensor", "switch")):
+        config_entry = MockConfigEntry(
+            domain=DOMAIN,
+            data=create_mock_config_data(),
+            entry_id=f"two_entries_{index}",
+        )
+        config_entry.add_to_hass(hass)
+        hub = LifeSmartHub(hass, config_entry)
+        hub.client = client
+        hub.devices = [_device()]
+        attach_hub(hass, hub, config_entry)
+        entity = _TestEntity(config_entry, _device(), _description("P2", ("P2",)))
+        platform = MockEntityPlatform(hass, domain=domain, platform_name=DOMAIN)
+        await platform.async_add_entities([entity])
+        pairs.append((hub, entity))
+    await hass.async_block_till_done()
+    assert pairs[0][1].unique_id == pairs[1][1].unique_id
+    assert all(hass.states.get(entity.entity_id) for _, entity in pairs)
+    return pairs
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", [0, 1], ids=["first_entry", "second_entry"])
+async def test_push_reaches_only_entities_of_its_own_entry(
+    hass: HomeAssistant, two_entry_entities, source
+):
+    """两个 entry 并存：一个 entry 收到推送，另一个 entry 的同名实体不更新。"""
+    hub, entity = two_entry_entities[source]
+    _, other = two_entry_entities[1 - source]
+    msg = {"agt": HUB, "me": ME, "devtype": DEVTYPE, "idx": "P2", "val": 9}
+
+    with patch.object(other, "async_write_ha_state") as other_write:
+        await hub.data_update_handler({"msg": msg})
+        await hass.async_block_till_done()
+
+    assert entity.pushes == [("P2", msg)]
+    assert other.pushes == []
+    other_write.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", [0, 1], ids=["first_entry", "second_entry"])
+@pytest.mark.parametrize("trigger", ["periodic", "local_reconnect"])
+async def test_refresh_reaches_only_entities_of_its_own_entry(
+    hass: HomeAssistant, two_entry_entities, client, source, trigger
+):
+    """两个 entry 并存：一个 entry 定时刷新或本地重连，另一个 entry 的实体不更新。"""
+    hub, entity = two_entry_entities[source]
+    _, other = two_entry_entities[1 - source]
+    assert (len(entity.updates), len(other.updates)) == (1, 1)
+    devices = [_device(P2={"val": 9})]
+
+    with patch.object(other, "async_write_ha_state") as other_write:
+        if trigger == "periodic":
+            client.async_get_all_devices = AsyncMock(return_value=devices)
+            await hub._async_periodic_refresh()
+        else:
+            await hub._local_update_callback({"type": "refresh", "devices": devices})
+        await hass.async_block_till_done()
+
+    assert entity.updates[1:] == devices
+    assert len(other.updates) == 1
+    other_write.assert_not_called()
 
 
 @pytest.mark.asyncio

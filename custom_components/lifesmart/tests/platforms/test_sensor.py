@@ -30,7 +30,11 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lifesmart.core import const as lifesmart_const
 from custom_components.lifesmart.core.data.processors import process_io_data
-from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.helpers import (
+    generate_unique_id,
+    push_signal,
+    refresh_signal,
+)
 from custom_components.lifesmart.core.hub import LifeSmartHub
 from custom_components.lifesmart.sensor import (
     _coerce_numeric_value,
@@ -48,6 +52,7 @@ from ..utils.helpers import (
     group_devices_by_hub,
     patched_hub_setup,
     validate_device_data,
+    get_loaded_entry_id,
 )
 from ..utils.typed_factories import create_mock_config_data, create_power_meter_plug
 
@@ -357,7 +362,9 @@ class TestSensorEntity:
             device for device in hub.get_devices() if device.get("me") != "SL_SC_THL"
         ]
 
-        async_dispatcher_send(hass, lifesmart_const.LIFESMART_SIGNAL_UPDATE_ENTITY)
+        async_dispatcher_send(
+            hass, refresh_signal(setup_integration_sensor_only.entry_id)
+        )
         await hass.async_block_till_done()
 
         assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
@@ -416,9 +423,8 @@ class TestSensorEntity:
 
         async_dispatcher_send(
             hass,
-            (
-                f"{lifesmart_const.LIFESMART_SIGNAL_UPDATE_ENTITY}_"
-                f"{_unique_id_for(me, sub_key)}"
+            push_signal(
+                setup_integration_sensor_only.entry_id, _unique_id_for(me, sub_key)
             ),
             update_payload,
         )
@@ -433,9 +439,8 @@ class TestSensorEntity:
         """按 IO 订阅的推送载荷是扁平的 IO 字典，不再解析嵌套 msg。"""
         async_dispatcher_send(
             hass,
-            (
-                f"{lifesmart_const.LIFESMART_SIGNAL_UPDATE_ENTITY}_"
-                f"{_unique_id_for('SL_SC_THL', 'T')}"
+            push_signal(
+                setup_integration_sensor_only.entry_id, _unique_id_for("SL_SC_THL", "T")
             ),
             {"val": 301},
         )
@@ -449,9 +454,8 @@ class TestSensorEntity:
     ):
         """D12'：无效或空推送使状态变为未知而不保留旧值，随后有效推送即恢复。"""
         entity_id = "sensor.living_room_env_t"
-        signal = (
-            f"{lifesmart_const.LIFESMART_SIGNAL_UPDATE_ENTITY}_"
-            f"{_unique_id_for('SL_SC_THL', 'T')}"
+        signal = push_signal(
+            setup_integration_sensor_only.entry_id, _unique_id_for("SL_SC_THL", "T")
         )
         assert float(hass.states.get(entity_id).state) == 25.5
 
@@ -483,7 +487,9 @@ class TestSensorEntity:
         env_device["data"].pop("H")
         hub.get_devices.return_value = new_devices
 
-        async_dispatcher_send(hass, lifesmart_const.LIFESMART_SIGNAL_UPDATE_ENTITY)
+        async_dispatcher_send(
+            hass, refresh_signal(setup_integration_sensor_only.entry_id)
+        )
         await hass.async_block_till_done()
 
         assert hass.states.get(entity_id).state == STATE_UNKNOWN
@@ -616,7 +622,7 @@ def _a33_v485_power_device() -> dict:
 
 async def _a33_refresh(hass: HomeAssistant) -> None:
     """发全局刷新信号。"""
-    async_dispatcher_send(hass, lifesmart_const.LIFESMART_SIGNAL_UPDATE_ENTITY)
+    async_dispatcher_send(hass, refresh_signal(get_loaded_entry_id(hass)))
     await hass.async_block_till_done()
 
 
@@ -679,9 +685,8 @@ class TestSensorA33Contracts:
 
             async_dispatcher_send(
                 hass,
-                (
-                    f"{lifesmart_const.LIFESMART_SIGNAL_UPDATE_ENTITY}_"
-                    f"{_unique_id_for('SL_SC_THL', 'T')}"
+                push_signal(
+                    get_loaded_entry_id(hass), _unique_id_for("SL_SC_THL", "T")
                 ),
                 {"val": 245},
             )
@@ -867,7 +872,7 @@ class TestSensorA33Contracts:
             "stat": 1,
         }
         uid = generate_unique_id(device["devtype"], device["agt"], device["me"], "P1")
-        signal = f"{lifesmart_const.LIFESMART_SIGNAL_UPDATE_ENTITY}_{uid}"
+        signal = push_signal(_A33_HUB_ENTRY_ID, uid)
 
         async with _a33_loaded_entry(hass, [device]) as (_, get_devices):
             entity_id = _a33_entity_id(hass, device, "P1")
@@ -903,10 +908,7 @@ class TestSensorA33Contracts:
     ):
         """无 device_class/state_class/unit 的非数值型 sensor 保留字符串状态。"""
         device = _device_by_me("SL_LK_LS")
-        signal = (
-            f"{lifesmart_const.LIFESMART_SIGNAL_UPDATE_ENTITY}_"
-            f"{_unique_id_for('SL_LK_LS', 'ALM')}"
-        )
+        signal = push_signal(_A33_HUB_ENTRY_ID, _unique_id_for("SL_LK_LS", "ALM"))
 
         async with _a33_loaded_entry(hass, [device]):
             entity_id = _a33_entity_id(hass, device, "ALM")

@@ -14,7 +14,7 @@ p74（2.14.2 与 2.14.3 说明、P5 取值）、附录 3.5.1（p86-88）。
 - 设备取自 B12 命名工厂（经 setup_integration_nature_panels_2_14 装载 4 台，本文件取
   其中 3 台 SL_NATURE，共 10 个实体：P5 为 3 与 P5 低字节为 6 各 1 个 climate 加 2 个
   binary_sensor，P5 低字节为 1 有 3 个 switch 加 1 个 sensor）；
-- 状态解析覆盖三条路径：初始装载、逐实体信号 f"{SIGNAL}_{unique_id}"、全局刷新；
+- 状态解析覆盖三条路径：初始装载、逐实体推送信号 push_signal、全局刷新；
 - 全局刷新一律模拟 hub 整表替换：hub.get_devices 返回深拷贝后改目标 IO 的新列表，
   装载时交给 hub 的设备列表（夹具对象）保持不动；
 - 需要观察状态变化的用例先把状态推到与期望不同的值，再推期望值；
@@ -85,9 +85,12 @@ from custom_components.lifesmart.core.config.specs import section_2_14_1
 from custom_components.lifesmart.core.const import (
     CMD_TYPE_SET_RAW_ON,
     DOMAIN,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
 )
-from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.helpers import (
+    generate_unique_id,
+    push_signal,
+    refresh_signal,
+)
 from custom_components.lifesmart.core.platform.platform_detection import (
     get_device_platform_mapping,
 )
@@ -96,7 +99,7 @@ from custom_components.lifesmart.core.resolver import (
     get_device_resolver,
 )
 
-from ..utils.helpers import get_attached_hub
+from ..utils.helpers import get_attached_hub, get_loaded_entry_id
 from ..utils.typed_factories import (
     create_nature_panel_climate_p5_3,
     create_nature_panel_climate_p5_6,
@@ -500,7 +503,7 @@ async def _push_entity_update(
     """模拟 hub 的逐实体信号（按 IO 的 unique_id 拼信号名）。"""
     async_dispatcher_send(
         hass,
-        f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{_unique_id(device, io_key)}",
+        push_signal(get_loaded_entry_id(hass), _unique_id(device, io_key)),
         dict(io_data),
     )
     await hass.async_block_till_done()
@@ -523,7 +526,7 @@ async def _global_refresh_with_replaced_table(
     mutate(new_devices)
     hub.get_devices.return_value = new_devices
 
-    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    async_dispatcher_send(hass, refresh_signal(entry.entry_id))
     await hass.async_block_till_done()
 
 
@@ -532,7 +535,7 @@ async def _refresh_with_table(
 ) -> None:
     """把 hub 当前表整表换成 devices 并发全局刷新信号。"""
     get_attached_hub(entry).get_devices.return_value = devices
-    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    async_dispatcher_send(hass, refresh_signal(entry.entry_id))
     await hass.async_block_till_done()
 
 

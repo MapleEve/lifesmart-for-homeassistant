@@ -18,7 +18,7 @@ V_T8600_P。
 通用做法：
 - 设备取自 C3 命名工厂（经 setup_integration_appendix_c3 装载 4 个门锁与 2 个温控各
   一台，共 22 个实体：门锁 20 个 sensor，温控 2 个 climate）；
-- 状态解析覆盖三条路径：初始装载、逐实体信号 f"{SIGNAL}_{unique_id}"、全局刷新；
+- 状态解析覆盖三条路径：初始装载、逐实体推送信号 push_signal、全局刷新；
 - 全局刷新一律模拟 hub 整表替换：hub.get_devices 返回深拷贝后改目标 IO 的新列表，
   装载时交给 hub 的设备列表（夹具对象）保持不动；
 - 〔配置〕附录门锁沿用 2.8.1 的 IO 表，只出 5 个 sensor（BAT、ALM、EVTLO、HISLK、
@@ -69,12 +69,15 @@ from custom_components.lifesmart.core.config.bitmask_platform_configs import (
 from custom_components.lifesmart.core.config.specs import section_2_8_1
 from custom_components.lifesmart.core.const import (
     DOMAIN,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
 )
-from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.helpers import (
+    generate_unique_id,
+    push_signal,
+    refresh_signal,
+)
 from custom_components.lifesmart.core.resolver import get_device_resolver
 
-from ..utils.helpers import get_attached_hub
+from ..utils.helpers import get_attached_hub, get_loaded_entry_id
 
 # ============================================================================
 # === 附录 3.1 门锁参数表 ===
@@ -387,7 +390,7 @@ async def _push_entity_update(
     """模拟 hub 的逐实体信号（按 IO 的 unique_id 拼信号名）。"""
     async_dispatcher_send(
         hass,
-        f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{_unique_id(device, io_key)}",
+        push_signal(get_loaded_entry_id(hass), _unique_id(device, io_key)),
         dict(io_data),
     )
     await hass.async_block_till_done()
@@ -410,7 +413,7 @@ async def _global_refresh_with_replaced_table(
     mutate(new_devices)
     hub.get_devices.return_value = new_devices
 
-    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    async_dispatcher_send(hass, refresh_signal(entry.entry_id))
     await hass.async_block_till_done()
 
 
@@ -419,7 +422,7 @@ async def _refresh_with_table(
 ) -> None:
     """把 hub 当前表整表换成 devices 并发全局刷新信号。"""
     get_attached_hub(entry).get_devices.return_value = devices
-    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    async_dispatcher_send(hass, refresh_signal(entry.entry_id))
     await hass.async_block_till_done()
 
 

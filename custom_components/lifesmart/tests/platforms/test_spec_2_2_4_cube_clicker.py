@@ -39,12 +39,15 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from custom_components.lifesmart.core.const import (
     DOMAIN,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
 )
-from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.helpers import (
+    generate_unique_id,
+    push_signal,
+    refresh_signal,
+)
 from custom_components.lifesmart.core.resolver import get_device_resolver
 
-from ..utils.helpers import get_attached_hub
+from ..utils.helpers import get_attached_hub, get_loaded_entry_id
 
 DEVTYPE = "SL_SC_BB"
 SPEC_NAME = "随心开关"  # 〔附录〕3.1 p77
@@ -103,7 +106,7 @@ async def _push_entity_update(
     """模拟 hub 的逐实体信号（core/hub.py 按 unique_id 拼信号名）。"""
     async_dispatcher_send(
         hass,
-        f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{_unique_id(device, sub_key)}",
+        push_signal(get_loaded_entry_id(hass), _unique_id(device, sub_key)),
         dict(io_data),
     )
     await hass.async_block_till_done()
@@ -127,7 +130,7 @@ async def _global_refresh_with_replaced_table(
     mutate(new_devices)
     hub.get_devices.return_value = new_devices
 
-    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    async_dispatcher_send(hass, refresh_signal(entry.entry_id))
     await hass.async_block_till_done()
     return loaded_devices
 
@@ -137,7 +140,7 @@ async def _refresh_with_table(
 ) -> None:
     """把 hub 当前表整表换成 devices 并发全局刷新信号。"""
     get_attached_hub(entry).get_devices.return_value = devices
-    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    async_dispatcher_send(hass, refresh_signal(entry.entry_id))
     await hass.async_block_till_done()
 
 

@@ -25,15 +25,19 @@ from custom_components.lifesmart.button import (
 )
 from custom_components.lifesmart.core.const import (
     DOMAIN,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
     MANUFACTURER,
 )
 from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
     LifeSmartAuthError,
 )
-from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.helpers import (
+    generate_unique_id,
+    push_signal,
+    refresh_signal,
+)
 from custom_components.lifesmart.tests.utils.helpers import (
+    get_loaded_entry_id,
     patched_hub_setup,
     resolve_test_io_command,
 )
@@ -99,7 +103,7 @@ async def _a34_loaded_entry(hass, devices, client=None, *, register_gateways=Fal
 
 async def _a34_refresh(hass: HomeAssistant) -> None:
     """发全局刷新信号。"""
-    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    async_dispatcher_send(hass, refresh_signal(get_loaded_entry_id(hass)))
     await hass.async_block_till_done()
 
 
@@ -279,7 +283,7 @@ class TestButtonA34Contracts:
             )
             async_dispatcher_send(
                 hass,
-                f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}",
+                push_signal(get_loaded_entry_id(hass), unique_id),
                 {"type": 0x81, "val": 1},
             )
             await hass.async_block_till_done()

@@ -34,14 +34,17 @@ from custom_components.lifesmart.core.const import (
     CONF_EXCLUDE_AGTS,
     CONF_EXCLUDE_ITEMS,
     DOMAIN,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
     MANUFACTURER,
 )
 from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
     LifeSmartAuthError,
 )
-from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.helpers import (
+    generate_unique_id,
+    push_signal,
+    refresh_signal,
+)
 from custom_components.lifesmart.switch import (
     async_setup_entry,
     build_switch_description,
@@ -74,6 +77,7 @@ from ..utils.helpers import (
     patched_hub_setup,
     resolve_test_io_command,
     validate_device_data,
+    get_loaded_entry_id,
 )
 
 
@@ -289,7 +293,9 @@ class TestStandardSwitch:
         # 测试状态更新
         unique_id = get_entity_unique_id(hass, entity_id)
         async_dispatcher_send(
-            hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", {"type": CMD_TYPE_ON}
+            hass,
+            push_signal(setup_integration_switch_only.entry_id, unique_id),
+            {"type": CMD_TYPE_ON},
         )
         await hass.async_block_till_done()
         assert (
@@ -569,7 +575,7 @@ async def _a32_loaded_entry(hass, devices, client=None, *, register_gateways=Fal
 
 async def _a32_refresh(hass: HomeAssistant) -> None:
     """发全局刷新信号。"""
-    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    async_dispatcher_send(hass, refresh_signal(get_loaded_entry_id(hass)))
     await hass.async_block_till_done()
 
 
@@ -665,7 +671,7 @@ class TestSwitchA32Contracts:
             unique_id = get_entity_unique_id(hass, entity_id)
             async_dispatcher_send(
                 hass,
-                f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}",
+                push_signal(get_loaded_entry_id(hass), unique_id),
                 {"type": 0x81, "val": 1},
             )
             await hass.async_block_till_done()

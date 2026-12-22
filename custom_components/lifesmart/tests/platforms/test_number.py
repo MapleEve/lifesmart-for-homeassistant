@@ -24,13 +24,16 @@ import custom_components.lifesmart.number as number_module
 from custom_components.lifesmart.core.config.device_specs import DEVICE_SPECS_DATA
 from custom_components.lifesmart.core.const import (
     DOMAIN,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
 )
 from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
     LifeSmartAuthError,
 )
-from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.helpers import (
+    generate_unique_id,
+    push_signal,
+    refresh_signal,
+)
 from custom_components.lifesmart.core.resolver import get_device_resolver
 from custom_components.lifesmart.number import (
     LifeSmartNumberEntityDescription,
@@ -40,6 +43,7 @@ from custom_components.lifesmart.number import (
 from custom_components.lifesmart.tests.utils.helpers import (
     attach_hub,
     create_mock_hub,
+    get_loaded_entry_id,
     patched_hub_setup,
     resolve_test_io_command,
 )
@@ -133,7 +137,7 @@ async def _a34_loaded_entry(hass, devices, client=None):
 
 async def _a34_refresh(hass: HomeAssistant) -> None:
     """发全局刷新信号。"""
-    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    async_dispatcher_send(hass, refresh_signal(get_loaded_entry_id(hass)))
     await hass.async_block_till_done()
 
 
@@ -142,7 +146,7 @@ async def _a34_push(hass: HomeAssistant, device: dict, io_key: str, io: dict) ->
     unique_id = generate_unique_id(
         device["devtype"], device["agt"], device["me"], io_key
     )
-    async_dispatcher_send(hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", io)
+    async_dispatcher_send(hass, push_signal(get_loaded_entry_id(hass), unique_id), io)
     await hass.async_block_till_done()
 
 

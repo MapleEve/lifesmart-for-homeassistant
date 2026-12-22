@@ -76,6 +76,19 @@ def generate_unique_id(
 
 
 # ====================================================================
+# 实体更新信号 (Entity Update Signals)
+# ====================================================================
+def refresh_signal(entry_id: str) -> str:
+    """返回该配置条目设备表整表刷新的信号名。"""
+    return f"lifesmart_refresh_{entry_id}"
+
+
+def push_signal(entry_id: str, unique_id: str) -> str:
+    """返回该配置条目下某个 IO 状态推送的信号名；unique_id 由 generate_unique_id 生成。"""
+    return f"lifesmart_push_{entry_id}_{unique_id}"
+
+
+# ====================================================================
 # 设备类型检查和版本处理 (Device Type Checking and Version Handling)
 # ====================================================================
 def is_versioned_device_type(device: dict, expected_version: str = None) -> bool:

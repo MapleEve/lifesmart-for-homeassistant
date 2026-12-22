@@ -52,14 +52,13 @@ from custom_components.lifesmart.core.const import (
     CMD_TYPE_OFF,
     CMD_TYPE_ON,
     HUB_ID_KEY,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
     SUBDEVICE_INDEX_KEY,
 )
 from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
     LifeSmartAuthError,
 )
-from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.helpers import generate_unique_id, push_signal
 from custom_components.lifesmart.core.hub import LifeSmartHub, LifeSmartStateManager
 from ..utils.typed_factories import (
     GEN2_DEVICE_FACTORIES,
@@ -1773,9 +1772,10 @@ class TestEntryLifecycleContracts:
             SUBDEVICE_INDEX_KEY: "O",
             **device[DEVICE_DATA_KEY]["O"],
         }
-        signal = f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_" + generate_unique_id(
+        unique_id = generate_unique_id(
             device[DEVICE_TYPE_KEY], device[HUB_ID_KEY], device[DEVICE_ID_KEY], "O"
         )
+        signal = push_signal(mock_local_config_entry.entry_id, unique_id)
         received = []
         delivered = asyncio.Event()
 
@@ -1896,7 +1896,9 @@ class TestEntryLifecycleContracts:
 
             unsubs.append(
                 async_dispatcher_connect(
-                    hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", on_update
+                    hass,
+                    push_signal(mock_local_config_entry.entry_id, unique_id),
+                    on_update,
                 )
             )
 

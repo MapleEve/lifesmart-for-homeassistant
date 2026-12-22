@@ -91,9 +91,6 @@ DEVICE_DATA_KEY = "data"  # 包含设备所有IO口状态的字典
 DEVICE_VERSION_KEY = "ver"  # 设备的固件或软件版本
 SUBDEVICE_INDEX_KEY = "idx"  # 子设备或IO口的索引键，如 'L1', 'P1'
 
-# 配置存储键名
-LIFESMART_SIGNAL_UPDATE_ENTITY = "lifesmart_updated"  # 用于在集成内部进行事件通知的信号
-
 # ================= 配置参数键名 (Configuration Parameter Keys) =================
 CONF_LIFESMART_APPKEY = "appkey"
 CONF_LIFESMART_APPTOKEN = "apptoken"

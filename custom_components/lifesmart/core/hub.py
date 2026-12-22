@@ -4,7 +4,8 @@
   完成认证并在卸载时释放。
 - 设备表：setup 时取全量设备并注册网关设备，之后每 10 分钟全量刷新一次。
 - 推送分发：把云端 WebSocket 与本地连接收到的设备状态推送按实体信号分发，
-  按 entry 选项过滤设备与网关、识别 AI 事件。
+  按 entry 选项过滤设备与网关、识别 AI 事件；刷新与推送信号都带 entry_id，
+  多个 entry 并存时互不影响。
 - 后台任务：定时刷新、云端 WebSocket 状态管理器（LifeSmartStateManager）与本地连接任务
   都绑定在 entry 上，随卸载或 setup 失败一起取消。
 """
@@ -57,13 +58,12 @@ from .const import (
     DEVICE_TYPE_KEY,
     DOMAIN,
     HUB_ID_KEY,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
     MANUFACTURER,
     SUBDEVICE_INDEX_KEY,
 )
 from .error_mapping import ERROR_CODE_MAPPING
 from .exceptions import LifeSmartAPIError, LifeSmartAuthError
-from .helpers import generate_unique_id
+from .helpers import generate_unique_id, push_signal, refresh_signal
 from .log_redaction import get_logger
 from .network_quality_detector import NetworkQualityDetector, calculate_reconnect_delay
 from .resolver import get_device_resolver
@@ -336,7 +336,7 @@ class LifeSmartHub:
             and isinstance(data.get("devices"), list)
         ):
             self.devices = data["devices"]
-            async_dispatcher_send(self.hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+            async_dispatcher_send(self.hass, refresh_signal(self.config_entry.entry_id))
             return
         await self.data_update_handler(data)
 
@@ -413,7 +413,7 @@ class LifeSmartHub:
             _LOGGER.debug("开始定时刷新设备数据。")
             new_devices = await self.client.async_get_all_devices()
             self.devices = new_devices
-            async_dispatcher_send(self.hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+            async_dispatcher_send(self.hass, refresh_signal(self.config_entry.entry_id))
             _LOGGER.debug("全局设备数据刷新完成。")
         except (LifeSmartAPIError, LifeSmartAuthError) as e:
             _LOGGER.warning("因 API/认证 错误，定时刷新失败: %s", e)
@@ -454,7 +454,7 @@ class LifeSmartHub:
 
         unique_id = generate_unique_id(device_type, hub_id, device_id, sub_device_key)
         async_dispatcher_send(
-            self.hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", data
+            self.hass, push_signal(self.config_entry.entry_id, unique_id), data
         )
         _LOGGER.debug("状态更新已派发 -> %s: %s", unique_id, data)
 
