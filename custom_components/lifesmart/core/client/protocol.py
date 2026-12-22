@@ -8,6 +8,7 @@
 import gzip
 import json
 import struct
+import zlib
 from collections import OrderedDict
 from io import BytesIO
 from typing import Any
@@ -115,8 +116,13 @@ class LifeSmartProtocol:
             return b"\x02" if value else b"\x03"
 
         if isinstance(value, int):  # 处理整数
-            if not -0x80000000 <= value <= 0x7FFFFFFF:
-                raise ValueError(f"int 超出 32-bit 有符号范围: {value}")
+            if not -0x80000000 <= value <= 0xFFFFFFFF:
+                raise ValueError(f"int 超出 32-bit 范围: {value}")
+            if value > 0x7FFFFFFF:
+                # 颜色与动态效果（规格 PDF p83，如 0x9718cc80）会超出有符号 32 位。
+                # 网关上报这类值用 0x06 加正数的 ZigZag varint，抓包里 0x04 也从未
+                # 超过 0x7FFFFFFF。下发沿用同一写法是推断，没有写方向的样本。
+                return b"\x06" + self._encode_varint(value << 1)
             zz = (value << 1) ^ (value >> 31)
             return b"\x04" + self._encode_varint(zz)
 
@@ -208,7 +214,9 @@ class LifeSmartProtocol:
                     raise EOFError("Float 数据不完整")
                 return struct.unpack(">d", raw)[0]
 
-            elif data_type == 0x06:  # 时间值：单个 ZigZag varint，无 index 字节
+            elif data_type == 0x06:
+                # 超出有符号 32 位的整数（毫秒时间、大颜色值）：单个 ZigZag varint，
+                # 无 index 字节
                 zz = self._decode_varint(stream)
                 return (zz >> 1) ^ -(zz & 1)  # 反 ZigZag
 
@@ -278,24 +286,30 @@ class LifeSmartProtocol:
             pkt_len = struct.unpack(">I", data[6:10])[0]
 
             if header == b"ZZ00":  # 压缩包处理
-                # 在我们的 encode 实现中，pkt_len 是未压缩数据的长度。
-                # 压缩数据从字节 10 开始，直到数据流结束。
-                compressed_data = data[10:]
+                # 在我们的 encode 实现中，pkt_len 是未压缩数据的长度，包头里没有
+                # 压缩后的长度。压缩数据从字节 10 开始，到 gzip 流自身的结尾为止，
+                # 其后的字节属于后续帧。
+                decompressor = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)
                 try:
-                    decompressed = gzip.decompress(compressed_data)
-                    if len(decompressed) != pkt_len:
-                        _LOGGER.warning(
-                            "解压后尺寸不匹配 (预期 %d, 实际 %d)",
-                            pkt_len,
-                            len(decompressed),
-                        )
-                except (OSError, gzip.BadGzipFile) as e:
+                    decompressed = decompressor.decompress(data[10:])
+                except zlib.error as e:
                     raise ValueError(f"解压失败: {str(e)}") from e
+                if not decompressor.eof:
+                    raise EOFError("压缩数据不完整")
+                if len(decompressed) != pkt_len:
+                    _LOGGER.warning(
+                        "解压后尺寸不匹配 (预期 %d, 实际 %d)",
+                        pkt_len,
+                        len(decompressed),
+                    )
 
-                # 递归解码解压后的数据 (它是一个 GL00 包)
-                # 整个压缩包都被消耗掉了
-                _, structure = self.decode(decompressed)
-                return b"", structure
+                # 递归解码解压后的数据 (它是一个 GL00 包)。压缩帧到这里已经收全，
+                # 内层残缺不会因为再收数据而补齐，不能再用 EOFError 让调用方等待。
+                try:
+                    _, structure = self.decode(decompressed)
+                except EOFError as e:
+                    raise ValueError(f"压缩帧内容残缺: {str(e)}") from e
+                return decompressor.unused_data, structure
 
             elif header == b"GL00":  # 标准包处理
                 total_length = 10 + pkt_len

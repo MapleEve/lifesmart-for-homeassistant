@@ -5,6 +5,8 @@
 32 位十六进制串替换为 32 个 "0"、nick 替换为 "admin"，子设备 uuid 替换为合成的
 16 字节。nid、时间值、设备短 id、设备名保持抓包原值。
 
+LARGE_COLOR_VALUE_HEX 不是抓包帧，是按参考仓库的实机日志还原的单个值，见其注释。
+
 由 tests/conftest.py 的 local_protocol_frames fixture 提供给测试使用。
 """
 
@@ -27,6 +29,7 @@ class LocalProtocolFrames:
     r3_schg_push: bytes
     r3_no_table_response: bytes
     r4_device_table: bytes
+    large_color_value: bytes
 
 
 # F1 登录回包（网关 → 客户端），192 字节。
@@ -199,6 +202,14 @@ _F8_R4_DEVICE_TABLE_HEX = (
     "110561677469641103616c6c"
 )
 
+# 大于 0x7FFFFFFF 的颜色值（网关 → 客户端），类型码加数据共 6 字节。
+# 出处：参考仓库 iKaew/hass-lifesmart-addon 提交 01f6cf1 的
+# tests/test_lifesmart_client_local.py:869-908，SL_SPOT_V1 的 RGB 口（type 254）。
+# 该仓库把 0x06 误读成“1 字节 index + ZigZag varint”，日志为 index=128、
+# value=19804569；按这一读法逆推，原始字节是 80 与 b2c6f112。
+# 只有这个值的字节可以还原，整帧没有样本。
+_LARGE_COLOR_VALUE_HEX = "0680b2c6f112"
+
 
 LOCAL_PROTOCOL_FRAMES = LocalProtocolFrames(
     agt=AGT,
@@ -210,4 +221,5 @@ LOCAL_PROTOCOL_FRAMES = LocalProtocolFrames(
     r3_schg_push=bytes.fromhex(_F6_R3_SCHG_PUSH_HEX),
     r3_no_table_response=bytes.fromhex(_F7_R3_NO_TABLE_RESPONSE_HEX),
     r4_device_table=bytes.fromhex(_F8_R4_DEVICE_TABLE_HEX),
+    large_color_value=bytes.fromhex(_LARGE_COLOR_VALUE_HEX),
 )
