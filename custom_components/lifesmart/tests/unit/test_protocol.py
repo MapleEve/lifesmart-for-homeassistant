@@ -12,7 +12,9 @@ LifeSmart 协议层测试套件。
 并包含详细的中文注释以确保可维护性。
 """
 
+import gzip
 import json
+from datetime import datetime, timezone
 from io import BytesIO
 
 import pytest
@@ -210,7 +212,7 @@ class TestProtocolSpecialTypes:
         assert stream.tell() == len(raw), "0x06 只应消耗一个 varint"
 
     def test_timestamp_negative_zigzag_decoding(self, protocol: LifeSmartProtocol):
-        """0x06 的负值按 64 位 ZigZag 还原（编码器没有 0x06 输出路径，手工构造字节）。"""
+        """0x06 的负值按 64 位 ZigZag 还原（编码器不输出 0x06 负值，手工构造字节）。"""
         value = -1793641060113
         raw = protocol._encode_varint((value << 1) ^ (value >> 63))
         assert raw == bytes.fromhex("a1dcb4d5b368")
@@ -398,6 +400,63 @@ class TestProtocolPacketHandling:
         assert decoded_packets[1] == packet2, "第二个包应该正确"
         assert decoded_packets[2] == packet3, "第三个包应该正确"
 
+    def test_compressed_packet_followed_by_other_packets(
+        self, protocol: LifeSmartProtocol, local_protocol_frames
+    ):
+        """压缩帧与后续帧同批到达时，各帧都要解出。
+
+        内层与后续帧是真实帧；ZZ00 外层没有抓到过样本，按编码器的包头格式手工构造。
+        """
+        table = local_protocol_frames.get_config_response
+        compressed = (
+            b"ZZ00\x00\x00" + len(table).to_bytes(4, "big") + gzip.compress(table)
+        )
+        push = local_protocol_frames.schg_push
+
+        remaining, first = protocol.decode(compressed + push + compressed + push[:20])
+        assert set(first[1]["ret"][1]["eps"]) == {"0021", "61a9", "0001"}
+
+        remaining, second = protocol.decode(remaining)
+        path = f"{local_protocol_frames.agt}/me/ep/61a9/m/BAT"
+        assert second[1]["_schg"][path]["chg"] == {"ts": 1796268028869}
+
+        remaining, third = protocol.decode(remaining)
+        assert third == first
+        assert remaining == push[:20], "没收全的后续帧应原样留给下次"
+
+    @pytest.mark.parametrize("missing", [1, 8, 200], ids=["Tail", "Trailer", "Body"])
+    def test_partial_compressed_packet_waits_for_more(
+        self, protocol: LifeSmartProtocol, local_protocol_frames, missing: int
+    ):
+        """压缩帧没有收全时抛 EOFError，由调用方继续读取。"""
+        table = local_protocol_frames.get_config_response
+        compressed = (
+            b"ZZ00\x00\x00" + len(table).to_bytes(4, "big") + gzip.compress(table)
+        )
+
+        with pytest.raises(EOFError):
+            protocol.decode(compressed[:-missing])
+
+    @pytest.mark.parametrize("fix_length", [False, True], ids=["Length", "Field"])
+    def test_complete_compressed_packet_with_truncated_content(
+        self, protocol: LifeSmartProtocol, local_protocol_frames, fix_length: bool
+    ):
+        """压缩帧已收全但内层残缺时抛 ValueError，不能让调用方一直等待。
+
+        内层由真实帧去掉末尾 5 字节得到：一种保留原长度，一种把长度改成自洽。
+        """
+        inner = local_protocol_frames.get_config_response[:-5]
+        if fix_length:
+            inner = inner[:6] + (len(inner) - 10).to_bytes(4, "big") + inner[10:]
+        compressed = (
+            b"ZZ00\x00\x00" + len(inner).to_bytes(4, "big") + gzip.compress(inner)
+        )
+
+        with pytest.raises(ValueError, match="压缩帧内容残缺"):
+            protocol.decode(compressed)
+        with pytest.raises(ValueError, match="压缩帧内容残缺"):
+            protocol.decode(compressed + local_protocol_frames.schg_push)
+
     def test_partial_packet_handling(self, protocol: LifeSmartProtocol):
         """测试部分数据包的处理。"""
         test_message = [{"test": "partial_packet"}]
@@ -476,11 +535,11 @@ class TestProtocolErrorHandling:
     def test_integer_overflow_handling(self, protocol: LifeSmartProtocol):
         """测试整数溢出的处理。"""
         # 测试正溢出
-        with pytest.raises(ValueError, match="超出 32-bit 有符号范围"):
-            protocol._pack_value(2147483648)  # 2^31
+        with pytest.raises(ValueError, match="超出 32-bit 范围"):
+            protocol._pack_value(4294967296)  # 2^32
 
         # 测试负溢出
-        with pytest.raises(ValueError, match="超出 32-bit 有符号范围"):
+        with pytest.raises(ValueError, match="超出 32-bit 范围"):
             protocol._pack_value(-2147483649)  # -(2^31 + 1)
 
     def test_unsupported_type_handling(self, protocol: LifeSmartProtocol, caplog):
@@ -974,6 +1033,115 @@ class TestLocalProtocolRealFrames:
             {"sn": 10, "dict": 0},
             {"ret": {1: {"valts": 1793641060113}}},
         ]
+
+    def test_time_values_are_plausible_dates(
+        self, protocol: LifeSmartProtocol, local_protocol_frames
+    ):
+        """时间值是毫秒时间戳，换算后与抓包当天（2026-12-03）相符。"""
+
+        def date(value: int) -> str:
+            return datetime.fromtimestamp(value / 1000, timezone.utc).strftime(
+                "%Y-%m-%d %H:%M"
+            )
+
+        agt = local_protocol_frames.agt
+        _, table = protocol.decode(local_protocol_frames.get_config_response)
+        eps = table[1]["ret"][1]["eps"]
+        _, push = protocol.decode(local_protocol_frames.schg_push)
+        schg = push[1]["_schg"]
+
+        assert date(eps["61a9"]["_chd"]["s"]["heart"]) == "2026-12-03 02:20"
+        assert date(eps["0001"]["_chd"]["s"]["heart"]) == "2026-12-03 02:14"
+        assert (
+            date(schg[f"{agt}/me/ep/61a9/s"]["chg"]["heart"])
+            == date(schg[f"{agt}/me/ep/61a9/m/BAT"]["chg"]["ts"])
+            == "2026-12-03 03:20"
+        )
+        # HISLK 的 valtag 是同一时刻的秒数，与毫秒 ts 互相印证
+        hislk = eps["61a9"]["_chd"]["m"]["_chd"]["HISLK"]
+        assert hislk["ts"] // 1000 == hislk["valtag"]
+
+
+# ==================== 大颜色值测试类 ====================
+
+# 规格 PDF v2.32 第 83 页 3.2 动态颜色（DYN）定义中的值，期望字节按 ZigZag varint
+# 手工换算：0x06 + varint(val * 2)
+_LARGE_COLOR_BYTES = [
+    pytest.param(0x8218CC80, "0680b2c6a110", id="青草"),
+    pytest.param(0x9718CC80, "0680b2c6f112", id="蓝粉知己"),
+    pytest.param(0xA918CC80, "0680b2c69115", id="炫红"),
+]
+
+
+class TestLargeColorValues:
+    """大于 0x7FFFFFFF 的颜色与动态效果。
+
+    读方向的依据是参考仓库的实机日志值；写方向没有样本，沿用读方向的写法是推断。
+    """
+
+    def test_reported_value_matches_spec_effect(
+        self, protocol: LifeSmartProtocol, local_protocol_frames
+    ):
+        """实机上报值解出规格 p83 的“蓝粉知己”。"""
+        stream = BytesIO(local_protocol_frames.large_color_value)
+        value = protocol._parse_value(stream, stream.read(1)[0])
+
+        assert value == 0x9718CC80
+        assert not stream.read(), "应恰好读完整个值"
+
+    def test_command_writes_same_bytes_as_reported(
+        self, protocol: LifeSmartProtocol, local_protocol_frames
+    ):
+        """下发“蓝粉知己”时，val 的字节与网关上报的相同。"""
+        agt = local_protocol_frames.agt
+        factory = LifeSmartPacketFactory(f"{agt}/me", agt)
+        val_field = b"\x13\x29" + local_protocol_frames.large_color_value
+
+        single = factory.build_epset_packet("407c", "DYN", 0xFF, 0x9718CC80)
+        multi = factory.build_multi_epset_packet(
+            "407c",
+            [
+                {"idx": "RGBW", "type": 0xFF, "val": 0x01020304},
+                {"idx": "DYN", "type": 0xFF, "val": 0x9718CC80},
+            ],
+        )
+
+        assert single.count(val_field) == 1
+        assert multi.count(val_field) == 1
+        _, decoded = protocol.decode(single)
+        assert decoded[1]["args"] == {
+            "val": 0x9718CC80,
+            "valtag": "m",
+            "devid": "407c",
+            "key": "DYN",
+            "type": 0xFF,
+        }
+
+    @pytest.mark.parametrize(("value", "expected_hex"), _LARGE_COLOR_BYTES)
+    def test_spec_effect_bytes(
+        self, protocol: LifeSmartProtocol, value: int, expected_hex: str
+    ):
+        """规格 p83 的动态颜色按 0x06 正数写出。"""
+        assert protocol._pack_value(value).hex() == expected_hex
+
+    @pytest.mark.parametrize(
+        ("value", "expected_hex"),
+        [
+            (0, "0400"),
+            (1, "0402"),
+            (-1, "0401"),
+            (0x04810130, "04e0848848"),  # 规格 p83 量子灯“马戏团”
+            (0x7FFFFFFF, "04feffffff0f"),
+            (-0x80000000, "04ffffffff0f"),
+            (0x80000000, "068080808010"),  # 白色通道为 128、其余为 0
+            (0xFFFFFFFF, "06feffffff1f"),
+        ],
+    )
+    def test_integer_type_boundary(
+        self, protocol: LifeSmartProtocol, value: int, expected_hex: str
+    ):
+        """有符号 32 位以内仍用 0x04，字节不变；超出后才用 0x06。"""
+        assert protocol._pack_value(value).hex() == expected_hex
 
 
 # ==================== 出站字节金样测试类 ====================
