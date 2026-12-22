@@ -894,6 +894,7 @@ class TestServiceRegistration:
 
             # 服务调用时才取 hub 客户端，须在补丁块内调用
             mock_client.async_set_scene = AsyncMock(return_value=0)
+            mock_client.async_resolve_scene_id = AsyncMock(return_value="test_scene")
             service_data = {
                 ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id,
                 "agt": "test_hub",
@@ -1128,6 +1129,7 @@ class TestServiceRegistration:
         old_client, new_client = MagicMock(), MagicMock()
         for client in (old_client, new_client):
             client.async_set_scene = AsyncMock(return_value=0)
+            client.async_resolve_scene_id = AsyncMock(return_value="test_scene")
         service_data = {
             ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id,
             "agt": "test_hub",
@@ -1477,9 +1479,6 @@ class _OpenWebSocket:
 
     async def close(self, code=1000):
         self.closed = True
-
-    async def wait_for_close(self):
-        return None
 
 
 def _local_tcp_client(devices, connect_tasks):

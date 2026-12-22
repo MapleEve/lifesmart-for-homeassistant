@@ -58,6 +58,7 @@
       "cannot_connect": "Connection failed. Please check your network and IP address.",
       "invalid_auth": "Authentication failed. Please check that your credentials are correct.",
       "unknown": "An unknown error occurred. Please check the logs.",
+      "login_rejected": "LifeSmart rejected the login: {reason}",
       "invalid_response": "The API returned an invalid response. Please check your credentials and network.",
       "invalid_region": "Invalid server region. Please select a valid region.",
       "invalid_auth_method": "Invalid authentication method. Please select token or password."
@@ -110,6 +111,7 @@
       "cannot_connect": "Connection failed. Please check your network and IP address.",
       "invalid_auth": "Authentication failed. Please check that your credentials are correct.",
       "unknown": "An unknown error occurred. Please check the logs.",
+      "login_rejected": "LifeSmart rejected the login: {reason}",
       "invalid_response": "The API returned an invalid response. Please check your credentials and network."
     }
   },

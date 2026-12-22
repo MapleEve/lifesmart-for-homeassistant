@@ -18,7 +18,7 @@ from homeassistant.helpers import selector
 from homeassistant.helpers.selector import SelectSelectorMode
 
 from .core.client.local_tcp_client import LifeSmartTCPClient
-from .core.client.openapi_client import LifeSmartOpenAPIClient
+from .core.client.openapi_client import LifeSmartOpenAPIClient, authorized_server
 from .core.config_state import ConfigFlowStateManager
 from .core.const import (
     CONF_AI_INCLUDE_AGTS,
@@ -27,6 +27,8 @@ from .core.const import (
     CONF_EXCLUDE_ITEMS,
     CONF_LIFESMART_APPKEY,
     CONF_LIFESMART_APPTOKEN,
+    CONF_LIFESMART_SVRRGNID,
+    CONF_LIFESMART_SVRURL,
     CONF_LIFESMART_USERID,
     CONF_LIFESMART_USERTOKEN,
     CONF_LIFESMART_USERPASSWORD,
@@ -37,15 +39,35 @@ from .core.const import (
 )
 from .core.error_mapping import get_error_advice
 from .core.exceptions import LifeSmartAuthError
+from .core.hub import is_credential_error
 from .core.log_redaction import get_logger
 from .core.platform.platform_detection import safe_get
 
 _LOGGER = get_logger(__name__)
 
 
-def _auth_error_key(err: ConfigEntryAuthFailed) -> str:
-    """把认证异常转成表单错误的翻译键，不把服务端原文当作翻译键。"""
-    return "invalid_response" if str(err) == "invalid_response" else "invalid_auth"
+def _auth_error(err: ConfigEntryAuthFailed) -> tuple[str, dict[str, str] | None]:
+    """把认证异常转成表单错误的翻译键与占位符，不把服务端原文当作翻译键。
+
+    登录接口的拒绝原因除密码错误外没有文档，显示服务端原文，不说成凭据错误；
+    没有错误码的（本地校验不通过）与签名错误 10004 仍提示检查凭据。
+    """
+    if str(err) == "invalid_response":
+        return "invalid_response", None
+    cause = err.__cause__
+    if (
+        isinstance(cause, LifeSmartAuthError)
+        and cause.code not in (None, 10004)
+        and not is_credential_error(cause)
+    ):
+        return "login_rejected", {"reason": str(cause)}
+    return "invalid_auth", None
+
+
+def _drop_server_address(data: dict[str, Any]) -> None:
+    """去掉上次授权返回的服务地址，改按区域代码选择服务器。"""
+    data.pop(CONF_LIFESMART_SVRURL, None)
+    data.pop(CONF_LIFESMART_SVRRGNID, None)
 
 
 async def validate_input(hass: HomeAssistant, data: dict[str, Any]):
@@ -78,6 +100,8 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]):
             data.get(CONF_LIFESMART_USERTOKEN),
             data.get(CONF_LIFESMART_USERID),
             user_password=data.get(CONF_LIFESMART_USERPASSWORD),
+            svrurl=data.get(CONF_LIFESMART_SVRURL),
+            svrrgnid=data.get(CONF_LIFESMART_SVRRGNID),
         )
 
         if data.get(CONF_LIFESMART_USERPASSWORD):
@@ -94,6 +118,8 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]):
                 _LOGGER.error("Login response missing required rgn field.")
                 raise LifeSmartAuthError("invalid_response")
             data[CONF_REGION] = login_response["rgn"]
+            _drop_server_address(data)
+            data.update(authorized_server(login_response))
             # 同步 API 返回的规范化 userid。
             if "userid" in login_response:
                 data[CONF_LIFESMART_USERID] = login_response.get(
@@ -278,6 +304,12 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             if user_input is not None:
                 # 使用状态管理器更新配置，会自动验证
                 self._state.update_config(base_config, user_input)
+                # 重新认证时换了区域或账号，原账号的服务地址不再适用
+                if any(
+                    self._state.config_data.get(key) != base_config.get(key)
+                    for key in (CONF_REGION, CONF_LIFESMART_USERID)
+                ):
+                    _drop_server_address(self._state.config_data)
 
                 # 根据认证方式跳转到下一步
                 if self._state.config_data[CONF_LIFESMART_AUTH_METHOD] == "token":
@@ -340,6 +372,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> FlowResult:
         """处理云端配置第二步：输入用户 Token。"""
         errors = {}
+        placeholders = None
         if user_input is not None:
             # 使用状态管理器更新配置
             self._state.update_config({}, user_input)
@@ -359,7 +392,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 else:
                     errors["base"] = "invalid_auth"
             except ConfigEntryAuthFailed as e:
-                errors["base"] = _auth_error_key(e)
+                errors["base"], placeholders = _auth_error(e)
             except ConfigEntryNotReady:
                 errors["base"] = "cannot_connect"
             except Exception as e:
@@ -382,6 +415,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 }
             ),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
     async def async_step_cloud_password(
@@ -389,6 +423,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> FlowResult:
         """处理云端配置第二步：输入用户密码。"""
         errors = {}
+        placeholders = None
         if user_input is not None:
             # 使用状态管理器更新配置
             self._state.update_config({}, user_input)
@@ -407,7 +442,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 else:
                     errors["base"] = "invalid_auth"
             except ConfigEntryAuthFailed as e:
-                errors["base"] = _auth_error_key(e)
+                errors["base"], placeholders = _auth_error(e)
             except ConfigEntryNotReady:
                 errors["base"] = "cannot_connect"
             except Exception as e:
@@ -426,6 +461,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 }
             ),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> FlowResult:
@@ -565,22 +601,39 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
         )
         return self.async_show_form(step_id="auth_params", data_schema=schema)
 
+    @callback
+    def _async_save_auth(self) -> FlowResult:
+        """保存已验证的认证数据并使其生效。
+
+        条目已加载且数据有变化时由更新监听器重载。未加载时没有监听器；数据没有变化时
+        监听器不触发，但推送可能因凭据失效暂停。这两种情况在这里重载。
+        """
+        changed = self.hass.config_entries.async_update_entry(
+            self.config_entry, data=self.temp_data
+        )
+        if (
+            not changed
+            or self.config_entry.state is not config_entries.ConfigEntryState.LOADED
+        ):
+            self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
+        # data 会整体替换条目选项，原样写回已有选项
+        return self.async_create_entry(title="", data=self.options_data)
+
     async def async_step_auth_token(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """处理认证更新第二步：输入用户 Token。"""
         errors = {}
+        placeholders = None
         if user_input is not None:
             self.temp_data.update(user_input)
             try:
                 await validate_input(self.hass, self.temp_data)
-                self.hass.config_entries.async_update_entry(
-                    self.config_entry, data=self.temp_data
-                )
-                # data 会整体替换条目选项，原样写回已有选项
-                return self.async_create_entry(title="", data=self.options_data)
+                return self._async_save_auth()
             except ConfigEntryAuthFailed as e:
-                errors["base"] = _auth_error_key(e)
+                errors["base"], placeholders = _auth_error(e)
+            except ConfigEntryNotReady:
+                errors["base"] = "cannot_connect"
             except Exception:
                 errors["base"] = "unknown"
 
@@ -588,6 +641,7 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
             step_id="auth_token",
             data_schema=vol.Schema({vol.Required(CONF_LIFESMART_USERTOKEN): str}),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
     async def async_step_auth_password(
@@ -595,17 +649,16 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
     ) -> FlowResult:
         """处理认证更新第二步：输入用户密码。"""
         errors = {}
+        placeholders = None
         if user_input is not None:
             self.temp_data.update(user_input)
             try:
                 await validate_input(self.hass, self.temp_data)
-                self.hass.config_entries.async_update_entry(
-                    self.config_entry, data=self.temp_data
-                )
-                # data 会整体替换条目选项，原样写回已有选项
-                return self.async_create_entry(title="", data=self.options_data)
+                return self._async_save_auth()
             except ConfigEntryAuthFailed as e:
-                errors["base"] = _auth_error_key(e)
+                errors["base"], placeholders = _auth_error(e)
+            except ConfigEntryNotReady:
+                errors["base"] = "cannot_connect"
             except Exception:
                 errors["base"] = "unknown"
 
@@ -619,6 +672,7 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
                 }
             ),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
     async def async_step_add_remote(
@@ -662,6 +716,7 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
                 config_data.get(CONF_LIFESMART_APPTOKEN),
                 config_data.get(CONF_LIFESMART_USERTOKEN),
                 config_data.get(CONF_LIFESMART_USERID),
+                svrurl=config_data.get(CONF_LIFESMART_SVRURL),
             )
 
             categories = await client.get_ir_categories_async()
@@ -717,6 +772,7 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
                 config_data.get(CONF_LIFESMART_APPTOKEN),
                 config_data.get(CONF_LIFESMART_USERTOKEN),
                 config_data.get(CONF_LIFESMART_USERID),
+                svrurl=config_data.get(CONF_LIFESMART_SVRURL),
             )
 
             brands = await client.get_ir_brands_async(self.temp_data["category"])
@@ -777,6 +833,7 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
                 config_data.get(CONF_LIFESMART_APPTOKEN),
                 config_data.get(CONF_LIFESMART_USERTOKEN),
                 config_data.get(CONF_LIFESMART_USERID),
+                svrurl=config_data.get(CONF_LIFESMART_SVRURL),
             )
 
             models = await client.get_ir_remote_indexes_async(

@@ -460,6 +460,10 @@ class LifeSmartTCPClient(LifeSmartClientBase):
         """[本地实现] 本地协议查不到场景列表，名称照旧直接当 ID 发送。"""
         return scene_name
 
+    async def async_resolve_scene_id(self, agt: str, scene: str) -> str:
+        """[本地实现] 本地协议查不到场景列表，id 照旧直接发送。"""
+        return scene
+
     async def _async_send_ir_key(
         self,
         agt: str,

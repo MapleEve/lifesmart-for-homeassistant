@@ -37,6 +37,8 @@ from custom_components.lifesmart.core.const import (
     CONF_LIFESMART_APPKEY,
     CONF_LIFESMART_APPTOKEN,
     CONF_LIFESMART_AUTH_METHOD,
+    CONF_LIFESMART_SVRRGNID,
+    CONF_LIFESMART_SVRURL,
     CONF_LIFESMART_USERID,
     CONF_LIFESMART_USERTOKEN,
     DEVICE_ID_KEY,
@@ -53,6 +55,7 @@ from custom_components.lifesmart.core.const import (
 from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
     LifeSmartAuthError,
+    LifeSmartCredentialError,
 )
 from custom_components.lifesmart.core.client import LifeSmartTCPClient
 from custom_components.lifesmart.core.concurrency_manager import ConcurrencyManager
@@ -812,13 +815,13 @@ class TestLifeSmartStateManager:
                 data=json.dumps({"code": 1, "message": "denied"}),
             )
         )
-        with pytest.raises(PermissionError, match="认证被服务器拒绝"):
+        with pytest.raises(LifeSmartAuthError, match="认证被服务器拒绝"):
             await manager._perform_auth()
 
         manager._ws = _AuthWebSocket(
             SimpleNamespace(type=aiohttp.WSMsgType.BINARY, data=b"")
         )
-        with pytest.raises(PermissionError, match="非预期的响应类型"):
+        with pytest.raises(ConnectionError, match="非预期的响应类型"):
             await manager._perform_auth()
 
     @pytest.mark.asyncio
@@ -991,7 +994,6 @@ class TestLifeSmartStateManager:
             manager._ws = _AuthWebSocket(success)
             manager._last_disconnect_time = datetime.now() - timedelta(minutes=5)
             manager._retry_count = 3
-            manager._unknown_error_count = 2
             await manager._perform_auth()
 
             assert [name for name, _task in created] == [
@@ -1001,7 +1003,6 @@ class TestLifeSmartStateManager:
             refresh_callback.assert_awaited_once()
             assert manager._last_disconnect_time is None
             assert manager._retry_count == 0
-            assert manager._unknown_error_count == 0
 
             # 长断线（31 分钟）：同样调度全量刷新
             manager._ws = _AuthWebSocket(success)
@@ -1609,6 +1610,10 @@ class _AuthWebSocket:
     def __init__(self, response):
         self.response = response
         self.sent = []
+        self.closed = False
+
+    async def close(self, code=1000):
+        self.closed = True
 
     async def send_str(self, payload):
         self.sent.append(payload)
@@ -1802,3 +1807,453 @@ class TestHubEntryLifecycle:
 
         assert calls == ["timer", "stop"]
         assert unsub.call_count == 1
+
+
+# ==================== 云端推送恢复、凭据失效与全量刷新（B4） ====================
+
+
+def _text(**payload):
+    """返回一帧文本消息。"""
+    return SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data=json.dumps(payload))
+
+
+async def _until(condition):
+    """让出事件循环直到条件成立；一直不成立时失败。"""
+    for _ in range(200):
+        if condition():
+            return
+        await asyncio.sleep(0)
+    pytest.fail("条件一直没有成立")
+
+
+class TestPushRecovery:
+    """推送认证阶段的失败分类与恢复。"""
+
+    @pytest.fixture
+    def manager(self, hass: HomeAssistant, mock_config_entry_oapi):
+        """真实 StateManager，条目已加入 hass。"""
+        mock_config_entry_oapi.add_to_hass(hass)
+        client = create_mock_oapi_client()
+        client.generate_wss_auth.return_value = '{"auth": "test"}'
+        return _make_state_manager(hass, mock_config_entry_oapi, client)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "frame",
+        [
+            SimpleNamespace(type=aiohttp.WSMsgType.CLOSED, data=None),
+            SimpleNamespace(type=aiohttp.WSMsgType.CLOSE, data=1000),
+            SimpleNamespace(type=aiohttp.WSMsgType.BINARY, data=b""),
+            SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data="not json"),
+            _text(code=10004, message="sign error"),
+            _text(code=10008, message="internal error"),
+            _text(code=0, message="pending"),
+        ],
+        ids=["closed", "close", "binary", "not_json", "10004", "10008", "not_success"],
+    )
+    async def test_auth_stage_failure_retries_and_recovers(self, manager, frame):
+        """认证阶段的可恢复失败：关闭旧连接、退避、重连；不发起重新认证。"""
+        failed = [_AuthWebSocket(frame) for _ in range(5)]
+
+        def stop_manager():
+            manager._should_stop = True
+
+        recovered = _ScriptedWebSocket([], on_exhausted=stop_manager)
+        delays = []
+
+        async def record_sleep(delay):
+            delays.append(delay)
+
+        manager._create_websocket = AsyncMock(side_effect=[*failed, recovered])
+        with (
+            patch("custom_components.lifesmart.core.hub.asyncio.sleep", record_sleep),
+            patch.object(manager.config_entry, "async_start_reauth") as reauth,
+        ):
+            await manager._connection_handler()
+
+        assert manager._create_websocket.await_count == 6
+        assert len(delays) == 5
+        assert all(ws.closed for ws in (*failed, recovered)), "旧连接不能残留"
+        reauth.assert_not_called()
+        assert manager._retry_count == 0
+        manager.refresh_callback.assert_called_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("code", [10005, 10006])
+    async def test_credential_error_pauses_until_credentials_confirmed(
+        self, manager, code
+    ):
+        """凭据失效：发起一次重新认证并停止重试；凭据可用后恢复推送并补全量。"""
+        rejected = _AuthWebSocket(_text(code=code, message="expired"))
+
+        def stop_manager():
+            manager._should_stop = True
+
+        recovered = _ScriptedWebSocket([], on_exhausted=stop_manager)
+        manager._create_websocket = AsyncMock(side_effect=[rejected, recovered])
+        manager._schedule_retry = AsyncMock()
+
+        with patch.object(manager.config_entry, "async_start_reauth") as reauth:
+            task = asyncio.create_task(manager._connection_handler())
+            await _until(lambda: reauth.called)
+            for _ in range(20):
+                await asyncio.sleep(0)
+            assert manager._create_websocket.await_count == 1, "等待凭据期间不重试"
+            assert rejected.closed is True
+
+            manager.credentials_confirmed()
+            await task
+
+        reauth.assert_called_once_with(manager.hass)
+        assert manager._create_websocket.await_count == 2
+        manager._schedule_retry.assert_not_awaited()
+        manager.refresh_callback.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_token_replaced_during_auth_retries_without_reauth(self, manager):
+        """认证期间后台换了令牌：旧令牌被拒后立即用新令牌重连，不提示重新认证。"""
+
+        class ReplacedDuringAuth(_AuthWebSocket):
+            async def receive(self, timeout=None):
+                manager.credentials_confirmed()
+                return self.response
+
+        def stop_manager():
+            manager._should_stop = True
+
+        manager._create_websocket = AsyncMock(
+            side_effect=[
+                ReplacedDuringAuth(_text(code=10005, message="old token")),
+                _ScriptedWebSocket([], on_exhausted=stop_manager),
+            ]
+        )
+        with patch.object(manager.config_entry, "async_start_reauth") as reauth:
+            await manager._connection_handler()
+
+        reauth.assert_not_called()
+        assert manager._create_websocket.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_cancel_closes_open_websocket(self, manager):
+        """条目卸载由 HA 取消任务时，已建立的连接也要关闭。"""
+
+        class Hanging(_ScriptedWebSocket):
+            async def _iterate(self):
+                await asyncio.Event().wait()
+                yield
+
+        ws = Hanging([])
+        manager._create_websocket = AsyncMock(return_value=ws)
+        task = asyncio.create_task(manager._connection_handler())
+        await _until(lambda: ws.sent)
+        task.cancel()
+        await asyncio.wait([task])
+
+        assert task.cancelled()
+        assert ws.closed is True
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "code, reauth_calls",
+        [(10005, 1), (10006, 1), (10004, 0), (10008, 0), (None, 0)],
+    )
+    async def test_token_refresh_credential_error_starts_reauth(
+        self, manager, code, reauth_calls
+    ):
+        """后台刷新令牌：只有 10005、10006 提示重新认证。"""
+        manager.client.async_refresh_token = AsyncMock(
+            side_effect=LifeSmartAuthError("rejected", code)
+        )
+        manager._token_expiry_time = 1
+
+        async def stop_on_second_sleep(_delay):
+            if manager.client.async_refresh_token.await_count:
+                manager._should_stop = True
+
+        with (
+            patch(
+                "custom_components.lifesmart.core.hub.asyncio.sleep",
+                stop_on_second_sleep,
+            ),
+            patch.object(manager.config_entry, "async_start_reauth") as reauth,
+        ):
+            await manager._token_refresh_handler()
+
+        assert reauth.call_count == reauth_calls
+
+    @pytest.mark.asyncio
+    async def test_token_refresh_keeps_credentials_changed_by_user(
+        self, hass: HomeAssistant, manager
+    ):
+        """刷新请求期间用户改了凭据：后台结果不覆盖用户的新令牌。"""
+        entry = manager.config_entry
+
+        async def refresh():
+            hass.config_entries.async_update_entry(
+                entry, data={**entry.data, CONF_LIFESMART_USERTOKEN: "by_user"}
+            )
+            manager._should_stop = True
+            return {"usertoken": "by_background", "expiredtime": 9999999999}
+
+        manager.client.async_refresh_token = refresh
+        manager._token_expiry_time = 1
+        with patch("custom_components.lifesmart.core.hub.asyncio.sleep", AsyncMock()):
+            await manager._token_refresh_handler()
+
+        assert entry.data[CONF_LIFESMART_USERTOKEN] == "by_user"
+
+
+def _io_device(me="dev1", **ios):
+    return {"agt": "hub1", "me": me, "devtype": "SL_SW_IF3", "data": ios}
+
+
+def _io_push(me="dev1", idx="L1", **fields):
+    msg = {"agt": "hub1", "me": me, "devtype": "SL_SW_IF3", "idx": idx, **fields}
+    return {"type": "io", "msg": msg}
+
+
+class TestFullRefresh:
+    """全量刷新与推送、并发刷新和凭据失效。"""
+
+    @pytest.fixture
+    def hub(self, hass: HomeAssistant, mock_config_entry_oapi):
+        """真实 hub；每次取设备表都挂起，由用例用 hub.requests 里的 future 应答。"""
+        hub = LifeSmartHub(hass, mock_config_entry_oapi)
+        hub.requests = []
+
+        async def get_all_devices():
+            future = asyncio.get_running_loop().create_future()
+            hub.requests.append(future)
+            return await future
+
+        hub.client = create_mock_oapi_client()
+        hub.client.async_get_all_devices = get_all_devices
+        return hub
+
+    @pytest.mark.asyncio
+    async def test_push_during_request_is_not_overwritten(self, hub):
+        """请求期间到达的推送保留在新设备表里；整组替换取值，保留其他字段。"""
+        await hub.data_update_handler(_io_push(type=129, val=1))  # 请求之前，不合并
+        task = asyncio.create_task(hub._async_periodic_refresh())
+        await _until(lambda: hub.requests)
+        await hub.data_update_handler(_io_push(type=129, val=1))
+        await hub.data_update_handler(_io_push(idx="T", type=8, val=250))
+        await hub.data_update_handler(_io_push(me="removed", type=129, val=1))
+        snapshot = [
+            _io_device(
+                L1={"type": 128, "val": 0, "name": "Living"},
+                L2={"type": 128, "val": 0},
+                T={"type": 8, "val": 200, "v": 20.0},
+            ),
+            _io_device(me="dev2", L1={"type": 128, "val": 0}),
+        ]
+        hub.requests[0].set_result(snapshot)
+        await task
+
+        assert hub.devices == [
+            _io_device(
+                L1={"type": 129, "val": 1, "name": "Living"},
+                L2={"type": 128, "val": 0},
+                T={"type": 8, "val": 250},
+            ),
+            _io_device(me="dev2", L1={"type": 128, "val": 0}),
+        ]
+        assert snapshot[0]["data"]["L1"]["val"] == 0, "不能就地修改客户端返回的数据"
+        assert hub._pending_refreshes == {}
+
+    @pytest.mark.asyncio
+    async def test_older_request_is_discarded(self, hass: HomeAssistant, hub):
+        """较早发起、较晚返回的快照作废，不再分发刷新信号。"""
+        tasks = [asyncio.create_task(hub._async_periodic_refresh()) for _ in range(2)]
+        await _until(lambda: len(hub.requests) == 2)
+        newest = [_io_device(L1={"type": 129, "val": 1})]
+        with patch(
+            "custom_components.lifesmart.core.hub.async_dispatcher_send"
+        ) as dispatch:
+            hub.requests[1].set_result(newest)
+            await tasks[1]
+            hub.requests[0].set_result([_io_device(L1={"type": 128, "val": 0})])
+            await tasks[0]
+
+        assert hub.devices == newest
+        dispatch.assert_called_once_with(
+            hass, refresh_signal(hub.config_entry.entry_id)
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "error, reauth_calls",
+        [
+            (LifeSmartAuthError("no auth", 10005), 1),
+            (LifeSmartAuthError("expired", 10006), 1),
+            (LifeSmartAuthError("sign", 10004), 0),
+            (LifeSmartAPIError("server", 10008), 0),
+        ],
+        ids=["10005", "10006", "10004", "10008"],
+    )
+    async def test_credential_error_starts_reauth(self, hub, error, reauth_calls):
+        """定时刷新：只有 10005、10006 提示重新认证，设备表保持不变。"""
+        hub.devices = devices = [_io_device()]
+        hub.client.async_get_all_devices = AsyncMock(side_effect=error)
+        with patch.object(hub.config_entry, "async_start_reauth") as reauth:
+            await hub._async_periodic_refresh()
+
+        assert reauth.call_count == reauth_calls
+        assert hub.devices is devices
+
+    @pytest.mark.asyncio
+    async def test_success_resumes_paused_push(self, hub):
+        """HTTP 接口请求成功说明凭据可用：通知推送恢复连接。"""
+        hub._state_manager = MagicMock(spec=LifeSmartStateManager)
+        hub.client.async_get_all_devices = AsyncMock(return_value=[])
+        await hub._async_periodic_refresh()
+        hub._state_manager.credentials_confirmed.assert_called_once_with()
+
+        hub._state_manager.reset_mock()
+        hub.client.async_get_all_devices = AsyncMock(
+            side_effect=LifeSmartAuthError("no auth", 10005)
+        )
+        with patch.object(hub.config_entry, "async_start_reauth"):
+            await hub._async_periodic_refresh()
+        hub._state_manager.credentials_confirmed.assert_not_called()
+
+
+class TestEntryUpdateReload:
+    """条目数据变化是否重载。"""
+
+    @pytest.fixture
+    async def loaded(self, hass: HomeAssistant, mock_config_entry_oapi):
+        """经 HA 加载的云端条目，交出 (条目, 客户端替身, async_reload 替身)。"""
+        entry = mock_config_entry_oapi
+        entry.add_to_hass(hass)
+        client = create_mock_oapi_client()
+        client.usertoken = client.async_refresh_token.return_value["usertoken"]
+        with (
+            patch(
+                "custom_components.lifesmart.core.hub.LifeSmartOpenAPIClient",
+                return_value=client,
+            ),
+            patch.object(LifeSmartStateManager, "_create_websocket", _hang_websocket),
+            patch("custom_components.lifesmart.core.hub.async_track_time_interval"),
+            patch.object(hass.config_entries, "async_forward_entry_setups"),
+            patch.object(
+                hass.config_entries, "async_unload_platforms", return_value=True
+            ),
+        ):
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+            with patch.object(hass.config_entries, "async_reload") as reload_entry:
+                yield entry, client, reload_entry
+            await hass.config_entries.async_unload(entry.entry_id)
+
+    @pytest.mark.asyncio
+    async def test_background_token_update_does_not_reload(
+        self, hass: HomeAssistant, loaded
+    ):
+        """后台换令牌只更新条目数据与客户端，连续两次都不重载。"""
+        entry, client, reload_entry = loaded
+        for token in ("rotated-1", "rotated-2"):
+            client.usertoken = token
+            hass.config_entries.async_update_entry(
+                entry, data={**entry.data, CONF_LIFESMART_USERTOKEN: token}
+            )
+            await hass.async_block_till_done()
+
+        assert entry.data[CONF_LIFESMART_USERTOKEN] == "rotated-2"
+        assert entry.state is ConfigEntryState.LOADED
+        reload_entry.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"data": {CONF_LIFESMART_USERTOKEN: "by_user"}},
+            {"data": {CONF_LIFESMART_AUTH_METHOD: "password"}},
+            {"options": {CONF_EXCLUDE_ITEMS: "dev1"}},
+        ],
+        ids=["token", "auth_method", "options"],
+    )
+    async def test_user_change_reloads(self, hass: HomeAssistant, loaded, change):
+        """用户改凭据或选项仍然重载；此前后台换过令牌也不影响。"""
+        entry, client, reload_entry = loaded
+        client.usertoken = "rotated"
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_LIFESMART_USERTOKEN: "rotated"}
+        )
+        kwargs = {key: {**getattr(entry, key), **new} for key, new in change.items()}
+        hass.config_entries.async_update_entry(entry, **kwargs)
+        await hass.async_block_till_done()
+
+        reload_entry.assert_called_once_with(entry.entry_id)
+
+
+class TestPasswordSetup:
+    """密码登录的条目在加载阶段。"""
+
+    @pytest.fixture
+    def setup_entry(self, hass: HomeAssistant, mock_config_entry_oapi):
+        """返回以密码方式加载条目的函数，参数为 login_async 的行为。"""
+        entry = mock_config_entry_oapi
+        entry.add_to_hass(hass)
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_LIFESMART_AUTH_METHOD: "password"}
+        )
+
+        async def setup(**login):
+            client = create_mock_oapi_client()
+            client.login_async = AsyncMock(**login)
+            hub = LifeSmartHub(hass, entry)
+            with patch(
+                "custom_components.lifesmart.core.hub.LifeSmartOpenAPIClient",
+                return_value=client,
+            ):
+                await hub._setup_oapi_client(dict(entry.data))
+            return entry
+
+        return setup
+
+    @pytest.mark.asyncio
+    async def test_wrong_password_raises_auth_failed(self, setup_entry):
+        """服务端明确表示密码错误：ConfigEntryAuthFailed，由 HA 提示重新认证。"""
+        with pytest.raises(ConfigEntryAuthFailed) as exc_info:
+            await setup_entry(side_effect=LifeSmartCredentialError("wrong", "error"))
+        assert exc_info.value.translation_key == "auth_failed"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "error",
+        [
+            LifeSmartAuthError("登录失败 (步骤1): EBA", "error"),
+            LifeSmartAuthError("认证失败 (步骤2): login token mismatch", "error"),
+            LifeSmartAPIError("网络请求失败: 429"),
+            TimeoutError(),
+        ],
+        ids=["unknown_rejection", "step2", "rate_limited", "timeout"],
+    )
+    async def test_other_login_failure_is_not_ready(self, setup_entry, error):
+        """含义不明的拒绝、限流与网络错误：ConfigEntryNotReady，由 HA 退避重试。"""
+        with pytest.raises(ConfigEntryNotReady) as exc_info:
+            await setup_entry(side_effect=error)
+        assert exc_info.value.translation_placeholders == {
+            "error": str(error) or "TimeoutError"
+        }
+
+    @pytest.mark.asyncio
+    async def test_login_saves_server_address(self, setup_entry):
+        """登录返回的服务地址与刷新后的令牌一起写回条目。"""
+        entry = await setup_entry(
+            return_value={
+                "usertoken": "login",
+                CONF_LIFESMART_SVRURL: "https://api.apz.ilifesmart.com/app",
+                CONF_LIFESMART_SVRRGNID: "APZ",
+            }
+        )
+        assert entry.data[CONF_LIFESMART_SVRURL] == "https://api.apz.ilifesmart.com/app"
+        assert entry.data[CONF_LIFESMART_SVRRGNID] == "APZ"
+
+    @pytest.mark.asyncio
+    async def test_login_without_server_address_adds_nothing(self, setup_entry):
+        """登录没有返回服务地址：条目不新增字段。"""
+        entry = await setup_entry(return_value={"usertoken": "login"})
+        assert CONF_LIFESMART_SVRURL not in entry.data
+        assert CONF_LIFESMART_SVRRGNID not in entry.data

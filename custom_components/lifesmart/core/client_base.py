@@ -556,9 +556,28 @@ class LifeSmartClientBase(ABC):
 
     async def async_get_scene_id(self, agt: str, scene_name: str) -> str:
         """按名称查出场景 ID；没有匹配或有多个同名场景时报错，不任选其一。"""
+        return self._scene_id_by_name(await self._async_get_scene_list(agt), scene_name)
+
+    async def async_resolve_scene_id(self, agt: str, scene: str) -> str:
+        """把服务的 id 字段换成场景 ID：先按真实 ID 匹配，再按名称唯一匹配。
+
+        main 把 id 字段当名称查找（origin/main core/openapi_client.py:530-559），
+        老用户的自动化在 id 里填的是名称。
+        """
+        scenes = await self._async_get_scene_list(agt)
+        if any(
+            isinstance(item, Mapping) and item.get("id") and str(item["id"]) == scene
+            for item in scenes
+        ):
+            return scene
+        return self._scene_id_by_name(scenes, scene)
+
+    @staticmethod
+    def _scene_id_by_name(scenes: list[dict[str, Any]], scene_name: str) -> str:
+        """在场景列表中按名称唯一匹配。"""
         scene_ids = {
             str(scene["id"])
-            for scene in await self._async_get_scene_list(agt)
+            for scene in scenes
             if isinstance(scene, Mapping)
             and scene.get("name") == scene_name
             and scene.get("id")

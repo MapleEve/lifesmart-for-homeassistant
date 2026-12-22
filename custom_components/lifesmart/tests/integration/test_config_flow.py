@@ -43,13 +43,18 @@ from custom_components.lifesmart.core.const import (
     CONF_LIFESMART_APPKEY,
     CONF_LIFESMART_APPTOKEN,
     CONF_LIFESMART_AUTH_METHOD,
+    CONF_LIFESMART_SVRRGNID,
+    CONF_LIFESMART_SVRURL,
     CONF_LIFESMART_USERID,
     CONF_LIFESMART_USERPASSWORD,
     CONF_LIFESMART_USERTOKEN,
     DEFAULT_LOCAL_PORT,
     DOMAIN,
 )
-from custom_components.lifesmart.core.exceptions import LifeSmartAuthError
+from custom_components.lifesmart.core.exceptions import (
+    LifeSmartAPIError,
+    LifeSmartAuthError,
+)
 from ..utils.constants import DEFAULT_TEST_VALUES, CONFIG_FLOW_TEST_VALUES
 
 # ==================== 测试数据 ====================
@@ -1515,6 +1520,159 @@ class TestOptionsRegression:
         assert dict(entry.options) == EXISTING_OPTIONS
 
 
+SERVER_ADDRESS = {
+    CONF_LIFESMART_SVRURL: "https://api.apz.ilifesmart.com/app",
+    CONF_LIFESMART_SVRRGNID: "APZ",
+}
+
+
+class TestOptionsAuthTakesEffect:
+    """在选项里更新认证后凭据生效。"""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "state",
+        [
+            config_entries.ConfigEntryState.SETUP_ERROR,
+            config_entries.ConfigEntryState.SETUP_RETRY,
+            config_entries.ConfigEntryState.SETUP_IN_PROGRESS,
+        ],
+    )
+    async def test_not_loaded_entry_is_reloaded(
+        self, hass: HomeAssistant, mock_client, state
+    ):
+        """条目没有加载成功时没有更新监听器，由选项流程重载一次。"""
+        entry = _add_cloud_entry(hass)
+        entry.mock_state(hass, state)
+        with patch.object(
+            hass.config_entries, "async_schedule_reload"
+        ) as schedule_reload:
+            await _submit_options_auth(
+                hass, entry, "token", {CONF_LIFESMART_USERTOKEN: "fresh"}
+            )
+        schedule_reload.assert_called_once_with(entry.entry_id)
+        assert entry.data[CONF_LIFESMART_USERTOKEN] == "fresh"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "token, reloads",
+        [("fresh", 0), (CONFIG_FLOW_TEST_VALUES["existing_token"], 1)],
+        ids=["changed", "unchanged"],
+    )
+    async def test_loaded_entry_reloads_once(
+        self, hass: HomeAssistant, mock_client, token, reloads
+    ):
+        """已加载：数据有变化时交给更新监听器；没有变化时由选项流程重载。"""
+        entry = _add_cloud_entry(hass)
+        entry.mock_state(hass, config_entries.ConfigEntryState.LOADED)
+        with patch.object(
+            hass.config_entries, "async_schedule_reload"
+        ) as schedule_reload:
+            await _submit_options_auth(
+                hass, entry, "token", {CONF_LIFESMART_USERTOKEN: token}
+            )
+        assert schedule_reload.call_count == reloads
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("method, secret", AUTH_METHOD_CASES)
+    async def test_network_error_shows_cannot_connect(
+        self, hass: HomeAssistant, mock_client, method, secret
+    ):
+        """网络错误显示连接失败，不显示认证失败或未知错误。"""
+        error = LifeSmartAPIError("网络请求失败")
+        mock_client.return_value.login_async.side_effect = error
+        mock_client.return_value.async_get_all_devices.side_effect = error
+        entry = _add_cloud_entry(hass)
+
+        result = await _submit_options_auth(hass, entry, method, secret)
+
+        assert result["errors"] == {"base": "cannot_connect"}
+
+
+class TestServerAddress:
+    """授权返回的服务地址。"""
+
+    @pytest.mark.asyncio
+    async def test_password_login_saves_server_address(
+        self, hass: HomeAssistant, mock_client
+    ):
+        """密码登录建立条目时保存服务地址，区域用返回的 rgn。"""
+        mock_client.return_value.login_async.return_value = {
+            **LOGIN_RESPONSE,
+            "rgn": "th",
+            **SERVER_ADDRESS,
+        }
+        result = await _submit_cloud_credentials(
+            hass, "password", {CONF_LIFESMART_USERPASSWORD: "pw"}
+        )
+
+        assert result["type"] == FlowResultType.CREATE_ENTRY
+        assert result["data"][CONF_REGION] == "th"
+        assert SERVER_ADDRESS.items() <= result["data"].items()
+
+    @pytest.mark.asyncio
+    async def test_token_entry_has_no_server_address(
+        self, hass: HomeAssistant, mock_client
+    ):
+        """令牌方式没有授权应答：不写服务地址，仍按区域连接。"""
+        result = await _submit_cloud_credentials(
+            hass, "token", {CONF_LIFESMART_USERTOKEN: "fresh"}
+        )
+        assert not SERVER_ADDRESS.keys() & result["data"].keys()
+        assert mock_client.call_args.kwargs["svrurl"] is None
+
+    @pytest.mark.asyncio
+    async def test_options_token_update_keeps_server_address(
+        self, hass: HomeAssistant, mock_client
+    ):
+        """选项里只换令牌：账号不变，继续使用保存的服务地址。"""
+        entry = _add_cloud_entry(hass, **SERVER_ADDRESS)
+        await _submit_options_auth(
+            hass, entry, "token", {CONF_LIFESMART_USERTOKEN: "fresh"}
+        )
+        assert SERVER_ADDRESS.items() <= entry.data.items()
+        assert (
+            mock_client.call_args.kwargs["svrurl"]
+            == SERVER_ADDRESS[CONF_LIFESMART_SVRURL]
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "change, kept",
+        [
+            ({}, True),
+            ({CONF_REGION: "us"}, False),
+            ({CONF_LIFESMART_USERID: "b"}, False),
+        ],
+        ids=["same", "region", "userid"],
+    )
+    async def test_reauth_drops_address_of_other_region_or_account(
+        self, hass: HomeAssistant, mock_client, change, kept
+    ):
+        """重新认证换了区域或账号时，不再使用原来的服务地址。"""
+        entry = _add_cloud_entry(hass, **SERVER_ADDRESS)
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={
+                "source": config_entries.SOURCE_REAUTH,
+                "entry_id": entry.entry_id,
+            },
+            data=entry.data,
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {**MOCK_CLOUD_CREDENTIALS, CONF_LIFESMART_AUTH_METHOD: "token", **change},
+        )
+        with patch(
+            "homeassistant.config_entries.ConfigEntries.async_reload", return_value=True
+        ):
+            await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_LIFESMART_USERTOKEN: "fresh"}
+            )
+
+        assert (SERVER_ADDRESS.keys() <= entry.data.keys()) is kept
+
+
 class TestPasswordToTokenRegression:
     """从密码改为令牌时不再使用旧密码。"""
 
@@ -1600,6 +1758,22 @@ class TestCloudAuthRegression:
         assert result["type"] == FlowResultType.FORM
         assert result["step_id"] == f"cloud_{method}"
         assert result["errors"] == {"base": "invalid_auth"}
+
+    @pytest.mark.asyncio
+    async def test_unexplained_login_rejection_shows_reason(
+        self, hass: HomeAssistant, mock_client
+    ):
+        """登录被拒但不是密码错误：显示服务端原因，不说成凭据错误。"""
+        reason = "登录失败 (步骤1): EBA"
+        mock_client.return_value.login_async.side_effect = LifeSmartAuthError(
+            reason, "error"
+        )
+        result = await _submit_cloud_credentials(
+            hass, "password", {CONF_LIFESMART_USERPASSWORD: "pw"}
+        )
+
+        assert result["errors"] == {"base": "login_rejected"}
+        assert result["description_placeholders"] == {"reason": reason}
 
     @pytest.mark.asyncio
     async def test_login_without_rgn_shows_invalid_response(
