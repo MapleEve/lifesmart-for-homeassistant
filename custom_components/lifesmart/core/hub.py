@@ -38,6 +38,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 
 from .client import LifeSmartTCPClient, LifeSmartOpenAPIClient
+from .client.openapi_client import authorized_server
 from .client_base import LifeSmartClientBase
 from .concurrency_manager import ConcurrencyManager
 from .const import (
@@ -48,12 +49,15 @@ from .const import (
     CONF_LIFESMART_APPKEY,
     CONF_LIFESMART_APPTOKEN,
     CONF_LIFESMART_AUTH_METHOD,
+    CONF_LIFESMART_SVRRGNID,
+    CONF_LIFESMART_SVRURL,
     CONF_LIFESMART_USERID,
     CONF_LIFESMART_USERPASSWORD,
     CONF_LIFESMART_USERTOKEN,
     CONF_WS_HEARTBEAT_INTERVAL,
     CONF_WS_MAX_RECONNECT_ATTEMPTS,
     CONF_WS_NETWORK_MODE,
+    DEVICE_DATA_KEY,
     DEVICE_ID_KEY,
     DEVICE_TYPE_KEY,
     DOMAIN,
@@ -62,7 +66,11 @@ from .const import (
     SUBDEVICE_INDEX_KEY,
 )
 from .error_mapping import ERROR_CODE_MAPPING
-from .exceptions import LifeSmartAPIError, LifeSmartAuthError
+from .exceptions import (
+    LifeSmartAPIError,
+    LifeSmartAuthError,
+    LifeSmartCredentialError,
+)
 from .helpers import generate_unique_id, push_signal, refresh_signal
 from .log_redaction import get_logger
 from .network_quality_detector import NetworkQualityDetector, calculate_reconnect_delay
@@ -73,10 +81,13 @@ if TYPE_CHECKING:
 
 _LOGGER = get_logger(__name__)
 
+# 设备 IO 与推送中表示取值的字段（云平台服务接口 PDF p123）；valts 是取值的时间
+_IO_VALUE_KEYS = frozenset({"type", "val", "v", "valts"})
+
 
 def is_credential_error(err: Exception) -> bool:
-    """错误码属 ERROR_CODE_MAPPING 的用户授权类（10005、10006）时为 True。"""
-    return (
+    """服务端明确表示凭据失效时为 True：10005、10006，或登录时密码错误。"""
+    return isinstance(err, LifeSmartCredentialError) or (
         isinstance(err, LifeSmartAuthError)
         and ERROR_CODE_MAPPING.get(err.code, (None, None))[1] == "user_authorization"
     )
@@ -129,6 +140,34 @@ def resolve_device_table(
     return tuple(resolved), tuple(failed)
 
 
+def _merge_pushes(
+    devices: list[dict[str, Any]],
+    pushes: dict[tuple[str, str], dict[str, dict[str, Any]]],
+) -> list[dict[str, Any]]:
+    """把请求期间收到的 IO 推送合并进全量快照，返回新的设备表。
+
+    推送给出的取值（见 _IO_VALUE_KEYS）整组替换快照中的旧值，其余字段（如 name）保留。
+    快照中没有的设备不补。
+    """
+    if not pushes:
+        return devices
+    merged = []
+    for device in devices:
+        ios = pushes.get((device.get(HUB_ID_KEY), device.get(DEVICE_ID_KEY)))
+        if ios:
+            data = dict(device.get(DEVICE_DATA_KEY) or {})
+            for idx, push in ios.items():
+                old = data.get(idx)
+                kept = old if isinstance(old, dict) else {}
+                data[idx] = {
+                    **{k: v for k, v in kept.items() if k not in _IO_VALUE_KEYS},
+                    **{k: v for k, v in push.items() if k in _IO_VALUE_KEYS},
+                }
+            device = {**device, DEVICE_DATA_KEY: data}
+        merged.append(device)
+    return merged
+
+
 def _parse_id_list(value: str) -> set[str]:
     """把选项中逗号分隔的 ID 串解析为集合，忽略空白项。"""
     return {item.strip() for item in value.split(",") if item.strip()}
@@ -173,6 +212,17 @@ class LifeSmartHub:
         self._excluded_hubs = _parse_id_list(options.get(CONF_EXCLUDE_AGTS, ""))
         self._ai_include_hubs = _parse_id_list(options.get(CONF_AI_INCLUDE_AGTS, ""))
         self._ai_include_items = _parse_id_list(options.get(CONF_AI_INCLUDE_ITEMS, ""))
+
+        # 本次加载所用的数据与选项，供 update listener 判断是否需要重载
+        self._loaded_data = dict(config_entry.data)
+        self._loaded_options = dict(options)
+
+        # 全量刷新：按发起顺序编号；未返回的请求各自记下期间收到的推送
+        self._refresh_seq = 0
+        self._applied_refresh_seq = 0
+        self._pending_refreshes: dict[
+            int, dict[tuple[str, str], dict[str, dict[str, Any]]]
+        ] = {}
 
         # 初始化并发控制管理器
         self._concurrency_manager = ConcurrencyManager()
@@ -242,6 +292,8 @@ class LifeSmartHub:
                 config_data.get(CONF_LIFESMART_USERTOKEN),
                 config_data.get(CONF_LIFESMART_USERID),
                 config_data.get(CONF_LIFESMART_USERPASSWORD),
+                svrurl=config_data.get(CONF_LIFESMART_SVRURL),
+                svrrgnid=config_data.get(CONF_LIFESMART_SVRRGNID),
             )
 
             # 处理认证和令牌刷新
@@ -264,11 +316,13 @@ class LifeSmartHub:
             认证响应数据
         """
         auth_response = None
+        updates: dict[str, Any] = {}
 
         # 如果使用密码登录，先获取初始令牌
         if config_data.get(CONF_LIFESMART_AUTH_METHOD) == "password":
             _LOGGER.info("通过密码登录获取初始令牌...")
             auth_response = await self.client.login_async()
+            updates.update(authorized_server(auth_response))
 
         # 刷新令牌以确保状态同步
         _LOGGER.info("正在刷新令牌以确保状态同步...")
@@ -276,20 +330,45 @@ class LifeSmartHub:
             auth_response = await self._concurrency_manager.safe_token_refresh(
                 self.client.async_refresh_token
             )
-            # 如果令牌有更新，持久化到配置
-            if config_data.get("usertoken") != auth_response.get("usertoken"):
-                config_data["usertoken"] = auth_response["usertoken"]
-                await self._concurrency_manager.safe_config_update(
-                    lambda: self.hass.config_entries.async_update_entry(
-                        self.config_entry, data=config_data
-                    )
-                )
+            updates[CONF_LIFESMART_USERTOKEN] = auth_response["usertoken"]
         except LifeSmartAuthError:
             # 刷新失败且不是密码登录时原样上抛，由 _setup_oapi_client 映射
             if config_data.get(CONF_LIFESMART_AUTH_METHOD) != "password":
                 raise
 
+        # 等待期间用户已改过凭据时不覆盖
+        entry = self.config_entry
+        if entry.data.get(CONF_LIFESMART_USERTOKEN) == config_data.get(
+            CONF_LIFESMART_USERTOKEN
+        ):
+            new_data = {**entry.data, **updates}
+            if new_data != entry.data:
+                await self._concurrency_manager.safe_config_update(
+                    lambda: self.hass.config_entries.async_update_entry(
+                        entry, data=new_data
+                    )
+                )
+                self._loaded_data = new_data
+
         return auth_response
+
+    def needs_reload(self) -> bool:
+        """entry 的数据或选项与本次加载所用的不同时为 True。
+
+        后台换令牌时客户端已在用新令牌，不算变化。
+        """
+        entry = self.config_entry
+        if entry.options != self._loaded_options:
+            return True
+        data = dict(entry.data)
+        if (
+            self.connection_type == CONN_CLASS_CLOUD_PUSH
+            and data.get(CONF_LIFESMART_USERTOKEN) == self.client.usertoken
+        ):
+            data[CONF_LIFESMART_USERTOKEN] = self._loaded_data.get(
+                CONF_LIFESMART_USERTOKEN
+            )
+        return data != self._loaded_data
 
     async def _setup_local_client(self) -> None:
         """设置本地 TCP 客户端。
@@ -404,21 +483,36 @@ class LifeSmartHub:
             self._refresh_task_unsub = None
 
     async def _async_periodic_refresh(self, now=None) -> None:
-        """定时刷新设备数据。
+        """全量刷新设备数据；定时执行，云端重连后也执行一次。
+
+        请求期间收到的推送合并进返回的快照；比已生效的快照更早发起的请求，返回后作废。
 
         Args:
             now: 当前时间（由定时器传入）
         """
+        self._refresh_seq += 1
+        seq = self._refresh_seq
+        pushes = self._pending_refreshes[seq] = {}
         try:
             _LOGGER.debug("开始定时刷新设备数据。")
             new_devices = await self.client.async_get_all_devices()
-            self.devices = new_devices
+            if self._state_manager:
+                self._state_manager.credentials_confirmed()
+            if seq < self._applied_refresh_seq:
+                _LOGGER.debug("已有更新的设备快照，丢弃较早发起的刷新结果。")
+                return
+            self._applied_refresh_seq = seq
+            self.devices = _merge_pushes(new_devices, pushes)
             async_dispatcher_send(self.hass, refresh_signal(self.config_entry.entry_id))
             _LOGGER.debug("全局设备数据刷新完成。")
-        except (LifeSmartAPIError, LifeSmartAuthError) as e:
+        except LifeSmartAPIError as e:
             _LOGGER.warning("因 API/认证 错误，定时刷新失败: %s", e)
+            if is_credential_error(e):
+                self.config_entry.async_start_reauth(self.hass)
         except Exception as err:
             _LOGGER.exception("定时刷新时发生意外错误: %s", err)
+        finally:
+            del self._pending_refreshes[seq]
 
     async def data_update_handler(self, raw_data: dict) -> None:
         """处理实时设备状态推送，按实体信号分发。
@@ -451,6 +545,9 @@ class LifeSmartHub:
         if sub_device_key == "s":
             self._handle_ai_event(data, device_id, hub_id)
             return
+
+        for pushes in self._pending_refreshes.values():
+            pushes.setdefault((hub_id, device_id), {})[sub_device_key] = data
 
         unique_id = generate_unique_id(device_type, hub_id, device_id, sub_device_key)
         async_dispatcher_send(
@@ -580,7 +677,7 @@ class LifeSmartStateManager:
         config_entry: ConfigEntry,
         client: LifeSmartOpenAPIClient,
         ws_url: str,
-        refresh_callback: Callable[[], None],
+        refresh_callback: Callable[[], Awaitable[None]],
         push_callback: Callable[[dict], Awaitable[None]],
         concurrency_manager: ConcurrencyManager,
         retry_interval: int = 10,
@@ -622,8 +719,9 @@ class LifeSmartStateManager:
         self._should_stop = False
         self._last_disconnect_time: Optional[datetime] = None
         self._token_expiry_time: int = 0
-        self._token_refresh_event = asyncio.Event()
-        self._unknown_error_count = 0
+        # 凭据可能已恢复：刷新到新令牌，或 HTTP 接口用现有令牌请求成功
+        self._credentials_event = asyncio.Event()
+        self._reconnect_refresh_task: Optional[asyncio.Task] = None
 
         # 网络质量相关状态
         self._current_network_quality = "normal"
@@ -662,85 +760,77 @@ class LifeSmartStateManager:
             expiry_timestamp: 过期时间戳
         """
         self._token_expiry_time = expiry_timestamp
-        self._token_refresh_event.set()
         _LOGGER.info(
             "令牌过期时间已设置为: %s", datetime.fromtimestamp(expiry_timestamp)
         )
 
+    def credentials_confirmed(self) -> None:
+        """凭据可用：推送因凭据失效暂停时恢复连接。"""
+        self._credentials_event.set()
+
     async def _connection_handler(self):
-        """主连接处理循环。"""
+        """主连接处理循环：除停止或取消外不退出，任何失败都按退避重试。"""
         while not self._should_stop:
             try:
                 # 使用并发控制管理器保护连接操作
-                async def _connect_operation():
-                    _LOGGER.info("正在尝试建立 WebSocket 连接...")
-                    self._ws = await self._create_websocket()
-                    _LOGGER.info("WebSocket 底层连接已建立，正在进行认证...")
-                    await self._perform_auth()
-                    _LOGGER.info("认证成功，开始监听消息...")
-                    await self._message_consumer()
-
                 await self._concurrency_manager.safe_connection_operation(
-                    _connect_operation
+                    self._run_connection
                 )
-                if not self._should_stop:
-                    await self._schedule_retry()
-
-            except PermissionError as e:
-                _LOGGER.critical("WebSocket 认证失败，不可恢复的错误: %s", e)
-                break
-
-            except aiohttp.ClientResponseError as e:
-                if e.status == 401:
-                    _LOGGER.error("WebSocket认证失败，检查令牌有效性: %s", e)
-                    # 触发重新认证流程
-                    break
-                elif e.status >= 500:
-                    _LOGGER.warning("服务器错误(%d)，将重试: %s", e.status, e)
-                    await self._schedule_retry()
-                else:
-                    _LOGGER.error("客户端请求错误(%d): %s", e.status, e)
-                    break
-
-            except (ConnectionError, aiohttp.ClientOSError) as e:
-                _LOGGER.warning("网络连接问题，将重试: %s", e)
-                await self._schedule_retry()
-
-            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-                _LOGGER.warning(
-                    "WebSocket 网络错误，将进行第 %d 次重试: %s",
-                    self._retry_count + 1,
-                    e,
-                )
-                await self._schedule_retry()
-
-            except json.JSONDecodeError as e:
-                _LOGGER.error("服务器响应格式错误: %s", e)
-                await self._schedule_retry()
 
             except asyncio.CancelledError:
                 _LOGGER.info("WebSocket 连接任务被取消")
                 raise  # 不应该捕获取消异常
 
+            except LifeSmartAPIError as e:
+                if is_credential_error(e):
+                    await self._wait_for_credentials(e)
+                    continue
+                _LOGGER.warning("WebSocket 认证未通过，将重试: %s", e)
+
+            except (aiohttp.ClientError, OSError, json.JSONDecodeError) as e:
+                _LOGGER.warning(
+                    "WebSocket 连接失败，将进行第 %d 次重试: %s",
+                    self._retry_count + 1,
+                    e or type(e).__name__,
+                )
+
             except Exception as e:
-                # 只保留真正无法预料的异常
-                error_type = type(e).__name__
                 _LOGGER.error(
                     "WebSocket连接处理器发生未预期的%s异常: %s",
-                    error_type,
+                    type(e).__name__,
                     e,
                     exc_info=True,
                 )
 
-                # 限制未知异常的重试次数
-                self._unknown_error_count += 1
-                if self._unknown_error_count > 3:
-                    _LOGGER.error(
-                        "未知异常过多(%d次)，停止重试", self._unknown_error_count
-                    )
-                    break
-
+            if not self._should_stop:
                 await self._schedule_retry()
+
+    async def _run_connection(self) -> None:
+        """建立一条连接，认证后持续接收，直到连接结束；结束时关闭这条连接。"""
+        _LOGGER.info("正在尝试建立 WebSocket 连接...")
+        ws = self._ws = await self._create_websocket()
+        try:
+            _LOGGER.info("WebSocket 底层连接已建立，正在进行认证...")
+            await self._perform_auth()
+            _LOGGER.info("认证成功，开始监听消息...")
+            await self._message_consumer()
+        finally:
+            # 认证未通过或接收出错时连接仍打开，不关闭会与重连后的连接并存
+            if not ws.closed:
+                await ws.close()
+
+    async def _wait_for_credentials(self, err: Exception) -> None:
+        """凭据失效：发起重新认证，暂停重连，直到凭据可用。
+
+        用户重新认证后条目会重载，由新的状态管理器连接；认证期间后台恰好换了令牌时
+        事件已置位，立即用新令牌重连。
+        """
+        if self._last_disconnect_time is None:
+            self._last_disconnect_time = datetime.now()
+        if not self._credentials_event.is_set():
+            _LOGGER.error("凭据已失效，暂停推送连接并提示重新认证: %s", err)
+            self.config_entry.async_start_reauth(self.hass)
+        await self._credentials_event.wait()
 
     async def _create_websocket(self) -> aiohttp.ClientWebSocketResponse:
         """创建新的 WebSocket 连接。
@@ -780,28 +870,32 @@ class LifeSmartStateManager:
     async def _perform_auth(self):
         """执行 WebSocket 认证流程。
 
+        收到并校验认证成功的应答之后才算已连接。
+
         Raises:
-            PermissionError: 认证失败
+            LifeSmartAuthError: 被服务端拒绝；10005、10006 表示凭据失效
+            ConnectionError: 认证阶段连接被关闭或收到非文本帧
         """
         timeout_config = self._network_detector.get_timeout_config(
             self._current_network_quality
         )
         auth_timeout = timeout_config["auth"]
 
+        self._credentials_event.clear()
         auth_payload = self.client.generate_wss_auth()
         _LOGGER.debug("发送 WebSocket 认证载荷: %s", auth_payload)
         await self._ws.send_str(auth_payload)
 
         response = await self._ws.receive(timeout=auth_timeout)
         if response.type != aiohttp.WSMsgType.TEXT:
-            raise PermissionError(f"服务器返回了非预期的响应类型: {response.type}")
+            raise ConnectionError(f"服务器返回了非预期的响应类型: {response.type}")
 
         data = json.loads(response.data)
         _LOGGER.debug("收到 WebSocket 认证响应: %s", data)
 
         if not (data.get("code") == 0 and data.get("message") == "success"):
             error_msg = data.get("message", "未知认证错误")
-            raise PermissionError(f"认证被服务器拒绝: {error_msg}")
+            raise LifeSmartAuthError(f"认证被服务器拒绝: {error_msg}", data.get("code"))
 
         _LOGGER.info("✅ WebSocket 认证成功。")
 
@@ -812,16 +906,20 @@ class LifeSmartStateManager:
                 "WebSocket 已断开 %d 秒后重连，将触发一次全量设备刷新。",
                 int(disconnect_duration.total_seconds()),
             )
-            self.config_entry.async_create_background_task(
-                self.hass,
-                self.refresh_callback(),
-                name=f"lifesmart_reconnect_refresh_{self.config_entry.entry_id}",
+            # 上一次重连的补刷新还没返回时作废，只保留最近一次重连发起的
+            if self._reconnect_refresh_task:
+                self._reconnect_refresh_task.cancel()
+            self._reconnect_refresh_task = (
+                self.config_entry.async_create_background_task(
+                    self.hass,
+                    self.refresh_callback(),
+                    name=f"lifesmart_reconnect_refresh_{self.config_entry.entry_id}",
+                )
             )
 
         # 连接成功后重置状态
         self._last_disconnect_time = None
         self._retry_count = 0
-        self._unknown_error_count = 0
 
     async def _message_consumer(self):
         """持续消费来自 WebSocket 的消息。
@@ -925,6 +1023,7 @@ class LifeSmartStateManager:
                     )
 
                     # 使用并发控制管理器进行令牌刷新和配置更新
+                    old_token = self.config_entry.data.get(CONF_LIFESMART_USERTOKEN)
                     try:
                         new_token_data = (
                             await self._concurrency_manager.safe_token_refresh(
@@ -932,23 +1031,26 @@ class LifeSmartStateManager:
                             )
                         )
 
-                        # 更新配置并设置新的过期时间
-                        current_data = self.config_entry.data.copy()
-                        current_data[CONF_LIFESMART_USERTOKEN] = new_token_data[
-                            "usertoken"
-                        ]
-
-                        await self._concurrency_manager.safe_config_update(
-                            lambda: self.hass.config_entries.async_update_entry(
-                                self.config_entry, data=current_data
+                        # 更新配置并设置新的过期时间；刷新期间用户已改过凭据时不覆盖
+                        current_data = dict(self.config_entry.data)
+                        if current_data.get(CONF_LIFESMART_USERTOKEN) == old_token:
+                            current_data[CONF_LIFESMART_USERTOKEN] = new_token_data[
+                                "usertoken"
+                            ]
+                            await self._concurrency_manager.safe_config_update(
+                                lambda: self.hass.config_entries.async_update_entry(
+                                    self.config_entry, data=current_data
+                                )
                             )
-                        )
+                        self.credentials_confirmed()
 
                         self.set_token_expiry(new_token_data["expiredtime"])
                         _LOGGER.info("令牌刷新成功。")
 
                     except LifeSmartAuthError as e:
                         _LOGGER.error("自动刷新令牌失败: %s。将在1小时后重试。", e)
+                        if is_credential_error(e):
+                            self.config_entry.async_start_reauth(self.hass)
                 else:
                     _LOGGER.debug(
                         "令牌有效期充足 (剩余 %.1f 小时)。",
@@ -979,10 +1081,8 @@ class LifeSmartStateManager:
         # 1. 安全关闭 WebSocket 连接，改进资源清理
         if self._ws and not self._ws.closed:
             try:
-                # 先发送关闭帧
+                # 发送关闭帧并等待对端关闭
                 await asyncio.wait_for(self._ws.close(code=1000), timeout=close_timeout)
-                # 等待连接完全关闭
-                await asyncio.wait_for(self._ws.wait_for_close(), timeout=close_timeout)
                 _LOGGER.debug("WebSocket连接已正常关闭")
             except asyncio.TimeoutError:
                 _LOGGER.warning("WebSocket关闭超时，进行强制清理")

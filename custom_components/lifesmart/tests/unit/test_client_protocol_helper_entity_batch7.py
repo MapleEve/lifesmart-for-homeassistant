@@ -8,6 +8,7 @@ import asyncio
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from aiohttp import ClientTimeout
 from homeassistant.components.climate import HVACMode
 from homeassistant.const import Platform
 from homeassistant.exceptions import (
@@ -26,6 +27,7 @@ from custom_components.lifesmart.core.const import (
     CMD_TYPE_ON,
     CMD_TYPE_SET_CONFIG,
     CMD_TYPE_SET_VAL,
+    HTTP_TIMEOUT,
 )
 from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
@@ -458,7 +460,10 @@ async def test_openapi_scene_optional_ir_and_post_boundaries(openapi_client):
             == '{"code": 0}'
         )
         session.post.assert_called_once_with(
-            "http://example", data="{}", headers={"h": "v"}
+            "http://example",
+            data="{}",
+            headers={"h": "v"},
+            timeout=ClientTimeout(total=HTTP_TIMEOUT),
         )
 
 
@@ -533,6 +538,7 @@ async def test_local_tcp_simple_protocol_boundaries(monkeypatch):
     assert await client._async_set_scene("agt", "scene") == 0
     # 本地协议查不到场景列表，名称直接当 ID
     assert await client.async_get_scene_id("agt", "scene") == "scene"
+    assert await client.async_resolve_scene_id("agt", "scene") == "scene"
 
     client.set_scene_async = AsyncMock(return_value=-1)
     with pytest.raises(HomeAssistantError, match="Local scene execution failed"):

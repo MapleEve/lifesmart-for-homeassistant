@@ -97,7 +97,14 @@ async def async_unload_entry(
 async def _async_update_listener(
     hass: HomeAssistant, config_entry: LifeSmartConfigEntry
 ) -> None:
-    """选项变更后重载 entry（先卸载，再按新选项 setup）。"""
+    """用户改了选项或凭据后重载 entry（先卸载，再按新配置 setup）。
+
+    后台换令牌也会写 entry 数据并触发本监听器，此时客户端已在用新令牌，不重载。
+    """
+    if not config_entry.runtime_data.needs_reload():
+        _LOGGER.debug("Entry %s already uses this configuration", config_entry.entry_id)
+        return
+
     # 记录配置更新检测和重载启动
     _LOGGER.info(
         "Configuration update detected for entry %s, initiating integration reload...",

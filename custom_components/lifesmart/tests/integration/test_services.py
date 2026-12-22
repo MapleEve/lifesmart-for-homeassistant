@@ -72,6 +72,7 @@ def _create_client():
     client.async_ir_control = AsyncMock(return_value=0)
     client.async_set_scene = AsyncMock(return_value=0)
     client.async_get_scene_id = AsyncMock(return_value="id_by_name")
+    client.async_resolve_scene_id = AsyncMock(side_effect=lambda agt, scene: scene)
     client.async_send_single_command = AsyncMock(return_value=0)
     return client
 
@@ -361,7 +362,7 @@ class TestAgtServices:
     async def test_trigger_scene_id_wins_over_name(
         self, hass: HomeAssistant, loaded_entry, mock_client
     ):
-        """同时给 ID 与名称时以 ID 为准，不按名称查询。"""
+        """同时给 ID 与名称时以 ID 为准，不看 name。"""
         await hass.services.async_call(
             DOMAIN,
             "trigger_scene",
@@ -370,6 +371,9 @@ class TestAgtServices:
         )
 
         mock_client.async_get_scene_id.assert_not_awaited()
+        mock_client.async_resolve_scene_id.assert_awaited_once_with(
+            "test_hub", "scene_123"
+        )
         mock_client.async_set_scene.assert_awaited_once_with("test_hub", "scene_123")
 
     async def test_trigger_scene_service_missing_agt(
@@ -735,6 +739,78 @@ class TestAgtServicesWithRealCloudClient:
         with pytest.raises(ServiceValidationError) as exc_info:
             await hass.services.async_call(
                 DOMAIN, "trigger_scene", self._name_data(cloud_entry), blocking=True
+            )
+
+        _assert_translated(exc_info.value, translation_key, placeholders)
+        methods = [c.args[1]["method"] for c in client._post_and_parse.await_args_list]
+        assert methods == ["SceneGet"]
+
+    @pytest.mark.parametrize(
+        ("given", "sent"),
+        [("Home", "aaaaaaaa"), ("bbbbbbb", "bbbbbbb"), ("cccc", "cccc")],
+        ids=["name", "real_id", "id_also_used_as_name"],
+    )
+    async def test_scene_id_field_accepts_real_id_or_name(
+        self, hass: HomeAssistant, cloud_entry, client, given, sent
+    ):
+        """id 填真实 ID 时按 ID 触发，填名称（main 的用法）时按名称唯一匹配。"""
+        client._post_and_parse.side_effect = [
+            {
+                "code": 0,
+                "message": [
+                    "bad",
+                    {"id": "aaaaaaaa", "name": "Home", "cls": "scene"},
+                    {"id": "bbbbbbb", "name": "cccc", "cls": "scene"},
+                    {"id": "cccc", "name": "Away", "cls": "scene"},
+                ],
+            },
+            {"code": 0, "message": "success"},
+        ]
+        service_data = {**_scene_data(cloud_entry.entry_id), "id": given}
+
+        await hass.services.async_call(
+            DOMAIN, "trigger_scene", service_data, blocking=True
+        )
+
+        bodies = [call.args[1] for call in client._post_and_parse.await_args_list]
+        assert [(b["method"], b["params"]) for b in bodies] == [
+            ("SceneGet", {"agt": "test_hub"}),
+            ("SceneSet", {"agt": "test_hub", "id": sent}),
+        ]
+
+    @pytest.mark.parametrize(
+        ("scene_ids", "translation_key", "placeholders"),
+        [
+            ([], "scene_not_found", {"name": "scene_123"}),
+            (
+                ["s2", "s1"],
+                "scene_name_ambiguous",
+                {"name": "scene_123", "ids": "s1, s2"},
+            ),
+        ],
+        ids=["not_found", "ambiguous"],
+    )
+    async def test_unresolvable_scene_id_field_triggers_nothing(
+        self,
+        hass: HomeAssistant,
+        cloud_entry,
+        client,
+        scene_ids,
+        translation_key,
+        placeholders,
+    ):
+        """id 既不是真实 ID、名称又不存在或重名时报错，不触发任何场景。"""
+        client._post_and_parse.return_value = {
+            "code": 0,
+            "message": [{"id": i, "name": "scene_123"} for i in scene_ids],
+        }
+
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await hass.services.async_call(
+                DOMAIN,
+                "trigger_scene",
+                _scene_data(cloud_entry.entry_id),
+                blocking=True,
             )
 
         _assert_translated(exc_info.value, translation_key, placeholders)

@@ -228,9 +228,6 @@ class FakeWebSocket:
         self.close_calls.append(code)
         self.closed = True
 
-    async def wait_for_close(self):
-        return None
-
     def queue_messages(self, *messages):
         self._messages.extend(messages)
 
@@ -286,11 +283,11 @@ async def test_state_manager_auth_success_rejection_and_disconnect_refresh(
     manager._ws = FakeWebSocket(
         SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data='{"code":1,"message":"no"}')
     )
-    with pytest.raises(PermissionError, match="no"):
+    with pytest.raises(LifeSmartAuthError, match="no"):
         await manager._perform_auth()
 
     manager._ws = FakeWebSocket(SimpleNamespace(type=aiohttp.WSMsgType.BINARY, data=b""))
-    with pytest.raises(PermissionError, match="非预期"):
+    with pytest.raises(ConnectionError, match="非预期"):
         await manager._perform_auth()
 
     client.generate_wss_auth.assert_called()
@@ -343,16 +340,20 @@ async def test_state_manager_message_consumer_process_text_and_retry(monkeypatch
 
 @pytest.mark.asyncio
 async def test_state_manager_stop_closes_ws_cancels_tasks_and_updates_quality(
-    monkeypatch, hass, cloud_entry
+    monkeypatch, hass, cloud_entry, caplog
 ):
     cloud_entry.add_to_hass(hass)
     manager, _client = make_manager(hass, cloud_entry)
-    manager._ws = FakeWebSocket(SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data="{}"))
+    ws = FakeWebSocket(SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data="{}"))
+    manager._ws = ws
 
     await manager.stop()
 
     assert manager._should_stop is True
     assert manager._ws is None
+    assert ws.close_calls == [1000]
+    # aiohttp 的 ClientWebSocketResponse 没有 wait_for_close，替身也不提供
+    assert "WebSocket关闭异常" not in caplog.text
 
     manager._retry_count = 9
 

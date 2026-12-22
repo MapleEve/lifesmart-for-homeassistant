@@ -16,7 +16,7 @@ LifeSmart OpenAPI 客户端测试套件。
 
 import hashlib
 import json
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from aiohttp import ClientError
@@ -41,10 +41,12 @@ from custom_components.lifesmart.core.const import (
     CMD_TYPE_SET_TEMP_DECIMAL,
     CMD_TYPE_SET_TEMP_FCU,
     DOMAIN,
+    HTTP_TIMEOUT,
 )
 from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
     LifeSmartAuthError,
+    LifeSmartCredentialError,
 )
 
 
@@ -153,6 +155,12 @@ class TestURLAndConfiguration:
                 "wss://api.us.ilifesmart.com:8443/wsapp/",
             ),
             (
+                # 欧洲区推送地址不带端口（云平台 PDF p117）
+                "eur",
+                "https://api.eur.ilifesmart.com/app",
+                "wss://api.eur.ilifesmart.com/wsapp/",
+            ),
+            (
                 "AUTO",
                 "https://api.ilifesmart.com/app",
                 "wss://api.ilifesmart.com:8443/wsapp/",
@@ -168,7 +176,14 @@ class TestURLAndConfiguration:
                 "wss://api.ilifesmart.com:8443/wsapp/",
             ),
         ],
-        ids=["ChinaRegion", "USRegion", "AutoRegion", "EmptyRegion", "NullRegion"],
+        ids=[
+            "ChinaRegion",
+            "USRegion",
+            "EuropeRegion",
+            "AutoRegion",
+            "EmptyRegion",
+            "NullRegion",
+        ],
     )
     def test_url_generation_for_different_regions(
         self, hass, region, expected_api_url, expected_wss_url
@@ -1869,3 +1884,127 @@ class TestBatch3OpenAPIHighYieldBranches:
                 )
             with pytest.raises(LifeSmartAPIError, match="api"):
                 await client._async_ir_raw_control("spot1", "RAW")
+
+
+# ==================== 授权返回的服务地址、登录失败与超时（B4） ====================
+
+
+class TestAuthorizedServer:
+    """保存并优先使用授权返回的 svrurl、svrrgnid（云平台 PDF p10-13、p117、p141）。"""
+
+    @pytest.mark.parametrize(
+        ("svrrgnid", "host", "wss_url"),
+        [
+            ("GS", "api", "wss://api.ilifesmart.com:8443/wsapp/"),
+            ("CN0", "api.cn0", "wss://api.cn0.ilifesmart.com:8443/wsapp/"),
+            ("VIP1", "api.cn1", "wss://api.cn1.ilifesmart.com:8443/wsapp/"),
+            ("CN2", "api.cn2", "wss://api.cn2.ilifesmart.com:8443/wsapp/"),
+            ("AME", "api.us", "wss://api.us.ilifesmart.com:8443/wsapp/"),
+            ("EUROPE", "api.eur", "wss://api.eur.ilifesmart.com/wsapp/"),
+            ("EUR", "api.eur", "wss://api.eur.ilifesmart.com/wsapp/"),
+            ("JAP", "api.jp", "wss://api.jp.ilifesmart.com:8443/wsapp/"),
+            ("APZ", "api.apz", "wss://api.apz.ilifesmart.com:8443/wsapp/"),
+        ],
+    )
+    def test_urls_follow_authorized_server(self, hass, svrrgnid, host, wss_url):
+        """地区代号拼不出域名（如 th）时，仍按授权返回的地址连接。"""
+        svrurl = f"https://{host}.ilifesmart.com/app/"
+        client = LifeSmartOpenAPIClient(
+            hass, "th", "k", "t", "ut", "uid", svrurl=svrurl, svrrgnid=svrrgnid
+        )
+        assert client._get_api_url() == svrurl.rstrip("/")
+        assert client.get_wss_url() == wss_url
+
+        # 代号缺失或不在表中：推送沿用 HTTP 服务地址的主机
+        for unknown in (None, "NEW"):
+            client._svrrgnid = unknown
+            assert client.get_wss_url() == wss_url
+
+    def test_non_https_address_is_ignored(self, hass):
+        """PDF p13 规定 HTTPS；其他协议的地址不使用。"""
+        client = LifeSmartOpenAPIClient(
+            hass, "cn2", "k", "t", "ut", "uid", svrurl="http://example.invalid/app"
+        )
+        assert client._get_api_url() == "https://api.cn2.ilifesmart.com/app"
+
+    @pytest.mark.asyncio
+    async def test_login_uses_returned_address_afterwards(self, client):
+        """登录两步仍发往原服务器；之后的请求改用返回的地址。"""
+        responses = [
+            {"code": "success", "token": "tmp", "userid": "1", "rgn": "th"},
+            {
+                "code": "success",
+                "usertoken": "ut",
+                "userid": "1",
+                "rgn": "th",
+                "svrurl": "https://api.apz.ilifesmart.com/app",
+                "svrrgnid": "APZ",
+            },
+            {"code": 0, "message": []},
+        ]
+        with patch.object(client, "_post_and_parse", side_effect=responses) as post:
+            await client.login_async()
+            await client.async_get_all_devices()
+
+        assert [call.args[0] for call in post.call_args_list] == [
+            "https://api.cn2.ilifesmart.com/app/auth.login",
+            "https://api.cn2.ilifesmart.com/app/auth.do_auth",
+            "https://api.apz.ilifesmart.com/app/api.EpGetAll",
+        ]
+        assert post.call_args_list[1].args[1]["rgn"] == "th"
+        assert client.get_wss_url() == "wss://api.apz.ilifesmart.com:8443/wsapp/"
+
+
+class TestLoginRejection:
+    """登录被拒的分类与错误文本。"""
+
+    @pytest.mark.asyncio
+    async def test_wrong_password_is_credential_error(self, client):
+        """服务端原文写明 wrong_password 才算密码错误；原文中的账号不带到界面。"""
+        response = {
+            "message": "failed to login: wrong_password:7654321",
+            "code": "error",
+        }
+        with patch.object(client, "_post_and_parse", return_value=response):
+            with pytest.raises(LifeSmartCredentialError) as exc_info:
+                await client.login_async()
+
+        assert exc_info.value.code == "error"
+        assert "wrong_password" in str(exc_info.value)
+        assert "7654321" not in str(exc_info.value)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("message", ["EBA", "system busy", None])
+    async def test_other_rejection_is_not_credential_error(self, client, message):
+        """含义没有依据的拒绝不当作密码错误，保留服务端原因。"""
+        response = {"code": "error", "message": message}
+        with patch.object(client, "_post_and_parse", return_value=response):
+            with pytest.raises(LifeSmartAuthError, match=str(message)) as exc_info:
+                await client.login_async()
+        assert not isinstance(exc_info.value, LifeSmartCredentialError)
+
+    @pytest.mark.asyncio
+    async def test_error_text_masks_account_and_tokens(self, client, client_config):
+        """刷新失败的原文里出现账号或令牌时遮掉。"""
+        secrets = [client_config[k] for k in ("userid", "usertoken", "apptoken")]
+        response = {"code": 10005, "message": " ".join(["no auth", *secrets])}
+        with patch.object(client, "_post_and_parse", return_value=response):
+            with pytest.raises(LifeSmartAuthError, match="no auth") as exc_info:
+                await client.async_refresh_token()
+        assert not any(secret in str(exc_info.value) for secret in secrets)
+
+
+@pytest.mark.asyncio
+async def test_http_timeout_is_applied_and_reported(client):
+    """HTTP_TIMEOUT 用作每个请求的总超时；超时报 LifeSmartAPIError 并写明原因。"""
+    session = MagicMock()
+    session.post.return_value.__aenter__ = AsyncMock(side_effect=TimeoutError)
+    with patch(
+        "custom_components.lifesmart.core.client.openapi_client."
+        "async_get_clientsession",
+        return_value=session,
+    ):
+        with pytest.raises(LifeSmartAPIError, match=f"超时.*{HTTP_TIMEOUT}"):
+            await client.async_get_all_devices()
+
+    assert session.post.call_args.kwargs["timeout"].total == HTTP_TIMEOUT

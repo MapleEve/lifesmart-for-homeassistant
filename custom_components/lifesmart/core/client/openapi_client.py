@@ -7,9 +7,12 @@
 
 import hashlib
 import json
+import re
 import time
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
+from aiohttp import ClientTimeout
 from aiohttp.client_exceptions import ClientError
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -17,6 +20,8 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from ..client_base import LifeSmartClientBase
 from ..const import HTTP_TIMEOUT
 from ..const import (
+    CONF_LIFESMART_SVRRGNID,
+    CONF_LIFESMART_SVRURL,
     # --- 设备类型和映射 ---
     HUB_ID_KEY,
     DEVICE_ID_KEY,
@@ -25,7 +30,11 @@ from ..const import (
     IR_CODE_TYPE_STANDARD,
 )
 from ..error_mapping import get_error_advice
-from ..exceptions import LifeSmartAPIError, LifeSmartAuthError
+from ..exceptions import (
+    LifeSmartAPIError,
+    LifeSmartAuthError,
+    LifeSmartCredentialError,
+)
 from ..log_redaction import get_logger
 
 _LOGGER = get_logger(__name__)
@@ -38,6 +47,36 @@ _IR_CATALOG_METHODS = {
     "GetCodes",
     "GetACCodes",
 }
+
+# 服务代号对应的主机（云平台服务接口 PDF p117、p141）；欧洲区在这两页写作 EUROPE，
+# 在附录 1（p137-140）写作 EUR。
+_SERVER_HOSTS = {
+    "GS": "api.ilifesmart.com",
+    "CN0": "api.cn0.ilifesmart.com",
+    "VIP1": "api.cn1.ilifesmart.com",
+    "CN2": "api.cn2.ilifesmart.com",
+    "AME": "api.us.ilifesmart.com",
+    "EUROPE": "api.eur.ilifesmart.com",
+    "EUR": "api.eur.ilifesmart.com",
+    "JAP": "api.jp.ilifesmart.com",
+    "APZ": "api.apz.ilifesmart.com",
+}
+# 推送地址不带 8443 端口的主机（同上 p117，只有欧洲区）
+_WSS_DEFAULT_PORT_HOSTS = {"api.eur.ilifesmart.com"}
+
+# auth.login 没有官方错误码表。已知的密码错误应答为
+# {"code": "error", "message": "failed to login: wrong_password:<数字>"}，
+# 出处：https://community.home-assistant.io/t/lifesmart-integration/375995
+_WRONG_PASSWORD_MARK = "wrong_password"
+
+
+def authorized_server(auth_response: dict[str, Any]) -> dict[str, str]:
+    """取出授权应答中的服务地址与服务代号，没有返回的字段不写入。"""
+    return {
+        key: auth_response[key]
+        for key in (CONF_LIFESMART_SVRURL, CONF_LIFESMART_SVRRGNID)
+        if isinstance(auth_response.get(key), str) and auth_response[key]
+    }
 
 
 class LifeSmartOpenAPIClient(LifeSmartClientBase):
@@ -54,6 +93,8 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         _usertoken (str): 用户 UserToken。
         _userid (str): 用户 UserID。
         _apppassword (Optional[str]): App 用户密码（仅用于登录获取令牌）。
+        _svrurl (Optional[str]): 授权返回的服务地址；没有时按区域代码拼接。
+        _svrrgnid (Optional[str]): 授权返回的服务代号，决定推送地址。
     """
 
     def __init__(
@@ -65,6 +106,8 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         usertoken: str,
         userid: str,
         user_password: Optional[str] = None,
+        svrurl: Optional[str] = None,
+        svrrgnid: Optional[str] = None,
     ) -> None:
         """初始化 LifeSmart 客户端。"""
         self.hass = hass
@@ -74,6 +117,13 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         self._usertoken = usertoken
         self._userid = userid
         self._apppassword = user_password
+        self._svrurl = svrurl
+        self._svrrgnid = svrrgnid
+
+    @property
+    def usertoken(self) -> str:
+        """当前使用的用户令牌。"""
+        return self._usertoken
 
     # ====================================================================
     # 核心 API 调用器
@@ -179,6 +229,7 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
             如果登录成功，则返回 True。
 
         Raises:
+            LifeSmartCredentialError: 服务端明确表示密码错误。
             LifeSmartAuthError: 如果任何一步认证失败。
         """
         if not self._userid or not self._apppassword:
@@ -198,8 +249,14 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         _LOGGER.debug("登录响应 (步骤1) <- %s", response1)
 
         if response1.get("code") != "success" or "token" not in response1:
-            raise LifeSmartAuthError(
-                f"登录失败 (步骤1): {response1.get('message', '无消息')}",
+            message = str(response1.get("message", "无消息"))
+            error_type = (
+                LifeSmartCredentialError
+                if _WRONG_PASSWORD_MARK in message
+                else LifeSmartAuthError
+            )
+            raise error_type(
+                f"登录失败 (步骤1): {self._mask_identity(message)}",
                 response1.get("code"),
             )
 
@@ -223,13 +280,17 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
                 raise LifeSmartAuthError("认证响应缺少 rgn，无法确认区域绑定。")
             self._usertoken = response2["usertoken"]
             self._region = response2["rgn"]
+            server = authorized_server(response2)
+            self._svrurl = server.get(CONF_LIFESMART_SVRURL)
+            self._svrrgnid = server.get(CONF_LIFESMART_SVRRGNID)
             if self._userid != response2["userid"]:
                 self._userid = response2["userid"]
             _LOGGER.info("成功登录并获取用户令牌。")
             return response2
 
         raise LifeSmartAuthError(
-            f"认证失败 (步骤2): {response2.get('message', '无消息')}",
+            "认证失败 (步骤2): "
+            f"{self._mask_identity(str(response2.get('message', '无消息')))}",
             response2.get("code"),
         )
 
@@ -275,14 +336,22 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
             return response
 
         raise LifeSmartAuthError(
-            f"刷新令牌失败: {response.get('message', '未知错误')}", response.get("code")
+            "刷新令牌失败: "
+            f"{self._mask_identity(str(response.get('message', '未知错误')))}",
+            response.get("code"),
         )
 
     def get_wss_url(self) -> str:
-        """根据所选区域生成 WebSocket (WSS) URL。"""
-        if not self._region or self._region.upper() == "AUTO":
-            return "wss://api.ilifesmart.com:8443/wsapp/"
-        return f"wss://api.{self._region.lower()}.ilifesmart.com:8443/wsapp/"
+        """返回 WebSocket (WSS) URL。
+
+        按授权返回的服务代号查表（云平台服务接口 PDF p117）；没有代号或代号不在表中时
+        沿用 HTTP 服务地址的主机，两者在 p117 与 p141 中逐项相同。
+        """
+        host = (
+            _SERVER_HOSTS.get(self._svrrgnid) or urlsplit(self._get_api_url()).hostname
+        )
+        port = "" if host in _WSS_DEFAULT_PORT_HOSTS else ":8443"
+        return f"wss://{host}{port}/wsapp/"
 
     def generate_wss_auth(self) -> str:
         """为 WebSocket 连接生成认证消息。"""
@@ -898,6 +967,9 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         try:
             response_text = await self._post_async(url, json.dumps(data), headers)
             return json.loads(response_text)
+        except TimeoutError as e:
+            _LOGGER.error("POST请求到 %s 超时（%d 秒）", url, HTTP_TIMEOUT)
+            raise LifeSmartAPIError(f"请求超时（{HTTP_TIMEOUT} 秒）") from e
         except ClientError as e:
             _LOGGER.error("POST请求到 %s 时发生网络错误: %s", url, e)
             raise LifeSmartAPIError(f"网络请求失败: {e}") from e
@@ -908,15 +980,42 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
     async def _post_async(self, url: str, data: str, headers: dict) -> str:
         """使用 Home Assistant 的共享客户端会话发送 POST 请求。"""
         session = async_get_clientsession(self.hass)
-        async with session.post(url, data=data, headers=headers) as response:
+        async with session.post(
+            url,
+            data=data,
+            headers=headers,
+            timeout=ClientTimeout(total=HTTP_TIMEOUT),
+        ) as response:
             response.raise_for_status()
             return await response.text()
 
     def _get_api_url(self) -> str:
-        """根据所选区域生成基础 API URL。"""
+        """返回基础 API URL：优先用授权返回的服务地址，没有时按区域代码拼接。
+
+        PDF 范例的服务地址以斜杠结尾（云平台服务接口 p10），实际返回过不带斜杠的，
+        两种都接受。协议固定为 HTTPS（p13），其他取值不使用。
+        """
+        if self._svrurl and self._svrurl.startswith("https://"):
+            return self._svrurl.rstrip("/")
         if not self._region or self._region.upper() == "AUTO":
             return "https://api.ilifesmart.com/app"
         return f"https://api.{self._region.lower()}.ilifesmart.com/app"
+
+    def _mask_identity(self, message: str) -> str:
+        """遮掉服务端错误原文中的账号与凭据；原文会显示在界面上。
+
+        原文里的账号可能是数字 ID，与登录填写的手机号或邮箱不同，所以长数字也遮掉。
+        """
+        for value in (
+            self._userid,
+            self._apppassword,
+            self._usertoken,
+            self._apptoken,
+            self._appkey,
+        ):
+            if value:
+                message = message.replace(str(value), "***")
+        return re.sub(r"\d{6,}", "***", message)
 
     @staticmethod
     def _dump_json_param(value: list) -> str:

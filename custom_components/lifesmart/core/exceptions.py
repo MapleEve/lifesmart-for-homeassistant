@@ -45,3 +45,7 @@ class LifeSmartAuthError(LifeSmartAPIError):
     """
 
     pass
+
+
+class LifeSmartCredentialError(LifeSmartAuthError):
+    """服务端明确表示账号或密码错误。"""
