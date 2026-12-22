@@ -897,7 +897,7 @@ class TestServiceRegistration:
             service_data = {
                 ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id,
                 "agt": "test_hub",
-                "name": "test_scene",
+                "id": "test_scene",
             }
 
             await hass.services.async_call(
@@ -1131,7 +1131,7 @@ class TestServiceRegistration:
         service_data = {
             ATTR_CONFIG_ENTRY_ID: mock_config_entry.entry_id,
             "agt": "test_hub",
-            "name": "test_scene",
+            "id": "test_scene",
         }
         mock_config_entry.add_to_hass(hass)
 

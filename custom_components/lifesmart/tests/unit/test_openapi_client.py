@@ -14,6 +14,7 @@ LifeSmart OpenAPI 客户端测试套件。
 并包含详细的中文注释以确保可维护性。
 """
 
+import hashlib
 import json
 from unittest.mock import AsyncMock, patch
 
@@ -26,7 +27,7 @@ from homeassistant.components.climate import (
     FAN_HIGH,
     FAN_AUTO,
 )
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from custom_components.lifesmart.core.client.openapi_client import (
     LifeSmartOpenAPIClient,
@@ -39,6 +40,7 @@ from custom_components.lifesmart.core.const import (
     CMD_TYPE_SET_CONFIG,
     CMD_TYPE_SET_TEMP_DECIMAL,
     CMD_TYPE_SET_TEMP_FCU,
+    DOMAIN,
 )
 from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
@@ -504,7 +506,8 @@ class TestAPIWrapperMethods:
                     "me": "me1",
                     "category": "cat1",
                     "brand": "brand1",
-                    "keys": "key1",
+                    # keys 须为 JSON 列表字符串（超级碗 PDF p20-21）
+                    "keys": '["key1"]',
                     "ai": "ai1",
                 },
                 "/irapi",
@@ -614,15 +617,20 @@ class TestAPIWrapperMethods:
     async def test_set_multi_eps_async_json_serialization(
         self, mock_async_call_api, client
     ):
-        """测试多端点设置方法的JSON序列化。"""
+        """每项带 agt、me，params 只有 JSON 字符串 args（云平台 PDF p43-44）。"""
         io_list = [{"idx": "L1", "val": 1}, {"idx": "L2", "val": 0}]
 
         await client.set_multi_eps_async("agt1", "me1", io_list)
 
-        expected_params = {"agt": "agt1", "me": "me1", "args": json.dumps(io_list)}
-        mock_async_call_api.assert_called_with(
-            "EpsSet", expected_params, api_path="/api"
-        )
+        mock_async_call_api.assert_called_once()
+        assert mock_async_call_api.call_args.args[0] == "EpsSet"
+        assert mock_async_call_api.call_args.kwargs == {"api_path": "/api"}
+        params = mock_async_call_api.call_args.args[1]
+        assert set(params) == {"args"}
+        assert json.loads(params["args"]) == [
+            {"agt": "agt1", "me": "me1", "idx": "L1", "val": 1},
+            {"agt": "agt1", "me": "me1", "idx": "L2", "val": 0},
+        ]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -686,69 +694,224 @@ class TestAPIWrapperMethods:
 
     @pytest.mark.asyncio
     async def test_async_set_scene_method(self, mock_async_call_api, client):
-        """测试云端场景触发的两步骤逻辑：先获取场景列表，再根据ID触发场景。"""
-        # 模拟场景列表返回
-        scene_list = [
-            {"id": "scene_001", "name": "morning_scene"},
-            {"id": "scene_002", "name": "evening_scene"},
-            {"id": "scene_003", "name": "test_scene"},
-        ]
+        """按 ID 触发场景：只调一次 SceneSet，不查场景列表（云平台 PDF p47-48）。"""
+        result = await client._async_set_scene("test_agt", "scene_003")
 
-        # 设置SceneGet API返回的场景列表
-        scene_get_response = {"code": 0, "message": scene_list}
-        # 设置SceneSet API返回成功
-        scene_set_response = {"code": 0, "message": "success"}
-
-        # 配置mock按顺序返回不同响应
-        mock_async_call_api.side_effect = [scene_get_response, scene_set_response]
-
-        # 测试触发存在的场景
-        result = await client._async_set_scene("test_agt", "test_scene")
-
-        # 验证返回值
         assert result == 0, "场景触发成功应该返回0"
-
-        # 验证API调用顺序和参数
-        assert mock_async_call_api.call_count == 2, "应该调用两次API"
-
-        # 验证第一次调用是SceneGet
-        first_call = mock_async_call_api.call_args_list[0]
-        assert first_call[0][0] == "SceneGet", "第一次调用应该是SceneGet"
-        assert first_call[0][1] == {"agt": "test_agt"}, "SceneGet应该传递正确的参数"
-        assert first_call[1]["api_path"] == "/api", "应该使用正确的API路径"
-
-        # 验证第二次调用是SceneSet
-        second_call = mock_async_call_api.call_args_list[1]
-        assert second_call[0][0] == "SceneSet", "第二次调用应该是SceneSet"
-        assert second_call[0][1] == {
-            "agt": "test_agt",
-            "id": "scene_003",
-        }, "SceneSet应该使用找到的场景ID"
-        assert second_call[1]["api_path"] == "/api", "应该使用正确的API路径"
+        mock_async_call_api.assert_awaited_once_with(
+            "SceneSet", {"agt": "test_agt", "id": "scene_003"}, api_path="/api"
+        )
 
     @pytest.mark.asyncio
-    async def test_async_set_scene_scene_not_found(self, mock_async_call_api, client):
-        """测试场景不存在时的处理逻辑。"""
-        # 模拟场景列表不包含目标场景
-        scene_list = [
-            {"id": "scene_001", "name": "morning_scene"},
-            {"id": "scene_002", "name": "evening_scene"},
-        ]
+    async def test_async_get_scene_id(self, mock_async_call_api, client):
+        """按名称从 SceneGet 结果查出 ID（云平台 PDF p45-46）。"""
+        mock_async_call_api.return_value = {
+            "code": 0,
+            "message": [
+                {"id": "scene_001", "name": "morning_scene"},
+                {"id": "scene_002", "name": "evening_scene"},
+                {"id": "scene_003", "name": "test_scene"},
+            ],
+        }
 
-        scene_get_response = {"code": 0, "message": scene_list}
-        mock_async_call_api.return_value = scene_get_response
+        assert await client.async_get_scene_id("test_agt", "test_scene") == "scene_003"
+        mock_async_call_api.assert_awaited_once_with(
+            "SceneGet", {"agt": "test_agt"}, api_path="/api"
+        )
 
-        # 测试触发不存在的场景
-        result = await client._async_set_scene("test_agt", "nonexistent_scene")
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("name", "translation_key", "placeholders"),
+        [
+            ("nonexistent", "scene_not_found", {"name": "nonexistent"}),
+            ("Home", "scene_name_ambiguous", {"name": "Home", "ids": "s1, s2"}),
+        ],
+    )
+    async def test_async_get_scene_id_unresolvable(
+        self, mock_async_call_api, client, name, translation_key, placeholders
+    ):
+        """名称不存在或重名时报错，且不触发场景。"""
+        mock_async_call_api.return_value = {
+            "code": 0,
+            "message": [{"id": "s2", "name": "Home"}, {"id": "s1", "name": "Home"}],
+        }
 
-        # 验证返回值
-        assert result == -1, "场景不存在时应该返回-1"
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await client.async_get_scene_id("test_agt", name)
 
-        # 验证只调用了SceneGet，没有调用SceneSet
-        assert mock_async_call_api.call_count == 1, "场景不存在时只应该调用一次SceneGet"
+        assert exc_info.value.translation_domain == DOMAIN
+        assert exc_info.value.translation_key == translation_key
+        assert exc_info.value.translation_placeholders == placeholders
+        assert [c.args[0] for c in mock_async_call_api.await_args_list] == ["SceneGet"]
 
-        call = mock_async_call_api.call_args_list[0]
-        assert call[0][0] == "SceneGet", "调用应该是SceneGet"
+
+# ==================== 请求体与签名原始串（对照官方 PDF 范例） ====================
+
+
+class TestOfficialRequestShapes:
+    """最终请求体与签名原始串对照官方 PDF 范例。
+
+    只替换 HTTP 收发与时间；签名由真实的 _get_signature 计算，
+    期望值取自范例签名串（规则见云平台 PDF p16-17）。
+    """
+
+    _TICK = 1447640772
+    _SUFFIX = (
+        ",time:1447640772,userid:1111111,usertoken:USERTOKEN_XXXXXXXX"
+        ",appkey:APPKEY_XXXXXXXX,apptoken:APPTOKEN_XXXXXXXX"
+    )
+
+    @pytest.fixture
+    def sent(self, hass):
+        """返回 (客户端, 已发请求列表)，请求为 (url, 解析后的请求体)。"""
+        client = LifeSmartOpenAPIClient(
+            hass,
+            "AUTO",
+            "APPKEY_XXXXXXXX",
+            "APPTOKEN_XXXXXXXX",
+            "USERTOKEN_XXXXXXXX",
+            "1111111",
+        )
+        requests = []
+
+        async def fake_post(url, data, headers):
+            requests.append((url, json.loads(data)))
+            return '{"id": 191, "code": 0, "message": "success"}'
+
+        with (
+            patch.object(client, "_post_async", side_effect=fake_post),
+            patch(
+                "custom_components.lifesmart.core.client.openapi_client.time.time",
+                return_value=self._TICK,
+            ),
+        ):
+            yield client, requests
+
+    def _assert_request(self, requests, url, method, params, signed_params):
+        """断言唯一一次请求的地址、请求体，以及签名串为 method+参数+公共后缀。"""
+        [(actual_url, body)] = requests
+        sdata = f"method:{method},{signed_params}{self._SUFFIX}"
+        assert actual_url == url
+        assert body == {
+            "id": self._TICK,
+            "method": method,
+            "system": {
+                "ver": "1.0",
+                "lang": "en",
+                "userid": "1111111",
+                "appkey": "APPKEY_XXXXXXXX",
+                "time": self._TICK,
+                "sign": hashlib.md5(sdata.encode()).hexdigest(),
+            },
+            "params": params,
+        }
+
+    @pytest.mark.asyncio
+    async def test_eps_set(self, sent):
+        """EpsSet（云平台 PDF p43-44）：每项带 agt、me，params 顶层只有 args。"""
+        client, requests = sent
+
+        result = await client.async_send_multi_command(
+            "_-EAAABuADoYRzUyOTc2Mg",
+            "0011",
+            [
+                {"idx": "RGBW", "type": 255, "val": 65535},
+                {"idx": "DYN", "type": 128, "val": 0},
+            ],
+        )
+
+        assert result == 0
+        args = (
+            '[{"agt":"_-EAAABuADoYRzUyOTc2Mg","me":"0011",'
+            '"idx":"RGBW","type":255,"val":65535},'
+            '{"agt":"_-EAAABuADoYRzUyOTc2Mg","me":"0011",'
+            '"idx":"DYN","type":128,"val":0}]'
+        )
+        self._assert_request(
+            requests,
+            "https://api.ilifesmart.com/app/api.EpsSet",
+            "EpsSet",
+            {"args": args},
+            f"args:{args}",
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("remote", "signed_remote"),
+        [
+            ({"idx": "005.irxs"}, "brand:tcl,category:tv,idx:005.irxs,"),
+            (
+                {"ai": "AI_IR_2713_1477029095"},
+                "ai:AI_IR_2713_1477029095,brand:tcl,category:tv,",
+            ),
+        ],
+        ids=["idx", "ai"],
+    )
+    @pytest.mark.parametrize(
+        "keys",
+        [["POWER", "1", "2", "3"], '["POWER","1","2","3"]'],
+        ids=["list", "json_string"],
+    )
+    async def test_send_keys(self, sent, keys, remote, signed_remote):
+        """SendKeys（超级碗 PDF p20-22）：keys 为 JSON 字符串并参加签名。"""
+        client, requests = sent
+
+        result = await client.async_send_ir_key(
+            "_3MAAG1nYTAwMDA", "2718", "tv", "tcl", keys, **remote
+        )
+
+        assert result == 0
+        self._assert_request(
+            requests,
+            "https://api.ilifesmart.com/app/irapi.SendKeys",
+            "SendKeys",
+            {
+                "agt": "_3MAAG1nYTAwMDA",
+                "me": "2718",
+                "category": "tv",
+                "brand": "tcl",
+                "keys": '["POWER","1","2","3"]',
+                **remote,
+            },
+            f'agt:_3MAAG1nYTAwMDA,{signed_remote}keys:["POWER","1","2","3"],me:2718',
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("keys", "expected"),
+        [
+            ("POWER", '["POWER"]'),
+            ("1", '["1"]'),
+            ('["POWER", "VOL_UP"]', '["POWER", "VOL_UP"]'),
+        ],
+        ids=["bare_key", "bare_digit_key", "json_string_kept"],
+    )
+    async def test_send_keys_accepts_existing_string_forms(self, sent, keys, expected):
+        """老写法：JSON 字符串原样发送，单个按键名包成列表。"""
+        client, requests = sent
+
+        await client.async_send_ir_key("agt", "me", "tv", "tcl", keys, idx="1.irxs")
+
+        assert requests[0][1]["params"]["keys"] == expected
+
+    @pytest.mark.asyncio
+    async def test_scene_set(self, sent):
+        """SceneSet（云平台 PDF p47-48）：只带 agt 与场景 id。
+
+        p48 的签名范例把 method 印成 SceneGet，与同页请求体的 SceneSet 不符；
+        按 p16-17 的签名规则取请求体中的 method。
+        """
+        client, requests = sent
+
+        assert await client.async_set_scene("AGT_XXXXXXXX", "aaaaaaaa") == 0
+
+        self._assert_request(
+            requests,
+            "https://api.ilifesmart.com/app/api.SceneSet",
+            "SceneSet",
+            {"agt": "AGT_XXXXXXXX", "id": "aaaaaaaa"},
+            "agt:AGT_XXXXXXXX,id:aaaaaaaa",
+        )
 
 
 # ==================== 设备控制辅助方法测试类 ====================
@@ -1372,7 +1535,7 @@ class TestInfraredControlLogic:
 
         call_args = mock_async_call_api.call_args[0][1]
         assert (
-            call_args["keys"] == '["power", "volume_up", "channel_up"]'
+            call_args["keys"] == '["power","volume_up","channel_up"]'
         ), "列表按键应该被序列化为 JSON"
 
     @pytest.mark.asyncio
@@ -1559,19 +1722,23 @@ class TestBatch3OpenAPIHighYieldBranches:
 
     @pytest.mark.asyncio
     async def test_scene_and_optional_mutation_error_branches(self, client):
-        """Scene/icon/eeprom/timer helpers return -1 for their API errors."""
+        """Scene/icon/eeprom/timer helpers propagate their API errors."""
         with patch.object(client, "_async_call_api") as mock_api:
             mock_api.side_effect = LifeSmartAPIError("not supported")
-            assert await client._async_add_scene("agt", "scene", "[]") == -1
-            assert await client._async_change_device_icon("me", "mdi:lamp") == -1
-            assert await client._async_set_device_eeprom("me", "k", "v") == -1
-            assert await client._async_add_device_timer("me", "* * * * *", "P1") == -1
+            for method, args in (
+                ("_async_add_scene", ("agt", "scene", "[]")),
+                ("_async_change_device_icon", ("me", "mdi:lamp")),
+                ("_async_set_device_eeprom", ("me", "k", "v")),
+                ("_async_add_device_timer", ("me", "* * * * *", "P1")),
+            ):
+                with pytest.raises(LifeSmartAPIError, match="not supported"):
+                    await getattr(client, method)(*args)
 
         with patch.object(
             client, "_async_get_scene_list", side_effect=RuntimeError("boom")
         ):
             with pytest.raises(RuntimeError, match="boom"):
-                await client._async_set_scene("agt", "missing")
+                await client.async_get_scene_id("agt", "missing")
             with pytest.raises(RuntimeError, match="boom"):
                 await client._async_delete_scene("agt", "missing")
 
@@ -1627,7 +1794,7 @@ class TestBatch3OpenAPIHighYieldBranches:
                     "me": "me",
                     "category": "tv",
                     "brand": "brand",
-                    "keys": "POWER",
+                    "keys": '["POWER"]',
                     "ai": "ai1",
                 },
                 api_path="/irapi",
@@ -1645,7 +1812,7 @@ class TestBatch3OpenAPIHighYieldBranches:
                     "me": "me",
                     "category": "tv",
                     "brand": "brand",
-                    "keys": "POWER",
+                    "keys": '["POWER"]',
                     "idx": "idx1",
                 },
                 api_path="/irapi",
@@ -1690,12 +1857,15 @@ class TestBatch3OpenAPIHighYieldBranches:
         with patch.object(
             client, "_async_call_api", side_effect=LifeSmartAPIError("api")
         ):
-            assert (
+            with pytest.raises(LifeSmartAPIError, match="api"):
                 await client._async_ir_control(
                     "spot1",
                     {"agt": "agt", "category": "tv", "brand": "brand", "idx": "idx1"},
                 )
-                == -1
-            )
             assert await client._async_send_ir_code("spot1", "AABB") == -1
-            assert await client._async_ir_raw_control("spot1", "RAW") == -1
+            with pytest.raises(LifeSmartAPIError, match="api"):
+                await client._async_send_ir_code(
+                    "spot1", {"agt": "agt", "codes": "AABB"}
+                )
+            with pytest.raises(LifeSmartAPIError, match="api"):
+                await client._async_ir_raw_control("spot1", "RAW")

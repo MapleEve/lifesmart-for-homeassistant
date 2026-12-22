@@ -21,6 +21,9 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.lifesmart.core.client.openapi_client import (
+    LifeSmartOpenAPIClient,
+)
 from custom_components.lifesmart.core.const import (
     DEVICE_ID_KEY,
     DEVICE_TYPE_KEY,
@@ -56,6 +59,8 @@ EXCEPTION_KEYS = {
     "cannot_connect": ("error",),
     "auth_error": ("error",),
     "non_volatile_unsupported": (),
+    "scene_not_found": ("name",),
+    "scene_name_ambiguous": ("name", "ids"),
 }
 TRANSLATIONS_DIR = Path(__file__).parents[2] / "translations"
 
@@ -66,6 +71,7 @@ def _create_client():
     client.async_send_ir_key = AsyncMock(return_value=0)
     client.async_ir_control = AsyncMock(return_value=0)
     client.async_set_scene = AsyncMock(return_value=0)
+    client.async_get_scene_id = AsyncMock(return_value="id_by_name")
     client.async_send_single_command = AsyncMock(return_value=0)
     return client
 
@@ -100,7 +106,7 @@ def _ackeys_data(entry_id, agt="test_hub"):
 
 
 def _scene_data(entry_id, agt="test_hub"):
-    return {ATTR_CONFIG_ENTRY_ID: entry_id, HUB_ID_KEY: agt, "name": "scene_123"}
+    return {ATTR_CONFIG_ENTRY_ID: entry_id, HUB_ID_KEY: agt, "id": "scene_123"}
 
 
 # (服务名, 调用数据构造函数, 客户端下发方法)
@@ -334,6 +340,38 @@ class TestAgtServices:
 
         mock_client.async_set_scene.assert_called_once_with("test_hub", "scene_123")
 
+    async def test_trigger_scene_by_name_resolves_id_first(
+        self, hass: HomeAssistant, loaded_entry, mock_client
+    ):
+        """只给名称时先查出 ID，再按 ID 触发。"""
+        await hass.services.async_call(
+            DOMAIN,
+            "trigger_scene",
+            {
+                ATTR_CONFIG_ENTRY_ID: loaded_entry.entry_id,
+                HUB_ID_KEY: "test_hub",
+                "name": "Home",
+            },
+            blocking=True,
+        )
+
+        mock_client.async_get_scene_id.assert_awaited_once_with("test_hub", "Home")
+        mock_client.async_set_scene.assert_awaited_once_with("test_hub", "id_by_name")
+
+    async def test_trigger_scene_id_wins_over_name(
+        self, hass: HomeAssistant, loaded_entry, mock_client
+    ):
+        """同时给 ID 与名称时以 ID 为准，不按名称查询。"""
+        await hass.services.async_call(
+            DOMAIN,
+            "trigger_scene",
+            {**_scene_data(loaded_entry.entry_id), "name": "Home"},
+            blocking=True,
+        )
+
+        mock_client.async_get_scene_id.assert_not_awaited()
+        mock_client.async_set_scene.assert_awaited_once_with("test_hub", "scene_123")
+
     async def test_trigger_scene_service_missing_agt(
         self, hass: HomeAssistant, loaded_entry, mock_client
     ):
@@ -367,7 +405,7 @@ class TestAgtServices:
     ):
         """触发场景 name 与 id 都缺时由 schema 拒绝。"""
         service_data = _scene_data(loaded_entry.entry_id)
-        del service_data["name"]
+        del service_data["id"]
 
         with pytest.raises(vol.Invalid, match="one of name, id must be non-empty"):
             await hass.services.async_call(
@@ -617,6 +655,121 @@ class TestAgtServiceAuthErrors:
         _assert_translated(exc_info.value, "api_error", {"error": str(err)})
         await hass.async_block_till_done()
         assert _reauth_flows(hass, cloud_entry) == []
+
+
+class TestAgtServicesWithRealCloudClient:
+    """用真实云端客户端走完整条路径，只替换 HTTP 收发。"""
+
+    @pytest.fixture
+    def client(self, hass: HomeAssistant):
+        """真实云端客户端，_post_and_parse 由各用例设定应答。"""
+        client = LifeSmartOpenAPIClient(hass, "cn2", "app", "apptok", "usertok", "uid")
+        client._post_and_parse = AsyncMock(return_value={"code": 0, "message": "ok"})
+        return client
+
+    @pytest.fixture
+    def cloud_entry(self, hass: HomeAssistant, setup_services, client):
+        """带云端 data 的已加载 entry，其 hub 客户端为真实客户端。"""
+        return _attach_cloud_entry(hass, 0, client)
+
+    @staticmethod
+    def _name_data(entry):
+        return {
+            ATTR_CONFIG_ENTRY_ID: entry.entry_id,
+            HUB_ID_KEY: "test_hub",
+            "name": "Home",
+        }
+
+    async def test_scene_name_sends_scene_set_with_id(
+        self, hass: HomeAssistant, cloud_entry, client
+    ):
+        """只给名称：先 SceneGet 再以 ID 调 SceneSet（云平台 PDF p45-48）。"""
+        client._post_and_parse.side_effect = [
+            {
+                "code": 0,
+                "message": [
+                    "bad",  # 非对象项应跳过，不影响按名称查询
+                    {"id": "aaaaaaaa", "name": "Home", "cls": "scene"},
+                    {"id": "bbbbbbb", "name": "Away", "cls": "scene"},
+                ],
+            },
+            {"code": 0, "message": "success"},
+        ]
+
+        await hass.services.async_call(
+            DOMAIN, "trigger_scene", self._name_data(cloud_entry), blocking=True
+        )
+
+        bodies = [call.args[1] for call in client._post_and_parse.await_args_list]
+        assert [(b["method"], b["params"]) for b in bodies] == [
+            ("SceneGet", {"agt": "test_hub"}),
+            ("SceneSet", {"agt": "test_hub", "id": "aaaaaaaa"}),
+        ]
+
+    @pytest.mark.parametrize(
+        ("scene_ids", "translation_key", "placeholders"),
+        [
+            ([], "scene_not_found", {"name": "Home"}),
+            (["s2", "s1"], "scene_name_ambiguous", {"name": "Home", "ids": "s1, s2"}),
+        ],
+        ids=["not_found", "ambiguous"],
+    )
+    async def test_unresolvable_scene_name_triggers_nothing(
+        self,
+        hass: HomeAssistant,
+        cloud_entry,
+        client,
+        scene_ids,
+        translation_key,
+        placeholders,
+    ):
+        """名称不存在或重名时报错，不触发任何场景。"""
+        client._post_and_parse.return_value = {
+            "code": 0,
+            "message": [
+                {"id": scene_id, "name": "Home", "cls": "scene"}
+                for scene_id in scene_ids
+            ],
+        }
+
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await hass.services.async_call(
+                DOMAIN, "trigger_scene", self._name_data(cloud_entry), blocking=True
+            )
+
+        _assert_translated(exc_info.value, translation_key, placeholders)
+        methods = [c.args[1]["method"] for c in client._post_and_parse.await_args_list]
+        assert methods == ["SceneGet"]
+
+    @pytest.mark.parametrize("code", [10005, 10006])
+    @pytest.mark.parametrize(
+        "build_call",
+        [
+            lambda entry: ("send_ir_keys", _ir_keys_data(entry.entry_id)),
+            lambda entry: ("send_ackeys", _ackeys_data(entry.entry_id)),
+            lambda entry: ("trigger_scene", _scene_data(entry.entry_id)),
+            lambda entry: (
+                "trigger_scene",
+                TestAgtServicesWithRealCloudClient._name_data(entry),
+            ),
+        ],
+        ids=["send_ir_keys", "send_ackeys", "scene_by_id", "scene_by_name"],
+    )
+    async def test_expired_credential_starts_reauth(
+        self, hass: HomeAssistant, cloud_entry, client, build_call, code
+    ):
+        """服务端返回 10005、10006（云平台 PDF p18）时发起一次 reauth。"""
+        client._post_and_parse.return_value = {"code": code, "message": "expired"}
+        service, service_data = build_call(cloud_entry)
+
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await hass.services.async_call(DOMAIN, service, service_data, blocking=True)
+
+        assert exc_info.value.translation_domain == DOMAIN
+        assert exc_info.value.translation_key == "auth_error"
+        assert isinstance(exc_info.value.__cause__, LifeSmartAuthError)
+        await hass.async_block_till_done()
+        assert len(_reauth_flows(hass, cloud_entry)) == 1
 
 
 class TestAgtServiceSchema:

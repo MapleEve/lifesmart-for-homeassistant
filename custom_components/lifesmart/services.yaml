@@ -258,7 +258,7 @@ trigger_scene:
         text:
     name:
       name: "场景名称"
-      description: "要触发的场景名称。使用在LifeSmart APP中设置的场景名称。与id参数二选一，当同时提供时id优先。"
+      description: "要触发的场景名称。使用在LifeSmart APP中设置的场景名称；有多个同名场景时会报错，请改用id。与id参数二选一，当同时提供时id优先。"
       example: "回家模式"
       required: false
       selector:

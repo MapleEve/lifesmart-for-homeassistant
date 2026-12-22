@@ -168,15 +168,16 @@ async def _async_send_ackeys(call: ServiceCall) -> None:
 
 
 async def _async_trigger_scene(call: ServiceCall) -> None:
-    """触发场景（给出 id 时按 id，否则按 name）。"""
+    """触发场景（给出 id 时按 id，只给 name 时先查出 id）。"""
     data = call.data
     entry = service.async_get_config_entry(
         call.hass, DOMAIN, call.data[ATTR_CONFIG_ENTRY_ID]
     )
-    await async_run_command(
-        call.hass,
-        entry,
-        entry.runtime_data.get_client().async_set_scene(
-            data[HUB_ID_KEY], data.get("id") or data["name"]
-        ),
-    )
+    client = entry.runtime_data.get_client()
+
+    async def _async_set_scene() -> int:
+        agt = data[HUB_ID_KEY]
+        scene_id = data.get("id") or await client.async_get_scene_id(agt, data["name"])
+        return await client.async_set_scene(agt, scene_id)
+
+    await async_run_command(call.hass, entry, _async_set_scene())

@@ -608,14 +608,11 @@ class TestBatch3OpenAPIClientRuntime:
             side_effect=RuntimeError("list failed")
         )
         with pytest.raises(RuntimeError, match="list failed"):
-            await client._async_set_scene("agt", "scene")
+            await client.async_get_scene_id("agt", "scene")
 
-        client._async_get_scene_list = AsyncMock(
-            return_value=[{"name": "scene", "id": "s0"}]
-        )
         client._async_call_api = AsyncMock(side_effect=RuntimeError("scene set failed"))
         with pytest.raises(RuntimeError, match="scene set failed"):
-            await client._async_set_scene("agt", "scene")
+            await client._async_set_scene("agt", "s0")
 
         client._async_get_scene_list = AsyncMock(
             side_effect=[
@@ -629,11 +626,14 @@ class TestBatch3OpenAPIClientRuntime:
         )
         assert await client._async_delete_scene("agt", "keep") == 0
         assert await client._async_delete_scene("agt", "absent") == -1
-        assert await client._async_delete_scene("agt", "bad") == -1
+        with pytest.raises(LifeSmartAPIError, match="unsupported"):
+            await client._async_delete_scene("agt", "bad")
 
         client._async_call_api = AsyncMock(side_effect=LifeSmartAPIError("unsupported"))
-        assert await client._async_add_scene("agt", "new", "[]") == -1
-        assert await client._async_change_device_icon("dev", "mdi:lamp") == -1
+        with pytest.raises(LifeSmartAPIError, match="unsupported"):
+            await client._async_add_scene("agt", "new", "[]")
+        with pytest.raises(LifeSmartAPIError, match="unsupported"):
+            await client._async_change_device_icon("dev", "mdi:lamp")
 
     @pytest.mark.asyncio
     async def test_ir_control_and_raw_code_branches(self, hass):
@@ -705,14 +705,11 @@ class TestBatch3OpenAPIClientRuntime:
         assert "0102FF" in client._async_call_api.await_args.args[1]["keys"]
 
         client._async_call_api.side_effect = LifeSmartAPIError("ir failed")
-        assert (
+        with pytest.raises(LifeSmartAPIError, match="ir failed"):
             await client._async_ir_control(
                 "dev", {"agt": "agt", "category": "tv", "brand": "sony", "idx": "idx"}
             )
-            == -1
-        )
-        assert (
+        with pytest.raises(LifeSmartAPIError, match="ir failed"):
             await client._async_send_ir_code("ir1", {"agt": "agt", "codes": "AABB"})
-            == -1
-        )
-        assert await client._async_ir_raw_control("ir1", "AABB") == -1
+        with pytest.raises(LifeSmartAPIError, match="ir failed"):
+            await client._async_ir_raw_control("ir1", "AABB")
