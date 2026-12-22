@@ -2,7 +2,8 @@
 
 - 描述（LifeSmartLightEntityDescription）由 hub 已解析的设备 light IO 配置构造；
   一盏灯可由多个 IO 组成（色温灯 P1+P2、量子灯 P1+P2、RGBW 灯 RGBW+DYN），
-  这四类整机灯描述的 key 为空串，实体名取设备名，unique_id 不含 IO 后缀。
+  这四类与 SL_SW_DM1 是整机灯，描述的 key 为空串，实体名取设备名，unique_id
+  不含 IO 后缀。
 - 开关状态一律取主 IO 的 type 奇偶（规格书 2.2.1、2.4、2.5）；主 IO 没有数据时
   状态为 unknown 而实体保持可用，推送到任一组成 IO 都会刷新状态。
 - 命令成功之后才更新本地状态；命令失败时抛出，状态不变。
@@ -39,7 +40,7 @@ from .core.config.effect_mappings import (
     DYN_EFFECT_LIST,
     DYN_EFFECT_MAP,
 )
-from .core.const import DEVICE_DATA_KEY, DEVICE_NAME_KEY, DEVICE_TYPE_KEY, DOMAIN
+from .core.const import DEVICE_DATA_KEY, DEVICE_NAME_KEY, DOMAIN
 from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_light_subdevices
 from .entity import (
@@ -58,6 +59,8 @@ DEFAULT_MAX_KELVIN = 6500
 _DEVICE_LEVEL_TYPES = frozenset(
     {"dimmer_light", "quantum_light", "dual_rgbw_light", "spot_rgbw_light"}
 )
+# main 的 SL_SW_DM1 灯是整机灯，unique_id 不带 IO 后缀；沿用以保住老实体
+_DEVICE_LEVEL_MODELS = frozenset({"SL_SW_DM1"})
 _BRIGHTNESS_SET = ("set_brightness_on", "set_brightness", "set_value")
 _COLOR_SET = ("set_color_on", "set_scene", "set_effect_on")
 _EFFECT_SET = ("set_effect_on", "set_color_on")
@@ -70,7 +73,7 @@ class LifeSmartLightEntityDescription(
 ):
     """LifeSmart light 描述；ios 含构成这盏灯的全部 IO。
 
-    key 为空串表示整机灯（色温灯、量子灯、RGBW 灯），否则为 IO 键。
+    key 为空串表示整机灯（色温灯、量子灯、RGBW 灯、SL_SW_DM1），否则为 IO 键。
     """
 
     data_type: str
@@ -128,7 +131,10 @@ def build_light_description(
     *,
     devtype: str = "",
 ) -> LifeSmartLightEntityDescription:
-    """由设备全部 light IO 配置构造实体描述；配置不合法时抛 ValueError。"""
+    """由设备全部 light IO 配置构造实体描述；配置不合法时抛 ValueError。
+
+    devtype 是规格码（DeviceConfig.device_type），不是实体标识用的设备型号。
+    """
     if not platform_ios:
         raise ValueError("Missing light IO configs")
     if sub_key not in platform_ios:
@@ -149,7 +155,9 @@ def build_light_description(
     ios = {io_key: _build_io(io_key, platform_ios[io_key]) for io_key in io_keys}
     primary_config = platform_ios[primary_io]
     has_color = bool(primary_config.get("has_color"))
-    is_device_level = data_type in _DEVICE_LEVEL_TYPES
+    is_device_level = (
+        data_type in _DEVICE_LEVEL_TYPES or devtype in _DEVICE_LEVEL_MODELS
+    )
     value_range = None
     if data_type == "indicator_light" and not has_color:
         value_range = _indicator_range(sub_key, primary_config)
@@ -217,7 +225,7 @@ async def async_setup_entry(
         platform_ios = config.platforms.get("light", {})
         for sub_key in get_light_subdevices(device):
             description = build_light_description(
-                sub_key, platform_ios, devtype=device[DEVICE_TYPE_KEY]
+                sub_key, platform_ios, devtype=config.device_type
             )
             light_class = _LIGHT_CLASS_MAP.get(description.data_type, LifeSmartLight)
             lights.append(light_class(config_entry, device, config.model, description))

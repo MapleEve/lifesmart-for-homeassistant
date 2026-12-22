@@ -14,9 +14,11 @@ P5 至 P10）、p65（P2 至 P4 的模式含义与 P8 至 P10 不受工作模式
 
 通用做法：
 - 设备取自 B11 命名工厂（经 setup_integration_controllers_2_10_to_2_12 装载 10 台设备，
-  本文件取其中 6 台通用控制器：SL_P 与 SL_JEMA 的自由、窗帘、开关模式各一台，共 23
+  本文件取其中 6 台通用控制器：SL_P 与 SL_JEMA 的自由、窗帘、开关模式各一台，共 29
   个实体）；
 - 〔配置〕动态模式由 P1 在装载时决定，装载后实体集合不再随 P1 变化；
+- 〔基线〕p62、p63 的 P2、P3、P4 为 Ctrl1 至 Ctrl3，RW，没有工作模式限制（只有 P5 至 P7
+  写明仅自由模式有效），自由模式也出这 3 个 switch；
 - 〔配置〕SL_P 与 SL_JEMA 的 P1 不出 sensor 实体（platform_detection.py:111-117）；
 - 〔基线〕SL_JEMA 的 P8、P9、P10 是独立的 HA 开关端口，不受 P1 工作模式影响（p65），
   自由、窗帘、开关三种模式都出这 3 个 switch；
@@ -139,27 +141,33 @@ MODE_IDS = [
     "three-way-switch-self-reset",
 ]
 # 〔基线〕p62 只定义工作模式 0、2、4、6、8、10；模式 12 没有定义，设备配置里没有对应
-# 模式，解析报错；缺 P1 时无法判断模式，同样报错。
-UNMATCHED_DATA: list[dict[str, Any]] = [{"P1": {"val": 12 << 24}}, {}]
-UNMATCHED_IDS = ["undocumented-mode-12", "missing-p1"]
+# 模式，解析报错。
+UNMATCHED_DATA: list[dict[str, Any]] = [{"P1": {"val": 12 << 24}}]
+UNMATCHED_IDS = ["undocumented-mode-12"]
 
 # 每台控制器解析出的平台与 IO 集合（sensor P1 已在平台映射里剔除）。〔基线〕p62-p65 P2
 # 至 P10 的含义；平台归属与缺口〔配置〕。
 EXPECTED_MAPPING: dict[str, dict[str, set[str]]] = {
-    SP_FREE: {"binary_sensor": {"P5", "P6", "P7"}},
+    SP_FREE: {"binary_sensor": {"P5", "P6", "P7"}, "switch": {"P2", "P3", "P4"}},
     SP_COVER: {"cover": {"P2", "P3", "P4"}},
     SP_SWITCH: {"switch": {"P2", "P3", "P4"}},
-    SJ_FREE: {"binary_sensor": {"P5", "P6", "P7"}, "switch": {"P8", "P9", "P10"}},
+    SJ_FREE: {
+        "binary_sensor": {"P5", "P6", "P7"},
+        "switch": {"P2", "P3", "P4", "P8", "P9", "P10"},
+    },
     SJ_COVER: {"cover": {"P2", "P3", "P4"}, "switch": {"P8", "P9", "P10"}},
     SJ_SWITCH: {"switch": {"P2", "P3", "P4", "P8", "P9", "P10"}},
 }
 
-# 全部 23 个实体 (me, domain, IO 键, 工厂初始状态)。〔基线〕IO idx 列；cover 只有 P2 一个
+# 全部 29 个实体 (me, domain, IO 键, 工厂初始状态)。〔基线〕IO idx 列；cover 只有 P2 一个
 # 实体（P3、P4 为其关闭与停止的下发口），平台归属〔配置〕。
 ENTITIES: list[tuple[str, str, str, str]] = [
     (SP_FREE, BINARY_SENSOR_DOMAIN, "P5", STATE_OFF),
     (SP_FREE, BINARY_SENSOR_DOMAIN, "P6", STATE_ON),
     (SP_FREE, BINARY_SENSOR_DOMAIN, "P7", STATE_OFF),
+    (SP_FREE, SWITCH_DOMAIN, "P2", STATE_ON),
+    (SP_FREE, SWITCH_DOMAIN, "P3", STATE_OFF),
+    (SP_FREE, SWITCH_DOMAIN, "P4", STATE_ON),
     (SP_COVER, COVER_DOMAIN, "P2", STATE_UNKNOWN),
     (SP_SWITCH, SWITCH_DOMAIN, "P2", STATE_ON),
     (SP_SWITCH, SWITCH_DOMAIN, "P3", STATE_OFF),
@@ -167,6 +175,9 @@ ENTITIES: list[tuple[str, str, str, str]] = [
     (SJ_FREE, BINARY_SENSOR_DOMAIN, "P5", STATE_OFF),
     (SJ_FREE, BINARY_SENSOR_DOMAIN, "P6", STATE_ON),
     (SJ_FREE, BINARY_SENSOR_DOMAIN, "P7", STATE_OFF),
+    (SJ_FREE, SWITCH_DOMAIN, "P2", STATE_ON),
+    (SJ_FREE, SWITCH_DOMAIN, "P3", STATE_OFF),
+    (SJ_FREE, SWITCH_DOMAIN, "P4", STATE_ON),
     (SJ_FREE, SWITCH_DOMAIN, "P8", STATE_ON),
     (SJ_FREE, SWITCH_DOMAIN, "P9", STATE_OFF),
     (SJ_FREE, SWITCH_DOMAIN, "P10", STATE_ON),
@@ -442,10 +453,9 @@ class TestDynamicMode:
     def test_m2_unmatched_p1_is_resolver_error(
         self, devtype: str, data: dict[str, Any]
     ):
-        """M2 模式 12（PDF 未定义）与缺 P1 都没有匹配的动态模式 → 解析失败，没有设备
-        配置。
+        """M2 模式 12（PDF 未定义）没有匹配的动态模式 → 解析失败，没有设备配置。
 
-        〔基线〕p62 只定义模式 0、2、4、6、8、10；〔配置〕缺 P1 无法判断模式。
+        〔基线〕p62 只定义模式 0、2、4、6、8、10。
         """
         device = {"devtype": devtype, "data": data}
 
@@ -457,6 +467,20 @@ class TestDynamicMode:
             f"No matching strict dynamic mode for device {devtype}"
         )
 
+    @pytest.mark.parametrize("devtype", DEVTYPES, ids=DEVTYPE_IDS)
+    def test_m2b_missing_p1_resolves_to_free_mode(self, devtype: str):
+        """M2b 缺 P1 → free_mode。
+
+        PDF 没有定义缺 P1；main 把缺失当 0，仍建 P5 至 P7，沿用以保住老用户实体
+        （PM 2026-12-22 要求拿不到判据时兜底，取代此前的解析失败）。
+        """
+        result = get_device_resolver().resolve_device_config(
+            {"devtype": devtype, "data": {}}
+        )
+
+        assert result.success, result.error_message
+        assert result.device_config.device_mode == "free_mode"
+
     @pytest.mark.parametrize(
         ("me", "expected"), list(EXPECTED_MAPPING.items()), ids=CONTROLLER_IDS
     )
@@ -464,8 +488,8 @@ class TestDynamicMode:
         self, devices: list[dict[str, Any]], me: str, expected: dict[str, set[str]]
     ):
         """M3 每台控制器的平台映射恰为 EXPECTED_MAPPING：自由模式有 binary_sensor
-        P5 至 P7，窗帘模式有 cover P2 至 P4，开关模式有 switch P2 至 P4（SL_JEMA 在三
-        种模式都另有 switch P8 至 P10）；任何模式都没有 sensor P1。
+        P5 至 P7 与 switch P2 至 P4，窗帘模式有 cover P2 至 P4，开关模式有 switch P2 至
+        P4（SL_JEMA 在三种模式都另有 switch P8 至 P10）；任何模式都没有 sensor P1。
 
         〔基线〕p62-p65，p65 P8 至 P10 不受工作模式影响；〔配置〕P1 不出 sensor 见
         platform_detection.py:111-117。
@@ -512,7 +536,7 @@ class TestDeviceLevel:
     async def test_g2_total_entity_count(
         self, hass: HomeAssistant, devices: list[dict[str, Any]]
     ):
-        """G2 6 台控制器共 23 个实体：SL_P 7 个（3 + 1 + 3），SL_JEMA 16 个（6 + 4 +
+        """G2 6 台控制器共 29 个实体：SL_P 10 个（6 + 1 + 3），SL_JEMA 19 个（9 + 4 +
         6）。
 
         〔基线〕p65 SL_JEMA 的 P8 至 P10 在三种模式都出 switch。
@@ -522,8 +546,8 @@ class TestDeviceLevel:
             for me in CONTROLLERS
         )
 
-        assert total == 23
-        assert len(ENTITIES) == 23
+        assert total == 29
+        assert len(ENTITIES) == 29
 
     @pytest.mark.parametrize("me", CONTROLLERS, ids=CONTROLLER_IDS)
     async def test_g3_device_registry_model_and_name(
@@ -834,7 +858,7 @@ class TestCoverMode:
 
 @pytest.mark.usefixtures("setup_integration_controllers_2_10_to_2_12")
 class TestSwitchMode:
-    """P2 至 P4（开关模式）与 SL_JEMA 各模式的 P8 至 P10：type 为奇数表示打开，为偶数
+    """P2 至 P4（自由与开关模式）与 SL_JEMA 各模式的 P8 至 P10：type 为奇数表示打开，为偶数
     表示关闭。"""
 
     @pytest.mark.parametrize(("me", "io_key", "initial"), SWITCH_CASES, ids=SWITCH_IDS)

@@ -177,6 +177,14 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                 },
                 "P10": _fan_speed_io("fan_speed"),
             },
+            # PDF p.72：P4 当前温度（R），同时作为独立的温度传感器
+            "sensor": {
+                "P4": {
+                    **_temperature_io("temperature"),
+                    "device_class": "temperature",
+                    "state_class": "measurement",
+                },
+            },
             "binary_sensor": {
                 "P2": _valve_io(),
                 "P3": _valve_io(),

@@ -33,7 +33,7 @@ def _curtain_io(description: str, action: str) -> dict[str, Any]:
 
 
 def _switch_io() -> dict[str, Any]:
-    """三路开关模式下的 P2/P3/P4 IO；每次调用返回全新的 dict。"""
+    """自由模式与三路开关模式下的 P2/P3/P4 IO；每次调用返回全新的 dict。"""
     return {
         "description": "switch",
         "data_type": "binary_switch",
@@ -67,10 +67,18 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
             "control_modes": {
                 "free_mode": {
                     "condition": "(P1>>24)&0xe == 0",
+                    # PDF 未定义 P1 缺失；按自由模式解析，保住老用户已有的 P5~P7
+                    "default_when_missing": True,
                     "binary_sensor": {
                         "P5": _status_io(),
                         "P6": _status_io(),
                         "P7": _status_io(),
+                    },
+                    # PDF p.62：P2~P4 为 Ctrl1~Ctrl3，RW，没有工作模式限制
+                    "switch": {
+                        "P2": _switch_io(),
+                        "P3": _switch_io(),
+                        "P4": _switch_io(),
                     },
                 },
                 "cover_mode": {

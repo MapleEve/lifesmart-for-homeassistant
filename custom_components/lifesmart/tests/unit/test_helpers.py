@@ -206,12 +206,12 @@ class TestDeviceTypeCheckers:
         sensor_lock_battery = find_test_device_by_type(sensor_devices, "SL_LK_LS")
         assert is_sensor(sensor_lock_battery) is True
 
-        # Current SL_NATURE thermostat exposes climate + binary_sensor, not sensor.
+        # PDF p.72：SL_NATURE 温控版的 P4 当前温度同时作为独立传感器（与 main 一致）
         climate_devices = create_gen2_devices(["SL_NATURE", "SL_CP_DN", "SL_CP_AIR"])
         climate_nature_thermo = find_test_device(
             climate_devices, "climate_nature_thermo"
         )
-        assert is_sensor(climate_nature_thermo) is False
+        assert is_sensor(climate_nature_thermo) is True
 
     def test_is_climate_with_factory_devices(self):
         """使用工厂函数创建的设备数据测试 is_climate 函数。"""
@@ -253,10 +253,11 @@ class TestDeviceTypeCheckers:
         # 测试通用控制器的不同工作模式
         base_device = {"devtype": "SL_P", "data": {"P1": {"val": 0}}}
 
-        # 模式0: 自由模式 - 应该是二进制传感器
+        # 模式0: 自由模式 - P5~P7 是二进制传感器；PDF p.62 的 P2~P4 为 RW 开关，
+        # 没有工作模式限制
         base_device["data"]["P1"]["val"] = 0 << 24
         assert is_binary_sensor(base_device) is True
-        assert is_switch(base_device) is False
+        assert is_switch(base_device) is True
         assert is_cover(base_device) is False
 
         # 模式2: 二线窗帘 - 应该是窗帘
@@ -300,17 +301,15 @@ class TestDeviceTypeCheckers:
         base_device["data"]["P5"]["val"] = 3
         assert is_switch(base_device) is False
         assert is_climate(base_device) is True  # P5=3是温控版
-        assert (
-            is_sensor(base_device) is False
-        )  # thermostat mode is climate + binary_sensor
+        # PDF p.72：温控版的 P4 当前温度同时作为独立传感器
+        assert is_sensor(base_device) is True
 
         # 测试位掩码处理: P5=0x0103 & 0xFF = 3
         base_device["data"]["P5"]["val"] = 0x0103
         assert is_switch(base_device) is False
         assert is_climate(base_device) is True  # P5&0xFF=3是温控版
-        assert (
-            is_sensor(base_device) is False
-        )  # thermostat mode is climate + binary_sensor
+        # PDF p.72：温控版的 P4 当前温度同时作为独立传感器
+        assert is_sensor(base_device) is True
 
 
 class TestFindTestDevice:
@@ -524,12 +523,12 @@ class TestSensorSubdeviceAndGetters:
         """测试超能面板温控版的传感器子设备获取。"""
         climate_devices = create_gen2_devices(["SL_NATURE", "SL_CP_DN", "SL_CP_AIR"])
 
-        # Current SL_NATURE thermostat exposes climate + binary_sensor, not sensor.
+        # PDF p.72：SL_NATURE 温控版的 P4 当前温度同时作为独立传感器（与 main 一致）
         climate_nature_thermo = find_test_device(
             climate_devices, "climate_nature_thermo"
         )
         subdevices = get_sensor_subdevices(climate_nature_thermo)
-        assert subdevices == []
+        assert subdevices == ["P4"]
 
     def test_get_sensor_subdevices_non_sensor_device(self):
         """测试非传感器设备不应该返回传感器子设备。"""
@@ -980,13 +979,13 @@ class TestDeviceTypeAdvancedScenarios:
 
     def test_is_switch_advanced_work_modes(self):
         """测试通用控制器高级工作模式的开关判断。"""
-        # 开关工作模式
-        for mode in [8, 10]:
+        # 开关工作模式；自由模式 0 的 P2~P4 也是开关（PDF p.62 没有工作模式限制）
+        for mode in [0, 8, 10]:
             device = {"devtype": "SL_P", "data": {"P1": {"val": mode << 24}}}
             assert is_switch(device) is True, f"工作模式{mode}应该是开关"
 
         # 非开关工作模式
-        for mode in [0, 2, 4, 6]:
+        for mode in [2, 4, 6]:
             device = {"devtype": "SL_P", "data": {"P1": {"val": mode << 24}}}
             assert is_switch(device) is False, f"工作模式{mode}不应该是开关"
 
@@ -999,8 +998,8 @@ class TestDeviceTypeAdvancedScenarios:
         }
         assert is_climate(nature_temp_control) is True, "P5的低8位为3应该是温控版"
         assert (
-            is_sensor(nature_temp_control) is False
-        ), "温控版超能面板当前不产生sensor实体"
+            is_sensor(nature_temp_control) is True
+        ), "温控版超能面板的P4当前温度是传感器（PDF p.72）"
 
         # P5值为非3的情况
         nature_switch = {"devtype": "SL_NATURE", "data": {"P5": {"val": 1}}}
@@ -1092,7 +1091,7 @@ class TestGetSubdevicesAdvanced:
         }
 
         subdevices = get_sensor_subdevices(climate_nature)
-        assert subdevices == [], "温控版超能面板当前不暴露sensor子设备"
+        assert subdevices == ["P4"], "温控版超能面板暴露P4温度传感器（PDF p.72）"
 
 
 class TestHelpersCoverageEnhancement:
@@ -1248,7 +1247,8 @@ class TestHelpersCoverageEnhancement:
         }
 
         subdevices = get_light_subdevices(dimmer_device)
-        assert subdevices == [], "缺少fullCls的SL_LI_WW测试负载不匹配版本化灯光规格"
+        # PM 2026-12-22：拿不到版本时回到基础规格（PDF p.30 只有一张 P1、P2 表）
+        assert subdevices == ["P1"], "缺少fullCls的SL_LI_WW按基础规格建一盏灯"
 
         # 测试量子灯 - 正确的设备类型是OD_WE_QUAN
         quantum_device = {
@@ -1600,8 +1600,8 @@ class TestHelpersCoverageEnhancement:
         # 测试P5=3的超能面板（温控版）
         nature_climate = {"devtype": "SL_NATURE", "data": {"P5": {"val": 3}}}
         assert (
-            is_sensor(nature_climate) is False
-        ), "P5=3的超能面板当前是climate+binary_sensor"
+            is_sensor(nature_climate) is True
+        ), "P5=3的超能面板的P4当前温度是传感器（PDF p.72）"
 
         # 测试P5!=3的超能面板
         nature_non_climate = {"devtype": "SL_NATURE", "data": {"P5": {"val": 1}}}
@@ -1728,14 +1728,12 @@ class TestMissingCodePathsCoverage:
 
         # 默认工作模式应该为0（safe_get返回default=0）
         assert (
-            is_binary_sensor(generic_no_p1) is False
-        ), "没有P1数据的通用控制器不应通过strict resolver产生子设备"
+            is_binary_sensor(generic_no_p1) is True
+        ), "没有P1数据的通用控制器按自由模式解析（与main一致）"
         assert (
             is_cover(generic_no_p1) is False
         ), "没有P1数据的通用控制器默认不应该是窗帘"
-        assert (
-            is_switch(generic_no_p1) is False
-        ), "没有P1数据的通用控制器默认不应该是开关"
+        assert is_switch(generic_no_p1) is True, "自由模式的P2~P4是开关（PDF p.62）"
 
     def test_nature_panel_default_p5_value(self):
         """测试超能面板缺少P5数据时的默认值处理"""
@@ -1881,10 +1879,10 @@ class TestDeviceTypeDetectionEdgeCases:
 
         # 默认工作模式应该为0，因此是二元传感器
         assert (
-            is_binary_sensor(generic_no_p1) is False
-        ), "没有P1数据的通用控制器不应通过strict resolver产生子设备"
+            is_binary_sensor(generic_no_p1) is True
+        ), "没有P1数据的通用控制器按自由模式解析（与main一致）"
         assert is_cover(generic_no_p1) is False, "没有P1数据的通用控制器不是窗帘"
-        assert is_switch(generic_no_p1) is False, "没有P1数据的通用控制器不是开关"
+        assert is_switch(generic_no_p1) is True, "自由模式的P2~P4是开关（PDF p.62）"
 
     def test_nature_panel_missing_p5_data(self):
         """测试超能面板缺少P5数据的情况。"""
@@ -2211,7 +2209,7 @@ class TestDeviceTypeClassificationComprehensive:
                 False,
                 False,
                 True,
-                False,
+                True,  # P4 当前温度是独立传感器（PDF p.72）
                 True,
             ),
             # 地暖温控器
@@ -2271,7 +2269,7 @@ class TestDeviceTypeClassificationComprehensive:
                         "P6": {"val": 0},
                     },
                 },
-                False,
+                True,  # P2~P4 为 RW 开关，没有工作模式限制（PDF p.62）
                 False,
                 False,
                 True,

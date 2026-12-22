@@ -17,7 +17,9 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SW_DM1": {
         "name": "动态调光开关",
         "category": "light",
-        "version_required": True,
+        "version_required": False,
+        # PDF p.14、p.78：不带版本的 SL_SW_DM1 名称与 IO 表都是动态调光开关（即 V1）
+        "default_version": "V1",
         "version_modes": {
             "V1": {
                 "name": "动态调光开关",

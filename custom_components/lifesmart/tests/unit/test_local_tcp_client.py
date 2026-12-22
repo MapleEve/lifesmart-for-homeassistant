@@ -14,12 +14,26 @@ LifeSmart 本地TCP客户端测试套件。
 """
 
 import asyncio
+import contextlib
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.components.climate import HVACMode, FAN_LOW
+from homeassistant.config_entries import CONN_CLASS_LOCAL_PUSH, ConfigEntryState
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_PORT,
+    CONF_TYPE,
+    CONF_USERNAME,
+    STATE_UNAVAILABLE,
+)
+from homeassistant.core import HomeAssistant, callback as ha_callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_track_state_change_event
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lifesmart.core.client.local_tcp_client import LifeSmartTCPClient
 from custom_components.lifesmart.core.client.protocol import (
@@ -41,6 +55,7 @@ from custom_components.lifesmart.core.const import (
     DOMAIN,
 )
 from custom_components.lifesmart.core.data.conversion import normalize_device_names
+from custom_components.lifesmart.core.helpers import generate_unique_id
 from custom_components.lifesmart.tests.utils.constants import (
     PROTOCOL_TEST_VALUES,
     TCP_CLIENT_TEST_VALUES,
@@ -1726,3 +1741,263 @@ class TestReconnectRefreshCallback:
                 await asyncio.wait_for(connect_task, timeout=1.0)
             except asyncio.CancelledError:
                 pass
+
+
+# ==================== 设备表之前先到推送的加载竞态测试类 ====================
+
+
+def _stream_pair():
+    """新建一对替身连接：真实 StreamReader 与 writer 替身。"""
+    writer = MagicMock()
+    writer.drain = AsyncMock()
+    writer.wait_closed = AsyncMock()
+    writer.is_closing = MagicMock(return_value=False)
+    return asyncio.StreamReader(), writer
+
+
+async def _stop(client, connect_task):
+    """断开客户端并等待连接任务结束。"""
+    client.disconnect()
+    with contextlib.suppress(asyncio.CancelledError):
+        await asyncio.wait_for(connect_task, timeout=1.0)
+
+
+@contextlib.contextmanager
+def _without_reconnect_delay():
+    """把重连前的 5 秒等待换成只让出一次事件循环；交出原始 asyncio.sleep。"""
+    real_sleep = asyncio.sleep
+
+    async def fast_sleep(_delay, result=None):
+        return await real_sleep(0, result)
+
+    with patch(
+        "custom_components.lifesmart.core.client.local_tcp_client.asyncio.sleep",
+        side_effect=fast_sleep,
+    ):
+        yield real_sleep
+
+
+class TestLoadingSkipsFramesWithoutDeviceTable:
+    """登录后网关可能先发推送或不含设备表的回包：只有设备表回包才算加载完成。
+
+    帧为已脱敏的真实抓包：r4 先推送后回设备表，r3 先推送后回不含设备表的回包。
+    """
+
+    @pytest.mark.asyncio
+    async def test_push_before_device_table(
+        self, mock_connection, local_protocol_frames
+    ):
+        """r4 顺序：推送之后、设备表之前未就绪；收到设备表后得到 3 台设备。"""
+        reader, _writer, _mock_open = mock_connection
+        client = LifeSmartTCPClient("host", 1234, "user", "pass")
+        callback = AsyncMock()
+        connect_task = asyncio.create_task(client.async_connect(callback))
+
+        reader.feed_data(local_protocol_frames.login_response)
+        reader.feed_data(local_protocol_frames.schg_push)
+        await asyncio.sleep(0.1)
+        assert not client.device_ready.is_set(), "推送不是设备表，不能算加载完成"
+        assert client.devices == {}
+
+        reader.feed_data(local_protocol_frames.r4_device_table)
+        await asyncio.wait_for(client.device_ready.wait(), timeout=1.0)
+
+        assert set(client.devices) == {"0021", "0001", "61a9"}
+        callback.assert_not_called()
+        await _stop(client, connect_task)
+
+    @pytest.mark.asyncio
+    async def test_push_and_response_without_table_before_device_table(
+        self, mock_connection, local_protocol_frames
+    ):
+        """r3 顺序：推送与不含设备表的回包都跳过，继续等到设备表。"""
+        reader, _writer, _mock_open = mock_connection
+        client = LifeSmartTCPClient("host", 1234, "user", "pass")
+        callback = AsyncMock()
+        connect_task = asyncio.create_task(client.async_connect(callback))
+
+        reader.feed_data(local_protocol_frames.login_response)
+        reader.feed_data(local_protocol_frames.r3_schg_push)
+        reader.feed_data(local_protocol_frames.r3_no_table_response)
+        await asyncio.sleep(0.1)
+        assert not client.device_ready.is_set()
+        assert client.is_connected, "跳过的帧不应导致断开"
+        callback.assert_not_called()
+
+        reader.feed_data(local_protocol_frames.get_config_response)
+        await asyncio.wait_for(client.device_ready.wait(), timeout=1.0)
+
+        assert len(client.devices) == 3
+        callback.assert_not_called()
+        await _stop(client, connect_task)
+
+    @pytest.mark.asyncio
+    async def test_push_and_device_table_in_one_chunk(
+        self, mock_connection, local_protocol_frames
+    ):
+        """推送与设备表拼成一段一次到达：同样跳过推送并加载 3 台设备。"""
+        reader, _writer, _mock_open = mock_connection
+        client = LifeSmartTCPClient("host", 1234, "user", "pass")
+        callback = AsyncMock()
+        connect_task = asyncio.create_task(client.async_connect(callback))
+
+        reader.feed_data(local_protocol_frames.login_response)
+        await asyncio.sleep(0.05)
+        reader.feed_data(
+            local_protocol_frames.schg_push + local_protocol_frames.r4_device_table
+        )
+        await asyncio.wait_for(client.device_ready.wait(), timeout=1.0)
+
+        assert set(client.devices) == {"0021", "0001", "61a9"}
+        callback.assert_not_called()
+        await _stop(client, connect_task)
+
+    @pytest.mark.asyncio
+    async def test_reconnect_with_push_before_table_refreshes_once(
+        self, mock_connection, local_protocol_frames
+    ):
+        """重连按 r4 顺序：refresh 恰好回调一次且带 3 台设备，没有空表回调。"""
+        reader1, writer1, mock_open = mock_connection
+        reader2, writer2 = _stream_pair()
+        mock_open.side_effect = [(reader1, writer1), (reader2, writer2)]
+        client = LifeSmartTCPClient("host", 1234, "user", "pass")
+        callback = AsyncMock()
+
+        with _without_reconnect_delay() as real_sleep:
+            connect_task = asyncio.create_task(client.async_connect(callback))
+            reader1.feed_data(local_protocol_frames.login_response)
+            reader1.feed_data(local_protocol_frames.get_config_response)
+            await asyncio.wait_for(client.device_ready.wait(), timeout=1.0)
+
+            reader2.feed_data(local_protocol_frames.login_response)
+            reader2.feed_data(local_protocol_frames.schg_push)
+            reader1.feed_eof()
+            await real_sleep(0.1)
+            assert mock_open.await_count == 2, "应重新建立过一次连接"
+            callback.assert_not_called()
+            assert len(client.devices) == 3, "等待设备表期间保留原设备表"
+
+            reader2.feed_data(local_protocol_frames.r4_device_table)
+            await real_sleep(0.1)
+
+            callback.assert_awaited_once()
+            (payload,) = callback.await_args.args
+            assert payload["type"] == "refresh"
+            assert {device["me"] for device in payload["devices"]} == {
+                "0021",
+                "0001",
+                "61a9",
+            }
+            await _stop(client, connect_task)
+
+    @pytest.mark.asyncio
+    async def test_pushes_without_table_reconnect_after_total_timeout(
+        self, local_protocol_frames
+    ):
+        """只有推送、一直没有设备表：加载总时限不被推送刷新，到时重连。"""
+        client = LifeSmartTCPClient("host", 1234, "user", "pass")
+        client.IDLE_TIMEOUT = 0.2
+        callback = AsyncMock()
+        connections = []
+        reconnected = asyncio.Event()
+
+        def open_connection(*_args, **_kwargs):
+            connections.append(_stream_pair())
+            if len(connections) == 2:
+                reconnected.set()
+            return connections[-1]
+
+        with (
+            _without_reconnect_delay() as real_sleep,
+            patch(
+                "asyncio.open_connection", new=AsyncMock(side_effect=open_connection)
+            ),
+        ):
+            connect_task = asyncio.create_task(client.async_connect(callback))
+            async with asyncio.timeout(5):
+                while not connections:
+                    await real_sleep(0)
+                reader = connections[0][0]
+                reader.feed_data(local_protocol_frames.login_response)
+                # 推送间隔远小于时限：按每次读取计时就永远不会超时
+                while not reconnected.is_set():
+                    reader.feed_data(local_protocol_frames.schg_push)
+                    await real_sleep(0.02)
+
+            assert not client.device_ready.is_set()
+            callback.assert_not_called()
+            await _stop(client, connect_task)
+
+    @pytest.mark.asyncio
+    async def test_hub_entities_stay_available_through_reconnect(
+        self, hass: HomeAssistant, protocol, local_protocol_frames
+    ):
+        """经 hub 装载后按 r4 顺序重连：实体全程可用，随后的推送能更新状态。
+
+        同时覆盖真实 8888 型号 SL_LK_YL_V1：按 SL_LK_YL 规格建实体，标识仍是 sl_lk_yl。
+        """
+        agt = f"{local_protocol_frames.agt}/me"
+        reader1, writer1 = _stream_pair()
+        reader2, writer2 = _stream_pair()
+        reader1.feed_data(local_protocol_frames.login_response)
+        reader1.feed_data(local_protocol_frames.get_config_response)
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={
+                CONF_TYPE: CONN_CLASS_LOCAL_PUSH,
+                CONF_HOST: "192.168.1.100",
+                CONF_PORT: 8888,
+                CONF_USERNAME: "admin",
+                CONF_PASSWORD: "password",
+            },
+            entry_id="loading_race",
+        )
+        entry.add_to_hass(hass)
+
+        with (
+            _without_reconnect_delay() as real_sleep,
+            patch(
+                "asyncio.open_connection",
+                new=AsyncMock(side_effect=[(reader1, writer1), (reader2, writer2)]),
+            ) as mock_open,
+        ):
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+            assert entry.state is ConfigEntryState.LOADED
+            hub = entry.runtime_data
+            unique_id = generate_unique_id("SL_LK_YL", agt, "61a9", "BAT")
+            entity_id = er.async_get(hass).async_get_entity_id(
+                "sensor", DOMAIN, unique_id
+            )
+            assert entity_id is not None
+            assert float(hass.states.get(entity_id).state) == 45
+            seen_states = []
+
+            @ha_callback
+            def record(event):
+                seen_states.append(event.data["new_state"].state)
+
+            unsub = async_track_state_change_event(hass, [entity_id], record)
+            loaded_table = hub.devices
+
+            reader2.feed_data(local_protocol_frames.login_response)
+            reader2.feed_data(local_protocol_frames.schg_push)
+            reader1.feed_eof()
+            await real_sleep(0.1)
+            assert mock_open.await_count == 2, "应重新建立过一次连接"
+            assert hub.devices is loaded_table, "设备表到达前不刷新"
+
+            reader2.feed_data(local_protocol_frames.r4_device_table)
+            reader2.feed_data(
+                protocol.encode(
+                    [{}, {"_schg": {f"{agt}/ep/61a9/m/BAT": {"chg": {"val": 44}}}}]
+                )
+            )
+            async with asyncio.timeout(5):
+                while float(hass.states.get(entity_id).state) != 44:
+                    await real_sleep(0.01)
+
+            assert len(hub.devices) == 3
+            assert STATE_UNAVAILABLE not in seen_states
+            unsub()
+            assert await hass.config_entries.async_unload(entry.entry_id)

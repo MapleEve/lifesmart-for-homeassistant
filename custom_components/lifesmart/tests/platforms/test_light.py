@@ -1603,7 +1603,11 @@ class TestBuildLightDescription:
         assert issubclass(LifeSmartCoverLight, LifeSmartLight)
 
     def test_every_spec_light_io_builds_a_description(self):
-        """规格表里所有根级 light IO 都能构造描述，整机灯 key 为空串。"""
+        """规格表里所有根级 light IO 都能构造描述，整机灯 key 为空串。
+
+        SL_SW_DM1 的 data_type 是 brightness_light，但按型号算整机灯：main 的标识
+        不带 _p1（main light.py:415-422），本线沿用以延续老实体。
+        """
         built = 0
         for devtype, spec in DEVICE_SPECS_DATA.items():
             platform_ios = spec.get("platforms", {}).get("light", {}).get("io_configs")
@@ -1614,7 +1618,7 @@ class TestBuildLightDescription:
                     sub_key, platform_ios, devtype=devtype
                 )
                 built += 1
-                if io_config.get("data_type") in {
+                if devtype == "SL_SW_DM1" or io_config.get("data_type") in {
                     "dimmer_light",
                     "quantum_light",
                     "dual_rgbw_light",

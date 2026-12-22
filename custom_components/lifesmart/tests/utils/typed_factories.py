@@ -762,7 +762,7 @@ def create_light_li_ww() -> Dict[str, Any]:
     """
     创建 SL_LI_WW 白光智能灯泡（规格基线 2.4.3，P1 亮度、P2 色温，均为 [0,255]）。
 
-    规格要求显式版本，工厂取 V1（fullCls 为 SL_LI_WW_V1）；P1 取开、亮度 128，
+    工厂取 V1（fullCls 为 SL_LI_WW_V1）；P1 取开、亮度 128，
     P2 取色温 128（PDF 无示例值，推论）。
     """
     device = _device(
@@ -1419,13 +1419,16 @@ def create_thermostat_sl_dn() -> Dict[str, Any]:
 
 
 def create_general_controller_sl_p_free() -> Dict[str, Any]:
-    """创建 SL_P 通用控制器（规格基线 2.10.1，自由模式，P5 无触发、P6 触发）。"""
+    """创建 SL_P 通用控制器（规格基线 2.10.1，自由模式，P2、P4 打开，P6 触发）。"""
     return _device(
         "controller_sl_p_free",
         "SL_P",
         "General Controller",
         {
             "P1": {"type": CMD_TYPE_SET_CONFIG, "val": 0},
+            "P2": {"type": CMD_TYPE_ON, "val": 1},
+            "P3": {"type": CMD_TYPE_OFF, "val": 0},
+            "P4": {"type": CMD_TYPE_ON, "val": 1},
             "P5": {"type": CMD_TYPE_OFF, "val": 0},
             "P6": {"type": CMD_TYPE_ON, "val": 1},
             "P7": {"type": CMD_TYPE_OFF, "val": 0},
@@ -1464,13 +1467,16 @@ def create_general_controller_sl_p_switch() -> Dict[str, Any]:
 
 
 def create_general_controller_sl_jema_free() -> Dict[str, Any]:
-    """创建 SL_JEMA 通用控制器(HA)（规格基线 2.10.2，自由模式，HA 开关 P8、P10 打开）。"""
+    """创建 SL_JEMA 通用控制器(HA)（规格基线 2.10.2，自由模式，P2、P4、P8、P10 打开）。"""
     return _device(
         "controller_sl_jema_free",
         "SL_JEMA",
         "HA Interface Adapter",
         {
             "P1": {"type": CMD_TYPE_SET_CONFIG, "val": 1 << 31},
+            "P2": {"type": CMD_TYPE_ON, "val": 1},
+            "P3": {"type": CMD_TYPE_OFF, "val": 0},
+            "P4": {"type": CMD_TYPE_ON, "val": 1},
             "P5": {"type": CMD_TYPE_OFF, "val": 0},
             "P6": {"type": CMD_TYPE_ON, "val": 1},
             "P7": {"type": CMD_TYPE_OFF, "val": 0},

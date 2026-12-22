@@ -12,8 +12,8 @@
 通用做法：
 - 设备取自 B6 命名工厂的深拷贝（经 setup_integration_light_versions_2_4_3 装载
   V1、V2 两台，两台 IO 完全相同，只有 fullCls 与 me 不同）；
-- SL_LI_WW 规格要求显式版本（version_required 为真）：缺 fullCls 或 fullCls 版本未
-  声明时解析严格失败；
+- SL_LI_WW 只有一张 IO 表：缺 fullCls 或 fullCls 版本未声明时解析到基础规格（PM
+  2026-12-22 对全部型号要求兜底，取代此前的严格报错）；
 - 灯是整机灯（key 为空串，unique_id 不含 IO 后缀），P1 与 P2 两个 IO 的逐实体信号
   都会刷新它；
 - 状态解析覆盖三条路径：初始装载、逐实体推送信号 push_signal、全局刷新；
@@ -292,7 +292,7 @@ def _registry_entities(
 
 
 class TestSmartBulbVersionNames:
-    """SL_LI_WW 的 V1、V2 解析名称与严格版本（不装载集成）。"""
+    """SL_LI_WW 的 V1、V2 解析名称与基础规格兜底（不装载集成）。"""
 
     def test_v0_fixture_has_two_variants(
         self, mock_light_version_devices_2_4_3: list
@@ -323,39 +323,47 @@ class TestSmartBulbVersionNames:
         assert result.device_config.device_mode == variant
         assert result.device_config.model == f"{DEVTYPE}_{variant}"
 
-    def test_v2_missing_version_evidence_fails_strictly(
+    def test_v2_missing_version_evidence_uses_base_spec(
         self, mock_light_version_devices_2_4_3: list
     ):
-        """V2 缺 fullCls（也没有 version）：严格报错，不回退到根级配置。
+        """V2 缺 fullCls（也没有 version）：解析到基础规格，IO 表与 V1 相同。
 
-        〔配置〕规格声明 version_required 为真，且只声明 V1、V2。
+        〔基线〕p30 只有一张 P1、P2 表；〔附录〕p80 名称；兜底依 PM 2026-12-22。
         """
         device = copy.deepcopy(_find_variant(mock_light_version_devices_2_4_3, "V1"))
         del device["fullCls"]
 
-        result = get_device_resolver().resolve_device_config(device)
-
-        assert DEVICE_SPECS_DATA[DEVTYPE]["version_required"] is True
+        assert DEVICE_SPECS_DATA[DEVTYPE]["version_required"] is False
         assert set(DEVICE_SPECS_DATA[DEVTYPE]["version_modes"]) == set(VARIANTS)
-        assert not result.success
-        assert result.device_config is None
-        assert "Missing explicit version evidence" in result.error_message
+        self._assert_base_spec(device, mock_light_version_devices_2_4_3)
 
-    def test_v3_undeclared_version_fails_strictly(
+    def test_v3_undeclared_version_uses_base_spec(
         self, mock_light_version_devices_2_4_3: list
     ):
-        """V3 未声明的 SL_LI_WW_V99：严格报错，不回退到根级配置。
+        """V3 未声明的 SL_LI_WW_V99：同样解析到基础规格，不虚构版本。
 
-        〔配置〕规格声明 version_required 为真，且只声明 V1、V2。
+        〔基线〕p30 只有一张 P1、P2 表；兜底依 PM 2026-12-22。
         """
         device = copy.deepcopy(_find_variant(mock_light_version_devices_2_4_3, "V1"))
         device["fullCls"] = "SL_LI_WW_V99"
 
-        result = get_device_resolver().resolve_device_config(device)
+        self._assert_base_spec(device, mock_light_version_devices_2_4_3)
 
-        assert not result.success
-        assert result.device_config is None
-        assert "No strict configuration found" in result.error_message
+    @staticmethod
+    def _assert_base_spec(device: dict[str, Any], devices: list) -> None:
+        """设备解析到 SL_LI_WW 基础规格，IO 表与 V1 相同。"""
+        resolver = get_device_resolver()
+
+        result = resolver.resolve_device_config(device)
+
+        assert result.success, result.error_message
+        config = result.device_config
+        assert config.device_type == DEVTYPE
+        assert config.device_mode is None
+        assert config.model == DEVTYPE
+        assert config.name == DEVICE_SPECS_DATA[DEVTYPE]["name"]
+        declared = resolver.resolve_device_config(_find_variant(devices, "V1"))
+        assert config.platforms == declared.device_config.platforms
 
 
 @pytest.mark.usefixtures("setup_integration_light_versions_2_4_3")

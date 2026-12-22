@@ -1655,28 +1655,29 @@ class TestSwitchIFVersions2_2_1:
             assert config.model == f"{devtype}_{version}"
             assert config.platforms == base_config.platforms, version
 
-    def test_g3d_dm1_strict_behaviour_and_version_model(self):
-        """G3d SL_SW_DM1（"version_required": True）保持严格：无版本证据 → 错误以
-        「Missing explicit version evidence」开头；SL_SW_DM1_V3 → 错误含
-        「No strict configuration found」；V1/V2 解析到对应版本，model 为
-        「SL_SW_DM1_V1」「SL_SW_DM1_V2」。
+    def test_g3d_dm1_falls_back_to_v1_and_version_model(self):
+        """G3d SL_SW_DM1（"default_version": "V1"）兜底：无版本证据与未登记的
+        SL_SW_DM1_V3 都回到动态调光开关（V1）的 IO 表，model 为 SL_SW_DM1、没有
+        device_mode；V1/V2 解析到对应版本，model 为「SL_SW_DM1_V1」「SL_SW_DM1_V2」。
 
-        严格行为由 SL_SW_DM1 的 "version_required": True 决定（PM r4 裁决 3D，
-        plan-a1 §3.1）；model〔PM〕Q3「通用生效」，
-        值由 preprocessor 推导为 `<devtype>_<Vn>`（PM「版本模式改差异覆盖」，plan-a1 §3.1）。
-        resolver 只读 devtype 与 fullCls，此处用最小输入（同 test_strict_version_resolution.py）。
+        兜底依 PM 2026-12-22（对全部型号生效，取代 r4 裁决 3D 的严格报错）；IO 表与
+        不带版本的名称〔基线〕PDF p14、p78；model〔PM〕Q3「通用生效」，值由
+        preprocessor 推导为 `<devtype>_<Vn>`（PM「版本模式改差异覆盖」，plan-a1 §3.1）。
+        此处用最小输入（同 test_strict_version_resolution.py）。
         """
         resolver = get_device_resolver()
+        v1_config = resolver.resolve_device_config(
+            {"devtype": "SL_SW_DM1", "fullCls": "SL_SW_DM1_V1", "data": {}}
+        ).device_config
 
-        missing = resolver.resolve_device_config({"devtype": "SL_SW_DM1", "data": {}})
-        assert not missing.success
-        assert missing.error_message.startswith("Missing explicit version evidence")
-
-        unsupported = resolver.resolve_device_config(
-            {"devtype": "SL_SW_DM1", "fullCls": "SL_SW_DM1_V3", "data": {}}
-        )
-        assert not unsupported.success
-        assert "No strict configuration found" in unsupported.error_message
+        for extra in ({}, {"fullCls": "SL_SW_DM1_V3"}):
+            fallback = resolver.resolve_device_config(
+                {"devtype": "SL_SW_DM1", "data": {}, **extra}
+            )
+            assert fallback.success, fallback.error_message
+            assert fallback.device_config.device_mode is None
+            assert fallback.device_config.model == "SL_SW_DM1"
+            assert fallback.device_config.platforms == v1_config.platforms
 
         for version in ("V1", "V2"):
             result = resolver.resolve_device_config(

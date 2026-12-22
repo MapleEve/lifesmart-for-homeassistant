@@ -251,6 +251,7 @@ async def two_entry_entities(hass: HomeAssistant, client):
         attach_hub(hass, hub, config_entry)
         entity = _TestEntity(config_entry, _device(), _description("P2", ("P2",)))
         platform = MockEntityPlatform(hass, domain=domain, platform_name=DOMAIN)
+        platform.config_entry = config_entry
         await platform.async_add_entities([entity])
         pairs.append((hub, entity))
     await hass.async_block_till_done()

@@ -1934,10 +1934,12 @@ class TestSpecProcessorTypePlatformLoading:
         [
             # SL_NATURE climate_mode：p72 阀门 P2/P3（PM 裁决保留为 type_bit_0_switch）
             (GEN2_DEVICE_FACTORIES["SL_NATURE"], "binary_sensor", {"P2", "P3"}),
+            # SL_NATURE climate_mode：p72 当前温度 P4 同时作为独立传感器
+            (GEN2_DEVICE_FACTORIES["SL_NATURE"], "sensor", {"P4"}),
             # SL_NATURE switch_mode：p74（2.14.2）只有 P5，sensor P4 已删除
             (create_nature_switch_panel, "sensor", {"P5"}),
         ],
-        ids=["climate_mode", "switch_mode"],
+        ids=["climate_mode", "climate_mode_sensor", "switch_mode"],
     )
     async def test_sl_nature_modes_load_binary_sensor_and_sensor_platforms(
         self,
@@ -2154,6 +2156,7 @@ GEN2_ENTITY_BASELINE = {
         "sl_lk_ls_f8jfffglej1vwzrtrok6sf_sl_lk_ls_evtlo",
         "sl_lk_ls_f8jfffglej1vwzrtrok6sf_sl_lk_ls_evtop",
         "sl_lk_ls_f8jfffglej1vwzrtrok6sf_sl_lk_ls_hislk",
+        "sl_nature_h0lhhhingl3xyztvtqm8uh_climate_nature_thermo_p4",
         "sl_oe_3c_a3eaaabtaewqrzmonjg5na_sensor_power_plug_p2",
         "sl_oe_3c_a3eaaabtaewqrzmonjg5na_sensor_power_plug_p3",
         "sl_oe_3c_a3eaaabtaewqrzmonjg5na_sensor_power_plug_p4",

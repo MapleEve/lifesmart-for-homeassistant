@@ -12,8 +12,8 @@ p74（2.14.2 与 2.14.3 说明、P5 取值）、附录 3.5.1（p86-88）。
 
 通用做法：
 - 设备取自 B12 命名工厂（经 setup_integration_nature_panels_2_14 装载 4 台，本文件取
-  其中 3 台 SL_NATURE，共 10 个实体：P5 为 3 与 P5 低字节为 6 各 1 个 climate 加 2 个
-  binary_sensor，P5 低字节为 1 有 3 个 switch 加 1 个 sensor）；
+  其中 3 台 SL_NATURE，共 12 个实体：P5 为 3 与 P5 低字节为 6 各 1 个 climate 加 2 个
+  binary_sensor 加 1 个 sensor，P5 低字节为 1 有 3 个 switch 加 1 个 sensor）；
 - 状态解析覆盖三条路径：初始装载、逐实体推送信号 push_signal、全局刷新；
 - 全局刷新一律模拟 hub 整表替换：hub.get_devices 返回深拷贝后改目标 IO 的新列表，
   装载时交给 hub 的设备列表（夹具对象）保持不动；
@@ -25,7 +25,7 @@ p74（2.14.2 与 2.14.3 说明、P5 取值）、附录 3.5.1（p86-88）。
 - 〔基线〕p72 P5 的 val&0xFF 为 1 是开关面板、2 是 PoE 面板、3 或 6 是温控面板，p74
   写明不存在 P5 属性时缺省是开关面板；section_2_14_1.py:127 与 :140 按此选
   switch_mode 与 climate_mode，:129 声明 switch_mode 在缺 P5 时缺省；静态解析器
-  static_device_resolver.py:349-376 按位与掩码比较，高字节不影响，:320-327 只在 P5 键
+  static_device_resolver.py:332-359 按位与掩码比较，高字节不影响，:303-310 只在 P5 键
   不存在时取缺省模式（P5 为空字典或 PoE 的 2 都不缺省）；
 - 〔基线〕p72 P7 为 1 Auto、2 Fan、3 Cool、4 Heat、7 DN、8 DN_Heat；〔配置〕
   section_2_14_1.py:77-82 映射为 auto、fan_only、cool、heat、heat、heat_cool，4 与 7
@@ -138,11 +138,13 @@ SPEC_ENTITIES: dict[str, tuple[tuple[str, str | None], ...]] = {
         (CLIMATE_DOMAIN, None),
         (BINARY_SENSOR_DOMAIN, "P2"),
         (BINARY_SENSOR_DOMAIN, "P3"),
+        (SENSOR_DOMAIN, "P4"),
     ),
     CLIMATE_6: (
         (CLIMATE_DOMAIN, None),
         (BINARY_SENSOR_DOMAIN, "P2"),
         (BINARY_SENSOR_DOMAIN, "P3"),
+        (SENSOR_DOMAIN, "P4"),
     ),
     SWITCH_1: (
         (SWITCH_DOMAIN, "P1"),
@@ -393,6 +395,7 @@ AVAIL_PUSH: dict[tuple[str, str, str | None], tuple[str, dict[str, Any], Any]] =
         {"type": TYPE_ON, "val": 1},
         STATE_ON,
     ),
+    (CLIMATE_3, SENSOR_DOMAIN, "P4"): ("P4", {"val": 198, "v": 19.8}, "19.8"),
     (CLIMATE_6, CLIMATE_DOMAIN, None): ("P1", POWER_ON, HVACMode.HEAT),
     (CLIMATE_6, BINARY_SENSOR_DOMAIN, "P2"): ("P2", POWER_ON, STATE_ON),
     (CLIMATE_6, BINARY_SENSOR_DOMAIN, "P3"): (
@@ -400,6 +403,7 @@ AVAIL_PUSH: dict[tuple[str, str, str | None], tuple[str, dict[str, Any], Any]] =
         {"type": TYPE_OFF, "val": 0},
         STATE_OFF,
     ),
+    (CLIMATE_6, SENSOR_DOMAIN, "P4"): ("P4", {"val": 198, "v": 19.8}, "19.8"),
     (SWITCH_1, SWITCH_DOMAIN, "P1"): ("P1", {"type": TYPE_OFF, "val": 0}, STATE_OFF),
     (SWITCH_1, SWITCH_DOMAIN, "P2"): ("P2", POWER_ON, STATE_ON),
     (SWITCH_1, SWITCH_DOMAIN, "P3"): ("P3", {"type": TYPE_OFF, "val": 0}, STATE_OFF),
@@ -413,12 +417,14 @@ REFRESHED_IOS: dict[str, dict[str, dict[str, Any]]] = {
         "P1": POWER_ON,
         "P2": {"type": TYPE_OFF, "val": 0},
         "P3": POWER_ON,
+        "P4": {"val": 230, "v": 23.0},
         "P7": {"val": 2},
     },
     CLIMATE_6: {
         "P1": POWER_ON,
         "P2": POWER_ON,
         "P3": {"type": TYPE_OFF, "val": 0},
+        "P4": {"val": 185, "v": 18.5},
         "P7": {"val": 1},
     },
     SWITCH_1: {
@@ -432,9 +438,11 @@ REFRESHED_STATES: dict[tuple[str, str, str | None], Any] = {
     (CLIMATE_3, CLIMATE_DOMAIN, None): HVACMode.FAN_ONLY,
     (CLIMATE_3, BINARY_SENSOR_DOMAIN, "P2"): STATE_OFF,
     (CLIMATE_3, BINARY_SENSOR_DOMAIN, "P3"): STATE_ON,
+    (CLIMATE_3, SENSOR_DOMAIN, "P4"): "23.0",
     (CLIMATE_6, CLIMATE_DOMAIN, None): HVACMode.AUTO,
     (CLIMATE_6, BINARY_SENSOR_DOMAIN, "P2"): STATE_ON,
     (CLIMATE_6, BINARY_SENSOR_DOMAIN, "P3"): STATE_OFF,
+    (CLIMATE_6, SENSOR_DOMAIN, "P4"): "18.5",
     (SWITCH_1, SWITCH_DOMAIN, "P1"): STATE_OFF,
     (SWITCH_1, SWITCH_DOMAIN, "P2"): STATE_ON,
     (SWITCH_1, SWITCH_DOMAIN, "P3"): STATE_OFF,
@@ -739,7 +747,7 @@ class TestDynamicModeResolver:
         P5；缺省标记只在 switch_mode 上，climate_mode 没有。
 
         〔基线〕p74「若不存在 P5 属性，则缺省认为是超能开关面板」；缺省标记
-        section_2_14_1.py:129 与静态解析器 static_device_resolver.py:320-327。
+        section_2_14_1.py:129 与静态解析器 static_device_resolver.py:303-310。
         """
         device = create_nature_panel_switch_p5_1()
         device["data"] = {"P1": copy.deepcopy(POWER_ON)}
@@ -779,8 +787,8 @@ class TestDynamicModeResolver:
 
     def test_r4_resolved_platforms_per_mode(self):
         """R4 解析后的平台与 IO：climate_mode 为 climate（P1、P4、P5、P6、P7、P8、P9、
-        P10）加 binary_sensor（P2、P3）；switch_mode 为 switch（P1、P2、P3）加 sensor
-        （P5）。
+        P10）加 binary_sensor（P2、P3）加 sensor（P4）；switch_mode 为 switch（P1、P2、
+        P3）加 sensor（P5）。
 
         〔基线〕p72 与 p74 的 IO idx 列；平台归属〔配置〕。
         """
@@ -792,6 +800,7 @@ class TestDynamicModeResolver:
         assert {key: set(ios) for key, ios in climate_map.items()} == {
             "climate": {"P1", "P4", "P5", "P6", "P7", "P8", "P9", "P10"},
             "binary_sensor": {"P2", "P3"},
+            "sensor": {"P4"},
         }
         assert {key: set(ios) for key, ios in switch_map.items()} == {
             "switch": {"P1", "P2", "P3"},
@@ -812,8 +821,8 @@ class TestDeviceLevel:
     async def test_g1_entity_registry_set(
         self, hass: HomeAssistant, devices: list[dict[str, Any]], me: str
     ):
-        """G1 实体注册表集合恰为 SPEC_ENTITIES：P5 为 3 与 6 各 3 个实体（climate、
-        binary_sensor P2、P3），P5 低字节为 1 有 4 个实体（switch P1、P2、P3、sensor
+        """G1 实体注册表集合恰为 SPEC_ENTITIES：P5 为 3 与 6 各 4 个实体（climate、
+        binary_sensor P2、P3、sensor P4），P5 低字节为 1 有 4 个实体（switch P1、P2、P3、sensor
         P5），不多不少。
 
         〔基线〕p72、p74 IO idx 列；平台归属〔配置〕。
@@ -826,10 +835,10 @@ class TestDeviceLevel:
 
         assert _registry_entities(hass, device) == expected
 
-    async def test_g2_ten_entities_for_three_devices(
+    async def test_g2_twelve_entities_for_three_devices(
         self, hass: HomeAssistant, devices: list[dict[str, Any]]
     ):
-        """G2 3 台 SL_NATURE 共 10 个实体（3 加 3 加 4）。
+        """G2 3 台 SL_NATURE 共 12 个实体（4 加 4 加 4）。
 
         〔配置〕各模式的平台归属。
         """
@@ -837,7 +846,7 @@ class TestDeviceLevel:
             len(_registry_entities(hass, _find_device(devices, me))) for me in ALL_MES
         )
 
-        assert total == 10
+        assert total == 12
 
     @pytest.mark.parametrize("me", ALL_MES, ids=ALL_ME_IDS)
     async def test_g3_device_registry_name(
@@ -970,6 +979,25 @@ class TestDeviceLevel:
         assert description.native_unit_of_measurement is None
         assert description.state_class is None
         assert _state(hass, entity_id).state == SWITCH_P5_INITIAL
+
+    @pytest.mark.parametrize("me", CLIMATE_MES, ids=CLIMATE_ME_IDS)
+    async def test_g8_p4_temperature_sensor_description_and_initial_state(
+        self, hass: HomeAssistant, devices: list[dict[str, Any]], me: str
+    ):
+        """G8 sensor P4（当前温度）：设备类 temperature、单位 °C、状态类
+        measurement；初始取 v。
+
+        〔基线〕p72 P4 的 v 为温度值；main 在温控版上有该传感器，沿用以保住老用户实体。
+        """
+        entity_id = _entity_id(hass, SENSOR_DOMAIN, _find_device(devices, me), "P4")
+        description = _entity_object(hass, SENSOR_DOMAIN, entity_id).entity_description
+
+        assert description.key == "P4"
+        assert description.ios["P4"].processor_type == "v_field"
+        assert description.device_class == "temperature"
+        assert description.native_unit_of_measurement == "°C"
+        assert description.state_class == "measurement"
+        assert _state(hass, entity_id).state == str(INITIAL_TEMPS[me]["P4"])
 
 
 # ============================================================================
@@ -2378,7 +2406,7 @@ class TestAvailability:
         AVAIL_PUSH_CASES,
         ids=ENTITY_IDS,
     )
-    async def test_a2_push_restores_only_the_pushed_entity(
+    async def test_a2_push_restores_only_entities_of_the_pushed_io(
         self,
         hass: HomeAssistant,
         entry: ConfigEntry,
@@ -2390,26 +2418,28 @@ class TestAvailability:
         io_data: dict[str, Any],
         expected: Any,
     ):
-        """A2 缺设备后该实体 IO 的逐实体推送让它恢复可用并按推送值更新，同设备的其余
-        实体仍为 unavailable。
+        """A2 缺设备后该实体 IO 的逐实体推送让它恢复可用并按推送值更新；同设备的其余
+        实体只有同样订阅该 IO 的才恢复（P4 同时属于 sensor 与 climate），其余仍为
+        unavailable。
 
         〔配置〕_handle_push 先置可用再更新；climate 订阅其全部 IO 的信号。
         """
         device = _find_device(devices, me)
         entity_id = _entity_id(hass, domain, device, io_key)
-        others = [
-            _entity_id(hass, other_domain, device, other_key)
+        others = {
+            _entity_id(hass, other_domain, device, other_key): other_domain
             for other_domain, other_key in SPEC_ENTITIES[me]
-        ]
-        others = [other for other in others if other != entity_id]
+        }
+        del others[entity_id]
         await _global_refresh_with_replaced_table(hass, entry, _drop_device(me))
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, push_io, io_data)
 
         _assert_state_matches(hass, entity_id, expected)
-        for other_id in others:
-            assert _state(hass, other_id).state == STATE_UNAVAILABLE
+        for other_id, other_domain in others.items():
+            subscribed = (other_domain, push_io) == (CLIMATE_DOMAIN, "P4")
+            assert (_state(hass, other_id).state != STATE_UNAVAILABLE) is subscribed
 
     @pytest.mark.parametrize("me", ALL_MES, ids=ALL_ME_IDS)
     async def test_a3_device_back_refresh_restores_all_entities(
