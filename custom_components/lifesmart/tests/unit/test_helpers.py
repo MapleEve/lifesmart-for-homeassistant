@@ -464,12 +464,12 @@ class TestCoverSubdeviceAndGetters:
         # 车库门
         cover_garage = find_test_device(cover_devices, "SL_ETDOOR")
         subdevices = get_cover_subdevices(cover_garage)
-        assert "P2" in subdevices
+        assert subdevices == ["P2"]
 
         # 杜亚窗帘
         cover_dooya = find_test_device(cover_devices, "SL_DOOYA")
         subdevices = get_cover_subdevices(cover_dooya)
-        assert "P1" in subdevices
+        assert subdevices == ["P1"]
 
         # 通用控制器窗帘模式
         cover_generic = find_test_device(cover_devices, "SL_SW_WIN")
@@ -699,8 +699,10 @@ class TestSubdeviceLogicParametrized:
         [
             # === 窗帘子设备测试 ===
             ("SL_ETDOOR", "P2", True),  # garage door P2（SL_ETDOOR类型）
+            ("SL_ETDOOR", "P3", False),  # 控制口并入 P2 实体（规格 PDF 第 69 页）
             ("SL_ETDOOR", "HS", False),  # strict Gen2 只暴露显式cover控制口
             ("SL_DOOYA", "P1", True),  # 杜亚窗帘（SL_DOOYA类型）
+            ("SL_DOOYA", "P2", False),  # 控制口并入 P1 实体（规格 PDF 第 27 页）
             (
                 "SL_SW_WIN",
                 "OP",

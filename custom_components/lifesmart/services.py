@@ -83,9 +83,13 @@ TRIGGER_SCENE_SCHEMA = vol.All(
     _require_non_empty("name", "id"),
 )
 
+# 点动命令的 val 是 32 位整数，单位 100ms（规格 PDF 第 13 页）。PDF 没有写是否带符号，
+# 上限取两种理解都能表示的 0x7FFFFFFF。不足 100ms 的按 1 下发，与 main 相同。
+_MAX_PRESS_DURATION_MS = 0x7FFFFFFF * 100
+
 PRESS_SWITCH_SCHEMA = {
     vol.Optional("duration", default=1000): vol.All(
-        vol.Coerce(int), vol.Range(min=100, max=10000)
+        vol.Coerce(int), vol.Range(min=0, max=_MAX_PRESS_DURATION_MS)
     ),
 }
 

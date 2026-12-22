@@ -2051,9 +2051,7 @@ GEN2_ENTITY_BASELINE = {
     },
     "cover": {
         "sl_dooya_g9kggghmfk2wxzsuspl7tg_sl_dooya_p1",
-        "sl_dooya_g9kggghmfk2wxzsuspl7tg_sl_dooya_p2",
         "sl_etdoor_a3eaaabgaewqrzmonjg1na_sl_etdoor_p2",
-        "sl_etdoor_a3eaaabgaewqrzmonjg1na_sl_etdoor_p3",
         "sl_sw_win_a3eaaabgaewqrzmonjg1na_sl_sw_win_op",
     },
     "event": {
@@ -2253,7 +2251,7 @@ class TestAllFactoryDevicesEntityBaseline:
     ):
         """所有平台装载不报错，且 {平台: unique_id 集合} 与基线逐项相等。"""
         # SL_ETDOOR 曾因 cover_features 缺陷使 cover 平台整体装载失败而被排除；
-        # A3-6 补全 cover_features 后已加回基线（cover P2/P3、light P1）。
+        # A3-6 补全 cover_features 后已加回基线（cover P2、light P1；P3 是控制口，并入 P2）。
         devices = [factory() for factory in GEN2_DEVICE_FACTORIES.values()]
         mock_config_entry.add_to_hass(hass)
 

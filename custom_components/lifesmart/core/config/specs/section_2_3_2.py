@@ -40,6 +40,8 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
         },
         "cover_features": {
             "position_feedback": True,
+            # 规格 PDF 第 27 页：P1 是状态口、P2 是控制口，同一台电机只建 P1 一个实体
+            "status_io": "P1",
         },
         "platforms": {
             "cover": {

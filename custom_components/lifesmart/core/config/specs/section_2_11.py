@@ -16,7 +16,8 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_ETDOOR": {
         "name": "车库门",
         "category": "cover",
-        "cover_features": {"position_feedback": True},
+        # 规格 PDF 第 69 页：P2 是状态口、P3 是控制口，同一扇门只建 P2 一个实体
+        "cover_features": {"position_feedback": True, "status_io": "P2"},
         "platforms": {
             "light": {
                 "io_configs": {

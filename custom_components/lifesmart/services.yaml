@@ -281,13 +281,13 @@ press_switch:
   fields:
     duration:
       name: "持续时间"
-      description: "点动持续时间（毫秒）。设备将在此时间后自动关闭。默认为1000毫秒（1秒）。范围：100-10000毫秒。"
+      description: "点动持续时间（毫秒）。设备将在此时间后自动关闭。默认为1000毫秒（1秒）。精度为100毫秒，例如30000为30秒。"
       example: 1000
       default: 1000
       required: false
       selector:
         number:
           min: 100
-          max: 10000
+          max: 214748364700
           unit_of_measurement: "ms"
           mode: box

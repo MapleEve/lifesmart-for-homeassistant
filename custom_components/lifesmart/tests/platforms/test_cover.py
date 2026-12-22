@@ -240,13 +240,17 @@ class TestBuildCoverDescription:
 
     def test_etdoor_is_garage_with_position_feedback(self):
         """规格书第 69 页：P2 车库门状态带开合百分比，P3 控制，设备类为 garage。"""
-        for sub_key in ("P2", "P3"):
-            description = _description_for(_etdoor(), sub_key)
-            assert description.device_class == CoverDeviceClass.GARAGE
-            assert description.position_feedback is True
-            assert set(description.ios) == {"P2", "P3"}
-            assert description.status_io == "P2"
-            assert description.set_position_io == "P3"
+        description = _description_for(_etdoor(), "P2")
+        assert description.device_class == CoverDeviceClass.GARAGE
+        assert description.position_feedback is True
+        assert set(description.ios) == {"P2", "P3"}
+        assert description.status_io == "P2"
+        assert (
+            description.open_io,
+            description.close_io,
+            description.stop_io,
+            description.set_position_io,
+        ) == ("P3", "P3", "P3", "P3")
 
     def test_cn_if_open_command_is_declared_on_p1(self):
         """规格书第 25-26 页：P1 开、P2 停、P3 关，开命令名为 open。"""
@@ -300,6 +304,17 @@ class TestBuildCoverDescription:
 
         assert description.status_io == "C"
         assert description.set_position_io == "C"
+
+    def test_declared_status_io_must_be_a_cover_io(self):
+        platform_ios = {
+            "S": {"processor_type": "direct_value"},
+            "C": {"processor_type": "direct_value"},
+        }
+        features = {"position_feedback": True, "status_io": "S"}
+
+        assert build_cover_description("C", platform_ios, features).status_io == "S"
+        with pytest.raises(ValueError, match="P9"):
+            build_cover_description("C", platform_ios, {"status_io": "P9"})
 
     @pytest.mark.parametrize(
         ("sub_key", "platform_ios", "message"),
@@ -418,6 +433,83 @@ class TestCoverStateInference:
         cover._update_from_push("CL", idle)
         assert cover.is_closed is True
 
+    @pytest.mark.parametrize(
+        ("factory", "open_io", "close_io", "stop_io"),
+        [(_sw_win, "OP", "CL", "ST"), (_cn_if, "P1", "P3", "P2")],
+        ids=["SL_SW_WIN", "SL_CN_IF"],
+    )
+    def test_stop_push_wins_by_arrival_order(self, factory, open_io, close_io, stop_io):
+        """规格书第 25-26 页：停止口 type%2==1 表示停止当前动作。
+
+        三个口都不清零时，以最后到达的推送为准：停止口一直是奇数也不影响下次运行，
+        打开口一直是奇数也不影响下次关闭。
+        """
+        cover = _unit_cover(factory(), open_io)
+        active = {"type": CMD_TYPE_ON, "val": 1}
+
+        for io_key, opening, closing, closed in (
+            (open_io, True, False, False),
+            (stop_io, False, False, False),
+            (open_io, True, False, False),
+            (stop_io, False, False, False),
+            (close_io, False, True, False),
+            (stop_io, False, False, True),
+        ):
+            cover._update_from_push(io_key, active)
+            assert (cover.is_opening, cover.is_closing, cover.is_closed) == (
+                opening,
+                closing,
+                closed,
+            ), io_key
+
+        # 停止口回到偶数不改变已停止的状态
+        cover._update_from_push(stop_io, {"type": CMD_TYPE_OFF, "val": 0})
+        assert (cover.is_opening, cover.is_closing) == (False, False)
+
+    def test_refresh_keeps_stop_and_catches_missed_events(self):
+        """整表刷新：数据没有变化时保持已停止；断线期间漏掉的停止、再次打开由刷新补上。"""
+
+        def table(**valts):
+            return {
+                "data": {
+                    io_key: {"type": CMD_TYPE_ON, "val": 1, "valts": time}
+                    for io_key, time in valts.items()
+                }
+            }
+
+        cover = _unit_cover(_sw_win(), "OP")
+        cover._update_from_device(table(OP=1000))
+        assert cover.is_opening is True
+
+        cover._update_from_device(table(OP=1000, ST=2000))
+        assert (cover.is_opening, cover.is_closed) == (False, False)
+        cover._update_from_device(table(OP=1000, ST=2000))
+        assert (cover.is_opening, cover.is_closed) == (False, False)
+
+        cover._update_from_device(table(OP=3000, ST=2000))
+        assert cover.is_opening is True
+
+    @pytest.mark.parametrize(
+        ("op_valts", "st_valts", "opening"),
+        [(1000, 2000, False), (2000, 1000, True), (None, None, True)],
+        ids=["stopped_later", "opened_later", "no_valts"],
+    )
+    def test_initial_load_orders_active_ios_by_valts(self, op_valts, st_valts, opening):
+        """装载时打开口、停止口都是奇数：按 valts 判断先后，没有 valts 时按正在运行。"""
+        data = {
+            "OP": {"type": CMD_TYPE_ON, "val": 1},
+            "ST": {"type": CMD_TYPE_ON, "val": 1},
+        }
+        if op_valts is not None:
+            data["OP"]["valts"] = op_valts
+            data["ST"]["valts"] = st_valts
+
+        cover = _unit_cover(_sw_win(data), "OP")
+
+        assert cover.is_opening is opening
+        # 停止后按最后一次运行方向（打开）判断
+        assert cover.is_closed is False
+
 
 # ==================== 命令（直接构造实体） ====================
 
@@ -491,7 +583,7 @@ class TestCoverCommands:
     async def test_etdoor_commands_use_p3(self):
         device = _etdoor({"P2": {"type": CMD_TYPE_OFF, "val": 0}})
         client = _client()
-        cover = _unit_cover(device, "P3", client)
+        cover = _unit_cover(device, "P2", client)
 
         await cover.async_open_cover()
         client.async_send_single_command.assert_awaited_with(
@@ -536,6 +628,22 @@ class TestCoverCommands:
         await cover.async_open_cover()
         await cover.async_stop_cover()
         assert cover.is_closed is False
+
+    @pytest.mark.asyncio
+    async def test_stop_command_is_not_undone_by_stale_open_io(self):
+        """从 HA 停止后，打开口仍是奇数；停止口推送和整表刷新都不能变回正在打开。"""
+        active = {"type": CMD_TYPE_ON, "val": 1}
+        cover = _unit_cover(_sw_win({"OP": active}), "OP")
+        assert cover.is_opening is True
+
+        await cover.async_stop_cover()
+        cover._update_from_device({"data": {"OP": active}})
+        assert (cover.is_opening, cover.is_closed) == (False, False)
+        cover._update_from_push("ST", active)
+        assert (cover.is_opening, cover.is_closed) == (False, False)
+
+        cover._update_from_push("OP", active)
+        assert cover.is_opening is True
 
     @pytest.mark.asyncio
     async def test_failed_command_leaves_state_unchanged(self):
@@ -602,7 +710,8 @@ class TestCoverIntegrationContracts:
 
     @pytest.mark.asyncio
     async def test_entities_are_created_per_cover_subdevice(self, hass: HomeAssistant):
-        """DOOYA 的 P1、P2，ETDOOR 的 P2、P3，SW_WIN 只有开启口 OP。"""
+        """每台设备只有一个实体：DOOYA 的 P1、ETDOOR 的 P2（规格书第 27、69 页的状态口，
+        也是 main 的标识），SW_WIN 的开启口 OP。"""
         devices = [_dooya(), _etdoor(), _sw_win()]
 
         async with _loaded_entry(hass, devices):
@@ -619,9 +728,7 @@ class TestCoverIntegrationContracts:
         created = {k for k, entity_id in ids.items() if entity_id is not None}
         assert created == {
             ("SL_DOOYA", "P1"),
-            ("SL_DOOYA", "P2"),
             ("SL_ETDOOR", "P2"),
-            ("SL_ETDOOR", "P3"),
             ("SL_SW_WIN", "OP"),
         }
 
@@ -672,7 +779,6 @@ class TestCoverIntegrationContracts:
             expected = (
                 (named, "P1", "Living", positional, False),
                 (plain, "P1", "P1", positional, False),
-                (plain, "P2", "P2", positional, False),
                 (win, "OP", "OP", non_positional, True),
             )
             for device, key, name, features, assumed in expected:
@@ -716,27 +822,24 @@ class TestCoverIntegrationContracts:
             assert ATTR_CURRENT_POSITION not in state.attributes
 
     @pytest.mark.asyncio
-    async def test_etdoor_entities_are_garage_and_follow_p2(self, hass: HomeAssistant):
-        """规格书第 69 页：P2、P3 两个实体都是 garage，状态来自 P2。"""
+    async def test_etdoor_entity_is_garage_and_follows_p2(self, hass: HomeAssistant):
+        """规格书第 69 页：实体是 garage，状态来自 P2。"""
         device = _etdoor()
 
         async with _loaded_entry(hass, [device]):
-            for key in ("P2", "P3"):
-                entity_id = _entity_id(hass, device, key)
-                state = hass.states.get(entity_id)
-                assert state.state == STATE_UNKNOWN
-                assert state.attributes["device_class"] == CoverDeviceClass.GARAGE
+            entity_id = _entity_id(hass, device, "P2")
+            state = hass.states.get(entity_id)
+            assert state.state == CoverState.CLOSED
+            assert state.attributes[ATTR_CURRENT_POSITION] == 0
+            assert state.attributes["device_class"] == CoverDeviceClass.GARAGE
 
             await _push(hass, device, "P2", {"type": CMD_TYPE_OFF, "val": 100})
-            for key in ("P2", "P3"):
-                state = hass.states.get(_entity_id(hass, device, key))
-                assert state.state == CoverState.OPEN
-                assert state.attributes[ATTR_CURRENT_POSITION] == 100
+            state = hass.states.get(entity_id)
+            assert state.state == CoverState.OPEN
+            assert state.attributes[ATTR_CURRENT_POSITION] == 100
 
             await _push(hass, device, "P2", {"type": CMD_TYPE_OFF, "val": 110})
-            assert hass.states.get(_entity_id(hass, device, "P3")).state == (
-                STATE_UNKNOWN
-            )
+            assert hass.states.get(entity_id).state == STATE_UNKNOWN
 
     @pytest.mark.asyncio
     async def test_sw_win_state_follows_op_and_cl_pushes(self, hass: HomeAssistant):
@@ -756,14 +859,25 @@ class TestCoverIntegrationContracts:
             await _push(hass, device, "CL", {"type": CMD_TYPE_OFF, "val": 0})
             assert hass.states.get(entity_id).state == CoverState.CLOSED
 
+            # 规格书第 25 页：墙上按停止只上报 ST 时也按已停止处理
+            for io_key, expected in (
+                ("OP", CoverState.OPENING),
+                ("ST", CoverState.OPEN),
+                ("OP", CoverState.OPENING),
+            ):
+                await _push(hass, device, io_key, {"type": CMD_TYPE_ON, "val": 1})
+                assert hass.states.get(entity_id).state == expected
+
     @pytest.mark.asyncio
     async def test_services_send_real_client_arguments(self, hass: HomeAssistant):
         dooya = _dooya()
+        garage = _etdoor()
         win = _sw_win()
         client = _client()
 
-        async with _loaded_entry(hass, [dooya, win], client):
+        async with _loaded_entry(hass, [dooya, garage, win], client):
             p1 = _entity_id(hass, dooya, "P1")
+            door = _entity_id(hass, garage, "P2")
             cases = (
                 (p1, SERVICE_OPEN_COVER, {}, (dooya, "P2", CMD_TYPE_SET_VAL, 100)),
                 (p1, SERVICE_CLOSE_COVER, {}, (dooya, "P2", CMD_TYPE_SET_VAL, 0)),
@@ -773,6 +887,16 @@ class TestCoverIntegrationContracts:
                     SERVICE_SET_COVER_POSITION,
                     {ATTR_POSITION: 60},
                     (dooya, "P2", CMD_TYPE_SET_VAL, 60),
+                ),
+                # 规格书第 69 页：车库门命令发往 P3
+                (door, SERVICE_OPEN_COVER, {}, (garage, "P3", 0xCF, 100)),
+                (door, SERVICE_CLOSE_COVER, {}, (garage, "P3", 0xCF, 0)),
+                (door, SERVICE_STOP_COVER, {}, (garage, "P3", 0xCE, 0x80)),
+                (
+                    door,
+                    SERVICE_SET_COVER_POSITION,
+                    {ATTR_POSITION: 40},
+                    (garage, "P3", 0xCF, 40),
                 ),
                 (
                     _entity_id(hass, win, "OP"),
