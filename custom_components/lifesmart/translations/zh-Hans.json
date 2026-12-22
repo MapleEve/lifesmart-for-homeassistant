@@ -69,7 +69,8 @@
         "description": "为您的 LifeSmart 集成选择要编辑的设置",
         "menu_options": {
           "main_params": "主要配置参数",
-          "auth_params": "认证参数"
+          "auth_params": "认证参数",
+          "add_remote": "添加遥控器"
         }
       },
       "main_params": {
@@ -103,6 +104,12 @@
           "userpassword": "App 用户的密码"
         }
       }
+    },
+    "error": {
+      "cannot_connect": "连接失败，请检查您的网络和 IP 地址",
+      "invalid_auth": "认证失败，请检查您的凭据是否正确",
+      "unknown": "发生未知错误，请检查日志",
+      "invalid_response": "API 返回了无效的响应，请检查您的凭据和网络"
     }
   },
   "services": {

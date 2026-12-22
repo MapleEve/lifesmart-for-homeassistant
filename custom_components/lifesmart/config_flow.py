@@ -31,6 +31,7 @@ from .core.const import (
     CONF_LIFESMART_USERTOKEN,
     CONF_LIFESMART_USERPASSWORD,
     CONF_LIFESMART_AUTH_METHOD,
+    DEFAULT_LOCAL_PORT,
     DOMAIN,
     LIFESMART_REGION_OPTIONS,
 )
@@ -40,6 +41,11 @@ from .core.log_redaction import get_logger
 from .core.platform.platform_detection import safe_get
 
 _LOGGER = get_logger(__name__)
+
+
+def _auth_error_key(err: ConfigEntryAuthFailed) -> str:
+    """把认证异常转成表单错误的翻译键，不把服务端原文当作翻译键。"""
+    return "invalid_response" if str(err) == "invalid_response" else "invalid_auth"
 
 
 async def validate_input(hass: HomeAssistant, data: dict[str, Any]):
@@ -59,6 +65,10 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]):
     """
     # 注意：这个函数现在只在成功时返回值，失败时直接抛出异常
     # 错误处理逻辑移至调用方 (各个 step 中)
+    if data.get(CONF_LIFESMART_AUTH_METHOD) == "token":
+        # 选择令牌方式时丢弃条目中遗留的密码，不再用它登录或保存
+        data.pop(CONF_LIFESMART_USERPASSWORD, None)
+
     try:
         client = LifeSmartOpenAPIClient(
             hass,
@@ -102,6 +112,8 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]):
             "title": f"LifeSmart ({data.get(CONF_LIFESMART_USERID)})",
             "data": data,
         }
+    except ConfigEntryAuthFailed:
+        raise
     except LifeSmartAuthError as e:
         _LOGGER.error("Authentication failed: %s", e)
         raise ConfigEntryAuthFailed(str(e)) from e
@@ -244,7 +256,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         local_schema = vol.Schema(
             {
                 vol.Required(CONF_HOST, default=""): str,
-                vol.Required(CONF_PORT, default=3000): int,
+                vol.Required(CONF_PORT, default=DEFAULT_LOCAL_PORT): int,
                 vol.Required(CONF_USERNAME, default="admin"): str,
                 vol.Required(CONF_PASSWORD, default="admin"): selector.TextSelector(
                     selector.TextSelectorConfig(type="password")
@@ -346,6 +358,8 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     errors["base"] = advice
                 else:
                     errors["base"] = "invalid_auth"
+            except ConfigEntryAuthFailed as e:
+                errors["base"] = _auth_error_key(e)
             except ConfigEntryNotReady:
                 errors["base"] = "cannot_connect"
             except Exception as e:
@@ -392,6 +406,8 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     errors["base"] = advice
                 else:
                     errors["base"] = "invalid_auth"
+            except ConfigEntryAuthFailed as e:
+                errors["base"] = _auth_error_key(e)
             except ConfigEntryNotReady:
                 errors["base"] = "cannot_connect"
             except Exception as e:
@@ -471,9 +487,12 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
         menu_options = ["main_params"]
 
         # 只有云端模式才显示认证参数选项和遥控器配置
-        config_data = self.config_entry.data
+        # 没有类型键的条目是云端条目，与 hub 的判断一致
+        connection_type = self.config_entry.data.get(
+            CONF_TYPE, config_entries.CONN_CLASS_CLOUD_PUSH
+        )
 
-        if config_data.get(CONF_TYPE) == config_entries.CONN_CLASS_CLOUD_PUSH:
+        if connection_type == config_entries.CONN_CLASS_CLOUD_PUSH:
             menu_options.append("auth_params")
             menu_options.append("add_remote")  # 添加遥控器配置选项
 
@@ -558,9 +577,10 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
                 self.hass.config_entries.async_update_entry(
                     self.config_entry, data=self.temp_data
                 )
-                return self.async_create_entry(title="", data={})
+                # data 会整体替换条目选项，原样写回已有选项
+                return self.async_create_entry(title="", data=self.options_data)
             except ConfigEntryAuthFailed as e:
-                errors["base"] = str(e) or "invalid_auth"
+                errors["base"] = _auth_error_key(e)
             except Exception:
                 errors["base"] = "unknown"
 
@@ -582,9 +602,10 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
                 self.hass.config_entries.async_update_entry(
                     self.config_entry, data=self.temp_data
                 )
-                return self.async_create_entry(title="", data={})
+                # data 会整体替换条目选项，原样写回已有选项
+                return self.async_create_entry(title="", data=self.options_data)
             except ConfigEntryAuthFailed as e:
-                errors["base"] = str(e) or "invalid_auth"
+                errors["base"] = _auth_error_key(e)
             except Exception:
                 errors["base"] = "unknown"
 
@@ -728,7 +749,8 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
             self.temp_data.update(user_input)
 
             # 保存遥控器配置到选项中
-            remotes = self.options_data.get("remotes", {})
+            # 复制一份再改：原字典与条目共享，就地修改会让 HA 判断为没有变化
+            remotes = dict(self.options_data.get("remotes", {}))
             remote_id = (
                 f"{self.temp_data['category']}_"
                 f"{self.temp_data['brand']}_{self.temp_data['idx']}"
