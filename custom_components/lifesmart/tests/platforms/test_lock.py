@@ -39,17 +39,20 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.lifesmart import lock as lock_platform
 from custom_components.lifesmart.core.const import (
     DOMAIN,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
     DEVICE_DATA_KEY,
     MANUFACTURER,
 )
-from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.helpers import (
+    generate_unique_id,
+    push_signal,
+    refresh_signal,
+)
 from custom_components.lifesmart.core.resolver import (
     get_device_resolver,
     validate_device_support,
 )
 from ..utils.typed_factories import create_gen2_devices, create_mock_config_data
-from ..utils.helpers import create_mock_hub, patched_hub_setup
+from ..utils.helpers import create_mock_hub, get_loaded_entry_id, patched_hub_setup
 
 
 # ==================== 内联 Fixture ====================
@@ -256,7 +259,9 @@ class TestLockStateUpdates:
             "BAT": {"val": 90},
         }
 
-        async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+        async_dispatcher_send(
+            hass, refresh_signal(setup_integration_lock_only.entry_id)
+        )
         await hass.async_block_till_done()
 
         lock_state = hass.states.get(entity_id)
@@ -279,7 +284,9 @@ class TestLockStateUpdates:
         device = mock_lock_devices_only[0]
         device[DEVICE_DATA_KEY] = {}
 
-        async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+        async_dispatcher_send(
+            hass, refresh_signal(setup_integration_lock_only.entry_id)
+        )
         await hass.async_block_till_done()
 
         lock_state = hass.states.get(entity_id)
@@ -309,7 +316,9 @@ class TestLockEdgeCases:
             "BAT": {"val": 50},
         }
 
-        async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+        async_dispatcher_send(
+            hass, refresh_signal(setup_integration_lock_only.entry_id)
+        )
         await hass.async_block_till_done()
 
         lock_state = hass.states.get(entity_id)
@@ -418,7 +427,7 @@ async def _a35_loaded_entry(hass, devices, client=None, *, register_gateways=Fal
 
 async def _a35_refresh(hass: HomeAssistant) -> None:
     """发全局刷新信号。"""
-    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    async_dispatcher_send(hass, refresh_signal(get_loaded_entry_id(hass)))
     await hass.async_block_till_done()
 
 
@@ -428,7 +437,7 @@ async def _a35_push(hass: HomeAssistant, device: dict, payload: dict) -> None:
         device["devtype"], device["agt"], device["me"], "EVTLO"
     )
     async_dispatcher_send(
-        hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", payload
+        hass, push_signal(get_loaded_entry_id(hass), unique_id), payload
     )
     await hass.async_block_till_done()
 

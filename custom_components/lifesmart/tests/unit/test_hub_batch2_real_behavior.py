@@ -37,11 +37,14 @@ from custom_components.lifesmart.core.const import (
     DEVICE_TYPE_KEY,
     DOMAIN,
     HUB_ID_KEY,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
     SUBDEVICE_INDEX_KEY,
 )
 from custom_components.lifesmart.core.exceptions import LifeSmartAPIError, LifeSmartAuthError
-from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.helpers import (
+    generate_unique_id,
+    push_signal,
+    refresh_signal,
+)
 from custom_components.lifesmart.core.hub import LifeSmartHub, LifeSmartStateManager
 
 
@@ -203,7 +206,7 @@ async def test_hub_update_filters_dispatches_syncs_and_recovers(hass, cloud_entr
             await hub.data_update_handler(ai_payload)
             ai.assert_called_once()
 
-    assert dispatched[0][1].startswith(f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_sl_sw_if3")
+    assert dispatched[0][1].startswith(push_signal(cloud_entry.entry_id, "sl_sw_if3"))
 
 
 class FakeWebSocket:
@@ -472,8 +475,10 @@ async def test_hub_state_manager_forwards_io_push_to_hub_data_update_handler(
 
     unsub = async_dispatcher_connect(
         hass,
-        f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_"
-        f"{generate_unique_id('SL_SW_IF3', 'hub1', 'device1', 'P1')}",
+        push_signal(
+            cloud_entry.entry_id,
+            generate_unique_id("SL_SW_IF3", "hub1", "device1", "P1"),
+        ),
         _on_device_update,
     )
 
@@ -552,7 +557,7 @@ async def test_hub_setup_and_periodic_refresh_error_boundaries(
     ):
         await hub._async_periodic_refresh()
     assert hub.devices == [{"dev": 1}]
-    assert dispatched == [(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)]
+    assert dispatched == [(hass, refresh_signal(cloud_entry.entry_id))]
 
     hub.client.async_get_all_devices = AsyncMock(side_effect=LifeSmartAPIError("api"))
     await hub._async_periodic_refresh()
@@ -1052,7 +1057,9 @@ async def test_push_entry_normalizes_external_fields(hass, cloud_entry):
             received[name].append(data)
 
         unsubs.append(
-            async_dispatcher_connect(hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", _record)
+            async_dispatcher_connect(
+                hass, push_signal(cloud_entry.entry_id, unique_id), _record
+            )
         )
 
     try:
@@ -1109,8 +1116,10 @@ async def test_exclude_config_is_parsed_once_at_construction(hass, cloud_entry):
     unsubs = [
         async_dispatcher_connect(
             hass,
-            f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_"
-            f"{generate_unique_id('SL_SW_IF3', 'hub1', msg[DEVICE_ID_KEY], 'P1')}",
+            push_signal(
+                cloud_entry.entry_id,
+                generate_unique_id("SL_SW_IF3", "hub1", msg[DEVICE_ID_KEY], "P1"),
+            ),
             _record,
         )
         for msg in (blocked, other)

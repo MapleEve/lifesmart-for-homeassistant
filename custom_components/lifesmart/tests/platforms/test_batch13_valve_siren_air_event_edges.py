@@ -11,8 +11,8 @@ from custom_components.lifesmart.core.const import (
     DEVICE_NAME_KEY,
     DEVICE_TYPE_KEY,
     HUB_ID_KEY,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
 )
+from custom_components.lifesmart.core.helpers import push_signal, refresh_signal
 from ..utils.helpers import attach_hub, create_mock_hub, set_hub_devices
 
 
@@ -172,8 +172,8 @@ class TestBatch13EventEdges:
         ):
             await event.async_added_to_hass()
         assert [(h, signal) for h, signal, _ in connected] == [
-            (hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{event.unique_id}"),
-            (hass, LIFESMART_SIGNAL_UPDATE_ENTITY),
+            (hass, push_signal(entry.entry_id, event.unique_id)),
+            (hass, refresh_signal(entry.entry_id)),
         ]
         push_target = connected[0][2]
         assert push_target.func == event._handle_push

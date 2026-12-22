@@ -47,14 +47,13 @@ from custom_components.lifesmart.core.const import (
     DEVICE_ID_KEY,
     DOMAIN,
     HUB_ID_KEY,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
 )
 from custom_components.lifesmart.core.concurrency_manager import ConcurrencyManager
 from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
     LifeSmartAuthError,
 )
-from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.helpers import generate_unique_id, push_signal
 from custom_components.lifesmart.core.hub import LifeSmartHub, LifeSmartStateManager
 
 from ..utils.helpers import create_mock_hub
@@ -417,7 +416,7 @@ async def test_hub_local_setup_and_data_error_paths(hass, cloud_entry):
 
     unique_id = generate_unique_id("unknown", "hub", "dev", "")
     dispatch.assert_called_once_with(
-        hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", msg
+        hass, push_signal(cloud_entry.entry_id, unique_id), msg
     )
 
 

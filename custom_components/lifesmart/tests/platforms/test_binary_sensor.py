@@ -31,14 +31,17 @@ from custom_components.lifesmart.core.const import (
     DEVICE_TYPE_KEY,
     DOMAIN,
     HUB_ID_KEY,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
     MANUFACTURER,
 )
 from custom_components.lifesmart.binary_sensor import (
     LifeSmartBinarySensor,
     build_binary_sensor_description,
 )
-from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.helpers import (
+    generate_unique_id,
+    push_signal,
+    refresh_signal,
+)
 from custom_components.lifesmart.core.hub import LifeSmartHub
 from ..utils.typed_factories import create_gen2_devices, create_mock_config_data
 from ..utils.helpers import (
@@ -47,6 +50,7 @@ from ..utils.helpers import (
     find_test_device,
     get_attached_hub,
     get_hub_id,
+    get_loaded_entry_id,
     patched_hub_setup,
     set_hub_devices,
 )
@@ -544,7 +548,9 @@ class TestStateParsingLogic:
 
         # 发送更新数据
         async_dispatcher_send(
-            hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", test_data
+            hass,
+            push_signal(setup_integration_binary_sensor_only.entry_id, unique_id),
+            test_data,
         )
         await hass.async_block_till_done()
 
@@ -573,14 +579,18 @@ class TestStateParsingLogic:
         )
 
         async_dispatcher_send(
-            hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{alm_unique_id}", {"val": 0}
+            hass,
+            push_signal(setup_integration_binary_sensor_only.entry_id, alm_unique_id),
+            {"val": 0},
         )
         await hass.async_block_till_done()
         state = hass.states.get(alm_entity_id)
         assert state.state == STATE_OFF, "ALM=0时门锁报警状态应该是 OFF"
 
         async_dispatcher_send(
-            hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{alm_unique_id}", {"val": 2}
+            hass,
+            push_signal(setup_integration_binary_sensor_only.entry_id, alm_unique_id),
+            {"val": 2},
         )
         await hass.async_block_till_done()
         state = hass.states.get(alm_entity_id)
@@ -673,7 +683,9 @@ class TestUpdateHandling:
         # 发送更新使状态变为 OFF
         update_data = {"val": 1}  # 门关闭
         async_dispatcher_send(
-            hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", update_data
+            hass,
+            push_signal(setup_integration_binary_sensor_only.entry_id, unique_id),
+            update_data,
         )
         await hass.async_block_till_done()
 
@@ -721,7 +733,9 @@ class TestUpdateHandling:
         test_door_device[DEVICE_DATA_KEY]["G"] = {"val": 1, "type": 0}  # 门关闭
 
         # 发送全局刷新信号
-        async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+        async_dispatcher_send(
+            hass, refresh_signal(setup_integration_binary_sensor_only.entry_id)
+        )
         await hass.async_block_till_done()
 
         # 验证状态已更新
@@ -746,7 +760,9 @@ class TestUpdateHandling:
 
         # 发送 None 数据（应该被忽略）
         async_dispatcher_send(
-            hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", None
+            hass,
+            push_signal(setup_integration_binary_sensor_only.entry_id, unique_id),
+            None,
         )
         await hass.async_block_till_done()
 
@@ -771,7 +787,9 @@ class TestUpdateHandling:
         set_hub_devices(setup_integration_binary_sensor_only, [])
 
         # 发送全局刷新信号
-        async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+        async_dispatcher_send(
+            hass, refresh_signal(setup_integration_binary_sensor_only.entry_id)
+        )
         await hass.async_block_till_done()
 
         # 不应该有错误日志，因为缺失设备是正常情况
@@ -872,7 +890,11 @@ class TestEdgeCasesAndExceptions:
         )
 
         # 发送空数据
-        async_dispatcher_send(hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", {})
+        async_dispatcher_send(
+            hass,
+            push_signal(setup_integration_binary_sensor_only.entry_id, unique_id),
+            {},
+        )
         await hass.async_block_till_done()
 
         entity_id = entity_registry.async_get_entity_id(
@@ -977,7 +999,7 @@ def _a33_entity_id(hass: HomeAssistant, device: dict, io_key: str) -> str | None
 
 async def _a33_refresh(hass: HomeAssistant) -> None:
     """发全局刷新信号。"""
-    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    async_dispatcher_send(hass, refresh_signal(get_loaded_entry_id(hass)))
     await hass.async_block_till_done()
 
 
@@ -1046,7 +1068,7 @@ class TestBinarySensorA33Contracts:
                 "G",
             )
             async_dispatcher_send(
-                hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", {"val": 0}
+                hass, push_signal(get_loaded_entry_id(hass), unique_id), {"val": 0}
             )
             await hass.async_block_till_done()
             assert hass.states.get(entity_id).state == STATE_ON

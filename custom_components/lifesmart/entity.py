@@ -2,7 +2,8 @@
 
 - `LifeSmartEntity`：命名方式、entry、hub、客户端与统一命令入口。
 - `LifeSmartDeviceEntity`：绑定网关子设备；一个描述可含一个或多个 IO，按 IO 订阅
-  推送并响应全局刷新，设备缺失时不可用、IO 缺失时值为 None 且保持可用。
+  推送并响应全局刷新（两者只收所属 entry 的信号），设备缺失时不可用、IO 缺失时值为
+  None 且保持可用。
 - `lifesmart_device_info`：设备注册表信息，只在有网关设备 ID 时才写入上级网关。
 
 HA 的 button 与 scene 在调用集成的动作之前就已写入时间戳状态：
@@ -30,11 +31,10 @@ from .core.const import (
     DEVICE_VERSION_KEY,
     DOMAIN,
     HUB_ID_KEY,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
     MANUFACTURER,
 )
 from .core.data.processors import process_io_data
-from .core.helpers import generate_unique_id
+from .core.helpers import generate_unique_id, push_signal, refresh_signal
 from .core.hub import LifeSmartConfigEntry
 
 
@@ -137,13 +137,15 @@ class LifeSmartDeviceEntity(LifeSmartEntity):
             self.async_on_remove(
                 async_dispatcher_connect(
                     self.hass,
-                    f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}",
+                    push_signal(self._entry.entry_id, unique_id),
                     partial(self._handle_push, io_key),
                 )
             )
         self.async_on_remove(
             async_dispatcher_connect(
-                self.hass, LIFESMART_SIGNAL_UPDATE_ENTITY, self._handle_refresh
+                self.hass,
+                refresh_signal(self._entry.entry_id),
+                self._handle_refresh,
             )
         )
 

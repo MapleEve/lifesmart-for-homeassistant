@@ -43,7 +43,6 @@ from custom_components.lifesmart.core.const import (
     DEVICE_TYPE_KEY,
     DOMAIN,
     HUB_ID_KEY,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
     SUBDEVICE_INDEX_KEY,
     CONF_EXCLUDE_ITEMS,
     CONF_EXCLUDE_AGTS,
@@ -57,7 +56,11 @@ from custom_components.lifesmart.core.exceptions import (
 )
 from custom_components.lifesmart.core.client import LifeSmartTCPClient
 from custom_components.lifesmart.core.concurrency_manager import ConcurrencyManager
-from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.helpers import (
+    generate_unique_id,
+    push_signal,
+    refresh_signal,
+)
 from custom_components.lifesmart.core.hub import (
     LifeSmartHub,
     LifeSmartStateManager,
@@ -1171,7 +1174,9 @@ class TestLifeSmartStateManager:
             await hub._async_periodic_refresh()
 
         assert hub.devices == mock_devices
-        mock_dispatcher.assert_called_once_with(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+        mock_dispatcher.assert_called_once_with(
+            hass, refresh_signal(mock_config_entry_oapi.entry_id)
+        )
 
     @pytest.mark.asyncio
     async def test_periodic_refresh_with_error(
@@ -1340,7 +1345,7 @@ class TestLifeSmartStateManager:
 
         unique_id = generate_unique_id("SL_SW", "", device_id, "L1")
         mock_dispatcher.assert_called_once_with(
-            hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", msg
+            hass, push_signal(mock_config_entry_oapi.entry_id, unique_id), msg
         )
 
     @pytest.mark.asyncio
@@ -1494,7 +1499,7 @@ class TestLifeSmartStateManager:
 
         unique_id = generate_unique_id("SL_SW", "hub1", "dev1", "L1")
         mock_dispatcher.assert_called_once_with(
-            hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", msg
+            hass, push_signal(mock_config_entry_local.entry_id, unique_id), msg
         )
 
     @pytest.mark.asyncio
@@ -1519,7 +1524,9 @@ class TestLifeSmartStateManager:
             await hub._local_update_callback({"type": "refresh", "devices": refreshed})
 
         assert hub.devices is refreshed
-        mock_dispatcher.assert_called_once_with(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+        mock_dispatcher.assert_called_once_with(
+            hass, refresh_signal(mock_config_entry_local.entry_id)
+        )
         mock_handler.assert_not_awaited()
 
 

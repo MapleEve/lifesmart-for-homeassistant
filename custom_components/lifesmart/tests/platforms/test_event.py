@@ -17,16 +17,20 @@ from pytest_homeassistant_custom_component.common import (
 import custom_components.lifesmart.event as event_module
 from custom_components.lifesmart.core.const import (
     DOMAIN,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
     MANUFACTURER,
 )
-from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.helpers import (
+    generate_unique_id,
+    push_signal,
+    refresh_signal,
+)
 from custom_components.lifesmart.event import (
     LifeSmartEventEntityDescription,
     build_event_description,
 )
 from custom_components.lifesmart.tests.utils.helpers import (
     get_hub_id,
+    get_loaded_entry_id,
     patched_hub_setup,
 )
 from custom_components.lifesmart.tests.utils.typed_factories import (
@@ -110,7 +114,7 @@ async def _a35_loaded_entry(hass, devices, *, register_gateways=False):
 
 async def _a35_refresh(hass: HomeAssistant) -> None:
     """发全局刷新信号。"""
-    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    async_dispatcher_send(hass, refresh_signal(get_loaded_entry_id(hass)))
     await hass.async_block_till_done()
 
 
@@ -120,7 +124,7 @@ async def _a35_push(
     """向该 IO 的单实体信号推送一条扁平 IO 数据。"""
     async_dispatcher_send(
         hass,
-        f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{_a35_unique_id(device, io_key)}",
+        push_signal(get_loaded_entry_id(hass), _a35_unique_id(device, io_key)),
         payload,
     )
     await hass.async_block_till_done()

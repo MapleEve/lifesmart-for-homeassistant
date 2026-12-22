@@ -54,14 +54,17 @@ from custom_components.lifesmart.core.const import (
     CMD_TYPE_OFF,
     CMD_TYPE_ON,
     DOMAIN,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
     MANUFACTURER,
 )
 from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
     LifeSmartAuthError,
 )
-from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.core.helpers import (
+    generate_unique_id,
+    push_signal,
+    refresh_signal,
+)
 from custom_components.lifesmart.light import (
     DEFAULT_MAX_KELVIN,
     DEFAULT_MIN_KELVIN,
@@ -81,6 +84,7 @@ from custom_components.lifesmart.light import (
 
 from ..utils.helpers import (
     get_entity_unique_id,
+    get_loaded_entry_id,
     patched_hub_setup,
     resolve_test_io_command,
 )
@@ -281,7 +285,7 @@ async def _dispatch_entity_update(hass: HomeAssistant, entity_id: str, payload: 
     unique_id = get_entity_unique_id(hass, entity_id)
     async_dispatcher_send(
         hass,
-        f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}",
+        push_signal(get_loaded_entry_id(hass), unique_id),
         payload,
     )
     await hass.async_block_till_done()
@@ -295,7 +299,7 @@ async def _dispatch_io_update(
         device["devtype"], device["agt"], device["me"], io_key
     )
     async_dispatcher_send(
-        hass, f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{unique_id}", payload
+        hass, push_signal(get_loaded_entry_id(hass), unique_id), payload
     )
     await hass.async_block_till_done()
 
@@ -1413,7 +1417,7 @@ async def _a37_loaded_entry(hass, devices, client=None, *, register_gateways=Fal
 
 
 async def _a37_refresh(hass: HomeAssistant) -> None:
-    async_dispatcher_send(hass, LIFESMART_SIGNAL_UPDATE_ENTITY)
+    async_dispatcher_send(hass, refresh_signal(get_loaded_entry_id(hass)))
     await hass.async_block_till_done()
 
 

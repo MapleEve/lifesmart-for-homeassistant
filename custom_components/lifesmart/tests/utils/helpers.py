@@ -570,6 +570,19 @@ def get_attached_hub(entry):
     return entry.runtime_data
 
 
+def get_loaded_entry_id(hass) -> str:
+    """返回当前唯一已加载的 LifeSmart config entry 的 entry_id；不是恰好一个时失败。"""
+    loaded = [
+        entry
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        if entry.state is ConfigEntryState.LOADED
+    ]
+    assert (
+        len(loaded) == 1
+    ), f"应恰有一个已加载的 LifeSmart entry，实际 {len(loaded)} 个"
+    return loaded[0].entry_id
+
+
 def set_hub_devices(entry, devices):
     """把 hub 当前设备表替换为 devices。"""
     get_attached_hub(entry).get_devices.return_value = devices
@@ -765,7 +778,6 @@ def _count_sensor_entities_from_ios(sensor_ios, device_data):
             # 非通配符 IO 由 sensor 平台按映射定义创建，数据缺失由实体内部处理。
             entity_count += 1
     return entity_count
-
 
 
 def assert_platform_entity_count_matches_devices(
