@@ -1,19 +1,249 @@
 {
   "title": "LifeSmart Smart Home",
   "config": {
+    "flow_title": "LifeSmart: {name}",
     "step": {
       "user": {
-        "description": "Please enter LifeSmart server information",
+        "title": "LifeSmart Integration Setup",
+        "description": "Select how to connect to your LifeSmart hub.",
         "data": {
-          "host": "Host",
-          "port": "Port",
-          "username": "Username",
-          "password": "Password"
+          "type": "Connection type"
+        }
+      },
+      "local": {
+        "title": "LifeSmart Local Hub Setup",
+        "description": "Enter the local login credentials of your LifeSmart hub.",
+        "data": {
+          "host": "Hub LAN IP address",
+          "port": "Port (default 8888)",
+          "username": "Local username (default admin)",
+          "password": "Local password (default admin)"
+        }
+      },
+      "cloud": {
+        "title": "LifeSmart Cloud Setup (Step 1/2)",
+        "description": "Enter your LifeSmart platform credentials and select an authentication method.",
+        "data": {
+          "appkey": "Open platform App Key",
+          "apptoken": "Open platform App Token",
+          "userid": "Mobile app User ID",
+          "region": "Authorized LifeSmart server region",
+          "auth_method": "Authentication method"
+        }
+      },
+      "cloud_token": {
+        "title": "LifeSmart Cloud Setup (Step 2/2)",
+        "description": "Enter your User Token.",
+        "data": {
+          "usertoken": "User Token"
+        }
+      },
+      "cloud_password": {
+        "title": "LifeSmart Cloud Setup (Step 2/2)",
+        "description": "Enter the password of your app account. The password will be stored securely in Home Assistant and used to refresh the token.",
+        "data": {
+          "userpassword": "App account password"
+        }
+      }
+    },
+    "abort": {
+      "already_in_progress": "A configuration flow is already in progress.",
+      "reauth_successful": "Re-authentication was successful. Please reload the integration.",
+      "already_configured": "This device is already configured.",
+      "reauth_entry_not_found": "Re-authentication failed: the config entry was not found.",
+      "local_no_auth_params": "Local TCP mode does not support changing authentication parameters.",
+      "unknown_error": "An unknown error occurred. Please check the logs."
+    },
+    "error": {
+      "cannot_connect": "Connection failed. Please check your network and IP address.",
+      "invalid_auth": "Authentication failed. Please check that your credentials are correct.",
+      "unknown": "An unknown error occurred. Please check the logs.",
+      "invalid_response": "The API returned an invalid response. Please check your credentials and network.",
+      "invalid_region": "Invalid server region. Please select a valid region.",
+      "invalid_auth_method": "Invalid authentication method. Please select token or password."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "LifeSmart Integration Options",
+        "description": "Select the settings to edit for your LifeSmart integration.",
+        "menu_options": {
+          "main_params": "Main parameters",
+          "auth_params": "Authentication parameters",
+          "add_remote": "Add a remote"
+        }
+      },
+      "main_params": {
+        "title": "General Settings",
+        "description": "Configure the exclusion lists for devices and hubs.",
+        "data": {
+          "exclude": "Devices to exclude (comma separated)",
+          "exclude_agt": "Hubs to exclude (comma separated)",
+          "ai_include_agt": "Hubs to include in scenes (comma separated)",
+          "ai_include_me": "Devices to include in scenes (comma separated)"
+        }
+      },
+      "auth_params": {
+        "title": "Edit LifeSmart Authentication Parameters",
+        "description": "Update your authentication method or credentials here. This will reload the integration.",
+        "data": {
+          "auth_method": "Authentication method"
+        }
+      },
+      "auth_token": {
+        "title": "LifeSmart Hub Configuration",
+        "description": "Enter your User Token.",
+        "data": {
+          "usertoken": "User Token"
+        }
+      },
+      "auth_password": {
+        "title": "LifeSmart Hub Configuration",
+        "description": "Enter the password of your app account. The password will be stored securely in Home Assistant and used to refresh the token.",
+        "data": {
+          "userpassword": "App account password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Connection failed. Please check your network and IP address.",
+      "invalid_auth": "Authentication failed. Please check that your credentials are correct.",
+      "unknown": "An unknown error occurred. Please check the logs.",
+      "invalid_response": "The API returned an invalid response. Please check your credentials and network."
+    }
+  },
+  "services": {
+    "send_ir_keys": {
+      "name": "Send IR keys",
+      "description": "Send the specified infrared keys to a remote device.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart config entry (integration instance) to use."
+        },
+        "me": {
+          "name": "Device ID",
+          "description": "The 'me' identifier of the device that contains the infrared emitter."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub."
+        },
+        "ai": {
+          "name": "Remote ID",
+          "description": "The 'ai' identifier of the virtual remote."
+        },
+        "category": {
+          "name": "Category",
+          "description": "The category of the target device (for example 'tv')."
+        },
+        "brand": {
+          "name": "Brand",
+          "description": "The brand of the target device."
+        },
+        "keys": {
+          "name": "Keys",
+          "description": "The command keys to send (for example 'power')."
+        }
+      }
+    },
+    "send_ackeys": {
+      "name": "Send AC keys",
+      "description": "Send infrared key commands to an air conditioner.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart config entry (integration instance) to use."
+        },
+        "me": {
+          "name": "Device ID",
+          "description": "The 'me' identifier of the device that contains the infrared emitter."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub."
+        },
+        "ai": {
+          "name": "Remote ID",
+          "description": "The 'ai' identifier of the virtual remote."
+        },
+        "category": {
+          "name": "Category",
+          "description": "The category of the target device ('ac')."
+        },
+        "brand": {
+          "name": "Brand",
+          "description": "The brand of the target air conditioner."
+        },
+        "keys": {
+          "name": "Keys",
+          "description": "The command keys to send."
+        },
+        "power": {
+          "name": "Power",
+          "description": "Power state (1 for on, 0 for off)."
+        },
+        "mode": {
+          "name": "Mode",
+          "description": "Operating mode (for example cooling or heating)."
+        },
+        "temp": {
+          "name": "Temperature",
+          "description": "The temperature to set."
+        },
+        "wind": {
+          "name": "Fan speed",
+          "description": "The fan speed."
+        },
+        "swing": {
+          "name": "Swing mode",
+          "description": "The swing or vane mode."
+        }
+      }
+    },
+    "trigger_scene": {
+      "name": "Trigger scene",
+      "description": "Activate a LifeSmart scene.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart config entry (integration instance) to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub that defines the scene."
+        },
+        "id": {
+          "name": "Scene ID",
+          "description": "The identifier of the scene to trigger."
+        }
+      }
+    },
+    "press_switch": {
+      "name": "Press switch",
+      "description": "Momentarily press a switch entity (it turns off automatically after the specified time).",
+      "fields": {
+        "duration": {
+          "name": "Duration",
+          "description": "The press duration in milliseconds. Defaults to 1000 milliseconds (1 second)."
         }
       }
     }
   },
   "selector": {
+    "connection_type": {
+      "options": {
+        "local_push": "Local connection",
+        "cloud_push": "Cloud connection"
+      }
+    },
+    "auth_method": {
+      "options": {
+        "token": "User Token",
+        "password": "App account password"
+      }
+    },
     "region": {
       "options": {
         "cn0": "China VIP (cn0)",
@@ -25,122 +255,21 @@
         "apz": "Asia Pacific (APAC)",
         "auto": "Global Auto"
       }
-    }
-  },
-  "error": {
-    "api": {
-      "10001": {
-        "description": "Invalid request format",
-        "advice": "Verify JSON data structure and field types match API documentation."
-      },
-      "10002": {
-        "description": "AppKey does not exist",
-        "advice": "Check that your AppKey is correctly entered in the integration configuration."
-      },
-      "10003": {
-        "description": "HTTP GET not supported",
-        "advice": "This is a development error; this endpoint should use POST method."
-      },
-      "10004": {
-        "description": "Invalid signature",
-        "advice": "Check signature algorithm, timestamp, or credentials."
-      },
-      "10005": {
-        "description": "User not authorized",
-        "advice": "Check that your UserToken is correct, or verify authorization on the LifeSmart platform."
-      },
-      "10006": {
-        "description": "User authorization expired",
-        "advice": "UserToken has expired. Please re-authenticate in options to obtain a new token."
-      },
-      "10007": {
-        "description": "Illegal access",
-        "advice": "Your IP address may not be whitelisted. Check LifeSmart platform security settings."
-      },
-      "10008": {
-        "description": "Internal error",
-        "advice": "LifeSmart server internal error occurred. Try again later or contact support."
-      },
-      "10009": {
-        "description": "Failed to set property",
-        "advice": "Check if the device is online and supports this property, or review logs for details."
-      },
-      "10010": {
-        "description": "Illegal method",
-        "advice": "The called API method does not exist or has been deprecated."
-      },
-      "10011": {
-        "description": "Operation timeout",
-        "advice": "Network connection is unstable or LifeSmart server timed out. Check your network."
-      },
-      "10012": {
-        "description": "Username already exists",
-        "advice": "This username is already registered. Please use a different username."
-      },
-      "10013": {
-        "description": "Device not ready",
-        "advice": "The device may be offline or busy. Ensure the device is online and retry."
-      },
-      "10014": {
-        "description": "Device already registered by another account",
-        "advice": "Unbind the device from the original account before adding it."
-      },
-      "10015": {
-        "description": "Insufficient permissions",
-        "advice": "Current account lacks permissions for this operation. Contact administrator."
-      },
-      "10016": {
-        "description": "Device does not support this operation",
-        "advice": "The attempted operation is not supported by this device model. Check device docs."
-      },
-      "10017": {
-        "description": "Invalid data",
-        "advice": "The submitted parameter value or format is incorrect. Please verify."
-      },
-      "10018": {
-        "description": "GPS location access denied",
-        "advice": "Check application location permissions or geofence settings."
-      },
-      "10019": {
-        "description": "Requested object does not exist",
-        "advice": "The device ID, scene ID, etc. in the request does not exist. Check configuration."
-      },
-      "10020": {
-        "description": "Device already exists in account",
-        "advice": "This device is already in your account. No need to add it again."
-      },
-      "10022": {
-        "description": "Request address needs redirect",
-        "advice": "The API server address may have changed. Try updating the integration."
+    },
+    "unlock_method": {
+      "options": {
+        "0": "None",
+        "1": "Password",
+        "2": "Fingerprint",
+        "3": "NFC",
+        "4": "Key",
+        "5": "Remote",
+        "6": "12V signal",
+        "7": "App",
+        "8": "Bluetooth",
+        "9": "Manual",
+        "15": "Error"
       }
-    },
-    "category": {
-      "config_issues": "Configuration Issues",
-      "user_authorization": "User Authorization",
-      "security_policy": "Security Policy",
-      "permission_management": "Permission Management",
-      "server_error": "Server Error",
-      "network_issues": "Network Issues",
-      "device_operation": "Device Operation",
-      "device_management": "Device Management",
-      "data_validation": "Data Validation",
-      "method_call": "Method Call",
-      "resource_location": "Resource Location",
-      "default": "General Error"
-    },
-    "recommendation": {
-      "config_issues": "Review your integration configuration settings.",
-      "user_authorization": "Re-authenticate your LifeSmart account in integration options.",
-      "security_policy": "Check LifeSmart platform security and IP whitelist settings.",
-      "permission_management": "Contact your LifeSmart account administrator to grant required permissions.",
-      "server_error": "Wait a moment and retry. If the issue persists, contact LifeSmart support.",
-      "network_issues": "Verify your network connection and LifeSmart server accessibility.",
-      "device_operation": "Ensure the device is online and supports the attempted operation.",
-      "device_management": "Check device registration status on the LifeSmart platform.",
-      "data_validation": "Verify the data format and values match the API requirements.",
-      "method_call": "This API method is not available. Check for integration updates.",
-      "resource_location": "The requested resource was not found. Verify IDs in configuration.",
-      "default": "Check the logs for detailed error information or contact the developer."
     }
   },
   "exceptions": {

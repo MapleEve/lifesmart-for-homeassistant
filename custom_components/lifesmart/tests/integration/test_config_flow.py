@@ -11,6 +11,8 @@
 """
 
 import asyncio
+import json
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -44,6 +46,7 @@ from custom_components.lifesmart.core.const import (
     CONF_LIFESMART_USERID,
     CONF_LIFESMART_USERPASSWORD,
     CONF_LIFESMART_USERTOKEN,
+    DEFAULT_LOCAL_PORT,
     DOMAIN,
 )
 from custom_components.lifesmart.core.exceptions import LifeSmartAuthError
@@ -1080,9 +1083,6 @@ class TestConfigFlowErrorPaths:
             mock_instance.async_get_all_devices = AsyncMock(return_value=[])
 
             from custom_components.lifesmart.config_flow import validate_input
-            from homeassistant.exceptions import (
-                ConfigEntryNotReady,
-            )
 
             test_data = {
                 CONF_LIFESMART_APPKEY: "test_key",
@@ -1092,10 +1092,8 @@ class TestConfigFlowErrorPaths:
                 CONF_LIFESMART_AUTH_METHOD: "password",
             }
 
-            # ConfigEntryAuthFailed会被包装为ConfigEntryNotReady，这是正确的行为
-            with pytest.raises(
-                ConfigEntryNotReady, match="Unknown error during validation"
-            ):
+            # 登录没有返回结果属于认证失败，不能变成连接失败
+            with pytest.raises(ConfigEntryAuthFailed, match="invalid_auth"):
                 await validate_input(hass, test_data)
 
     @pytest.mark.asyncio
@@ -1345,3 +1343,338 @@ class TestConfigFlowErrorPaths:
             assert result["type"] in [FlowResultType.CREATE_ENTRY, FlowResultType.ABORT]
             if result["type"] == FlowResultType.ABORT:
                 assert result["reason"] == "already_configured"
+
+
+# ==================== 配置流缺陷回归测试 ====================
+
+
+INTEGRATION_DIR = Path(__file__).parents[2]
+
+LOGIN_RESPONSE = {
+    "code": "success",
+    "userid": DEFAULT_TEST_VALUES["userid"],
+    "usertoken": CONFIG_FLOW_TEST_VALUES["new_token"],
+    "rgn": DEFAULT_TEST_VALUES["region"],
+}
+
+EXISTING_OPTIONS = {
+    CONF_EXCLUDE_ITEMS: "dev1,dev2",
+    CONF_EXCLUDE_AGTS: "hub1",
+    "remotes": {"tv_BrandA_001": {"name": "TV"}},
+}
+
+
+@pytest.fixture
+def mock_client():
+    """只替换配置流里的云端客户端，validate_input 的真实逻辑照常运行。"""
+    with patch(
+        "custom_components.lifesmart.config_flow.LifeSmartOpenAPIClient"
+    ) as client_cls:
+        client = client_cls.return_value
+        client.login_async = AsyncMock(return_value=dict(LOGIN_RESPONSE))
+        client.async_get_all_devices = AsyncMock(return_value=[])
+        client.get_ir_categories_async = AsyncMock(return_value=["tv"])
+        client.get_ir_brands_async = AsyncMock(return_value={"BrandA": 1})
+        client.get_ir_remote_indexes_async = AsyncMock(return_value=["001", "002"])
+        yield client_cls
+
+
+def _add_cloud_entry(hass: HomeAssistant, **data) -> MockConfigEntry:
+    """添加界面建立的云端条目：不含连接类型键，带已有选项。"""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            **MOCK_CLOUD_CREDENTIALS,
+            CONF_LIFESMART_USERTOKEN: CONFIG_FLOW_TEST_VALUES["existing_token"],
+            CONF_LIFESMART_AUTH_METHOD: "token",
+            **data,
+        },
+        options=json.loads(json.dumps(EXISTING_OPTIONS)),
+        unique_id=MOCK_CLOUD_CREDENTIALS[CONF_LIFESMART_USERID],
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def _submit_cloud_credentials(hass: HomeAssistant, method: str, secret: dict):
+    """走完新建云端条目的流程，返回提交凭据后的结果。"""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_TYPE: config_entries.CONN_CLASS_CLOUD_PUSH}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {**MOCK_CLOUD_CREDENTIALS, CONF_LIFESMART_AUTH_METHOD: method},
+    )
+    return await hass.config_entries.flow.async_configure(result["flow_id"], secret)
+
+
+async def _submit_options_auth(
+    hass: HomeAssistant, entry: MockConfigEntry, method: str, secret: dict
+):
+    """在选项里更新认证，返回提交凭据后的结果。"""
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "auth_params"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_LIFESMART_AUTH_METHOD: method}
+    )
+    return await hass.config_entries.options.async_configure(result["flow_id"], secret)
+
+
+AUTH_METHOD_CASES = [
+    pytest.param("token", {CONF_LIFESMART_USERTOKEN: "fresh"}, id="token"),
+    pytest.param("password", {CONF_LIFESMART_USERPASSWORD: "pw"}, id="password"),
+]
+
+
+class TestOptionsRegression:
+    """选项菜单、认证更新与遥控器保存。"""
+
+    @pytest.mark.asyncio
+    async def test_entry_without_type_shows_full_menu(self, hass: HomeAssistant):
+        """没有类型键的云端条目显示完整菜单。"""
+        entry = _add_cloud_entry(hass)
+        assert CONF_TYPE not in entry.data
+
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+
+        assert result["type"] == FlowResultType.MENU
+        assert result["menu_options"] == ["main_params", "auth_params", "add_remote"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("method, secret", AUTH_METHOD_CASES)
+    async def test_auth_update_keeps_other_options(
+        self, hass: HomeAssistant, mock_client, method, secret
+    ):
+        """在选项里更新认证只改凭据，其他选项不变。"""
+        entry = _add_cloud_entry(hass)
+
+        result = await _submit_options_auth(hass, entry, method, secret)
+
+        assert result["type"] == FlowResultType.CREATE_ENTRY
+        assert entry.data[CONF_LIFESMART_AUTH_METHOD] == method
+        assert dict(entry.options) == EXISTING_OPTIONS
+
+    @pytest.mark.asyncio
+    async def test_two_remotes_added_in_a_row_are_saved(
+        self, hass: HomeAssistant, mock_client
+    ):
+        """连续添加两个遥控器，每次都触发条目更新，两个都保存。"""
+        entry = _add_cloud_entry(hass)
+        hass.config_entries.async_update_entry(entry, options={})
+        listener = AsyncMock()
+        entry.add_update_listener(listener)
+
+        for count, idx in enumerate(("001", "002"), start=1):
+            before = entry.options.get("remotes")
+            before_keys = set(before or {})
+            result = await hass.config_entries.options.async_init(entry.entry_id)
+            for user_input in (
+                {"next_step_id": "add_remote"},
+                {"remote_name": f"TV {idx}", "hub_id": "agt", "device_id": "me"},
+                {"category": "tv"},
+                {"brand": "BrandA"},
+                {"idx": idx},
+            ):
+                result = await hass.config_entries.options.async_configure(
+                    result["flow_id"], user_input
+                )
+            await hass.async_block_till_done()
+
+            assert result["type"] == FlowResultType.CREATE_ENTRY
+            # HA 只在判断选项有变化时才保存并通知监听器
+            assert listener.await_count == count
+            assert set(before or {}) == before_keys, "不能就地修改条目的原选项"
+
+        assert set(entry.options["remotes"]) == {"tv_BrandA_001", "tv_BrandA_002"}
+        assert entry.options["remotes"]["tv_BrandA_002"]["name"] == "TV 002"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("method, secret", AUTH_METHOD_CASES)
+    async def test_auth_failure_shows_invalid_auth(
+        self, hass: HomeAssistant, mock_client, method, secret
+    ):
+        """选项里认证失败显示认证失败，条目不变。"""
+        entry = _add_cloud_entry(hass)
+        error = LifeSmartAuthError("服务端说明", 10005)
+        mock_client.return_value.login_async.side_effect = error
+        mock_client.return_value.async_get_all_devices.side_effect = error
+
+        result = await _submit_options_auth(hass, entry, method, secret)
+
+        assert result["type"] == FlowResultType.FORM
+        assert result["errors"] == {"base": "invalid_auth"}
+        assert (
+            entry.data[CONF_LIFESMART_USERTOKEN]
+            == CONFIG_FLOW_TEST_VALUES["existing_token"]
+        )
+        assert dict(entry.options) == EXISTING_OPTIONS
+
+
+class TestPasswordToTokenRegression:
+    """从密码改为令牌时不再使用旧密码。"""
+
+    @pytest.mark.asyncio
+    async def test_options_switch_to_token_drops_old_password(
+        self, hass: HomeAssistant, mock_client
+    ):
+        """选项里改为令牌：不登录，条目不再保存旧密码。"""
+        entry = _add_cloud_entry(
+            hass,
+            **{
+                CONF_LIFESMART_AUTH_METHOD: "password",
+                CONF_LIFESMART_USERPASSWORD: "old_password",
+            },
+        )
+        mock_client.return_value.login_async.side_effect = LifeSmartAuthError("旧密码")
+
+        result = await _submit_options_auth(
+            hass, entry, "token", {CONF_LIFESMART_USERTOKEN: "fresh"}
+        )
+
+        assert result["type"] == FlowResultType.CREATE_ENTRY
+        mock_client.return_value.login_async.assert_not_awaited()
+        assert mock_client.call_args.kwargs["user_password"] is None
+        assert entry.data[CONF_LIFESMART_USERTOKEN] == "fresh"
+        assert CONF_LIFESMART_USERPASSWORD not in entry.data
+
+    @pytest.mark.asyncio
+    async def test_reauth_switch_to_token_drops_old_password(
+        self, hass: HomeAssistant, mock_client
+    ):
+        """重新认证改为令牌：不登录，条目不再保存旧密码。"""
+        entry = _add_cloud_entry(
+            hass,
+            **{
+                CONF_LIFESMART_AUTH_METHOD: "password",
+                CONF_LIFESMART_USERPASSWORD: "old_password",
+            },
+        )
+        mock_client.return_value.login_async.side_effect = LifeSmartAuthError("旧密码")
+
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={
+                "source": config_entries.SOURCE_REAUTH,
+                "entry_id": entry.entry_id,
+            },
+            data=entry.data,
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {**MOCK_CLOUD_CREDENTIALS, CONF_LIFESMART_AUTH_METHOD: "token"},
+        )
+        with patch(
+            "homeassistant.config_entries.ConfigEntries.async_reload", return_value=True
+        ):
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_LIFESMART_USERTOKEN: "fresh"}
+            )
+
+        assert result["type"] == FlowResultType.ABORT
+        assert result["reason"] == "reauth_successful"
+        mock_client.return_value.login_async.assert_not_awaited()
+        assert entry.data[CONF_LIFESMART_USERTOKEN] == "fresh"
+        assert CONF_LIFESMART_USERPASSWORD not in entry.data
+
+
+class TestCloudAuthRegression:
+    """新建云端条目时的认证结果。"""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("method, secret", AUTH_METHOD_CASES)
+    async def test_auth_failure_shows_invalid_auth(
+        self, hass: HomeAssistant, mock_client, method, secret
+    ):
+        """认证失败显示认证失败，而不是未知错误或连接失败。"""
+        error = LifeSmartAuthError("服务端说明", 10005)
+        mock_client.return_value.login_async.side_effect = error
+        mock_client.return_value.async_get_all_devices.side_effect = error
+
+        result = await _submit_cloud_credentials(hass, method, secret)
+
+        assert result["type"] == FlowResultType.FORM
+        assert result["step_id"] == f"cloud_{method}"
+        assert result["errors"] == {"base": "invalid_auth"}
+
+    @pytest.mark.asyncio
+    async def test_login_without_rgn_shows_invalid_response(
+        self, hass: HomeAssistant, mock_client
+    ):
+        """登录响应缺少 rgn 时显示已有的“无效响应”提示。"""
+        mock_client.return_value.login_async.return_value = {"usertoken": "fresh"}
+
+        result = await _submit_cloud_credentials(
+            hass, "password", {CONF_LIFESMART_USERPASSWORD: "pw"}
+        )
+
+        assert result["errors"] == {"base": "invalid_response"}
+
+    @pytest.mark.asyncio
+    async def test_password_login_still_creates_entry(
+        self, hass: HomeAssistant, mock_client
+    ):
+        """密码登录经真实 validate_input 建立条目，保留密码与新令牌。"""
+        result = await _submit_cloud_credentials(
+            hass, "password", {CONF_LIFESMART_USERPASSWORD: "pw"}
+        )
+
+        assert result["type"] == FlowResultType.CREATE_ENTRY
+        mock_client.return_value.login_async.assert_awaited_once()
+        assert result["data"][CONF_LIFESMART_AUTH_METHOD] == "password"
+        assert result["data"][CONF_LIFESMART_USERPASSWORD] == "pw"
+        assert (
+            result["data"][CONF_LIFESMART_USERTOKEN]
+            == CONFIG_FLOW_TEST_VALUES["new_token"]
+        )
+
+
+@pytest.mark.asyncio
+async def test_local_form_default_port(hass: HomeAssistant):
+    """本地表单的默认端口与文案、常量一致，为 8888。"""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_TYPE: config_entries.CONN_CLASS_LOCAL_PUSH}
+    )
+
+    port = next(key for key in result["data_schema"].schema if key == CONF_PORT)
+    assert port.default() == DEFAULT_LOCAL_PORT == 8888
+
+
+def _translation_keys(node: dict, prefix: str = "") -> set[str]:
+    """返回翻译文件中全部文案的完整键。"""
+    keys: set[str] = set()
+    for key, value in node.items():
+        if isinstance(value, dict):
+            keys |= _translation_keys(value, f"{prefix}{key}.")
+        else:
+            keys.add(f"{prefix}{key}")
+    return keys
+
+
+def test_english_translation_is_complete():
+    """英文翻译覆盖简体中文的键；顶层 error 不被 hassfest 接受，不放进英文。"""
+    english, chinese = (
+        json.loads(
+            (INTEGRATION_DIR / "translations" / name).read_text(encoding="utf-8")
+        )
+        for name in ("en.json", "zh-Hans.json")
+    )
+    chinese.pop("error", None)
+
+    assert "error" not in english
+    assert _translation_keys(chinese) - _translation_keys(english) == set()
+
+
+def test_manifest_has_no_diagnostics_key():
+    """hassfest 的 manifest 规则不接受 diagnostics 键。"""
+    manifest = json.loads(
+        (INTEGRATION_DIR / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert "diagnostics" not in manifest
