@@ -13,7 +13,6 @@
 - 符合Clean Architecture原则
 """
 
-import logging
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -21,8 +20,9 @@ from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 
 from ...config.alm_config import ALM_BIT_CONFIG, get_alm_bit_config
 from ...config.lock_event_config import EVTLO_DATA_CONFIG
+from ...log_redaction import get_logger
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 
 @dataclass

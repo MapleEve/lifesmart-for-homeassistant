@@ -7,7 +7,6 @@
 
 import gzip
 import json
-import logging
 import struct
 from collections import OrderedDict
 from io import BytesIO
@@ -18,8 +17,9 @@ from ..const import (
     CMD_TYPE_SET_RAW_ON,
     SUBDEVICE_INDEX_KEY,
 )
+from ..log_redaction import get_logger
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 
 class LSEncoder(json.JSONEncoder):

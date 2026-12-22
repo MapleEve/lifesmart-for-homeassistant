@@ -10,7 +10,6 @@ LifeSmart 集成的业务协调辅助函数模块。
 - 保留业务协调和实体生成功能
 """
 
-import logging
 import re
 
 from homeassistant.const import Platform
@@ -22,11 +21,12 @@ from .const import (
     DEVICE_TYPE_KEY,
     DEVICE_DATA_KEY,
 )
+from .log_redaction import get_logger
 from .platform import get_device_platform_mapping
 
 # 从 data.conversion 导入兼容性函数
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 
 # ====================================================================

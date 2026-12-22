@@ -6,7 +6,6 @@
 由 @MapleEve 创建。
 """
 
-import logging
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -18,9 +17,10 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .core.const import DOMAIN, MANUFACTURER
 from .core.exceptions import LifeSmartAPIError
 from .core.hub import LifeSmartConfigEntry
+from .core.log_redaction import get_logger
 from .entity import LifeSmartEntity
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 PARALLEL_UPDATES = 0
 

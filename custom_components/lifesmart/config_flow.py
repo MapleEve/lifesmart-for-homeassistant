@@ -1,5 +1,4 @@
 import asyncio
-import logging
 from typing import Any
 
 import voluptuous as vol
@@ -37,9 +36,10 @@ from .core.const import (
 )
 from .core.error_mapping import get_error_advice
 from .core.exceptions import LifeSmartAuthError
+from .core.log_redaction import get_logger
 from .core.platform.platform_detection import safe_get
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 
 async def validate_input(hass: HomeAssistant, data: dict[str, Any]):

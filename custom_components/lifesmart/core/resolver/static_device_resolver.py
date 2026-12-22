@@ -9,13 +9,14 @@
 - 完全可预测的解析结果
 """
 
-import logging
 import re
 from typing import Dict, Any, Optional, List
 from dataclasses import dataclass
 from enum import Enum
 
-_LOGGER = logging.getLogger(__name__)
+from ..log_redaction import get_logger
+
+_LOGGER = get_logger(__name__)
 
 
 class ResolutionStatus(Enum):

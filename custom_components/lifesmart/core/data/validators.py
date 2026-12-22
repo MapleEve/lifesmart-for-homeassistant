@@ -5,10 +5,11 @@ Data Validation Module - 数据验证模块
 由 @MapleEve 初始创建和维护
 """
 
-import logging
 from typing import Any
 
-_LOGGER = logging.getLogger(__name__)
+from ..log_redaction import get_logger
+
+_LOGGER = get_logger(__name__)
 
 
 def validate_io_data(io_data: dict[str, Any]) -> bool:

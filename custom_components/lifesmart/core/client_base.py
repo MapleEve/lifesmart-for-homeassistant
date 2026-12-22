@@ -139,7 +139,6 @@ LifeSmart 客户端抽象基类模块 (Abstract Base Class Module)
 - 为所有客户端提供一个统一、稳定的接口，便于上层平台（light, cover, climate等）调用。
 """
 
-import logging
 from abc import ABC, abstractmethod
 from typing import Any
 
@@ -153,13 +152,14 @@ from .config.device_specs import (
     REVERSE_LIFESMART_CP_AIR_HVAC_MODE_MAP,
     REVERSE_LIFESMART_HVAC_MODE_MAP,
 )
+from .log_redaction import get_logger
 from .platform.platform_detection import (
     is_cover,
     get_device_effective_type,
 )
 from .resolver import get_device_resolver
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 # 常量定义
 COVER_PLATFORM_NOT_SUPPORTED = "设备不支持cover平台操作"

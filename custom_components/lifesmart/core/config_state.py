@@ -14,7 +14,6 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Any, Dict, Optional
 from dataclasses import dataclass, field
 
@@ -28,10 +27,11 @@ from .const import (
     CONF_LIFESMART_AUTH_METHOD,
     LIFESMART_REGION_OPTIONS,
 )
+from .log_redaction import get_logger
 
 from homeassistant.const import CONF_REGION
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 
 @dataclass

@@ -10,12 +10,12 @@
 - IO口配置正确性
 """
 
-import logging
 from typing import Dict, List, Any, Tuple
 
 from ..const import SUPPORTED_PLATFORMS
+from ..log_redaction import get_logger
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 
 class ValidationResult:

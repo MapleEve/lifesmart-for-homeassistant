@@ -7,7 +7,6 @@
 
 import hashlib
 import json
-import logging
 import time
 from typing import Any, Optional
 
@@ -27,8 +26,9 @@ from ..const import (
 )
 from ..error_mapping import get_error_advice
 from ..exceptions import LifeSmartAPIError, LifeSmartAuthError
+from ..log_redaction import get_logger
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 _IR_CATALOG_FIXED_IDENTITY = "10001"
 _IR_CATALOG_METHODS = {

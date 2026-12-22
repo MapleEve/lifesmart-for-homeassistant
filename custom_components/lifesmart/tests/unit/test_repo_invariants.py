@@ -320,6 +320,86 @@ def check_no_resurrected_legacy_symbols(package_root: Path = PACKAGE_ROOT) -> No
         )
 
 
+LOG_REDACTION_MODULE = "core/log_redaction.py"
+
+
+def _find_unredacted_logger_violations(source: str, label: str) -> list[str]:
+    """Find loggers that bypass core/log_redaction.py get_logger()."""
+    tree = ast.parse(source, filename=label)
+    hint = "(use get_logger(__name__) from core/log_redaction.py)"
+    violations: list[str] = []
+
+    def _add(node: ast.AST, what: str) -> None:
+        violations.append(f"{label}:{node.lineno}: {what} {hint}")
+
+    def _is_logger_name(name: str) -> bool:
+        return name.lower().endswith("logger")
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split(".")[0] == "logging":
+                    _add(node, f"import {alias.name}")
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level == 0 and module.split(".")[0] == "logging":
+                _add(node, f"from {module} import ...")
+                continue
+            for alias in node.names:
+                bound = alias.asname or alias.name
+                if "get_logger" in (alias.name, bound):
+                    if (
+                        module.split(".")[-1] != "log_redaction"
+                        or alias.name != "get_logger"
+                    ):
+                        _add(node, f"get_logger imported from {module or '.'}")
+                elif alias.name == "logging" or _is_logger_name(bound):
+                    _add(node, f"from {module or '.'} import {alias.name}")
+        elif isinstance(node, ast.Attribute) and node.attr in ("getLogger", "getChild"):
+            _add(node, f".{node.attr}")
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name == "get_logger":
+                _add(node, "local get_logger definition")
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names = [
+                target.id if isinstance(target, ast.Name) else target.attr
+                for target in targets
+                if isinstance(target, (ast.Name, ast.Attribute))
+            ]
+            is_get_logger = (
+                isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Name)
+                and node.value.func.id == "get_logger"
+            )
+            if any(map(_is_logger_name, names)) and not is_get_logger:
+                _add(node, f"{', '.join(names)} not created by get_logger()")
+            elif "get_logger" in names:
+                _add(node, "get_logger rebound")
+    return violations
+
+
+def check_all_loggers_use_redaction(package_root: Path = PACKAGE_ROOT) -> None:
+    """Assert every production logger is created by the redacting entry point."""
+    violations: list[str] = []
+    logger_modules = 0
+    for path in sorted(package_root.rglob("*.py")):
+        relative = path.relative_to(package_root)
+        if (
+            EXCLUDED_DIR_PARTS.intersection(relative.parts)
+            or relative.as_posix() == LOG_REDACTION_MODULE
+        ):
+            continue
+        source = path.read_text(encoding="utf-8")
+        logger_modules += "get_logger(__name__)" in source
+        violations.extend(_find_unredacted_logger_violations(source, str(relative)))
+    if violations:
+        raise AssertionError(
+            "Production logger(s) bypass log redaction:\n" + "\n".join(violations)
+        )
+    assert logger_modules, "No production module uses get_logger(__name__)"
+
+
 def test_all_spec_processor_types_match_ratchet() -> None:
     """Full-tree processor_type ratchet across all 126 devices."""
     check_all_spec_processor_types(_load_unmutated_device_specs())
@@ -392,3 +472,41 @@ def test_legacy_symbol_guard_rejects_violations(snippet: str, expected: str) -> 
     violations = _find_legacy_symbol_violations(snippet, "synthetic.py")
     assert violations
     assert expected in violations[0]
+
+
+def test_all_production_loggers_use_redaction() -> None:
+    """AST guard: production loggers all come from core/log_redaction.py."""
+    check_all_loggers_use_redaction()
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "import logging\n",
+        "import logging as log\n",
+        "import logging.handlers\n",
+        "from logging import getLogger\n",
+        "from homeassistant.util import logging\n",
+        "x = something.getLogger('a')\n",
+        "x = _LOGGER.getChild('a')\n",
+        "from homeassistant.components.sensor import _LOGGER\n",
+        "from .other import get_logger\n",
+        "from .core.log_redaction import redact_text as get_logger\n",
+        "def get_logger(name):\n    return name\n",
+        "get_logger = str\n",
+        "_LOGGER = make('a')\n",
+        "self.logger: Any = make('a')\n",
+    ],
+)
+def test_logger_guard_rejects_violations(snippet: str) -> None:
+    """Negative test: loggers bypassing the redacting entry point fail RED."""
+    assert _find_unredacted_logger_violations(snippet, "synthetic.py")
+
+
+def test_logger_guard_accepts_redacting_entry_point() -> None:
+    """The documented pattern passes the guard."""
+    snippet = (
+        "from .core.log_redaction import get_logger\n"
+        "_LOGGER = get_logger(__name__)\n"
+    )
+    assert _find_unredacted_logger_violations(snippet, "synthetic.py") == []

@@ -8,13 +8,13 @@ ExtendedStaticConfigPreprocessor - 设备规格到静态配置的预处理器
 """
 
 import ast
-import logging
 import re
 from typing import Dict, Any
 
+from ..log_redaction import get_logger
 from .specs.command_types import CMD_TYPE_OFF, CMD_TYPE_ON
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 # VIRTUAL_TEST 是显式测试条目，不进静态配置。
 _EXPLICIT_TEST_ONLY_NON_DEVICE_ENTRIES = frozenset({"VIRTUAL_TEST"})
