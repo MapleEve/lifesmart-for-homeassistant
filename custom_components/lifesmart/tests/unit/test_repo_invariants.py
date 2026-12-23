@@ -35,6 +35,7 @@ PLATFORM_KEYS = frozenset(
         "number",
         "remote",
         "scene",
+        "select",
         "sensor",
         "siren",
         "switch",
@@ -232,11 +233,14 @@ def check_all_spec_command_types(
     """Assert every command type in all specs is an int CMD_TYPE_* constant."""
     invalid: set[tuple[str, str, str, Any]] = set()
     for devtype, path, cmd_name, cmd_cfg in _iter_all_spec_commands(specs_data):
-        if not isinstance(cmd_cfg, dict) or "type" not in cmd_cfg:
+        if not isinstance(cmd_cfg, dict):
             continue
-        cmd_type = cmd_cfg["type"]
-        if type(cmd_type) is not int or cmd_type not in VALID_CMD_TYPES:
-            invalid.add((devtype, path, cmd_name, cmd_type))
+        for key in ("type", "fallback_type"):
+            if key not in cmd_cfg:
+                continue
+            cmd_type = cmd_cfg[key]
+            if type(cmd_type) is not int or cmd_type not in VALID_CMD_TYPES:
+                invalid.add((devtype, path, cmd_name, cmd_type))
 
     new_invalid = sorted(invalid - ratchet, key=str)
     if new_invalid:
@@ -449,6 +453,16 @@ def test_command_type_check_rejects_invalid_type(bad_type: Any) -> None:
     mutated["SL_OL"]["platforms"]["switch"]["io_configs"]["O"]["commands"]["on"][
         "type"
     ] = bad_type
+    with pytest.raises(AssertionError, match="Invalid command type"):
+        check_all_spec_command_types(mutated)
+
+
+def test_command_type_check_rejects_invalid_fallback_type() -> None:
+    """Negative test: a non-const fallback_type fails RED."""
+    mutated = copy.deepcopy(_load_unmutated_device_specs())
+    mutated["V_AIR_P"]["platforms"]["climate"]["io_configs"]["MODE"]["commands"][
+        "set_mode"
+    ]["fallback_type"] = 0x99
     with pytest.raises(AssertionError, match="Invalid command type"):
         check_all_spec_command_types(mutated)
 

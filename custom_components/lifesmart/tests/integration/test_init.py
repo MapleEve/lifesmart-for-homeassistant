@@ -1933,12 +1933,19 @@ class TestSpecProcessorTypePlatformLoading:
         [
             # SL_NATURE climate_mode：p72 阀门 P2/P3（PM 裁决保留为 type_bit_0_switch）
             (GEN2_DEVICE_FACTORIES["SL_NATURE"], "binary_sensor", {"P2", "P3"}),
-            # SL_NATURE climate_mode：p72 当前温度 P4 同时作为独立传感器
-            (GEN2_DEVICE_FACTORIES["SL_NATURE"], "sensor", {"P4"}),
+            # SL_NATURE climate_mode：p72 当前温度 P4 同时作为独立传感器，p73 当前风速 P10
+            (GEN2_DEVICE_FACTORIES["SL_NATURE"], "sensor", {"P4", "P10"}),
+            # SL_NATURE climate_mode：p72 CFG 配置 P6 可写
+            (GEN2_DEVICE_FACTORIES["SL_NATURE"], "select", {"P6"}),
             # SL_NATURE switch_mode：p74（2.14.2）只有 P5，sensor P4 已删除
             (create_nature_switch_panel, "sensor", {"P5"}),
         ],
-        ids=["climate_mode", "climate_mode_sensor", "switch_mode"],
+        ids=[
+            "climate_mode",
+            "climate_mode_sensor",
+            "climate_mode_select",
+            "switch_mode",
+        ],
     )
     async def test_sl_nature_modes_load_binary_sensor_and_sensor_platforms(
         self,

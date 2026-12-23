@@ -26,6 +26,24 @@ def test_direct_lookup_and_type_classification_use_real_mapping_data():
     assert mapping.is_versioned_device("V_AIR_P") is False
 
 
+def test_v_fresh_p_versions_follow_spec_appendix_3_6():
+    """规格书第 90-91 页：V_FRESH_P 的 ver、编号与第三方设备型号。"""
+    assert {
+        version: (info["code"], info["model"])
+        for version, info in mapping.THIRD_PARTY_DEVICES["V_FRESH_P"].items()
+    } == {
+        "0.0.0.3": ("000003", "KV11_RTU"),
+        "0.0.0.8": ("000008", "CA-S2"),
+        "0.0.0.9": ("000009", "TJ802"),
+        "0.0.0.14": ("00000E", "ECSEAL-610X"),
+        "0.0.0.16": ("000010", "FY-RS15ZDP2C"),
+        "0.0.0.20": ("000014", "Q-TOUCH-E"),
+        "0.0.0.22": ("000016", "NAVIEN-TAC550"),
+        "0.0.0.23": ("000017", "KD-1-E"),
+        "0.0.0.31": ("00001F", "CLP5DO"),
+    }
+
+
 def test_support_info_defaults_unknown_levels_and_preserves_flags():
     community = mapping.get_device_support_info({})
     assert community["support_level"] == "community"

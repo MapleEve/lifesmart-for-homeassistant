@@ -1123,8 +1123,8 @@ class TestClimateControlHelpers:
             (
                 "SL_CP_DN",
                 18.0,
-                ("P3", 206, 180),
-            ),  # 使用映射配置的type=0xCE (206)
+                ("P3", 255, 180),
+            ),  # 规格书第 55 页：type 保持当前值，数据里为 0xFF (255)
             (
                 "SL_FCU",
                 22.0,
@@ -1192,8 +1192,8 @@ class TestClimateControlHelpers:
                 "SL_TR_ACIPM",
                 FAN_MEDIUM,
                 0,
-                ("P2", 206, 2),
-            ),  # 使用映射配置 type=0xCE (206)
+                ("P2", 0x90, 2),
+            ),  # 规格书第 55 页：type 保持当前值，数据里为 0x90
             (
                 "SL_NATURE",
                 FAN_HIGH,

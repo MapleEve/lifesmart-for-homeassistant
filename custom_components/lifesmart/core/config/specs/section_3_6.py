@@ -2,7 +2,8 @@
 
 仓库规格 md「### 3.6 第三方设备通过控制器接入列表」一节的设备规格；PDF v2.32 第 90 页
 对 V_SZJSXR_P、V_T8600_P 标注「该规格属性参考 V_AIR_P」，二者的 climate 配置与
-2.9.1 的 V_AIR_P 结构一致，每台设备各自构造全新的 dict。
+2.9.1 的 V_AIR_P 结构一致，每台设备各自构造全新的 dict。命令 type 与温度范围的依据
+同 2.9.1。
 """
 
 from typing import Any, Final
@@ -32,7 +33,7 @@ def _v_air_p_climate_config() -> dict[str, Any]:
         "temperature": {
             "target_io": "tT",
             "current_io": "T",
-            "range": [16, 30],
+            "range": [10, 35],
             "precision": 0.1,
         },
         "fan_modes": {
@@ -66,7 +67,8 @@ def _v_air_p_climate_ios() -> dict[str, dict[str, Any]]:
             "processor_type": "direct_value",
             "commands": {
                 "set_mode": {
-                    "type": CMD_TYPE_SET_CONFIG,
+                    "type_from_state": True,
+                    "fallback_type": CMD_TYPE_SET_CONFIG,
                 },
             },
         },
@@ -76,7 +78,8 @@ def _v_air_p_climate_ios() -> dict[str, dict[str, Any]]:
             "processor_type": "direct_value",
             "commands": {
                 "set_fan_speed": {
-                    "type": CMD_TYPE_SET_CONFIG,
+                    "type_from_state": True,
+                    "fallback_type": CMD_TYPE_SET_CONFIG,
                     "fan_modes": {"low": 15, "medium": 45, "high": 75},
                 },
             },
@@ -88,7 +91,8 @@ def _v_air_p_climate_ios() -> dict[str, dict[str, Any]]:
             "unit_of_measurement": "°C",
             "commands": {
                 "set_temperature": {
-                    "type": CMD_TYPE_SET_TEMP_DECIMAL,
+                    "type_from_state": True,
+                    "fallback_type": CMD_TYPE_SET_TEMP_DECIMAL,
                 },
             },
         },

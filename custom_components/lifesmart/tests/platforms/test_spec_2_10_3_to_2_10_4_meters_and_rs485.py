@@ -21,10 +21,10 @@ p85（附录 3.4 IEEE754 例值 1024913643 → 0.03685085102915764）、p86-p88�
 - 下发断言 mock_client.async_send_single_command 的 (agt, me, idx, type, val)；
 - 〔基线〕V_485_P 的 Lx、EEx、EPx、EPFx、EFx、EIx、EVx 的 x 取值为数字：设备配置里的
   L*、EE*、EP*、EPF*、EF*、EI*、EV* 只按设备数据里实际存在的纯 ASCII 数字后缀 IO 展开
-  （switch.py:134-158、sensor.py:120-143、platform_detection.py:360-393），不匹配无后缀
+  （switch.py 与 sensor.py 的 async_setup_entry、platform_detection.py:360-393），不匹配无后缀
   的精确键（EP）与带字母后缀的 IO（EPF1）；精确键先于通配符建实体，每个 IO 只建一次，
   因此 switch 为 O 与 L1，sensor 为 26 个，没有字面量 L* 实体；
-- 〔配置〕sensor 的 PMx 含小写 x，sensor.py:129-130 经 expand_wildcard_ios 退回精确匹配
+- 〔配置〕sensor 的 PMx 含小写 x，sensor.py 经 expand_wildcard_ios 退回精确匹配
   （platform_detection.py:380-381），设备数据没有 PMx 时不出实体；
 - 〔基线〕p65-p67「v值可以直接使用，若不存在v值，则需要手动转换」：IEEE754 处理器（P1、
   EE、EE1、EP、EP1）先取 v，缺 v 才按 val 解码；v 为布尔或非有限、无 v 时解码为 NaN 或
@@ -1034,7 +1034,7 @@ class TestRs485Switches:
     ):
         """W7 L* 展开为数据里的 L1，不注册字面量 L* 实体：switch 的 IO 键恰为 O 与 L1。
 
-        〔基线〕p66 Lx（x 取值为数字）为第 x 位开关；〔配置〕switch.py:134-158 按设备数据
+        〔基线〕p66 Lx（x 取值为数字）为第 x 位开关；〔配置〕switch.py 按设备数据
         展开通配符。
         """
         device = _find_device(devices, RS485)
@@ -1128,7 +1128,7 @@ class TestSparseData:
 
         〔基线〕p66-p67 Lx、EEx、EPx、EVx 的 x 取值为数字；〔配置〕EE*、EP*、EV* 按数据
         展开出 EE2、EP2、EV2，EPF*、EF*、EI* 没有数据则不展开；PMx 含小写 x，数据里
-        没有就不出实体（sensor.py:129-130）。
+        没有就不出实体（sensor.py 的 async_setup_entry）。
         """
         registry = er.async_get(hass)
         exact = [

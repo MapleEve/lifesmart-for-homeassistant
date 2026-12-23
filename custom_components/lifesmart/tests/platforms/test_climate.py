@@ -1,7 +1,7 @@
 """LifeSmart climate 平台测试：描述构造、状态解析、命令下发与错误映射。
 
-设备依据规格书 v2.32：SL_TR_ACIPM（第 54-55 页）、SL_CP_DN（第 56 页）、
-SL_CP_AIR（第 57 页）、SL_NATURE（第 72-73 页）、SL_FCU（第 74-76 页）。
+设备依据规格书 v2.32：V_AIR_P（第 54 页）、SL_TR_ACIPM（第 54-55 页）、SL_CP_DN
+（第 55-56 页）、SL_CP_AIR（第 57 页）、SL_NATURE（第 72-73 页）、SL_FCU（第 74-76 页）。
 """
 
 import copy
@@ -130,7 +130,7 @@ def _factory(devtype: str, data: dict | None = None) -> dict:
 
 
 def _fcu(data: dict | None = None) -> dict:
-    """SL_FCU：开机、制冷、中档目标风速、当前风速低档。"""
+    """SL_FCU：开机、制冷、中档目标风速。"""
     return _inline(
         "SL_FCU",
         data
@@ -146,11 +146,44 @@ def _fcu(data: dict | None = None) -> dict:
 
 
 def _acipm(data: dict | None = None) -> dict:
-    """SL_TR_ACIPM：开机、自动模式（val 位 13-14 为 1）、中速风。"""
+    """SL_TR_ACIPM：开机、手动模式（val 位 13-14 为 2）、中速风。"""
     return _inline(
         "SL_TR_ACIPM",
-        data or {"P1": {"type": CMD_TYPE_ON, "val": 1 << 13}, "P2": {"val": 2}},
+        data
+        or {
+            "P1": {"type": CMD_TYPE_ON, "val": 2 << 13},
+            "P2": {"type": 0xA1, "val": 2},
+        },
     )
+
+
+def _cp_dn(p1_type: int = 0xFF) -> dict:
+    """SL_CP_DN 工厂数据补上当前 type；故意不用 0xCE，验证「type 保持当前值」。"""
+    device = _factory("SL_CP_DN")
+    device["data"]["P1"]["type"] = p1_type
+    device["data"]["P3"]["type"] = 0x88
+    return device
+
+
+def _cp_air(p1_type: int = 0xE1) -> dict:
+    """SL_CP_AIR 工厂数据补上当前 type。"""
+    device = _factory("SL_CP_AIR")
+    device["data"]["P1"]["type"] = p1_type
+    device["data"]["P4"]["type"] = 0x88
+    return device
+
+
+# 没有 climate_config 的设备：只有一个可开关的电源 IO。发布的型号都有
+# climate_config，这里用构造的描述验证「没有配置只保留开关机」。
+_POWER_ONLY_IOS = {
+    "P1": {
+        "processor_type": "type_bit_0_switch",
+        "commands": {
+            "on": {"type": CMD_TYPE_ON, "val": 1},
+            "off": {"type": CMD_TYPE_OFF, "val": 0},
+        },
+    }
+}
 
 
 # P6 里 CFG 位段（bit 6-8）以外的位；读取与限定都不能受它影响。
@@ -182,7 +215,7 @@ def _description_for(device: dict) -> LifeSmartClimateEntityDescription:
     )
 
 
-def _unit_climate(device: dict, client: MagicMock | None = None):
+def _unit_climate(device: dict, client: MagicMock | None = None, description=None):
     """不经 hass 直接构造实体，写状态改为 MagicMock；返回实体与客户端。"""
     client = client or _client()
     hub = SimpleNamespace(
@@ -194,7 +227,7 @@ def _unit_climate(device: dict, client: MagicMock | None = None):
         SimpleNamespace(runtime_data=hub),
         device,
         device["devtype"],
-        _description_for(device),
+        description or _description_for(device),
     )
     climate.async_write_ha_state = MagicMock()
     return climate, client
@@ -297,8 +330,9 @@ class TestBuildClimateDescription:
     """build_climate_description 的校验与取值规则（不需要 hass）。"""
 
     def test_nature_follows_spec_p72_p73(self):
-        """SL_NATURE：P7 模式 1 自动、2 通风、3 制冷、4 制热、7 制热、8 冷暖；
-        P9 目标风速、P10 当前风速；热模式反查取先出现的 4 与 8。"""
+        """SL_NATURE：P7 模式 1 自动、2 通风、3 制冷，4 制热与 7 地暖都是制热、用预设
+        区分，8 地暖加空调与 main 一样是 heat_cool；P9 目标风速；热模式反查取先出现的
+        4。"""
         description = _description_for(_factory("SL_NATURE"))
 
         assert description.key == ""
@@ -314,6 +348,9 @@ class TestBuildClimateDescription:
             HVACMode.HEAT_COOL,
         )
         assert description.hvac_mode_map[7] == HVACMode.HEAT
+        assert description.hvac_mode_map[8] == HVACMode.HEAT_COOL
+        assert description.preset_io == "P7"
+        assert description.preset_mode_map == {4: "heating", 7: "floor_heating"}
         assert description.reverse_hvac_mode_map == {
             HVACMode.AUTO: 1,
             HVACMode.FAN_ONLY: 2,
@@ -321,7 +358,8 @@ class TestBuildClimateDescription:
             HVACMode.HEAT: 4,
             HVACMode.HEAT_COOL: 8,
         }
-        assert (description.fan_io, description.fan_status_io) == ("P9", "P10")
+        assert description.fan_io == "P9"
+        assert "P10" not in description.ios
         assert description.fan_command == "set_config"
         assert description.fan_uses_ranges is True
         assert description.fan_modes == (
@@ -343,6 +381,10 @@ class TestBuildClimateDescription:
         assert set(description.cfg_hvac_modes) == set(range(7))
         assert description.cfg_hvac_modes[5] == (2, 7)
         assert description.cfg_fan_modes[6] == (0, 15)
+        assert description.cfg_power_modes == {
+            0: HVACMode.FAN_ONLY,
+            2: HVACMode.HEAT,
+        }
         assert "P6" in description.ios
         assert (description.target_temp_io, description.current_temp_io) == ("P8", "P4")
         assert (description.min_temp, description.max_temp) == (5.0, 35.0)
@@ -350,6 +392,7 @@ class TestBuildClimateDescription:
             ClimateEntityFeature.TURN_ON
             | ClimateEntityFeature.TURN_OFF
             | ClimateEntityFeature.FAN_MODE
+            | ClimateEntityFeature.PRESET_MODE
             | ClimateEntityFeature.TARGET_TEMPERATURE
         )
 
@@ -367,6 +410,7 @@ class TestBuildClimateDescription:
         assert description.fan_io is None
         assert not description.supported_features & ClimateEntityFeature.FAN_MODE
         assert (description.target_temp_io, description.current_temp_io) == ("P3", "P4")
+        assert description.temp_step == 0.5
         assert "P4" in description.ios
 
     def test_cp_air_mode_and_fan_are_bit_fields(self):
@@ -381,7 +425,7 @@ class TestBuildClimateDescription:
         )
         assert (description.hvac_bit_shift, description.hvac_bit_mask) == (13, 3)
         assert description.hvac_command == "set_config"
-        assert (description.fan_io, description.fan_status_io) == ("P1", "P1")
+        assert description.fan_io == "P1"
         assert (description.fan_bit_shift, description.fan_bit_mask) == (15, 3)
         assert description.fan_uses_ranges is False
         assert description.reverse_fan_mode_map == {
@@ -391,18 +435,22 @@ class TestBuildClimateDescription:
             FAN_HIGH: 3,
         }
         assert description.current_temp_io == "P5"
+        assert description.temp_step == 0.5
         assert "P5" in description.ios
 
     def test_tr_acipm_is_fresh_air_without_cool_heat_or_temperature(self):
-        """规格书第 54-55 页：新风系统只有自动、通风；P3 设定 VOC 不进 climate 功能。"""
+        """规格书第 54-55 页：开机为通风（与 main 一致），自动、手动、定时是工作模式；
+        风速只在手动模式下可设；P3 设定 VOC 是数值实体，不进 climate。"""
         description = _description_for(_acipm())
 
-        assert description.hvac_modes == (
-            HVACMode.OFF,
-            HVACMode.AUTO,
-            HVACMode.FAN_ONLY,
-        )
-        assert description.hvac_command == "set_mode"
+        assert description.hvac_modes == (HVACMode.OFF, HVACMode.FAN_ONLY)
+        assert description.power_mode == HVACMode.FAN_ONLY
+        assert description.hvac_io is None
+        assert (description.preset_io, description.preset_command) == ("P1", "set_mode")
+        assert description.preset_mode_map == {1: "auto", 2: "manual", 3: "timer"}
+        assert description.fan_requires_preset == "manual"
+        assert description.fan_modes == (FAN_OFF, FAN_LOW, FAN_MEDIUM, FAN_HIGH)
+        assert "P3" not in description.ios
         assert description.fan_io == "P2"
         assert description.fan_command == "set_config"
         assert description.fan_uses_ranges is False
@@ -411,6 +459,7 @@ class TestBuildClimateDescription:
             ClimateEntityFeature.TURN_ON
             | ClimateEntityFeature.TURN_OFF
             | ClimateEntityFeature.FAN_MODE
+            | ClimateEntityFeature.PRESET_MODE
         )
 
     def test_fcu_command_types_are_int_constants(self):
@@ -429,7 +478,7 @@ class TestBuildClimateDescription:
         assert commands[("P9", "set_config")] == CMD_TYPE_SET_VAL == 0xCF
         assert description.reverse_hvac_mode_map[HVACMode.HEAT] == 4
         assert description.reverse_hvac_mode_map[HVACMode.HEAT_COOL] == 8
-        assert (description.fan_io, description.fan_status_io) == ("P9", "P10")
+        assert description.fan_io == "P9"
         assert description.fan_modes[0] == FAN_OFF
         assert description.reverse_fan_mode_map[FAN_OFF] == 0
         assert (description.cfg_io, description.cfg_bit_shift) == ("P6", 6)
@@ -437,7 +486,7 @@ class TestBuildClimateDescription:
         assert set(description.cfg_hvac_modes) == set(range(6))
         assert description.cfg_hvac_modes[5] == (2, 7)
         assert description.cfg_fan_modes[2] == ()
-        assert {"P4", "P6", "P10"} <= set(description.ios)
+        assert {"P4", "P6"} <= set(description.ios)
 
     def test_v_air_p_uses_set_mode_and_set_fan_speed(self):
         description = _description_for(_factory("V_AIR_P"))
@@ -446,12 +495,40 @@ class TestBuildClimateDescription:
         assert description.hvac_command == "set_mode"
         assert description.fan_command == "set_fan_speed"
         assert description.fan_modes == (FAN_LOW, FAN_MEDIUM, FAN_HIGH)
-        assert (description.min_temp, description.max_temp) == (16.0, 30.0)
+        assert (description.min_temp, description.max_temp) == (10.0, 35.0)
 
-    def test_model_without_climate_config_only_exposes_power(self):
-        """没有 climate_config 的型号只保留开关机，不暴露未定义的能力。"""
-        device = _inline("SL_CP_VL", {"P1": dict(_ON)})
-        description = _description_for(device)
+    def test_config_commands_take_the_reported_type(self):
+        """规格书第 54-61 页：写明「type 保持原样/当前值」的命令都取当前上报的 type；
+        只有第 54、58 页写明了数值的型号才有未知时的取值，开关机始终是固定命令。"""
+        fallbacks = {
+            "V_AIR_P": {"MODE": 0xCE, "F": 0xCE, "tT": 0x88},
+            "V_SZJSXR_P": {"MODE": 0xCE, "F": 0xCE, "tT": 0x88},
+            "V_T8600_P": {"MODE": 0xCE, "F": 0xCE, "tT": 0x88},
+            "SL_UACCB": {"P2": 0xCE, "P3": 0x88, "P4": 0xCE},
+            "SL_TR_ACIPM": {"P1": None, "P2": None},
+            "SL_CP_DN": {"P1": None, "P3": None},
+            "SL_CP_AIR": {"P1": None, "P4": None},
+            "SL_CP_VL": {"P1": None, "P3": None},
+            "V_FRESH_P": {"MODE": None, "F1": None},
+            "SL_DN": {"P8": None},
+        }
+        for devtype, expected in fallbacks.items():
+            found = {}
+            for io_key, io in _description_for(_inline(devtype, {})).ios.items():
+                for name, command in io.commands.items():
+                    if name in ("on", "off"):
+                        power = (CMD_TYPE_ON, 1) if name == "on" else (CMD_TYPE_OFF, 0)
+                        assert (command.cmd_type, command.val) == power
+                        assert command.type_from_state is False
+                    else:
+                        assert command.type_from_state is True
+                        assert command.cmd_type is None
+                        found[io_key] = command.fallback_type
+            assert found == expected, devtype
+
+    def test_no_climate_config_only_exposes_power(self):
+        """没有 climate_config 时只保留开关机，不暴露未定义的能力。"""
+        description = build_climate_description(_POWER_ONLY_IOS)
 
         assert description.hvac_modes == (HVACMode.OFF,)
         assert description.hvac_io is None
@@ -508,6 +585,30 @@ class TestBuildClimateDescription:
                 {"temperature": {"target_io": "P1"}},
                 "range",
             ),
+            (
+                {"P1": {"processor_type": "direct_value"}},
+                {"temperature": {"current_io": "P1", "precision": 0.25}},
+                "precision",
+            ),
+            (
+                {"P1": {"processor_type": "direct_value"}},
+                {
+                    "power_mode": "heat",
+                    "hvac_modes": {"io_field": "P1", "modes": {1: "heat"}},
+                },
+                "both power_mode and hvac_modes",
+            ),
+            (
+                {"P1": {"processor_type": "direct_value"}},
+                {
+                    "fan_modes": {
+                        "io_field": "P1",
+                        "modes": {1: "low"},
+                        "requires_preset": "manual",
+                    }
+                },
+                "Unknown LifeSmart preset mode",
+            ),
         ],
         ids=[
             "empty",
@@ -519,6 +620,9 @@ class TestBuildClimateDescription:
             "reversed_range",
             "bool_range",
             "missing_range",
+            "bad_precision",
+            "power_mode_with_hvac_modes",
+            "unknown_required_preset",
         ],
     )
     def test_invalid_configs_raise_value_error(
@@ -559,6 +663,12 @@ class TestBuildClimateDescription:
             (_gating_codes([], [9]), "fan_modes has unknown code"),
             (_gating_codes([True], []), "hvac_modes has unknown code"),
             (_gating_codes(1, []), "hvac_modes must be a list"),
+            (
+                _gating_modes(
+                    {0: {"hvac_modes": [1], "fan_modes": [], "power_mode": "heat"}}
+                ),
+                "both power_mode and",
+            ),
         ],
         ids=[
             "not_mapping",
@@ -572,6 +682,7 @@ class TestBuildClimateDescription:
             "unknown_fan_code",
             "bool_hvac_code",
             "codes_not_list",
+            "power_mode_with_codes",
         ],
     )
     def test_invalid_cfg_mode_gating_raises_value_error(self, gating, message):
@@ -669,10 +780,17 @@ class TestClimateStateDecoding:
 
     @pytest.mark.parametrize(
         ("raw_val", "expected"),
-        [(0, None), (29, FAN_LOW), (64, FAN_MEDIUM), (65, FAN_HIGH), (100, FAN_HIGH)],
+        [
+            (0, FAN_LOW),
+            (29, FAN_LOW),
+            (64, FAN_MEDIUM),
+            (65, FAN_HIGH),
+            (100, FAN_HIGH),
+        ],
     )
-    def test_fan_range_without_off_or_auto_ends_at_high(self, raw_val, expected):
-        """规格书第 54、58 页：没有 Stop 与 Auto 的区间型风速，val 不小于 65 为高档。"""
+    def test_fan_range_without_off_or_auto(self, raw_val, expected):
+        """规格书第 54、58 页：没有 Stop 与 Auto 的区间型风速，val 小于 30（含 0）为
+        低档，不小于 65 为高档。"""
         climate, _ = _unit_climate(_factory("V_AIR_P"))
 
         assert climate._decode_fan_mode(raw_val) == expected
@@ -683,11 +801,11 @@ class TestClimateStateDecoding:
         assert climate._decode_fan_mode(101) == FAN_HIGH
 
     def test_nature_state_from_factory_data(self):
-        """SL_NATURE 工厂数据：开机、P7=3 制冷、P10=15 当前风速低档。"""
+        """SL_NATURE 工厂数据：开机、P7=3 制冷、P9=45 目标风速中档。"""
         climate, _ = _unit_climate(_factory("SL_NATURE"))
 
         assert climate.hvac_mode == HVACMode.COOL
-        assert climate.fan_mode == FAN_LOW
+        assert climate.fan_mode == FAN_MEDIUM
         assert climate.current_temperature == 22.5
         assert climate.target_temperature == 24.0
         assert climate.hvac_modes[0] == HVACMode.OFF
@@ -722,14 +840,15 @@ class TestClimateStateDecoding:
         climate, _ = _unit_climate(_fcu())
 
         assert climate.hvac_mode == HVACMode.COOL
-        assert climate.fan_mode == FAN_LOW
+        assert climate.fan_mode == FAN_MEDIUM
         assert climate.current_temperature == 20.5
         assert climate.target_temperature == 23.5
 
     def test_acipm_state_is_fresh_air(self):
         climate, _ = _unit_climate(_acipm())
 
-        assert climate.hvac_mode == HVACMode.AUTO
+        assert climate.hvac_mode == HVACMode.FAN_ONLY
+        assert climate.preset_mode == "manual"
         assert climate.fan_mode == FAN_MEDIUM
         assert climate.current_temperature is None
         assert climate.target_temperature is None
@@ -758,14 +877,23 @@ class TestClimateStateDecoding:
         climate._update_from_device({DEVICE_DATA_KEY: {"P1": dict(_ON)}})
         assert climate.hvac_mode is None
 
-    def test_fan_falls_back_to_target_io_without_status(self):
-        data = {"P1": dict(_ON), "P7": {"val": 3}, "P9": {"val": 75}}
+    def test_fan_mode_only_reads_the_target_io(self):
+        """规格书第 73、75 页：P9 是目标风速，P10 是只读的当前风速。"""
+        data = {
+            "P1": dict(_ON),
+            "P7": {"val": 3},
+            "P9": {"val": 75},
+            "P10": {"val": 15},
+        }
         climate, _ = _unit_climate(_inline("SL_FCU", data))
 
         assert climate.fan_mode == FAN_HIGH
 
-    def test_model_without_climate_config_state(self):
-        climate, _ = _unit_climate(_inline("SL_CP_VL", {"P1": dict(_ON)}))
+    def test_no_climate_config_state(self):
+        climate, _ = _unit_climate(
+            _inline("SL_FCU", {"P1": dict(_ON)}),
+            description=build_climate_description(_POWER_ONLY_IOS),
+        )
         assert climate.hvac_mode is None
         assert climate.hvac_modes == [HVACMode.OFF]
         assert climate.supported_features == (
@@ -806,15 +934,21 @@ class TestClimateCommands:
         climate, client = _unit_climate(device)
 
         await climate.async_set_hvac_mode(HVACMode.HEAT)
+        await climate.async_set_preset_mode("floor_heating")
+        await climate.async_set_hvac_mode(HVACMode.HEAT)
         await climate.async_set_hvac_mode(HVACMode.HEAT_COOL)
 
         assert client.async_send_single_command.await_args_list == [
             _sent(device, "P1", CMD_TYPE_ON, 1),
             _sent(device, "P7", CMD_TYPE_SET_CONFIG, 4),
+            _sent(device, "P7", CMD_TYPE_SET_CONFIG, 7),
+            _sent(device, "P1", CMD_TYPE_ON, 1),
+            _sent(device, "P7", CMD_TYPE_SET_CONFIG, 7),
             _sent(device, "P1", CMD_TYPE_ON, 1),
             _sent(device, "P7", CMD_TYPE_SET_CONFIG, 8),
         ]
         assert climate.hvac_mode == HVACMode.HEAT_COOL
+        assert climate.preset_mode is None
 
     @pytest.mark.asyncio
     async def test_set_hvac_mode_off_turns_off(self):
@@ -871,45 +1005,45 @@ class TestClimateCommands:
 
     @pytest.mark.asyncio
     async def test_cp_dn_mode_write_keeps_other_bits(self):
-        """规格书第 56 页：只改位 31，位 0 开机状态等其余位保持。"""
-        device = _factory("SL_CP_DN")
+        """规格书第 55-56 页：type 保持当前值，val 只改位 31，位 0 的背光等其余位保持；
+        开机状态在 type 最低位，已开机时不再先发开机。"""
+        device = _cp_dn()
         climate, client = _unit_climate(device)
 
         await climate.async_set_hvac_mode(HVACMode.HEAT)
         await climate.async_set_hvac_mode(HVACMode.AUTO)
 
         assert client.async_send_single_command.await_args_list == [
-            _sent(device, "P1", CMD_TYPE_ON, 1),
-            _sent(device, "P1", CMD_TYPE_SET_CONFIG, 1),
-            _sent(device, "P1", CMD_TYPE_ON, 1),
-            _sent(device, "P1", CMD_TYPE_SET_CONFIG, (1 << 31) | 1),
+            _sent(device, "P1", 0xFF, 1),
+            _sent(device, "P1", 0xFF, (1 << 31) | 1),
         ]
         assert climate.hvac_mode == HVACMode.AUTO
 
     @pytest.mark.asyncio
     async def test_cp_dn_set_temperature_uses_p3(self):
-        device = _factory("SL_CP_DN")
+        """规格书第 55 页：P3 的 type 保持当前值。"""
+        device = _cp_dn()
         climate, client = _unit_climate(device)
 
         await climate.async_set_temperature(**{ATTR_TEMPERATURE: 25.5})
 
         client.async_send_single_command.assert_awaited_once_with(
-            device["agt"], device["me"], "P3", CMD_TYPE_SET_CONFIG, 255
+            device["agt"], device["me"], "P3", 0x88, 255
         )
 
     @pytest.mark.asyncio
     async def test_cp_air_mode_and_fan_writes_keep_other_bits(self):
-        """规格书第 57 页：模式占位 13-14、风速占位 15-16，各自写入不动对方。"""
-        device = _factory("SL_CP_AIR")
+        """规格书第 57 页：模式占位 13-14、风速占位 15-16，各自写入不动对方，type 保持
+        当前值。"""
+        device = _cp_air()
         climate, client = _unit_climate(device)
 
         await climate.async_set_fan_mode(FAN_HIGH)
         await climate.async_set_hvac_mode(HVACMode.COOL)
 
         assert client.async_send_single_command.await_args_list == [
-            _sent(device, "P1", CMD_TYPE_SET_CONFIG, (3 << 15) | (1 << 13)),
-            _sent(device, "P1", CMD_TYPE_ON, 1),
-            _sent(device, "P1", CMD_TYPE_SET_CONFIG, 3 << 15),
+            _sent(device, "P1", 0xE1, (3 << 15) | (1 << 13)),
+            _sent(device, "P1", 0xE1, 3 << 15),
         ]
         assert climate.hvac_mode == HVACMode.COOL
         assert climate.fan_mode == FAN_HIGH
@@ -942,16 +1076,23 @@ class TestClimateCommands:
 
     @pytest.mark.asyncio
     async def test_acipm_mode_and_fan_commands(self):
+        """规格书第 54-55 页：通风只发开机；工作模式改 P1 的位 13-14；风速只在手动模式
+        下设置有效。"""
         device = _acipm()
         climate, client = _unit_climate(device)
 
         await climate.async_set_hvac_mode(HVACMode.FAN_ONLY)
         await climate.async_set_fan_mode(FAN_HIGH)
+        await climate.async_set_preset_mode("timer")
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await climate.async_set_fan_mode(FAN_LOW)
 
+        assert exc_info.value.translation_key == "fan_mode_requires_manual"
+        assert climate.fan_mode == FAN_HIGH
         assert client.async_send_single_command.await_args_list == [
             _sent(device, "P1", CMD_TYPE_ON, 1),
-            _sent(device, "P1", CMD_TYPE_SET_CONFIG, 2 << 13),
-            _sent(device, "P2", CMD_TYPE_SET_CONFIG, 3),
+            _sent(device, "P2", 0xA1, 3),
+            _sent(device, "P1", CMD_TYPE_ON, 3 << 13),
         ]
         with pytest.raises(ServiceValidationError):
             await climate.async_set_hvac_mode(HVACMode.COOL)
@@ -960,6 +1101,7 @@ class TestClimateCommands:
 
     @pytest.mark.asyncio
     async def test_v_air_p_commands(self):
+        """规格书第 54 页：开机固定 0x81；工厂数据没有 type，用同页写明的数值。"""
         device = _factory("V_AIR_P")
         climate, client = _unit_climate(device)
 
@@ -975,9 +1117,85 @@ class TestClimateCommands:
         ]
 
     @pytest.mark.asyncio
-    async def test_model_without_climate_config_rejects_undefined_commands(self):
-        device = _inline("SL_CP_VL", {"P1": dict(_ON)})
+    async def test_v_air_p_power_command_is_never_derived_from_state(self):
+        """关机状态（type 0x80）下开机仍发 0x81；开机后 MODE 用自己的当前 type。"""
+        device = _factory(
+            "V_AIR_P",
+            {"O": {"type": 0x80, "val": 0}, "MODE": {"type": 0xCC, "val": 3}},
+        )
         climate, client = _unit_climate(device)
+
+        await climate.async_turn_on()
+        await climate.async_set_hvac_mode(HVACMode.HEAT)
+
+        assert client.async_send_single_command.await_args_list == [
+            _sent(device, "O", CMD_TYPE_ON, 1),
+            _sent(device, "O", CMD_TYPE_ON, 1),
+            _sent(device, "MODE", 0xCC, 4),
+        ]
+        assert climate.hvac_mode == HVACMode.HEAT
+
+    @pytest.mark.asyncio
+    async def test_mode_change_while_off_keeps_the_power_bit(self):
+        """规格书第 56 页：关机时先开机，配置命令的 type 最低位随之为 1。"""
+        device = _cp_dn(p1_type=0xFE)
+        climate, client = _unit_climate(device)
+
+        await climate.async_set_hvac_mode(HVACMode.HEAT)
+
+        assert client.async_send_single_command.await_args_list == [
+            _sent(device, "P1", CMD_TYPE_ON, 1),
+            _sent(device, "P1", 0xFF, 1),
+        ]
+        assert climate.hvac_mode == HVACMode.HEAT
+
+    @pytest.mark.asyncio
+    async def test_assumed_power_type_is_not_used_for_config(self):
+        """设备没有上报过 P1 的 type：开机后显示开机，但配置命令仍不能下发；设备上报
+        之后才可以。"""
+        device = _factory("SL_CP_DN", {"P1": {"val": 5}})
+        climate, client = _unit_climate(device)
+
+        await climate.async_turn_on()
+        assert climate.hvac_mode == HVACMode.HEAT
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await climate.async_set_hvac_mode(HVACMode.AUTO)
+        assert exc_info.value.translation_key == "io_state_unknown"
+        assert client.async_send_single_command.await_count == 1
+
+        climate._update_from_push("P1", {"type": 0xFF, "val": 5})
+        await climate.async_set_hvac_mode(HVACMode.AUTO)
+
+        assert client.async_send_single_command.await_args_list[1:] == [
+            _sent(device, "P1", 0xFF, (1 << 31) | 5)
+        ]
+
+    @pytest.mark.asyncio
+    async def test_set_temperature_checks_mode_before_sending(self):
+        """温度与模式一起设置：模式不可选时，温度也不下发。"""
+        device = _cp_air()
+        climate, client = _unit_climate(device)
+
+        with pytest.raises(ServiceValidationError):
+            await climate.async_set_temperature(
+                **{ATTR_TEMPERATURE: 22.0, ATTR_HVAC_MODE: HVACMode.AUTO}
+            )
+        client.async_send_single_command.assert_not_awaited()
+
+        await climate.async_set_temperature(
+            **{ATTR_TEMPERATURE: 22.0, ATTR_HVAC_MODE: HVACMode.COOL}
+        )
+        assert client.async_send_single_command.await_args_list == [
+            _sent(device, "P1", 0xE1, 1 << 15),
+            _sent(device, "P4", 0x88, 220),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_no_climate_config_rejects_undefined_commands(self):
+        device = _inline("SL_FCU", {"P1": dict(_ON)})
+        climate, client = _unit_climate(
+            device, description=build_climate_description(_POWER_ONLY_IOS)
+        )
 
         with pytest.raises(ServiceValidationError):
             await climate.async_set_hvac_mode(HVACMode.HEAT)
@@ -1008,7 +1226,7 @@ class TestClimateCommands:
                 await action
 
         assert climate.hvac_mode == HVACMode.COOL
-        assert climate.fan_mode == FAN_LOW
+        assert climate.fan_mode == FAN_MEDIUM
         assert climate.target_temperature == 24.0
         climate.async_write_ha_state.assert_not_called()
 
@@ -1017,15 +1235,16 @@ class TestClimateCommands:
 
 _FULL_FANS = [FAN_OFF, FAN_LOW, FAN_MEDIUM, FAN_HIGH, FAN_AUTO]
 # 规格书第 73-74 页（SL_NATURE）、第 75-76 页（SL_FCU）：P6 的 (val>>6)&0x7 对应的
-# (可选 hvac_modes, 可选 fan_modes)；0 与 2 的 P7 不支持 MODE，2 的 P9 不支持 tF，
+# (可选 hvac_modes, 可选 fan_modes)；0 与 2 的 P7 不支持 MODE（开机为通风、制热，与
+# main 一致），2 的 P9 不支持 tF，
 # 5 的 P7 为 Fan 与 DN（7 映射为 heat），SL_NATURE 的 6 的 P9 只有 Low 与 Stop。
 _GATING = {
-    0: ([HVACMode.OFF], _FULL_FANS),
+    0: ([HVACMode.OFF, HVACMode.FAN_ONLY], _FULL_FANS),
     1: (
         [HVACMode.OFF, HVACMode.FAN_ONLY, HVACMode.COOL, HVACMode.HEAT],
         _FULL_FANS,
     ),
-    2: ([HVACMode.OFF], []),
+    2: ([HVACMode.OFF, HVACMode.HEAT], []),
     3: (
         [
             HVACMode.OFF,
@@ -1051,6 +1270,11 @@ _GATING = {
         [HVACMode.OFF, HVACMode.FAN_ONLY, HVACMode.COOL, HVACMode.HEAT],
         [FAN_OFF, FAN_LOW],
     ),
+}
+# 各 cfg 下的可选预设；只有一种制热时不出现预设。
+_GATING_PRESETS = {
+    3: ["heating", "floor_heating"],
+    4: ["heating", "floor_heating"],
 }
 _GATING_CASES = [("SL_NATURE", cfg) for cfg in range(7)] + [
     ("SL_FCU", cfg) for cfg in range(6)
@@ -1078,9 +1302,13 @@ class TestClimateCfgModeGating:
 
         assert climate.hvac_modes == hvac_modes
         assert climate.fan_modes == fan_modes
-        assert climate.supported_features == _BASE_FEATURES | (
-            ClimateEntityFeature.FAN_MODE if fan_modes else ClimateEntityFeature(0)
-        )
+        assert climate.preset_modes == _GATING_PRESETS.get(cfg)
+        expected = _BASE_FEATURES
+        if fan_modes:
+            expected |= ClimateEntityFeature.FAN_MODE
+        if cfg in _GATING_PRESETS:
+            expected |= ClimateEntityFeature.PRESET_MODE
+        assert climate.supported_features == expected
 
     @pytest.mark.parametrize("devtype", ["SL_NATURE", "SL_FCU"])
     @pytest.mark.parametrize("cfg", [None, 7], ids=["p6-missing", "cfg-7-unknown"])
@@ -1090,7 +1318,7 @@ class TestClimateCfgModeGating:
         description = _description_for(device)
 
         assert climate.hvac_modes == list(description.hvac_modes)
-        assert climate.hvac_modes[-1] == HVACMode.HEAT_COOL
+        assert climate.preset_modes == _GATING_PRESETS[3]
         assert climate.fan_modes == _FULL_FANS
         assert climate.supported_features == description.supported_features
         assert climate.supported_features & ClimateEntityFeature.FAN_MODE
@@ -1099,20 +1327,20 @@ class TestClimateCfgModeGating:
     def test_push_updates_tables_and_features(self, devtype):
         device = _gated(devtype, 1)
         climate, _ = _unit_climate(device)
-        assert climate.fan_mode == FAN_LOW
+        assert climate.fan_mode == FAN_MEDIUM
 
         climate._update_from_push("P6", {"val": 2 << 6})
-        assert climate.hvac_modes == [HVACMode.OFF]
+        assert climate.hvac_modes == [HVACMode.OFF, HVACMode.HEAT]
         assert climate.fan_modes == []
         assert not climate.supported_features & ClimateEntityFeature.FAN_MODE
-        assert climate.hvac_mode is None
+        assert climate.hvac_mode == HVACMode.HEAT
         assert climate.fan_mode is None
 
         climate._update_from_push("P6", {"val": 3 << 6})
         assert climate.hvac_modes == _GATING[3][0]
         assert climate.supported_features & ClimateEntityFeature.FAN_MODE
         assert climate.hvac_mode == HVACMode.COOL
-        assert climate.fan_mode == FAN_LOW
+        assert climate.fan_mode == FAN_MEDIUM
 
         climate._update_from_device({DEVICE_DATA_KEY: {"P1": dict(_ON)}})
         assert climate.hvac_modes == list(_description_for(device).hvac_modes)
@@ -1120,26 +1348,33 @@ class TestClimateCfgModeGating:
         assert climate.supported_features & ClimateEntityFeature.FAN_MODE
 
     @pytest.mark.parametrize("devtype", ["SL_NATURE", "SL_FCU"])
-    def test_p7_outside_the_allowed_codes_is_unknown(self, devtype):
-        climate, _ = _unit_climate(_gated(devtype, 1))
+    @pytest.mark.parametrize("cfg", [1, 3, 4, 5])
+    def test_reported_mode_is_shown_even_when_not_selectable(self, devtype, cfg):
+        """规格书第 72、75 页定义的 P7 码都能解析，P6 只限制可选项；没有定义的码为
+        未知。"""
+        climate, _ = _unit_climate(_gated(devtype, cfg))
+        expected = {
+            1: HVACMode.AUTO,
+            2: HVACMode.FAN_ONLY,
+            3: HVACMode.COOL,
+            4: HVACMode.HEAT,
+            7: HVACMode.HEAT,
+            8: HVACMode.HEAT_COOL,
+            5: None,
+            6: None,
+        }
 
-        climate._update_from_push("P7", {"val": 8})
-        assert climate.hvac_mode is None
-        climate._update_from_push("P7", {"val": 1})
-        assert climate.hvac_mode is None
-        climate._update_from_push("P6", {"val": 3 << 6})
-        climate._update_from_push("P7", {"val": 8})
-        assert climate.hvac_mode == HVACMode.HEAT_COOL
-        climate._update_from_push("P6", {"val": 5 << 6})
-        climate._update_from_push("P7", {"val": 7})
-        assert climate.hvac_mode == HVACMode.HEAT
+        for code, mode in expected.items():
+            climate._update_from_push("P7", {"val": code})
+            assert climate.hvac_mode == mode, code
+            assert climate.hvac_modes == _GATING[cfg][0]
 
     @pytest.mark.parametrize("devtype", ["SL_NATURE", "SL_FCU"])
-    def test_fan_status_outside_the_allowed_speeds_is_unknown(self, devtype):
+    def test_target_fan_outside_the_allowed_speeds_is_unknown(self, devtype):
         """P6 为 2 时没有风速可选；SL_NATURE 的 P6 为 6 时只有 Stop 与 Low。"""
         climate, _ = _unit_climate(_gated(devtype, 1))
 
-        climate._update_from_push("P10", {"val": 45})
+        climate._update_from_push("P9", {"val": 45})
         assert climate.fan_mode == FAN_MEDIUM
         climate._update_from_push("P6", {"val": 2 << 6})
         assert climate.fan_mode is None
@@ -1149,7 +1384,7 @@ class TestClimateCfgModeGating:
         if devtype == "SL_NATURE":
             climate._update_from_push("P6", {"val": 6 << 6})
             assert climate.fan_mode is None
-            climate._update_from_push("P10", {"val": 0})
+            climate._update_from_push("P9", {"val": 0})
             assert climate.fan_mode == FAN_OFF
 
     @pytest.mark.parametrize(
@@ -1157,19 +1392,23 @@ class TestClimateCfgModeGating:
         [
             ("SL_NATURE", 5, HVACMode.HEAT, 7),
             ("SL_NATURE", 5, HVACMode.FAN_ONLY, 2),
-            ("SL_NATURE", 3, HVACMode.HEAT_COOL, 8),
+            ("SL_NATURE", 3, HVACMode.HEAT, 4),
             ("SL_NATURE", 4, HVACMode.AUTO, 1),
-            ("SL_FCU", 5, HVACMode.HEAT, 7),
+            ("SL_NATURE", 3, HVACMode.HEAT_COOL, 8),
             ("SL_FCU", 3, HVACMode.HEAT_COOL, 8),
+            ("SL_FCU", 5, HVACMode.HEAT, 7),
+            ("SL_FCU", 3, HVACMode.HEAT, 4),
             ("SL_FCU", 4, HVACMode.HEAT, 4),
         ],
         ids=[
             "nature-5-heat-7",
             "nature-5-fan-only-2",
-            "nature-3-heat-cool-8",
+            "nature-3-heat-4",
             "nature-4-auto-1",
-            "fcu-5-heat-7",
+            "nature-3-heat-cool-8",
             "fcu-3-heat-cool-8",
+            "fcu-5-heat-7",
+            "fcu-3-heat-4",
             "fcu-4-heat-4",
         ],
     )
@@ -1195,14 +1434,17 @@ class TestClimateCfgModeGating:
             ("SL_NATURE", 1, HVACMode.HEAT_COOL),
             ("SL_NATURE", 1, HVACMode.AUTO),
             ("SL_NATURE", 2, HVACMode.FAN_ONLY),
+            ("SL_NATURE", 4, HVACMode.HEAT_COOL),
             ("SL_NATURE", 3, HVACMode.AUTO),
             ("SL_NATURE", 5, HVACMode.COOL),
+            ("SL_NATURE", 5, HVACMode.HEAT_COOL),
             ("SL_NATURE", 6, HVACMode.HEAT_COOL),
             ("SL_FCU", 0, HVACMode.HEAT),
             ("SL_FCU", 1, HVACMode.HEAT_COOL),
             ("SL_FCU", 2, HVACMode.COOL),
             ("SL_FCU", 3, HVACMode.AUTO),
             ("SL_FCU", 5, HVACMode.COOL),
+            ("SL_FCU", 5, HVACMode.HEAT_COOL),
         ],
     )
     @pytest.mark.asyncio
@@ -1267,10 +1509,8 @@ class TestClimateCfgModeGating:
 
     @pytest.mark.parametrize("devtype", ["SL_NATURE", "SL_FCU"])
     @pytest.mark.asyncio
-    async def test_fan_off_without_status_io_is_reported(self, devtype):
-        device = _gated(devtype, 1)
-        del device["data"]["P10"]
-        climate, _ = _unit_climate(device)
+    async def test_fan_off_is_reported_from_the_target_io(self, devtype):
+        climate, _ = _unit_climate(_gated(devtype, 1))
 
         await climate.async_set_fan_mode(FAN_OFF)
 
@@ -1281,17 +1521,16 @@ class TestClimateCfgModeGating:
         device = _gated("SL_NATURE", 1)
         climate, client = _unit_climate(device)
         with pytest.raises(ServiceValidationError):
-            await climate.async_set_hvac_mode(HVACMode.HEAT_COOL)
+            await climate.async_set_preset_mode("floor_heating")
 
         climate._update_from_push("P6", {"val": 3 << 6})
-        await climate.async_set_hvac_mode(HVACMode.HEAT_COOL)
+        await climate.async_set_preset_mode("floor_heating")
         climate._update_from_push("P6", {"val": 6 << 6})
         with pytest.raises(ServiceValidationError):
             await climate.async_set_fan_mode(FAN_MEDIUM)
 
         assert client.async_send_single_command.await_args_list == [
-            _sent(device, "P1", CMD_TYPE_ON, 1),
-            _sent(device, "P7", CMD_TYPE_SET_CONFIG, 8),
+            _sent(device, "P7", CMD_TYPE_SET_CONFIG, 7),
         ]
 
 
@@ -1396,7 +1635,7 @@ class TestClimateIntegrationContracts:
                     assert state.attributes.get(key) == value
 
             nature_state = hass.states.get(_entity_id(hass, nature))
-            assert nature_state.attributes["fan_mode"] == FAN_LOW
+            assert nature_state.attributes["fan_mode"] == FAN_MEDIUM
             assert nature_state.attributes["temperature"] == 24.0
             air_state = hass.states.get(_entity_id(hass, air))
             assert HVACMode.AUTO not in air_state.attributes["hvac_modes"]
@@ -1465,30 +1704,31 @@ class TestClimateIntegrationContracts:
                     hass,
                     SERVICE_SET_HVAC_MODE,
                     entity_id,
-                    **{ATTR_HVAC_MODE: HVACMode.HEAT_COOL},
+                    **{ATTR_HVAC_MODE: HVACMode.AUTO},
                 )
             client.async_send_single_command.assert_not_awaited()
 
-            await _push(hass, device, "P6", {"val": 3 << 6})
+            await _push(hass, device, "P6", {"val": 4 << 6})
             attributes = hass.states.get(entity_id).attributes
-            assert attributes["hvac_modes"] == _GATING[3][0]
+            assert attributes["hvac_modes"] == _GATING[4][0]
+            assert attributes["preset_modes"] == _GATING_PRESETS[4]
             await _call(
                 hass,
                 SERVICE_SET_HVAC_MODE,
                 entity_id,
-                **{ATTR_HVAC_MODE: HVACMode.HEAT_COOL},
+                **{ATTR_HVAC_MODE: HVACMode.AUTO},
             )
             assert client.async_send_single_command.await_args_list == [
                 _sent(device, "P1", CMD_TYPE_ON, 1),
-                _sent(device, "P7", CMD_TYPE_SET_CONFIG, 8),
+                _sent(device, "P7", CMD_TYPE_SET_CONFIG, 1),
             ]
-            assert hass.states.get(entity_id).state == HVACMode.HEAT_COOL
+            assert hass.states.get(entity_id).state == HVACMode.AUTO
 
             await _push(hass, device, "P6", {"val": 2 << 6})
             attributes = hass.states.get(entity_id).attributes
-            assert attributes["hvac_modes"] == [HVACMode.OFF]
+            assert attributes["hvac_modes"] == [HVACMode.OFF, HVACMode.HEAT]
             assert not attributes["supported_features"] & ClimateEntityFeature.FAN_MODE
-            assert hass.states.get(entity_id).state == STATE_UNKNOWN
+            assert hass.states.get(entity_id).state == HVACMode.HEAT
 
     @pytest.mark.parametrize(
         ("error", "translation_key", "reauth", "placeholders"),

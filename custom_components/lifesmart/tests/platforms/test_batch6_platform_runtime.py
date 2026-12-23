@@ -151,19 +151,37 @@ class TestBatch6ClimateRuntimeBranches:
         assert air_p.target_temperature == 22
         assert air_p.fan_mode == FAN_MEDIUM
 
+        # 规格书第 58 页：P2 模式、P3 目标温度、P4 风速、P6 当前温度
         uaccb = _resolved_climate(
-            _device("SL_UACCB", data={"P1": {"type": CMD_TYPE_OFF, "val": 0}})
+            _device(
+                "SL_UACCB",
+                data={
+                    "P1": {"type": CMD_TYPE_ON, "val": 1},
+                    "P2": {"val": 5},
+                    "P3": {"val": 240},
+                    "P4": {"val": 29},
+                    "P6": {"val": 231, "v": 23.1},
+                },
+            )
         )
-        assert uaccb.hvac_mode == HVACMode.OFF
+        assert uaccb.hvac_mode == HVACMode.DRY
+        assert uaccb.target_temperature == 24.0
+        assert uaccb.fan_mode == FAN_LOW
+        assert uaccb.current_temperature == 23.1
         assert uaccb.supported_features == (
-            ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
+            ClimateEntityFeature.TURN_ON
+            | ClimateEntityFeature.TURN_OFF
+            | ClimateEntityFeature.FAN_MODE
+            | ClimateEntityFeature.TARGET_TEMPERATURE
         )
 
+        # 规格书第 59 页：P1 的 bit2-1 为 0 手动、1 节能、2 自动，bit0 为儿童锁
         cp_vl = _resolved_climate(
             _device("SL_CP_VL", data={"P1": {"type": CMD_TYPE_ON, "val": 1}})
         )
-        assert cp_vl.hvac_mode is None
-        assert cp_vl.hvac_modes == [HVACMode.OFF]
+        assert cp_vl.hvac_mode == HVACMode.HEAT
+        assert cp_vl.preset_mode == "manual"
+        assert cp_vl.hvac_modes == [HVACMode.OFF, HVACMode.HEAT, HVACMode.AUTO]
 
         fcu = _resolved_climate(
             _device(
@@ -172,13 +190,15 @@ class TestBatch6ClimateRuntimeBranches:
                     "P1": {"type": CMD_TYPE_OFF, "val": 0},
                     "P4": {"val": 205},
                     "P8": {"val": 235},
-                    "P10": {"val": 2},
+                    "P9": {"val": 2},
+                    "P10": {"val": 75},
                 },
             )
         )
         assert fcu.hvac_mode == HVACMode.OFF
         assert fcu.current_temperature == 20.5
         assert fcu.target_temperature == 23.5
+        # 规格书第 75 页：P9 是目标风速，P10 是只读的当前风速
         assert fcu.fan_mode == FAN_LOW
 
         acipm = _resolved_climate(
@@ -210,27 +230,31 @@ class TestBatch6ClimateRuntimeBranches:
     async def test_climate_command_dispatch_uses_cached_values_and_clamps_temperature(
         self,
     ):
+        """规格书第 57 页：P1 改配置时 type 保持当前值，已开机不再先发开机；第 86 页：
+        P4 的 type 用当前上报值（0xCE 只有 8 位，放不下 35.0 度的 350）。"""
         client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
-        data = {"P1": {"type": CMD_TYPE_ON, "val": 12345}}
+        data = {
+            "P1": {"type": 0xE1, "val": 12345},
+            "P4": {"type": 0x88, "val": 250},
+        }
         climate = _resolved_climate(_device("SL_CP_AIR", data=data), client)
 
         await climate.async_set_hvac_mode(HVACMode.COOL)
         assert client.async_send_single_command.await_args_list == [
-            call("hub1", "dev1", "P1", CMD_TYPE_ON, 1),
-            call("hub1", "dev1", "P1", CMD_TYPE_SET_CONFIG, 12345 & ~(3 << 13)),
+            call("hub1", "dev1", "P1", 0xE1, 12345 & ~(3 << 13)),
         ]
 
         client.async_send_single_command.reset_mock()
         climate = _resolved_climate(_device("SL_CP_AIR", data=data), client)
         await climate.async_set_fan_mode(FAN_MEDIUM)
         client.async_send_single_command.assert_awaited_once_with(
-            "hub1", "dev1", "P1", CMD_TYPE_SET_CONFIG, (12345 & ~(3 << 15)) | (2 << 15)
+            "hub1", "dev1", "P1", 0xE1, (12345 & ~(3 << 15)) | (2 << 15)
         )
 
         client.async_send_single_command.reset_mock()
         await climate.async_set_temperature(**{ATTR_TEMPERATURE: 99})
         client.async_send_single_command.assert_awaited_once_with(
-            "hub1", "dev1", "P4", CMD_TYPE_SET_CONFIG, 350
+            "hub1", "dev1", "P4", 0x88, 350
         )
 
 

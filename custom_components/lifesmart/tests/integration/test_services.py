@@ -66,6 +66,8 @@ EXCEPTION_KEYS = {
     "local_login_rejected": ("host", "error"),
     "command_rejected": ("error",),
     "foreign_hub_device": ("agt",),
+    "io_state_unknown": ("entity_id", "io"),
+    "fan_mode_requires_manual": ("entity_id",),
 }
 TRANSLATIONS_DIR = Path(__file__).parents[2] / "translations"
 

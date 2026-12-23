@@ -12,8 +12,8 @@ p76（P7、P9 选项说明）、附录 3.5.1（p86-88）。
 
 通用做法：
 - 设备取自 B12 命名工厂（经 setup_integration_nature_panels_2_14 装载 4 台，本文件取
-  其中 SL_FCU 一台，共 5 个实体：1 个 climate、sensor P4 与 P10、binary_sensor P2
-  与 P3）；
+  其中 SL_FCU 一台，共 6 个实体：1 个 climate、sensor P4 与 P10、select P6、
+  binary_sensor P2 与 P3）；
 - 状态解析覆盖三条路径：初始装载、逐实体推送信号 push_signal、全局刷新；
 - 全局刷新一律模拟 hub 整表替换：hub.get_devices 返回深拷贝后改目标 IO 的新列表，
   装载时交给 hub 的设备列表（夹具对象）保持不动；
@@ -25,36 +25,35 @@ p76（P7、P9 选项说明）、附录 3.5.1（p86-88）。
 - P7 模式与 P9 风速的 type 为 0xCF（SL_NATURE 为 0xCE），P8 目标温度的 type 为 0x89
   （SL_NATURE 为 0x88），val 同为原始值（目标温度乘 10）；
 - P4 当前温度写明 type==0x08，v 为温度值、val 为温度值乘 10；
-- P4 与 P10 同时是 sensor 与 climate 的数据来源；P2 与 P3 阀门状态的 binary_sensor
+- P4 同时是 sensor 与 climate 的数据来源；P2 与 P3 阀门状态的 binary_sensor
   与 SL_NATURE 一样取 type 最低位；
 - P6 的 (val>>6)&0x7 只有 0 至 5（SL_NATURE 另有 6 冷热风独立），p76 的 P7 与 P9
   选项说明同 SL_NATURE 的 0 至 5。
 
 模式与映射：
-- 〔基线〕p75 P7 为 1 Auto、2 Fan、3 Cool、4 Heat、7 DN、8 DN_Heat；〔配置〕
-  section_2_14_4.py:112-117 映射为 auto、fan_only、cool、heat、heat、heat_cool，4 与 7
-  同为 heat，climate.py:291 的 setdefault 保留先出现的 4，所以制热下发 4（P6 为 5 时
-  可选码只有 2 与 7，climate.py:539 的 setdefault 令制热下发 7）；
-- 〔基线〕p75 P9、P10 的 val：0 Stop（fan_mode 为 off）、0<val<30 Low、30<=val<65
-  Medium、65<=val<100 High、101 Auto，100 与大于 101 没有定义（状态为 None）；
-  climate.py:78-82 的区间常量与 :499-516 的解析按此，P10 在数据里时状态取 P10
-  （climate.py:578-579），否则取 P9；
+- 〔基线〕p75 P7 为 1 Auto、2 Fan、3 Cool、4 Heat、7 DN、8 DN_Heat；〔配置〕映射为
+  auto、fan_only、cool、heat、heat、heat_cool，4 与 7 用预设 heating、floor_heating
+  区分，8 与 main 一致；选 heat 时当前码已是 4 或 7 且可选就保持该码，否则下发当前 P6
+  下第一个制热码（P6 为 5 时是 7）；
+- 〔基线〕p75 P9、P10 的 val：0 Stop（off）、0<val<30 Low、30<=val<65 Medium、
+  65<=val<100 High、101 Auto，100 与大于 101 没有定义；P9 是目标风速（RW），决定
+  climate 的 fan_mode，P10 是当前风速（R），为独立的枚举传感器；
 - 〔基线〕p75 P6 的 (val>>6)&0x7 为设备类型，p76 的 P7、P9 选项说明按它限定可选项；
-  section_2_14_4.py:138-156 的 cfg_mode_gating 逐项登记，climate.py:518-553 按 P6 限定
-  hvac_modes、fan_modes 与风速功能位，:570-571、:576-577 与 :589-591 让不在可选项里的
-  P7、P10 状态为 None，P6 缺失或取值未登记（如 6）时放开全部选项；
+  cfg_mode_gating 逐项登记，只限制可选项与下发，设备上报的 P7 只要有定义就照常显示，
+  不在可选项里的 P9 为未知；P6 缺失或取值未登记（如 6）时放开全部选项；P6 为 0（新风）、2（水地暖）时不支持 MODE，开机分别为
+  fan_only 与 heat，选该模式只开机、不下发 P7（与 main 一致）；
+- 〔基线〕p75 P6 可写：只改 (val>>6)&0x7 的 3 位，其它位保留，type 为 0xFF；由配置类
+  select 下发；
 - 〔基线〕p57、p60 的阀门状态为 type 0x80 阀门关、0x81 阀门开；
-  section_2_14_4.py:17-24 的阀门 IO 与 SL_NATURE（section_2_14_1.py:49-56）一样按
+  section_2_14_4 的阀门 IO 与 SL_NATURE（section_2_14_1 的 _valve_io）一样按
   type 最低位取开关；
-- sensor.P4（section_2_14_4.py:85-92）声明 state_class 为 measurement，进入长期统计；
+- sensor.P4（section_2_14_4）声明 state_class 为 measurement，进入长期统计；
   sensor.P4 走 v_field（缺 v 时按附录 3.5.1 换算，conversion.py:91-129、:354-361，
   type 为 0x08 时精度为 10，val 大于 0x7FFF 按有符号 16 位取负）；climate 的当前温度走
-  climate.py:474-497，type 为温度类时同样经 conversion.py 的换算，缺 type 时 val 除以
+  climate.py 的 _read_temperature，type 为温度类时同样经 conversion.py 的换算，缺 type 时 val 除以
   10；两者对同一份 P4 数据：type 为 0x08、val 为 0xFFE7 时同为 -2.5。
 
 PM 缺口（本文件按生产现状断言，不改生产）：
-- 〔基线〕p75 P6 的 newCfg&0x7<<6 读改写：section_2_14_4.py:43-48 只声明了 P6 的 0xFF
-  命令，生产没有写 P6 的入口；
 - 缺 type 时 sensor.P4 显示原始 val（235）而 climate 为 23.5。
 """
 
@@ -72,6 +71,10 @@ from homeassistant.components.climate import (
     ClimateEntityFeature,
     HVACMode,
 )
+from homeassistant.components.select import (
+    DOMAIN as SELECT_DOMAIN,
+    SERVICE_SELECT_OPTION,
+)
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -84,6 +87,7 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityCategory,
 )
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -120,9 +124,12 @@ TYPE_ON = 0x81
 TYPE_OFF = 0x80
 TYPE_SET_VAL = 0xCF
 TYPE_SET_TEMP = 0x89
+# 〔基线〕p75 P6 下发 type 保持原样，或者为 0xFF。
+TYPE_SET_CFG = 0xFF
 
 SERVICE_SET_HVAC_MODE = "set_hvac_mode"
 SERVICE_SET_FAN_MODE = "set_fan_mode"
+SERVICE_SET_PRESET_MODE = "set_preset_mode"
 SERVICE_SET_TEMPERATURE = "set_temperature"
 
 # 实体 (domain, IO 键)；climate 为设备级实体，IO 键为 None。〔基线〕IO idx 列；平台归属
@@ -131,20 +138,23 @@ SPEC_ENTITIES: tuple[tuple[str, str | None], ...] = (
     (CLIMATE_DOMAIN, None),
     (SENSOR_DOMAIN, "P4"),
     (SENSOR_DOMAIN, "P10"),
+    (SELECT_DOMAIN, "P6"),
     (BINARY_SENSOR_DOMAIN, "P2"),
     (BINARY_SENSOR_DOMAIN, "P3"),
 )
 ENTITY_IDS = [
     f"{domain}-{(io_key or 'device').lower()}" for domain, io_key in SPEC_ENTITIES
 ]
-# 同时是 climate 状态来源的 sensor IO。〔配置〕P4 为当前温度，P10 为当前风速。
-SHARED_IOS = ("P4", "P10")
+# climate 也用到的其他实体的 IO。〔配置〕P4 为当前温度，P6 限定可选项。
+SHARED_IOS = ("P4", "P6")
 
 POWER_ON = {"type": TYPE_ON, "val": 1}
 POWER_OFF = {"type": TYPE_OFF, "val": 0}
 
-# 工厂的初始状态。〔配置〕工厂值：开机、制冷、P10 为 15、目标 24.0、当前 23.5。
-INITIAL_FAN = "low"
+# 工厂的初始状态。〔配置〕工厂值：开机、制冷、P9 为 45、P10 为 15、目标 24.0、当前
+# 23.5、P6 为 1（单阀盘管）。
+INITIAL_FAN = "medium"
+INITIAL_CURRENT_FAN = "low"
 INITIAL_TARGET = 24.0
 INITIAL_CURRENT = 23.5
 BINARY_INITIAL = {"P2": STATE_ON, "P3": STATE_OFF}
@@ -169,27 +179,27 @@ BAD_POWER_IOS = [{"val": 1}, {"type": "bad", "val": 1}, {"type": True, "val": 1}
 BAD_POWER_IDS = ["missing-type", "string-type", "bool-type"]
 
 # P7 的 (val, 期望状态)。〔基线〕p75 的 1、2、3、4、7、8；〔配置〕映射见模块说明；
-# 0、5、6、9 没有映射，状态为 unknown。〔基线〕p76 按 P6 限定可选码：工厂 P6 为 1（单阀
-# 盘管）只有 Fan、Cool、Heat，1 Auto、7 DN、8 DN_Heat 不可选，状态为 unknown。
+# 0、5、6、9 没有映射，状态为 unknown。〔基线〕p76 按 P6 限定的是可以选择的码：工厂 P6
+# 为 1（单阀盘管）只能选 Fan、Cool、Heat，设备已经报上来的 1、7、8 仍按 p75 显示。
 MODE_CASES = [
-    (1, STATE_UNKNOWN),
+    (1, HVACMode.AUTO),
     (2, HVACMode.FAN_ONLY),
     (3, HVACMode.COOL),
     (4, HVACMode.HEAT),
-    (7, STATE_UNKNOWN),
-    (8, STATE_UNKNOWN),
+    (7, HVACMode.HEAT),
+    (8, HVACMode.HEAT_COOL),
     (0, STATE_UNKNOWN),
     (5, STATE_UNKNOWN),
     (6, STATE_UNKNOWN),
     (9, STATE_UNKNOWN),
 ]
 MODE_IDS = [
-    "p7-1-unknown",
+    "p7-1-auto",
     "p7-2-fan-only",
     "p7-3-cool",
     "p7-4-heat",
-    "p7-7-unknown",
-    "p7-8-unknown",
+    "p7-7-heat",
+    "p7-8-heat-cool",
     "p7-0-unknown",
     "p7-5-unknown",
     "p7-6-unknown",
@@ -254,15 +264,6 @@ FAN_CASES = [
 FAN_IDS = [f"val-{raw}-{name or 'none'}" for raw, name in FAN_CASES]
 FAN_REFRESH_CASES = [(0, "off"), (15, "low"), (100, None), (101, "auto")]
 FAN_REFRESH_IDS = ["val-0-off", "val-15-low", "val-100-none", "val-101-auto"]
-# sensor.P10 原样显示的 (val, 同一份数据下 climate 的 fan_mode)。
-P10_SENSOR_CASES = [
-    (0, "off"),
-    (15, "low"),
-    (45, "medium"),
-    (75, "high"),
-    (101, "auto"),
-]
-P10_SENSOR_IDS = ["val-0", "val-15", "val-45", "val-75", "val-101"]
 
 # binary_sensor P2、P3 的 (IO 数据, 期望状态)。〔基线〕p74 P2、p75 P3 阀门状态，p57、
 # p60 阀门状态 type 0x80 阀门关、0x81 阀门开；〔配置〕取 type 最低位（type_bit_0_switch），
@@ -283,8 +284,8 @@ BINARY_IDS = [
 BAD_BINARY_IOS = [{}, {"val": 1}]
 BAD_BINARY_IDS = ["empty", "val-only"]
 
-# set_hvac_mode 的 (模式, 下发 P7 的 val)。〔基线〕p75 P7 的 2、3、4；制热下发 4 而不是
-# 7（climate.py:291 的 setdefault）〔配置〕；只含工厂 P6 为 1 的可选模式。
+# set_hvac_mode 的 (模式, 下发 P7 的 val)。〔基线〕p75 P7 的 2、3、4；制热下发 4
+# 〔配置〕；只含工厂 P6 为 1 的可选模式。
 HVAC_COMMAND_CASES = [
     (HVACMode.FAN_ONLY, 2),
     (HVACMode.COOL, 3),
@@ -295,8 +296,9 @@ HVAC_COMMAND_IDS = ["fan-only-2", "cool-3", "heat-4"]
 HVAC_REJECTED_CASES = [HVACMode.AUTO, HVACMode.HEAT_COOL]
 HVAC_REJECTED_IDS = ["auto", "heat-cool"]
 # P6 推送后 set_hvac_mode 的 (P6 取值, 模式, 下发 P7 的 val)。〔基线〕p76：P6 为 3 有
-# DN_Heat，为 4 有 Auto，为 5 只有 Fan 与 DN（7 映射为 heat，制热下发 7）。
+# DN_Heat（8 映射为 heat_cool），为 4 有 Auto，为 5 只有 Fan 与 DN（7 映射为 heat，制热下发 7）。
 P6_HVAC_COMMAND_CASES = [
+    (3, HVACMode.HEAT, 4),
     (3, HVACMode.HEAT_COOL, 8),
     (4, HVACMode.AUTO, 1),
     (4, HVACMode.HEAT, 4),
@@ -304,6 +306,7 @@ P6_HVAC_COMMAND_CASES = [
     (5, HVACMode.FAN_ONLY, 2),
 ]
 P6_HVAC_COMMAND_IDS = [
+    "cfg-3-heat-4",
     "cfg-3-heat-cool-8",
     "cfg-4-auto-1",
     "cfg-4-heat-4",
@@ -321,15 +324,15 @@ FAN_COMMAND_CASES = [
 FAN_COMMAND_IDS = ["off-0", "low-15", "medium-45", "high-75", "auto-101"]
 
 # P6 的 (val>>6)&0x7 对应的 (hvac_modes, fan_modes)。〔基线〕p75-p76：0 新风与 2 水地暖
-# 的 P7 不支持 MODE，2 的 P9 不支持 tF，5 的 P7 为 Fan 与 DN（7 映射为 heat）。
+# 的 P7 不支持 MODE（开机为 fan_only 与 heat〔配置〕），2 的 P9 不支持 tF，5 的 P7 为 Fan 与 DN（7 映射为 heat）。
 FULL_FANS = ["off", "low", "medium", "high", "auto"]
 P6_GATING = {
-    0: ([HVACMode.OFF], FULL_FANS),
+    0: ([HVACMode.OFF, HVACMode.FAN_ONLY], FULL_FANS),
     1: (
         [HVACMode.OFF, HVACMode.FAN_ONLY, HVACMode.COOL, HVACMode.HEAT],
         FULL_FANS,
     ),
-    2: ([HVACMode.OFF], []),
+    2: ([HVACMode.OFF, HVACMode.HEAT], []),
     3: (
         [
             HVACMode.OFF,
@@ -352,21 +355,38 @@ P6_GATING = {
     ),
     5: ([HVACMode.OFF, HVACMode.FAN_ONLY, HVACMode.HEAT], FULL_FANS),
 }
-# 工厂 P7 为 3（制冷）时各 P6 取值下的状态；3 不在 0、2、5 的可选码里。
+# 〔基线〕p75 P6 的 (val>>6)&0x7：0 新风、1 盘管单阀、2 水地暖、3 盘管加水地暖、4 盘管
+# 双阀、5 水地暖加新风。选项名〔配置〕。
+CFG_OPTIONS = [
+    "fresh_air",
+    "fan_coil_single_valve",
+    "floor_heating",
+    "fan_coil_floor_heating",
+    "fan_coil_dual_valve",
+    "floor_heating_fresh_air",
+]
+# 各 P6 取值下的可选预设。〔基线〕p76 P7 选项说明；只有一种制热时不出现预设〔配置〕。
+P6_PRESETS = {
+    3: ["heating", "floor_heating"],
+    4: ["heating", "floor_heating"],
+}
+# 工厂 P7 为 3（制冷）时各 P6 取值下的状态；0、2 不看 P7，5 不能选制冷但照常
+# 显示设备上报的 3。
 P6_COOL_STATE = {
-    0: STATE_UNKNOWN,
+    0: HVACMode.FAN_ONLY,
     1: HVACMode.COOL,
-    2: STATE_UNKNOWN,
+    2: HVACMode.HEAT,
     3: HVACMode.COOL,
     4: HVACMode.COOL,
-    5: STATE_UNKNOWN,
+    5: HVACMode.COOL,
 }
 
 # 缺设备后用来恢复可用的推送 (推送 IO 键, 推送值, 期望状态)。浮点期望按数值比较。
 AVAIL_PUSH: dict[tuple[str, str | None], tuple[str, dict[str, Any], Any]] = {
     (CLIMATE_DOMAIN, None): ("P1", POWER_OFF, HVACMode.OFF),
     (SENSOR_DOMAIN, "P4"): ("P4", {"type": 0x08, "val": 186}, 18.6),
-    (SENSOR_DOMAIN, "P10"): ("P10", {"val": 75}, "75"),
+    (SENSOR_DOMAIN, "P10"): ("P10", {"val": 75}, "high"),
+    (SELECT_DOMAIN, "P6"): ("P6", {"val": 5 << 6}, CFG_OPTIONS[5]),
     (BINARY_SENSOR_DOMAIN, "P2"): ("P2", POWER_OFF, STATE_OFF),
     (BINARY_SENSOR_DOMAIN, "P3"): ("P3", POWER_ON, STATE_ON),
 }
@@ -384,7 +404,8 @@ REFRESHED_IOS: dict[str, dict[str, Any]] = {
 REFRESHED_STATES: dict[tuple[str, str | None], Any] = {
     (CLIMATE_DOMAIN, None): HVACMode.FAN_ONLY,
     (SENSOR_DOMAIN, "P4"): 18.6,
-    (SENSOR_DOMAIN, "P10"): "75",
+    (SENSOR_DOMAIN, "P10"): "high",
+    (SELECT_DOMAIN, "P6"): CFG_OPTIONS[1],
     (BINARY_SENSOR_DOMAIN, "P2"): STATE_OFF,
     (BINARY_SENSOR_DOMAIN, "P3"): STATE_ON,
 }
@@ -600,6 +621,16 @@ async def _climate_call(
     )
 
 
+async def _select_call(hass: HomeAssistant, entity_id: str, option: str) -> None:
+    """调用 select.select_option（阻塞到执行完成）。"""
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SERVICE_SELECT_OPTION,
+        {ATTR_ENTITY_ID: entity_id, "option": option},
+        blocking=True,
+    )
+
+
 def _seed_mode_code(expected: str) -> int:
     """取一个解析结果与 expected 不同的 P7 val，用来先把状态推走。"""
     return 8 if expected == HVACMode.FAN_ONLY else 2
@@ -648,8 +679,8 @@ class TestDeviceLevel:
     async def test_g1_entity_registry_set(
         self, hass: HomeAssistant, device: dict[str, Any]
     ):
-        """G1 实体注册表集合恰为 SPEC_ENTITIES：5 个实体（climate、sensor P4 与 P10、
-        binary_sensor P2 与 P3），不多不少。
+        """G1 实体注册表集合恰为 SPEC_ENTITIES：6 个实体（climate、sensor P4 与 P10、
+        select P6、binary_sensor P2 与 P3），不多不少。
 
         〔基线〕p74、p75 IO idx 列；平台归属〔配置〕。
         """
@@ -658,7 +689,7 @@ class TestDeviceLevel:
         }
 
         assert _registry_entities(hass, device) == expected
-        assert len(expected) == 5
+        assert len(expected) == 6
 
     async def test_g2_device_registry_name(
         self, hass: HomeAssistant, device: dict[str, Any]
@@ -674,10 +705,11 @@ class TestDeviceLevel:
     ):
         """G3 climate：hvac_modes 按工厂 P6（为 1，单阀盘管）限定为 off、fan_only、
         cool、heat，fan_modes 为 off、low、medium、high、auto，温度范围 5 至 35，特性为
-        开关机加风速加目标温度；初始：工厂 P1 为开、P7 为 3、P10 为 15、P8 的 v 为
-        24.0、P4 的 v 为 23.5 → cool、low、目标 24.0、当前 23.5。
+        开关机加风速加目标温度；初始：工厂 P1 为开、P7 为 3、P9 为 45、P8 的 v 为
+        24.0、P4 的 v 为 23.5 → cool、medium、目标 24.0、当前 23.5。单阀盘管只有一种
+        制热，不出现预设。
 
-        〔基线〕p74 P1、p75 P4、P7、P8、P10，p76 按 P6 限定 P7 选项、P9 的 0 为 Stop；
+        〔基线〕p74 P1、p75 P4、P7、P8、P9，p76 按 P6 限定 P7 选项、P9 的 0 为 Stop；
         hvac_modes 与 fan_modes 顺序、温度范围与特性〔配置〕。
         """
         entity_id = _climate_id(hass, device)
@@ -710,7 +742,7 @@ class TestDeviceLevel:
         """G4 sensor P4（当前温度）：key P4、处理器 v_field、device_class
         temperature、单位 °C、state_class measurement；初始：工厂 v 为 23.5 → 23.5。
 
-        〔基线〕p75 P4 的 v 为温度值；设备类、单位与状态类（section_2_14_4.py:85-92，
+        〔基线〕p75 P4 的 v 为温度值；设备类、单位与状态类（section_2_14_4，
         进入长期统计）〔配置〕。
         """
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P4")
@@ -730,20 +762,35 @@ class TestDeviceLevel:
     async def test_g5_sensor_p10_description_and_initial_state(
         self, hass: HomeAssistant, device: dict[str, Any]
     ):
-        """G5 sensor P10（当前风速）：key P10、处理器 direct_value，没有设备类、单位与
-        状态类；初始：工厂 val 为 15 → "15"。
+        """G5 sensor P10（当前风速）：key P10、处理器 direct_value、设备类 enum，五档
+        选项，没有单位与状态类；初始：工厂 val 为 15 → low。
 
-        〔基线〕p75 P10 val 表示风速；设备类、单位与状态类为空〔配置〕。
+        〔基线〕p75 P10 val 表示风速的五档；设备类〔配置〕。
         """
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P10")
         description = _entity_object(hass, SENSOR_DOMAIN, entity_id).entity_description
 
         assert description.key == "P10"
         assert description.ios["P10"].processor_type == "direct_value"
-        assert description.device_class is None
+        assert description.device_class == "enum"
+        assert description.options == FULL_FANS
         assert description.native_unit_of_measurement is None
         assert description.state_class is None
-        assert _state(hass, entity_id).state == "15"
+        assert _state(hass, entity_id).state == INITIAL_CURRENT_FAN
+
+    async def test_g7_cfg_select_description_and_initial_state(
+        self, hass: HomeAssistant, device: dict[str, Any]
+    ):
+        """G7 select P6（CFG 配置）：配置类，0 至 5 共六项（没有 6）；初始：工厂 P6 为
+        1 → 单阀盘管。〔基线〕p75 P6；选项名〔配置〕。"""
+        entity_id = _entity_id(hass, SELECT_DOMAIN, device, "P6")
+
+        assert _attr(hass, entity_id, "options") == CFG_OPTIONS
+        assert _state(hass, entity_id).state == CFG_OPTIONS[1]
+        assert (
+            er.async_get(hass).async_get(entity_id).entity_category
+            is EntityCategory.CONFIG
+        )
 
     @pytest.mark.parametrize("io_key", ["P2", "P3"])
     async def test_g6_binary_sensor_description_and_initial_state(
@@ -879,18 +926,19 @@ class TestClimatePower:
 
 @pytest.mark.usefixtures("setup_integration_nature_panels_2_14")
 class TestClimateMode:
-    """P7：2 fan_only、3 cool、4 heat 在工厂 P6（为 1）下可选；1、7、8 与没有映射的码为
-    unknown。"""
+    """P7：1 auto、2 fan_only、3 cool、4 与 7 heat、8 heat_cool；工厂 P6（为 1）下不可选
+    的 1、7、8 照常显示，没有映射的码为 unknown。"""
 
     @pytest.mark.parametrize(("code", "expected"), MODE_CASES, ids=MODE_IDS)
     async def test_m1_entity_update_decodes_mode(
         self, hass: HomeAssistant, device: dict[str, Any], code: int, expected: str
     ):
-        """M1 开机时逐实体信号 P7 {val}：2 → fan_only、3 → cool、4 → heat；1、7、8 不在
-        P6 为 1 的可选码里 → unknown，0、5、6、9 没有映射 → unknown。
+        """M1 开机时逐实体信号 P7 {val}：1 → auto、2 → fan_only、3 → cool、4 与 7 → heat、
+        8 → heat_cool（1、7、8 在 P6 为 1 时不可选，仍照常显示），0、5、6、9 没有映射 →
+        unknown。
 
-        先推送另一个模式使状态变化可见。〔基线〕p75 P7 的 1、2、3、4、7、8，p76 P6 为 1
-        时只有 Fan、Cool、Heat；映射〔配置〕。
+        先推送另一个模式使状态变化可见。〔基线〕p75 P7 的 1、2、3、4、7、8；映射
+        〔配置〕。
         """
         entity_id = _climate_id(hass, device)
         await _push_entity_update(
@@ -914,7 +962,7 @@ class TestClimateMode:
         """M2 全局刷新：hub 整表替换，P7 先刷成另一个模式，再刷成目标 val → 同逐实体
         信号的解析。装载时交给 hub 的设备列表（夹具对象）不变。
 
-        〔基线〕p75 P7，p76 按 P6 限定可选码。
+        〔基线〕p75 P7。
         """
         entity_id = _climate_id(hass, device)
         await _global_refresh_with_replaced_table(
@@ -952,6 +1000,54 @@ class TestClimateMode:
             assert _state(hass, entity_id).state == HVACMode.COOL
             await _push_entity_update(hass, device, "P7", {"val": bad_val})
             assert _state(hass, entity_id).state == STATE_UNKNOWN
+
+
+    @pytest.mark.parametrize(
+        ("cfg", "start", "preset", "code"),
+        [
+            (3, 4, "floor_heating", 7),
+            (3, 8, "floor_heating", 7),
+            (4, 3, "heating", 4),
+        ],
+        ids=["cfg-3-heat-to-dn", "cfg-3-dn-heat-to-dn", "cfg-4-heat"],
+    )
+    async def test_m4_presets_select_the_heat_code(
+        self,
+        hass: HomeAssistant,
+        device: dict[str, Any],
+        mock_client: AsyncMock,
+        cfg: int,
+        start: int,
+        preset: str,
+        code: int,
+    ):
+        """M4 选预设直接下发 (P7, 0xCF, 4、7)，不下发开关机；随后选 heat 保持该码。
+
+        〔基线〕p75 P7 的 4 Heat、7 DN；映射〔配置〕。
+        """
+        entity_id = _climate_id(hass, device)
+        await _push_entity_update(hass, device, "P6", {"val": cfg << 6})
+        await _push_entity_update(hass, device, "P7", {"val": start})
+        assert list(_attr(hass, entity_id, "preset_modes")) == P6_PRESETS[cfg]
+
+        await _climate_call(
+            hass, SERVICE_SET_PRESET_MODE, entity_id, preset_mode=preset
+        )
+        await _climate_call(
+            hass, SERVICE_SET_HVAC_MODE, entity_id, hvac_mode=HVACMode.HEAT.value
+        )
+
+        _assert_commands(
+            mock_client,
+            device,
+            [
+                ("P7", TYPE_SET_VAL, code),
+                ("P1", TYPE_ON, 1),
+                ("P7", TYPE_SET_VAL, code),
+            ],
+        )
+        assert _state(hass, entity_id).state == HVACMode.HEAT
+        assert _attr(hass, entity_id, "preset_mode") == preset
 
 
 # ============================================================================
@@ -1041,133 +1137,37 @@ class TestClimateTemperature:
 
 
 # ============================================================================
-# === climate：P9 目标风速、P10 当前风速 ===
+# === P9 目标风速（climate）、P10 当前风速（sensor） ===
 # ============================================================================
 
 
 @pytest.mark.usefixtures("setup_integration_nature_panels_2_14")
 class TestClimateFan:
-    """P10 当前风速在数据里时决定 fan_mode，否则取 P9 目标风速；按 p75 区间解析。"""
+    """P9 决定 climate 的 fan_mode，P10 是独立的枚举传感器；都按 p75 区间解析。"""
 
     @pytest.mark.parametrize(("raw", "expected"), FAN_CASES, ids=FAN_IDS)
-    async def test_f1_p10_entity_update_decodes_ranges(
+    async def test_f1_p9_entity_update_decodes_ranges(
         self,
         hass: HomeAssistant,
         device: dict[str, Any],
         raw: int,
         expected: str | None,
     ):
-        """F1 逐实体信号 P10 {val}：0 → off（Stop）、0<val<30 → low、30<=val<65 →
+        """F1 逐实体信号 P9 {val}：0 → off（Stop）、0<val<30 → low、30<=val<65 →
         medium、65<=val<100 → high、101 → auto；-1、100 与大于 101 没有定义 → None。
 
-        先推送另一个风速使状态变化可见。〔基线〕p75 区间：0 Stop、0<val<30 Low、
-        30<=val<65 Medium、65<=val<100 High、101 Auto；100 在 p75 没有定义，
-        climate.py:504-516 返回 None；0 的 Stop 对应 HA 的 off。
+        先推送另一个风速使状态变化可见。〔基线〕p75 区间；0 的 Stop 对应 HA 的 off。
         """
         entity_id = _climate_id(hass, device)
-        await _push_entity_update(
-            hass, device, "P10", {"val": _seed_fan_val(expected)}
-        )
-        assert _attr(hass, entity_id, "fan_mode") != expected
-
-        await _push_entity_update(hass, device, "P10", {"val": raw})
-
-        assert _attr(hass, entity_id, "fan_mode") == expected
-
-    @pytest.mark.parametrize(("raw", "expected"), FAN_CASES, ids=FAN_IDS)
-    async def test_f2_p10_global_refresh_decodes_ranges(
-        self,
-        hass: HomeAssistant,
-        entry: ConfigEntry,
-        device: dict[str, Any],
-        raw: int,
-        expected: str | None,
-    ):
-        """F2 全局刷新：hub 整表替换，P10 先刷成另一个风速，再刷成目标 val → 同逐
-        实体信号的区间解析。装载时交给 hub 的设备列表（夹具对象）不变。
-
-        〔基线〕p75 P10 区间。
-        """
-        entity_id = _climate_id(hass, device)
-        await _global_refresh_with_replaced_table(
-            hass, entry, _set_ios({"P10": {"val": _seed_fan_val(expected)}})
-        )
-        assert _attr(hass, entity_id, "fan_mode") != expected
-
-        await _global_refresh_with_replaced_table(
-            hass, entry, _set_ios({"P10": {"val": raw}})
-        )
-
-        assert _attr(hass, entity_id, "fan_mode") == expected
-        assert device["data"]["P10"]["val"] == 15
-
-    async def test_f3_p10_takes_precedence_over_p9(
-        self, hass: HomeAssistant, device: dict[str, Any]
-    ):
-        """F3 P10 在数据里时 fan_mode 取 P10：工厂 P9 为 45（medium）、P10 为 15 →
-        low；推送 P9 为 75 状态仍为 low；推送 P10 为 75 → high。
-
-        〔配置〕climate.py:578-579 优先取状态 IO（P10）；〔基线〕p75 P9 为目标风速、
-        P10 为当前风速。
-        """
-        entity_id = _climate_id(hass, device)
-        assert _attr(hass, entity_id, "fan_mode") == "low"
-
-        await _push_entity_update(hass, device, "P9", {"val": 75})
-        assert _attr(hass, entity_id, "fan_mode") == "low"
-        await _push_entity_update(hass, device, "P10", {"val": 75})
-
-        assert _attr(hass, entity_id, "fan_mode") == "high"
-
-    async def test_f4_without_p10_p9_drives_fan_mode(
-        self,
-        hass: HomeAssistant,
-        entry: ConfigEntry,
-        devices: list[dict[str, Any]],
-        device: dict[str, Any],
-    ):
-        """F4 数据里没有 P10 时 fan_mode 取 P9：工厂 P9 为 45 → medium；换回原表 →
-        回到按 P10 解析（low）。
-
-        〔配置〕climate.py:580-581 在没有状态 IO 时取目标风速 IO。
-        """
-        entity_id = _climate_id(hass, device)
-
-        await _global_refresh_with_replaced_table(hass, entry, _drop_ios("P10"))
-        assert _attr(hass, entity_id, "fan_mode") == "medium"
-        await _refresh_with_table(hass, entry, devices)
-
-        assert _attr(hass, entity_id, "fan_mode") == INITIAL_FAN
-
-    @pytest.mark.parametrize(("raw", "expected"), FAN_CASES, ids=FAN_IDS)
-    async def test_f5_without_p10_p9_entity_update_decodes_ranges(
-        self,
-        hass: HomeAssistant,
-        entry: ConfigEntry,
-        device: dict[str, Any],
-        raw: int,
-        expected: str | None,
-    ):
-        """F5 没有 P10 时逐实体信号 P9 {val}：同 P10 的区间解析（0 → off，0<val<30 →
-        low，30<=val<65 → medium，65<=val<100 → high，101 → auto，100 → None）。
-
-        先推送另一个风速使状态变化可见。〔基线〕p75 P9 区间；0 与 100 的说明同 F1。
-        """
-        entity_id = _climate_id(hass, device)
-        await _global_refresh_with_replaced_table(hass, entry, _drop_ios("P10"))
-        await _push_entity_update(
-            hass, device, "P9", {"val": _seed_fan_val(expected)}
-        )
+        await _push_entity_update(hass, device, "P9", {"val": _seed_fan_val(expected)})
         assert _attr(hass, entity_id, "fan_mode") != expected
 
         await _push_entity_update(hass, device, "P9", {"val": raw})
 
         assert _attr(hass, entity_id, "fan_mode") == expected
 
-    @pytest.mark.parametrize(
-        ("raw", "expected"), FAN_REFRESH_CASES, ids=FAN_REFRESH_IDS
-    )
-    async def test_f6_without_p10_p9_global_refresh_decodes_ranges(
+    @pytest.mark.parametrize(("raw", "expected"), FAN_CASES, ids=FAN_IDS)
+    async def test_f2_p9_global_refresh_decodes_ranges(
         self,
         hass: HomeAssistant,
         entry: ConfigEntry,
@@ -1175,20 +1175,91 @@ class TestClimateFan:
         raw: int,
         expected: str | None,
     ):
-        """F6 没有 P10 时全局刷新：P9 改为目标 val → 按区间解析（0 → off、15 → low、
-        100 → None、101 → auto）。装载时交给 hub 的设备列表不变。
+        """F2 全局刷新：hub 整表替换，P9 先刷成另一个风速，再刷成目标 val → 同逐
+        实体信号的区间解析。装载时交给 hub 的设备列表（夹具对象）不变。
 
         〔基线〕p75 P9 区间。
         """
         entity_id = _climate_id(hass, device)
+        await _global_refresh_with_replaced_table(
+            hass, entry, _set_ios({"P9": {"val": _seed_fan_val(expected)}})
+        )
+        assert _attr(hass, entity_id, "fan_mode") != expected
 
         await _global_refresh_with_replaced_table(
-            hass, entry, _compose(_drop_ios("P10"), _set_ios({"P9": {"val": raw}}))
+            hass, entry, _set_ios({"P9": {"val": raw}})
         )
 
         assert _attr(hass, entity_id, "fan_mode") == expected
         assert device["data"]["P9"]["val"] == 45
-        assert "P10" in device["data"]
+
+    async def test_f3_p9_and_p10_are_independent(
+        self, hass: HomeAssistant, device: dict[str, Any]
+    ):
+        """F3 推送 P10 只改当前风速传感器，推送 P9 只改 climate 的 fan_mode。
+
+        〔基线〕p75 P9 为目标风速（RW），P10 为当前风速（R）。
+        """
+        climate_id = _climate_id(hass, device)
+        sensor_id = _entity_id(hass, SENSOR_DOMAIN, device, "P10")
+        assert _attr(hass, climate_id, "fan_mode") == INITIAL_FAN
+        assert _state(hass, sensor_id).state == INITIAL_CURRENT_FAN
+
+        await _push_entity_update(hass, device, "P10", {"val": 75})
+        assert _attr(hass, climate_id, "fan_mode") == INITIAL_FAN
+        assert _state(hass, sensor_id).state == "high"
+        await _push_entity_update(hass, device, "P9", {"val": 101})
+
+        assert _attr(hass, climate_id, "fan_mode") == "auto"
+        assert _state(hass, sensor_id).state == "high"
+
+    @pytest.mark.parametrize(("raw", "expected"), FAN_CASES, ids=FAN_IDS)
+    async def test_f5_p10_entity_update_decodes_ranges(
+        self,
+        hass: HomeAssistant,
+        device: dict[str, Any],
+        raw: int,
+        expected: str | None,
+    ):
+        """F5 逐实体信号 P10 {val}：同一组区间，没有定义的值 → unknown。
+
+        先推送另一个风速使状态变化可见。〔基线〕p75 P10 区间。
+        """
+        sensor_id = _entity_id(hass, SENSOR_DOMAIN, device, "P10")
+        await _push_entity_update(
+            hass, device, "P10", {"val": _seed_fan_val(expected)}
+        )
+        assert _state(hass, sensor_id).state != (expected or STATE_UNKNOWN)
+
+        await _push_entity_update(hass, device, "P10", {"val": raw})
+
+        assert _state(hass, sensor_id).state == (expected or STATE_UNKNOWN)
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"), FAN_REFRESH_CASES, ids=FAN_REFRESH_IDS
+    )
+    async def test_f6_p10_global_refresh_decodes_ranges(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        device: dict[str, Any],
+        raw: int,
+        expected: str | None,
+    ):
+        """F6 全局刷新：P10 改为目标 val → 按区间解析（0 → off、15 → low、100 →
+        unknown、101 → auto）；climate 的 fan_mode 不变。
+
+        〔基线〕p75 P10 区间。
+        """
+        sensor_id = _entity_id(hass, SENSOR_DOMAIN, device, "P10")
+
+        await _global_refresh_with_replaced_table(
+            hass, entry, _set_ios({"P10": {"val": raw}})
+        )
+
+        assert _state(hass, sensor_id).state == (expected or STATE_UNKNOWN)
+        assert _attr(hass, _climate_id(hass, device), "fan_mode") == INITIAL_FAN
+        assert device["data"]["P10"]["val"] == 15
 
     async def test_f7_missing_or_invalid_fan_is_none_and_stays_available(
         self,
@@ -1197,33 +1268,34 @@ class TestClimateFan:
         devices: list[dict[str, Any]],
         device: dict[str, Any],
     ):
-        """F7 数据里没有 P9 与 P10 → fan_mode 为 None，实体保持可用；换回原表 → 回到
-        low；推送 P10 为字符串或 bool → None。
+        """F7 数据里没有 P9 → fan_mode 为 None，实体保持可用；换回原表 → 回到
+        medium；推送 P9 为字符串或 bool → None。
 
         〔配置〕IO 缺失值为未知，实体保持可用；非 int 的 val〔推论〕。
         """
         entity_id = _climate_id(hass, device)
 
-        await _global_refresh_with_replaced_table(hass, entry, _drop_ios("P9", "P10"))
+        await _global_refresh_with_replaced_table(hass, entry, _drop_ios("P9"))
         assert _attr(hass, entity_id, "fan_mode") is None
         assert _state(hass, entity_id).state == HVACMode.COOL
         await _refresh_with_table(hass, entry, devices)
         assert _attr(hass, entity_id, "fan_mode") == INITIAL_FAN
         for bad_val in ("bad", True):
-            await _push_entity_update(hass, device, "P10", {"val": bad_val})
+            await _push_entity_update(hass, device, "P9", {"val": bad_val})
             assert _attr(hass, entity_id, "fan_mode") is None
-            await _push_entity_update(hass, device, "P10", {"val": 45})
+            await _push_entity_update(hass, device, "P9", {"val": 45})
             assert _attr(hass, entity_id, "fan_mode") == "medium"
 
 
 # ============================================================================
-# === sensor P4（v_field）、sensor P10（direct_value）与 climate 共用的 IO ===
+# === sensor P4（v_field，与 climate 共用）、sensor P10（枚举） ===
 # ============================================================================
 
 
 @pytest.mark.usefixtures("setup_integration_nature_panels_2_14")
 class TestSharedSensors:
-    """P4 与 P10 同时是 sensor 与 climate 的来源，两者订阅同一个逐实体信号。"""
+    """P4 同时是 sensor 与 climate 的来源，两者订阅同一个逐实体信号；P10 只有
+    sensor。"""
 
     @pytest.mark.parametrize(
         ("io_data", "sensor_expected", "climate_expected"), P4_CASES, ids=P4_IDS
@@ -1244,7 +1316,7 @@ class TestSharedSensors:
         PM 缺口：缺 type 时（sensor 235、climate 23.5）两个实体对同一份 P4 数据不一
         致。〔基线〕p75 P4 写明 type==0x08，v 为温度值、val 为温度值乘 10；〔附录〕
         3.5.1 精度与 0x7FFF 符号处理见 conversion.py:52-71、:126-129，climate 当前温度见
-        climate.py:474-497。
+        climate.py 的 _read_temperature。
         """
         sensor_id = _entity_id(hass, SENSOR_DOMAIN, device, "P4")
         climate_id = _climate_id(hass, device)
@@ -1306,32 +1378,6 @@ class TestSharedSensors:
         assert _float_state(hass, sensor_id) == INITIAL_CURRENT
         assert _attr(hass, climate_id, "current_temperature") == INITIAL_CURRENT
 
-    @pytest.mark.parametrize(("raw", "fan_mode"), P10_SENSOR_CASES, ids=P10_SENSOR_IDS)
-    async def test_s4_p10_push_updates_sensor_and_climate(
-        self,
-        hass: HomeAssistant,
-        device: dict[str, Any],
-        raw: int,
-        fan_mode: str | None,
-    ):
-        """S4 对 P10 的一次逐实体推送同时更新 sensor.P10（原样显示 0、15、45、75、
-        101，0 不是缺值）与 climate 的 fan_mode（0 → off、15 → low、45 → medium、
-        75 → high、101 → auto）。
-
-        先推送另一个值使状态变化可见。〔基线〕p75 P10 val 表示风速；sensor 无设备类
-        〔配置〕。
-        """
-        sensor_id = _entity_id(hass, SENSOR_DOMAIN, device, "P10")
-        climate_id = _climate_id(hass, device)
-        seed = 15 if raw == 101 else 101
-        await _push_entity_update(hass, device, "P10", {"val": seed})
-        assert _state(hass, sensor_id).state == str(seed)
-
-        await _push_entity_update(hass, device, "P10", {"val": raw})
-
-        assert _state(hass, sensor_id).state == str(raw)
-        assert _attr(hass, climate_id, "fan_mode") == fan_mode
-
     async def test_s5_p10_empty_push_global_refresh_and_missing_io(
         self,
         hass: HomeAssistant,
@@ -1339,8 +1385,8 @@ class TestSharedSensors:
         devices: list[dict[str, Any]],
         device: dict[str, Any],
     ):
-        """S5 sensor.P10：推送 {} → unknown 且保持可用；全局刷新 val 75 → "75"；去掉
-        P10 → unknown（不是 unavailable）；换回原表 → 回到 "15"。装载时交给 hub 的
+        """S5 sensor.P10：推送 {} → unknown 且保持可用；全局刷新 val 75 → high；去掉
+        P10 → unknown（不是 unavailable）；换回原表 → 回到 low。装载时交给 hub 的
         设备列表不变。
 
         〔基线〕p75 P10；缺 IO 为未知〔配置〕。
@@ -1352,12 +1398,12 @@ class TestSharedSensors:
         await _global_refresh_with_replaced_table(
             hass, entry, _set_ios({"P10": {"val": 75}})
         )
-        assert _state(hass, sensor_id).state == "75"
+        assert _state(hass, sensor_id).state == "high"
         await _global_refresh_with_replaced_table(hass, entry, _drop_ios("P10"))
         assert _state(hass, sensor_id).state == STATE_UNKNOWN
         await _refresh_with_table(hass, entry, devices)
 
-        assert _state(hass, sensor_id).state == "15"
+        assert _state(hass, sensor_id).state == INITIAL_CURRENT_FAN
 
 
 # ============================================================================
@@ -1474,14 +1520,14 @@ class TestValveBinarySensors:
 
 
 # ============================================================================
-# === climate：P6 配置（按 P6 限定选项；P6 读改写为 PM 缺口） ===
+# === P6 配置：限定 climate 的可选项，由 select 读改写 ===
 # ============================================================================
 
 
 @pytest.mark.usefixtures("setup_integration_nature_panels_2_14")
 class TestClimateConfig:
     """P6：规格声明 0xFF 命令与 cfg_mode_gating；(val>>6)&0x7 限定 hvac_modes、fan_modes
-    与风速功能位；没有写 P6 的入口。"""
+    与风速、预设功能位；select 只改这 3 位。"""
 
     def test_c1_p6_spec_declares_raw_on_command_and_gating(self):
         """C1 section_2_14_4 的 climate 平台 P6：data_type config_bitmask、处理器
@@ -1506,40 +1552,99 @@ class TestClimateConfig:
         )
         assert set(gating["modes"]) == set(range(6))
 
-    async def test_c2_climate_description_carries_p6_without_write_method(
-        self, hass: HomeAssistant, device: dict[str, Any]
+    @pytest.mark.parametrize("cfg", range(6), ids=[f"cfg-{cfg}" for cfg in range(6)])
+    async def test_c2_select_writes_only_the_cfg_bits(
+        self,
+        hass: HomeAssistant,
+        device: dict[str, Any],
+        mock_client: AsyncMock,
+        cfg: int,
     ):
-        """C2 climate 实体描述的 P6：处理器 direct_value，set_config 命令的类型为 0xFF、
-        没有预设 val（须由调用方给出运行时值）；climate 实体只写 P1、P7、P8、P9，
-        没有写 P6 的入口。
+        """C2 select P6 选第 cfg 项：下发恰一条 (P6, 0xFF, 只改 bit6-8 的 val)，其它位
+        0x100A 保留；设备没有回推时 climate 的可选模式也随之改变。
 
-        PM 缺口：〔基线〕p75 要求保留其它位、仅改 newCfg&0x7<<6；生产没有 P6 读改写。
+        〔基线〕p75 P6 type 值为 0xFF，需要保留其它位，仅设置 newCfg&0x7<<6。
         """
-        entity = _entity_object(hass, CLIMATE_DOMAIN, _climate_id(hass, device))
-        description = entity.entity_description
-        io = description.ios["P6"]
-        command = io.commands["set_config"]
-        written = {
-            description.power_io,
-            description.hvac_io,
-            description.fan_io,
-            description.target_temp_io,
-        }
+        select_id = _entity_id(hass, SELECT_DOMAIN, device, "P6")
+        climate_id = _climate_id(hass, device)
+        start = (cfg + 1) % 6
+        await _push_entity_update(
+            hass, device, "P6", {"type": 0x5E, "val": (start << 6) | 0x100A}
+        )
+        assert _state(hass, select_id).state == CFG_OPTIONS[start]
 
-        assert io.processor_type == "direct_value"
-        assert (command.cmd_type, command.val) == (CMD_TYPE_SET_RAW_ON, None)
-        assert (description.cfg_io, description.cfg_bit_shift) == ("P6", 6)
-        assert description.cfg_bit_mask == 0x7
-        assert written == {"P1", "P7", "P8", "P9"}
+        await _select_call(hass, select_id, CFG_OPTIONS[cfg])
+
+        _assert_commands(
+            mock_client, device, [("P6", TYPE_SET_CFG, (cfg << 6) | 0x100A)]
+        )
+        assert _state(hass, select_id).state == CFG_OPTIONS[cfg]
+        assert list(_attr(hass, climate_id, "hvac_modes")) == P6_GATING[cfg][0]
+
+    @pytest.mark.parametrize(
+        ("io_data", "return_value", "key"),
+        [({"type": 0x5E}, 0, "io_state_unknown"), ({"val": 0}, 1, "command_failed")],
+        ids=["val-unknown", "command-failed"],
+    )
+    async def test_c2b_select_not_sent_or_failed_keeps_state(
+        self,
+        hass: HomeAssistant,
+        device: dict[str, Any],
+        mock_client: AsyncMock,
+        io_data: dict[str, Any],
+        return_value: int,
+        key: str,
+    ):
+        """C2b P6 的当前 val 未知时不下发（无法保留其它位）；命令返回非 0 时抛错；状态
+        都不变。〔基线〕p75 需要保留其它位。"""
+        select_id = _entity_id(hass, SELECT_DOMAIN, device, "P6")
+        await _push_entity_update(hass, device, "P6", io_data)
+        before = _state(hass, select_id)
+        mock_client.async_send_single_command.return_value = return_value
+
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await _select_call(hass, select_id, CFG_OPTIONS[1])
+
+        assert exc_info.value.translation_key == key
+        assert mock_client.async_send_single_command.await_count == return_value
+        assert _state(hass, select_id) == before
+
+    @pytest.mark.parametrize(
+        ("cfg", "mode"),
+        [(0, HVACMode.FAN_ONLY), (2, HVACMode.HEAT)],
+        ids=["fresh-air", "floor-heating"],
+    )
+    async def test_c2c_models_without_mode_only_power_on(
+        self,
+        hass: HomeAssistant,
+        device: dict[str, Any],
+        mock_client: AsyncMock,
+        cfg: int,
+        mode: HVACMode,
+    ):
+        """C2c P6 为 0 或 2 时 set_hvac_mode(fan_only 或 heat) 只下发开机，不下发 P7。
+
+        〔基线〕p76 0 新风、2 水地暖的 MODE 不支持。
+        """
+        entity_id = _climate_id(hass, device)
+        await _push_entity_update(hass, device, "P6", {"val": cfg << 6})
+        await _push_entity_update(hass, device, "P1", POWER_OFF)
+
+        await _climate_call(
+            hass, SERVICE_SET_HVAC_MODE, entity_id, hvac_mode=mode.value
+        )
+
+        _assert_commands(mock_client, device, [("P1", TYPE_ON, 1)])
+        assert _state(hass, entity_id).state == mode
 
     @pytest.mark.parametrize("cfg", range(6), ids=[f"cfg-{cfg}" for cfg in range(6)])
     async def test_c3_p6_push_limits_modes_and_fans(
         self, hass: HomeAssistant, device: dict[str, Any], cfg: int
     ):
         """C3 推送 P6 为 cfg<<6（0 新风、1 单阀盘管、2 水地暖、3 盘管加水地暖、4 双阀
-        盘管、5 水地暖加新风）：hvac_modes 与 fan_modes 按 P6_GATING 限定，风速功能位
-        仅在有可选风速时保留；工厂 P7 为 3（cool）在可选码里才是 cool，否则 unknown；
-        P10 为 15 → low，没有可选风速时 fan_mode 为 None。
+        盘管、5 水地暖加新风）：hvac_modes 与 fan_modes 按 P6_GATING 限定，风速、预设
+        功能位仅在有可选项时保留；工厂 P7 为 3 始终显示 cool，不支持 MODE 时为开机
+        模式；P9 为 45 → medium，没有可选风速时 fan_mode 为 None。
 
         先推送另一个 P6 取值使变化可见。〔基线〕p75 P6、p76 P7 与 P9 选项说明。
         """
@@ -1560,7 +1665,10 @@ class TestClimateConfig:
         features = after.attributes["supported_features"]
         assert bool(features & ClimateEntityFeature.FAN_MODE) is has_fan
         assert after.state == P6_COOL_STATE[cfg]
-        assert after.attributes.get("fan_mode") == ("low" if has_fan else None)
+        assert after.attributes.get("fan_mode") == ("medium" if has_fan else None)
+        has_preset = bool(features & ClimateEntityFeature.PRESET_MODE)
+        assert has_preset is (cfg in P6_PRESETS)
+        assert after.attributes.get("preset_modes") == P6_PRESETS.get(cfg)
 
     async def test_c4_missing_or_unknown_p6_exposes_full_tables(
         self,
@@ -1585,12 +1693,12 @@ class TestClimateConfig:
         ]
 
         await _push_entity_update(hass, device, "P6", {"val": 2 << 6})
-        assert list(entity.hvac_modes) == [HVACMode.OFF]
+        assert list(entity.hvac_modes) == P6_GATING[2][0]
         await _push_entity_update(hass, device, "P6", {"val": 6 << 6})
         assert list(entity.hvac_modes) == full_modes
         assert list(entity.fan_modes) == FULL_FANS
         await _push_entity_update(hass, device, "P6", {"val": 2 << 6})
-        assert list(entity.hvac_modes) == [HVACMode.OFF]
+        assert list(entity.hvac_modes) == P6_GATING[2][0]
         await _global_refresh_with_replaced_table(hass, entry, _drop_ios("P6"))
 
         assert list(entity.hvac_modes) == full_modes
@@ -1606,7 +1714,7 @@ class TestClimateConfig:
         devices: list[dict[str, Any]],
         device: dict[str, Any],
     ):
-        """C5 全局刷新：P6 换成 4 → hvac_modes 含 auto 而没有 heat_cool；换回原表 → 回到
+        """C5 全局刷新：P6 换成 4 → hvac_modes 含 auto；换回原表 → 回到
         工厂 P6 为 1 的选项。装载时交给 hub 的设备列表不变。
 
         〔基线〕p76 P6 为 4 时 P7 为 Auto、Fan、Cool、Heat、DN；刷新路径同推送路径
@@ -1722,8 +1830,7 @@ class TestClimateCommands:
         状态为该模式。
 
         〔基线〕p75 P7 下发 type 为 0xCF，val 为模式值 2、3、4，p76 工厂 P6 为 1 时只有
-        这三种可选；制热取 4 而不是 7〔配置〕（climate.py:291 的 setdefault 保留先出现
-        的键）。
+        这三种可选。
         """
         entity_id = _climate_id(hass, device)
 
@@ -1776,12 +1883,12 @@ class TestClimateCommands:
         mode: HVACMode,
         code: int,
     ):
-        """C4c P6 推送后 set_hvac_mode 下发新选项里的码：P6 为 3 的 heat_cool 下发 8，
-        为 4 的 auto 与 heat 下发 1 与 4，为 5（水地暖加新风，只有 Fan 与 DN）的 heat
+        """C4c P6 推送后 set_hvac_mode 下发新选项里的码：P6 为 3 的 heat 与 heat_cool
+        下发 4 与 8，为 4 的 auto 与 heat 下发 1 与 4，为 5（水地暖加新风，只有 Fan 与 DN）的 heat
         下发 7、fan_only 下发 2；type 为 0xCF。
 
-        〔基线〕p76 P6 为 3、4、5 的 P7 选项；7 为 DN，映射为 heat〔配置〕，
-        climate.py:539 的 setdefault 令 P6 为 5 时制热反查到 7。
+        〔基线〕p76 P6 为 3、4、5 的 P7 选项；7 为 DN，映射为 heat，8 为 DN_Heat，映射为
+        heat_cool〔配置〕。
         """
         entity_id = _climate_id(hass, device)
         await _push_entity_update(hass, device, "P6", {"val": cfg << 6})
@@ -1819,7 +1926,7 @@ class TestClimateCommands:
     @pytest.mark.parametrize(
         ("fan_mode", "val"), FAN_COMMAND_CASES, ids=FAN_COMMAND_IDS
     )
-    async def test_c5_set_fan_mode_sends_p9_and_p10_keeps_status(
+    async def test_c5_set_fan_mode_sends_p9_and_keeps_p10(
         self,
         hass: HomeAssistant,
         device: dict[str, Any],
@@ -1828,11 +1935,11 @@ class TestClimateCommands:
         val: int,
     ):
         """C5 climate.set_fan_mode(off、low、medium、high、auto) 下发恰一条 (P9, 0xCF, 0、
-        15、45、75、101)，type 是 0xCF 而不是 0xCE；P10 在数据里时 fan_mode 仍取 P10
-        （命令不改变状态）；设备回报 P10 为同值后状态变为该风速。
+        15、45、75、101)，type 是 0xCF 而不是 0xCE；成功后 fan_mode 为该风速，当前
+        风速 P10 等设备上报才变。
 
         〔基线〕p75 P9 下发 type 为 0xCF，val 为 0（Stop）、15、45、75、101；P10 为当前
-        风速〔基线〕；状态取 P10 见 climate.py:578-579〔配置〕。
+        风速，只读。
         """
         entity_id = _climate_id(hass, device)
 
@@ -1841,9 +1948,9 @@ class TestClimateCommands:
         )
 
         _assert_commands(mock_client, device, [("P9", TYPE_SET_VAL, val)])
-        assert _attr(hass, entity_id, "fan_mode") == INITIAL_FAN
-        await _push_entity_update(hass, device, "P10", {"val": val})
         assert _attr(hass, entity_id, "fan_mode") == fan_mode
+        sensor_id = _entity_id(hass, SENSOR_DOMAIN, device, "P10")
+        assert _state(hass, sensor_id).state == INITIAL_CURRENT_FAN
 
     @pytest.mark.parametrize(
         ("fan_mode", "val"), FAN_COMMAND_CASES, ids=FAN_COMMAND_IDS
@@ -1860,7 +1967,7 @@ class TestClimateCommands:
         """C6 数据里没有 P10 时 climate.set_fan_mode 下发 (P9, 0xCF, val)，成功后
         fan_mode 取 P9 → 为设定的风速。
 
-        〔基线〕p75 P9 下发；没有 P10 时取目标风速〔配置〕。
+        〔基线〕p75 P9 下发；fan_mode 只取目标风速。
         """
         entity_id = _climate_id(hass, device)
         await _global_refresh_with_replaced_table(hass, entry, _drop_ios("P10"))
@@ -1920,7 +2027,7 @@ class TestClimateCommands:
         """C8 直调实体 async_set_temperature（HA 服务层会先拦截越界值）：2.0 夹到
         5.0 下发 50，45.0 夹到 35.0 下发 350，目标温度为夹取后的值。
 
-        〔配置〕温度范围 5 至 35，越界值夹取（climate.py:695）。
+        〔配置〕温度范围 5 至 35，越界值夹取。
         """
         entity_id = _climate_id(hass, device)
         entity = _entity_object(hass, CLIMATE_DOMAIN, entity_id)
@@ -1991,7 +2098,7 @@ class TestClimateCommands:
         _assert_commands(mock_client, device, [("P1", TYPE_ON, 1)])
         assert _state(hass, entity_id).state == HVACMode.OFF
 
-    async def test_c11_set_hvac_mode_mode_command_failure_keeps_power_state(
+    async def test_c11_mode_command_failure_after_power_on_shows_powered_on(
         self,
         hass: HomeAssistant,
         entry: ConfigEntry,
@@ -1999,9 +2106,10 @@ class TestClimateCommands:
         mock_client: AsyncMock,
     ):
         """C11 关机时 climate.set_hvac_mode(heat)：开机命令成功、P7 命令返回非 0 →
-        抛 command_failed，两条命令都已下发，状态仍为 off（不提前更新开机状态）。
+        抛 command_failed，两条命令都已下发，状态为开机且保持原模式 cool，不显示成
+        heat。
 
-        先刷新为关机。〔配置〕两条命令都成功之后才更新本地状态。
+        先刷新为关机。〔配置〕状态只反映已经成功的命令。
         """
         entity_id = _climate_id(hass, device)
         await _global_refresh_with_replaced_table(
@@ -2023,7 +2131,7 @@ class TestClimateCommands:
             [("P1", TYPE_ON, 1), ("P7", TYPE_SET_VAL, 4)],
         )
         after = _state(hass, entity_id)
-        assert after.state == HVACMode.OFF
+        assert after.state == HVACMode.COOL
         assert dict(after.attributes) == dict(before.attributes)
 
 
@@ -2034,7 +2142,7 @@ class TestClimateCommands:
 
 @pytest.mark.usefixtures("setup_integration_nature_panels_2_14")
 class TestAvailability:
-    """缺设备 → 5 个实体全部 unavailable，推送或刷新恢复；设备 data 为空 → unknown。"""
+    """缺设备 → 6 个实体全部 unavailable，推送或刷新恢复；设备 data 为空 → unknown。"""
 
     async def test_a1_missing_device_makes_all_entities_unavailable(
         self,
@@ -2043,7 +2151,7 @@ class TestAvailability:
         devices: list[dict[str, Any]],
         device: dict[str, Any],
     ):
-        """A1 缺设备：hub 整表替换去掉 SL_FCU → 它的 5 个实体全部 unavailable，同一
+        """A1 缺设备：hub 整表替换去掉 SL_FCU → 它的 6 个实体全部 unavailable，同一
         张表里的 SL_NATURE 实体不受影响。
 
         〔配置〕设备缺失即不可用。
@@ -2080,14 +2188,14 @@ class TestAvailability:
         expected: Any,
     ):
         """A2 缺设备后该实体 IO 的逐实体推送让它恢复可用并按推送值更新；对共用 IO
-        （P4、P10）的实体，一次推送恢复 sensor 与 climate 两个实体，其余实体仍为
+        （P4、P6）的实体，一次推送恢复该实体与 climate 两个实体，其余实体仍为
         unavailable。
 
         〔配置〕_handle_push 先置可用再更新；climate 订阅其全部 IO 的信号。
         """
         entity_id = _entity_id(hass, domain, device, io_key)
         restored = {entity_id}
-        if domain == SENSOR_DOMAIN and io_key in SHARED_IOS:
+        if io_key in SHARED_IOS:
             restored.add(_climate_id(hass, device))
         others = [
             _entity_id(hass, other_domain, device, other_key)
@@ -2113,7 +2221,7 @@ class TestAvailability:
         device: dict[str, Any],
     ):
         """A3 设备回到表中并带新值的全局刷新：先去掉设备（全部 unavailable），再换成
-        带新值的表 → 5 个实体全部可用且取刷新后的值。装载时的设备列表不变。
+        带新值的表 → 6 个实体全部可用且取刷新后的值。装载时的设备列表不变。
 
         〔配置〕设备缺失即不可用，刷新恢复。
         """
@@ -2141,7 +2249,7 @@ class TestAvailability:
         devices: list[dict[str, Any]],
         device: dict[str, Any],
     ):
-        """A4 设备仍在表中但 data 为空字典 → 5 个实体全部 unknown（不是
+        """A4 设备仍在表中但 data 为空字典 → 6 个实体全部 unknown（不是
         unavailable）；换回原表后全局刷新 → 回到工厂状态。
 
         〔配置〕IO 缺失值为未知，实体保持可用。
