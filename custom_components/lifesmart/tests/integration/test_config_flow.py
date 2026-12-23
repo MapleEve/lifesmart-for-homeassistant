@@ -13,6 +13,7 @@
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -34,6 +35,7 @@ from homeassistant.exceptions import (
 )
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.lifesmart import _async_update_listener
 from custom_components.lifesmart.config_flow import validate_input
 from custom_components.lifesmart.core.const import (
     CONF_AI_INCLUDE_AGTS,
@@ -55,6 +57,7 @@ from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
     LifeSmartAuthError,
 )
+from custom_components.lifesmart.core.hub import LifeSmartHub
 from ..utils.constants import DEFAULT_TEST_VALUES, CONFIG_FLOW_TEST_VALUES
 
 # ==================== 测试数据 ====================
@@ -415,6 +418,59 @@ class TestLocalFlow:
 
         # 异步清理现在由 expected_lingering_tasks autouse fixture 自动处理
         # TimeoutError 的清理已经通过全局 fixture 处理，无需手动清理
+
+    @pytest.mark.asyncio
+    async def test_local_reauth_uses_local_form(self, hass: HomeAssistant):
+        """本地条目重新认证：全程只有本地表单，地址沿用条目，成功后更新并重载。"""
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={
+                **MOCK_LOCAL_CREDENTIALS,
+                CONF_TYPE: config_entries.CONN_CLASS_LOCAL_PUSH,
+            },
+        )
+        entry.add_to_hass(hass)
+        check_login = (
+            "custom_components.lifesmart.core.client.local_tcp_client"
+            ".LifeSmartTCPClient.check_login"
+        )
+
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={
+                "source": config_entries.SOURCE_REAUTH,
+                "entry_id": entry.entry_id,
+            },
+            data=entry.data,
+        )
+        assert result["step_id"] == "local"
+        assert set(result["data_schema"].schema) == {CONF_USERNAME, CONF_PASSWORD}
+
+        # 网关仍拒绝：留在本地表单并显示认证错误
+        credentials = {CONF_USERNAME: "admin", CONF_PASSWORD: "changed"}
+        with patch(check_login, side_effect=asyncio.InvalidStateError("rejected")):
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], credentials
+            )
+        assert result["step_id"] == "local"
+        assert result["errors"] == {"base": "invalid_auth"}
+        assert entry.data[CONF_PASSWORD] == MOCK_LOCAL_CREDENTIALS[CONF_PASSWORD]
+
+        with (
+            patch(check_login, return_value=True),
+            patch.object(hass.config_entries, "async_reload") as reload_entry,
+        ):
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], credentials
+            )
+        assert result["type"] == FlowResultType.ABORT
+        assert result["reason"] == "reauth_successful"
+        assert entry.data == {
+            **MOCK_LOCAL_CREDENTIALS,
+            **credentials,
+            CONF_TYPE: config_entries.CONN_CLASS_LOCAL_PUSH,
+        }
+        reload_entry.assert_called_once_with(entry.entry_id)
 
     async def _start_local_flow(self, hass: HomeAssistant):
         """启动本地配置流程的辅助方法。"""
@@ -1555,23 +1611,45 @@ class TestOptionsAuthTakesEffect:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "token, reloads",
-        [("fresh", 0), (CONFIG_FLOW_TEST_VALUES["existing_token"], 1)],
+        "token",
+        ["fresh", CONFIG_FLOW_TEST_VALUES["existing_token"]],
         ids=["changed", "unchanged"],
     )
     async def test_loaded_entry_reloads_once(
-        self, hass: HomeAssistant, mock_client, token, reloads
+        self, hass: HomeAssistant, mock_client, token
     ):
-        """已加载：数据有变化时交给更新监听器；没有变化时由选项流程重载。"""
+        """已加载且带真实更新监听器的条目：令牌有没有变化都恰好重载一次。"""
         entry = _add_cloud_entry(hass)
-        entry.mock_state(hass, config_entries.ConfigEntryState.LOADED)
-        with patch.object(
-            hass.config_entries, "async_schedule_reload"
-        ) as schedule_reload:
+        loaded_tokens = []
+
+        async def setup_entry(hass, config_entry):
+            """代替真实加载：只建 hub 并像 __init__ 一样注册更新监听器。"""
+            in_use = config_entry.data[CONF_LIFESMART_USERTOKEN]
+            hub = LifeSmartHub(hass, config_entry)
+            hub.client = SimpleNamespace(usertoken=in_use)
+            hub._loaded_client_token = in_use
+            config_entry.runtime_data = hub
+            config_entry.async_on_unload(
+                config_entry.add_update_listener(_async_update_listener)
+            )
+            loaded_tokens.append(in_use)
+            return True
+
+        with (
+            patch("custom_components.lifesmart.async_setup_entry", setup_entry),
+            patch(
+                "custom_components.lifesmart.async_unload_entry",
+                AsyncMock(return_value=True),
+            ),
+        ):
+            assert await hass.config_entries.async_setup(entry.entry_id)
             await _submit_options_auth(
                 hass, entry, "token", {CONF_LIFESMART_USERTOKEN: token}
             )
-        assert schedule_reload.call_count == reloads
+            await hass.async_block_till_done()
+
+        assert entry.state is config_entries.ConfigEntryState.LOADED
+        assert loaded_tokens == [CONFIG_FLOW_TEST_VALUES["existing_token"], token]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("method, secret", AUTH_METHOD_CASES)

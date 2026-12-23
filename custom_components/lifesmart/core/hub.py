@@ -6,6 +6,8 @@
 - 推送分发：把云端 WebSocket 与本地连接收到的设备状态推送按实体信号分发，
   按 entry 选项过滤设备与网关、识别 AI 事件；刷新与推送信号都带 entry_id，
   多个 entry 并存时互不影响。
+- 可用性：本地连接断开时实体不可用，重连并取到设备表后恢复；云端刷新失败时沿用
+  上一次设备表。
 - 后台任务：定时刷新、云端 WebSocket 状态管理器（LifeSmartStateManager）与本地连接任务
   都绑定在 entry 上，随卸载或 setup 失败一起取消。
 """
@@ -20,7 +22,11 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Optional, Dict, Any
 
 import aiohttp
-from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH, ConfigEntry
+from homeassistant.config_entries import (
+    CONN_CLASS_CLOUD_PUSH,
+    ConfigEntry,
+    ConfigEntryState,
+)
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -32,12 +38,13 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 
 from .client import LifeSmartTCPClient, LifeSmartOpenAPIClient
+from .client.local_tcp_client import gateway_id
 from .client.openapi_client import authorized_server
 from .client_base import LifeSmartClientBase
 from .concurrency_manager import ConcurrencyManager
@@ -85,11 +92,19 @@ _LOGGER = get_logger(__name__)
 _IO_VALUE_KEYS = frozenset({"type", "val", "v", "valts"})
 
 
+def _error_code(code: Any) -> int | None:
+    """把服务端给出的 code 整理为整数；数字字符串换成整数，其他类型为 None。"""
+    if isinstance(code, str) and code.isdecimal():
+        return int(code)
+    return code if isinstance(code, int) else None
+
+
 def is_credential_error(err: Exception) -> bool:
     """服务端明确表示凭据失效时为 True：10005、10006，或登录时密码错误。"""
     return isinstance(err, LifeSmartCredentialError) or (
         isinstance(err, LifeSmartAuthError)
-        and ERROR_CODE_MAPPING.get(err.code, (None, None))[1] == "user_authorization"
+        and ERROR_CODE_MAPPING.get(_error_code(err.code), (None, None))[1]
+        == "user_authorization"
     )
 
 
@@ -216,6 +231,13 @@ class LifeSmartHub:
         # 本次加载所用的数据与选项，供 update listener 判断是否需要重载
         self._loaded_data = dict(config_entry.data)
         self._loaded_options = dict(options)
+        # 加载完成时云端客户端在用的令牌；之后与它不同说明后台换过令牌
+        self._loaded_client_token: Optional[str] = None
+
+        # 能否取到数据：只有本地连接会改变它
+        self._connected = True
+        # 本地条目加载时设备表里的设备，用来认出之后新增的设备
+        self._loaded_devices: Optional[set[tuple[str, str, str]]] = None
 
         # 全量刷新：按发起顺序编号；未返回的请求各自记下期间收到的推送
         self._refresh_seq = 0
@@ -235,13 +257,16 @@ class LifeSmartHub:
 
         Raises:
             ConfigEntryNotReady: 如果设置过程中发生可重试的错误
-            ConfigEntryAuthFailed: 云端凭据无效或已过期
+            ConfigEntryAuthFailed: 云端凭据无效或已过期，或本地登录被拒
         """
         # 1. 创建客户端并获取设备
         auth_response = await self._async_create_client_and_get_devices()
 
         # 2. 注册中枢设备
         await self._async_register_hubs()
+        if self.connection_type != CONN_CLASS_CLOUD_PUSH:
+            self._adopt_devices_from_other_entries()
+            self._warn_unloaded_sources()
 
         # 3. 设置后台任务
         await self._async_setup_background_tasks(auth_response)
@@ -255,7 +280,7 @@ class LifeSmartHub:
             认证响应数据（OAPI 模式）或 None（本地模式）
 
         Raises:
-            ConfigEntryAuthFailed: 云端凭据错误（10005、10006）
+            ConfigEntryAuthFailed: 云端凭据错误（10005、10006），或本地登录被拒
             ConfigEntryNotReady: 其余 API 错误、超时与本地连接失败
         """
         config_data = self.config_entry.data.copy()
@@ -350,32 +375,39 @@ class LifeSmartHub:
                 )
                 self._loaded_data = new_data
 
+        self._loaded_client_token = self.client.usertoken
         return auth_response
 
     def needs_reload(self) -> bool:
-        """entry 的数据或选项与本次加载所用的不同时为 True。
+        """entry 的数据或选项与正在使用的不同时为 True。
 
-        后台换令牌时客户端已在用新令牌，不算变化。
+        后台换令牌时客户端已在用新令牌，不算变化；后台换过之后用户再填回加载时的
+        旧令牌，客户端用的不是它，算变化。
         """
         entry = self.config_entry
         if entry.options != self._loaded_options:
             return True
         data = dict(entry.data)
-        if (
-            self.connection_type == CONN_CLASS_CLOUD_PUSH
-            and data.get(CONF_LIFESMART_USERTOKEN) == self.client.usertoken
-        ):
-            data[CONF_LIFESMART_USERTOKEN] = self._loaded_data.get(
-                CONF_LIFESMART_USERTOKEN
-            )
+        if self.connection_type == CONN_CLASS_CLOUD_PUSH:
+            in_use = self.client.usertoken
+            if data.get(CONF_LIFESMART_USERTOKEN) == in_use:
+                data[CONF_LIFESMART_USERTOKEN] = self._loaded_data.get(
+                    CONF_LIFESMART_USERTOKEN
+                )
+            elif in_use != self._loaded_client_token:
+                return True
         return data != self._loaded_data
 
     async def _setup_local_client(self) -> None:
         """设置本地 TCP 客户端。
 
+        首次加载失败时立即结束并给出原因，退避重试由 HA 负责。
+
         Raises:
-            ConfigEntryNotReady: 连接失败
+            ConfigEntryAuthFailed: 网关拒绝登录
+            ConfigEntryNotReady: 连接失败、没有取到设备表或表中没有本机设备
         """
+        host = self.config_entry.data.get(CONF_HOST)
         try:
             self.client = LifeSmartTCPClient(
                 self.config_entry.data[CONF_HOST],
@@ -394,30 +426,212 @@ class LifeSmartHub:
 
             # 获取设备列表
             self.devices = await self.client.async_get_all_devices()
-            if not self.devices:
-                await self._cleanup_local_task()
-                raise ConfigEntryNotReady("从本地网关获取设备列表失败。")
 
         except Exception as e:
-            _LOGGER.error("设置本地连接失败: %s", e, exc_info=True)
             await self._cleanup_local_task()
-            raise ConfigEntryNotReady from e
+            reason = str(e) or type(e).__name__
+            if is_credential_error(e):
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="local_login_rejected",
+                    translation_placeholders={"host": str(host), "error": reason},
+                ) from e
+            if not isinstance(e, LifeSmartAPIError):
+                _LOGGER.error("设置本地连接失败: %s", e, exc_info=True)
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="local_cannot_connect",
+                translation_placeholders={"host": str(host), "error": reason},
+            ) from e
+
+        if not self.devices:
+            await self._cleanup_local_task()
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="local_no_devices",
+                translation_placeholders={"host": str(host)},
+            )
+        self._loaded_devices = self._device_keys()
 
     async def _local_update_callback(self, data: dict) -> None:
         """本地连接的数据更新回调函数。
 
         Args:
-            data: 接收到的数据
+            data: 接收到的数据，种类见 LifeSmartTCPClient.async_connect
         """
-        if (
-            isinstance(data, dict)
-            and data.get("type") == "refresh"
-            and isinstance(data.get("devices"), list)
-        ):
+        kind = data.get("type")
+        if kind == "refresh" and isinstance(data.get("devices"), list):
             self.devices = data["devices"]
+            self._connected = True
             async_dispatcher_send(self.hass, refresh_signal(self.config_entry.entry_id))
+            self._reload_for_added_devices()
+        elif kind == "disconnected":
+            self._connected = False
+            async_dispatcher_send(self.hass, refresh_signal(self.config_entry.entry_id))
+        elif kind == "login_rejected":
+            self.config_entry.async_start_reauth(self.hass)
+        elif data.get("reload"):
+            # 增删后先取设备表：删除的设备随刷新变为不可用，新增的设备再重载条目
+            await self.client.async_request_devices()
+        else:
+            await self.data_update_handler(data)
+
+    def _device_keys(self) -> set[tuple[str, str, str]]:
+        """当前设备表里未被排除的设备：（网关, 设备号, 型号）。"""
+        return {
+            (d.get(HUB_ID_KEY), d.get(DEVICE_ID_KEY), d.get(DEVICE_TYPE_KEY))
+            for d in self.devices
+            if not self._should_filter_device(d.get(DEVICE_ID_KEY), d.get(HUB_ID_KEY))
+        }
+
+    @callback
+    def _reload_for_added_devices(self) -> None:
+        """设备表里出现加载时没有的设备：重载条目，由各平台建立它们的实体。"""
+        if self._loaded_devices is None:
             return
-        await self.data_update_handler(data)
+        added = self._device_keys() - self._loaded_devices
+        if added:
+            self._loaded_devices |= added
+            _LOGGER.info("网关新增了 %d 台设备，重载条目以建立实体。", len(added))
+            self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
+
+    @callback
+    def _adopt_devices_from_other_entries(self) -> None:
+        """把误建在其他本地条目下、实际属于本网关的设备与实体迁到本条目。
+
+        多台网关会互相同步设备，早先的版本把同步来的设备也建在登录的那台网关下。
+        依据是双方当前的设备表：对方的表标明该设备属于本网关，本机表里有同号同型号的
+        设备。多个条目都建过，或本条目已有对应实体时分不出该留哪个，全部保留。
+        """
+        sources = [
+            entry
+            for entry in self.hass.config_entries.async_loaded_entries(DOMAIN)
+            if entry.entry_id != self.config_entry.entry_id
+            and entry.runtime_data.connection_type != CONN_CLASS_CLOUD_PUSH
+        ]
+        registry = dr.async_get(self.hass)
+        kept = []
+        for device in self.devices if sources else ():
+            agt, me = device.get(HUB_ID_KEY), device.get(DEVICE_ID_KEY)
+            found = []
+            for source in sources:
+                synced = source.runtime_data.client.foreign_devices(gateway_id(agt))
+                old = synced.get(me)
+                if old is None or old[DEVICE_TYPE_KEY] != device[DEVICE_TYPE_KEY]:
+                    continue
+                identifier = (DOMAIN, old[HUB_ID_KEY], me)
+                found += [
+                    (old, entry)
+                    for entry in dr.async_entries_for_config_entry(
+                        registry, source.entry_id
+                    )
+                    if identifier in entry.identifiers
+                ]
+            if found and (len(found) > 1 or not self._adopt_device(device, *found[0])):
+                kept.append(me)
+        if kept:
+            _LOGGER.warning(
+                "设备 %s 在其他本地条目下建过实体，但归属不唯一或本条目已有对应实体，"
+                "没有自动迁移，原实体保留。",
+                ", ".join(kept),
+            )
+
+    def _adopt_device(
+        self, device: dict[str, Any], old: dict[str, Any], entry: dr.DeviceEntry
+    ) -> bool:
+        """迁移一台设备的注册表记录；实体 ID、名称、停用状态不变。不能迁移时返回 False。"""
+        agt, me, devtype = (
+            device[key] for key in (HUB_ID_KEY, DEVICE_ID_KEY, DEVICE_TYPE_KEY)
+        )
+        entry_id = self.config_entry.entry_id
+        devices, entities = dr.async_get(self.hass), er.async_get(self.hass)
+        identifier = (DOMAIN, agt, me)
+        if any(
+            identifier in own.identifiers
+            for own in dr.async_entries_for_config_entry(devices, entry_id)
+        ):
+            return False
+
+        old_prefix = generate_unique_id(devtype, old[HUB_ID_KEY], me)
+        new_prefix = generate_unique_id(devtype, agt, me)
+        moves = {}
+        for entity in er.async_entries_for_device(
+            entities, entry.id, include_disabled_entities=True
+        ):
+            if entity.platform != DOMAIN:
+                continue
+            suffix = entity.unique_id.removeprefix(old_prefix)
+            unique_id = new_prefix + suffix
+            if suffix == entity.unique_id or entities.async_get_entity_id(
+                entity.domain, DOMAIN, unique_id
+            ):
+                return False
+            moves[entity.entity_id] = unique_id
+
+        # 先迁实体再迁设备：设备换条目时，HA 会删掉仍挂在原条目下的实体
+        for entity_id, unique_id in moves.items():
+            entities.async_update_entity(
+                entity_id, config_entry_id=entry_id, new_unique_id=unique_id
+            )
+        devices.async_update_device(
+            entry.id,
+            new_config_entry_id=entry_id,
+            new_identifiers={identifier},
+            via_device_id=self.gateway_device_id(agt),
+        )
+        _LOGGER.info("设备 %s 的 %d 个实体已迁移到所属网关的条目。", me, len(moves))
+        return True
+
+    @callback
+    def _warn_unloaded_sources(self) -> None:
+        """将要新建的设备在未加载的本地条目下有同号同型号的记录时，提示用户。
+
+        那个条目没有设备表，分不出记录是它自己的设备还是从本网关同步来的，所以不迁移；
+        本条目建好自己的实体之后，旧实体就不会再自动迁移。
+        """
+        sources = [
+            entry
+            for entry in self.hass.config_entries.async_entries(DOMAIN)
+            if entry.entry_id != self.config_entry.entry_id
+            and entry.state is not ConfigEntryState.LOADED
+            and entry.data.get(CONF_TYPE, CONN_CLASS_CLOUD_PUSH)
+            != CONN_CLASS_CLOUD_PUSH
+        ]
+        if not sources:
+            return
+        registry, entities = dr.async_get(self.hass), er.async_get(self.hass)
+        registered = {
+            identifier
+            for own in dr.async_entries_for_config_entry(
+                registry, self.config_entry.entry_id
+            )
+            for identifier in own.identifiers
+        }
+        new = {
+            device[DEVICE_ID_KEY]: device
+            for device in self.devices
+            if (DOMAIN, device[HUB_ID_KEY], device[DEVICE_ID_KEY]) not in registered
+        }
+        for source in sources:
+            found = set()
+            for entity in er.async_entries_for_config_entry(entities, source.entry_id):
+                entry = entity.device_id and registry.async_get(entity.device_id)
+                for identifier in entry.identifiers if entry else ():
+                    device = new.get(identifier[-1])
+                    if device is not None and entity.unique_id.startswith(
+                        generate_unique_id(device[DEVICE_TYPE_KEY], *identifier[1:])
+                    ):
+                        found.add(identifier[-1])
+            if found:
+                _LOGGER.warning(
+                    "本地条目 %s 当前没有加载，其中有与本网关同号同型号的设备 %s。如果它们"
+                    "是从本网关同步过去的，要保留原来的实体 ID 和名称，请删除刚添加的条目"
+                    " %s，等 %s 加载成功后再重新添加。",
+                    source.title,
+                    ", ".join(sorted(found)),
+                    self.config_entry.title,
+                    source.title,
+                )
 
     async def _cleanup_local_task(self) -> None:
         """断开本地客户端并等待连接任务结束；任务以非取消异常结束时原样重抛。"""
@@ -482,13 +696,16 @@ class LifeSmartHub:
             self._refresh_task_unsub()
             self._refresh_task_unsub = None
 
-    async def _async_periodic_refresh(self, now=None) -> None:
+    async def _async_periodic_refresh(self, now=None) -> bool:
         """全量刷新设备数据；定时执行，云端重连后也执行一次。
 
         请求期间收到的推送合并进返回的快照；比已生效的快照更早发起的请求，返回后作废。
 
         Args:
             now: 当前时间（由定时器传入）
+
+        Returns:
+            取数失败、值得尽快再取时为 False；凭据失效要等重新认证，不属于这种情况
         """
         self._refresh_seq += 1
         seq = self._refresh_seq
@@ -500,17 +717,21 @@ class LifeSmartHub:
                 self._state_manager.credentials_confirmed()
             if seq < self._applied_refresh_seq:
                 _LOGGER.debug("已有更新的设备快照，丢弃较早发起的刷新结果。")
-                return
+                return True
             self._applied_refresh_seq = seq
             self.devices = _merge_pushes(new_devices, pushes)
             async_dispatcher_send(self.hass, refresh_signal(self.config_entry.entry_id))
             _LOGGER.debug("全局设备数据刷新完成。")
+            return True
         except LifeSmartAPIError as e:
             _LOGGER.warning("因 API/认证 错误，定时刷新失败: %s", e)
             if is_credential_error(e):
                 self.config_entry.async_start_reauth(self.hass)
+                return True
+            return False
         except Exception as err:
             _LOGGER.exception("定时刷新时发生意外错误: %s", err)
+            return False
         finally:
             del self._pending_refreshes[seq]
 
@@ -597,6 +818,11 @@ class LifeSmartHub:
 
         _LOGGER.info("LifeSmart Hub 已成功卸载。")
 
+    @property
+    def available(self) -> bool:
+        """能否取到数据；为 False 时本条目的实体全部不可用。"""
+        return self._connected
+
     # 便利方法，供平台实体使用
     def get_devices(self) -> list[dict]:
         """获取设备列表。
@@ -677,7 +903,7 @@ class LifeSmartStateManager:
         config_entry: ConfigEntry,
         client: LifeSmartOpenAPIClient,
         ws_url: str,
-        refresh_callback: Callable[[], Awaitable[None]],
+        refresh_callback: Callable[[], Awaitable[bool]],
         push_callback: Callable[[dict], Awaitable[None]],
         concurrency_manager: ConcurrencyManager,
         retry_interval: int = 10,
@@ -690,7 +916,7 @@ class LifeSmartStateManager:
             config_entry: 集成配置条目
             client: OAPI 客户端实例
             ws_url: WebSocket 连接地址
-            refresh_callback: 全量刷新回调函数
+            refresh_callback: 全量刷新回调函数，返回 False 表示要尽快再取
             push_callback: 实时推送（io 消息）回调函数
             concurrency_manager: 并发控制管理器
             retry_interval: 初始重试间隔（秒）- 现在会根据网络质量动态调整
@@ -893,9 +1119,10 @@ class LifeSmartStateManager:
         data = json.loads(response.data)
         _LOGGER.debug("收到 WebSocket 认证响应: %s", data)
 
-        if not (data.get("code") == 0 and data.get("message") == "success"):
+        code = _error_code(data.get("code"))
+        if not (code == 0 and data.get("message") == "success"):
             error_msg = data.get("message", "未知认证错误")
-            raise LifeSmartAuthError(f"认证被服务器拒绝: {error_msg}", data.get("code"))
+            raise LifeSmartAuthError(f"认证被服务器拒绝: {error_msg}", code)
 
         _LOGGER.info("✅ WebSocket 认证成功。")
 
@@ -912,7 +1139,7 @@ class LifeSmartStateManager:
             self._reconnect_refresh_task = (
                 self.config_entry.async_create_background_task(
                     self.hass,
-                    self.refresh_callback(),
+                    self._refresh_after_reconnect(),
                     name=f"lifesmart_reconnect_refresh_{self.config_entry.entry_id}",
                 )
             )
@@ -920,6 +1147,20 @@ class LifeSmartStateManager:
         # 连接成功后重置状态
         self._last_disconnect_time = None
         self._retry_count = 0
+
+    async def _refresh_after_reconnect(self) -> None:
+        """重连后补取设备表；失败时按重连的退避间隔再取，不等定时刷新。"""
+        attempt = 0
+        while await self.refresh_callback() is False:
+            attempt += 1
+            base_delay = self._network_detector.get_timeout_config(
+                self._current_network_quality
+            )["reconnect_base"]
+            await asyncio.sleep(
+                calculate_reconnect_delay(
+                    attempt, base_delay, self._current_network_quality
+                )
+            )
 
     async def _message_consumer(self):
         """持续消费来自 WebSocket 的消息。

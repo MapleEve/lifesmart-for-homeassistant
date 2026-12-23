@@ -491,7 +491,8 @@ async def test_local_tcp_simple_protocol_boundaries(monkeypatch):
     assert await client.get_all_device_async(timeout=0.01) == [{"me": "d1"}]
     client.device_ready.clear()
     assert await client.get_all_device_async(timeout=0.01) is False
-    assert await client._async_get_all_devices(timeout=0.01) == []
+    with pytest.raises(LifeSmartAPIError):
+        await client._async_get_all_devices(timeout=0.01)
 
     factory = Mock()
     factory.build_epset_packet.return_value = b"single"

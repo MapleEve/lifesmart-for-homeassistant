@@ -291,11 +291,11 @@ class TestLifeSmartHub:
             mock_client_cls.return_value = mock_client
             mock_client.async_get_all_devices.return_value = []
 
-            with pytest.raises(ConfigEntryNotReady, match="从本地网关获取设备列表失败"):
+            with pytest.raises(ConfigEntryNotReady) as exc_info:
                 await hub.async_setup()
 
-        # 设备为空时先清理一次，随后 8888 路径的捕获再清理一次
-        assert mock_client.disconnect.call_count == 2
+        assert exc_info.value.translation_key == "local_no_devices"
+        mock_client.disconnect.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_token_refresh_task_creation(
@@ -1848,8 +1848,22 @@ class TestPushRecovery:
             _text(code=10004, message="sign error"),
             _text(code=10008, message="internal error"),
             _text(code=0, message="pending"),
+            _text(code=[10006], message="list"),
+            _text(code={"code": 10006}, message="dict"),
+            _text(code="error", message="text"),
         ],
-        ids=["closed", "close", "binary", "not_json", "10004", "10008", "not_success"],
+        ids=[
+            "closed",
+            "close",
+            "binary",
+            "not_json",
+            "10004",
+            "10008",
+            "not_success",
+            "list_code",
+            "dict_code",
+            "text_code",
+        ],
     )
     async def test_auth_stage_failure_retries_and_recovers(self, manager, frame):
         """认证阶段的可恢复失败：关闭旧连接、退避、重连；不发起重新认证。"""
@@ -1879,7 +1893,7 @@ class TestPushRecovery:
         manager.refresh_callback.assert_called_once()
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("code", [10005, 10006])
+    @pytest.mark.parametrize("code", [10005, 10006, "10006"])
     async def test_credential_error_pauses_until_credentials_confirmed(
         self, manager, code
     ):
@@ -1908,6 +1922,24 @@ class TestPushRecovery:
         assert manager._create_websocket.await_count == 2
         manager._schedule_retry.assert_not_awaited()
         manager.refresh_callback.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_failed_refresh_after_reconnect_is_retried_with_backoff(
+        self, manager
+    ):
+        """重连后补取失败：按退避间隔再取，成功后停止，不等定时刷新。"""
+        manager.refresh_callback = AsyncMock(side_effect=[False, False, True])
+        delays = []
+
+        async def record_sleep(delay):
+            delays.append(delay)
+
+        with patch("custom_components.lifesmart.core.hub.asyncio.sleep", record_sleep):
+            await manager._refresh_after_reconnect()
+
+        assert manager.refresh_callback.await_count == 3
+        assert len(delays) == 2
+        assert all(1 <= delay < 600 for delay in delays)
 
     @pytest.mark.asyncio
     async def test_token_replaced_during_auth_retries_without_reauth(self, manager):
@@ -2096,9 +2128,11 @@ class TestFullRefresh:
         hub.devices = devices = [_io_device()]
         hub.client.async_get_all_devices = AsyncMock(side_effect=error)
         with patch.object(hub.config_entry, "async_start_reauth") as reauth:
-            await hub._async_periodic_refresh()
+            settled = await hub._async_periodic_refresh()
 
         assert reauth.call_count == reauth_calls
+        # 凭据失效等重新认证，其余失败值得尽快再取
+        assert settled is bool(reauth_calls)
         assert hub.devices is devices
 
     @pytest.mark.asyncio
@@ -2182,6 +2216,20 @@ class TestEntryUpdateReload:
         )
         kwargs = {key: {**getattr(entry, key), **new} for key, new in change.items()}
         hass.config_entries.async_update_entry(entry, **kwargs)
+        await hass.async_block_till_done()
+
+        reload_entry.assert_called_once_with(entry.entry_id)
+
+    @pytest.mark.asyncio
+    async def test_old_token_filled_back_reloads(self, hass: HomeAssistant, loaded):
+        """后台换过令牌后，用户填回加载时的旧令牌：客户端用的不是它，要重载。"""
+        entry, client, reload_entry = loaded
+        old_token = entry.data[CONF_LIFESMART_USERTOKEN]
+        client.usertoken = "rotated"
+        for token in ("rotated", old_token):
+            hass.config_entries.async_update_entry(
+                entry, data={**entry.data, CONF_LIFESMART_USERTOKEN: token}
+            )
         await hass.async_block_till_done()
 
         reload_entry.assert_called_once_with(entry.entry_id)

@@ -304,6 +304,21 @@
     },
     "scene_name_ambiguous": {
       "message": "More than one scene on this hub is named \"{name}\" (IDs: {ids}). Use the scene ID instead."
+    },
+    "local_cannot_connect": {
+      "message": "Unable to load devices from the LifeSmart hub at {host}: {error}"
+    },
+    "local_no_devices": {
+      "message": "The LifeSmart hub at {host} did not return any devices of its own."
+    },
+    "local_login_rejected": {
+      "message": "The LifeSmart hub at {host} rejected the login: {error}"
+    },
+    "command_rejected": {
+      "message": "The LifeSmart hub rejected the command: {error}"
+    },
+    "foreign_hub_device": {
+      "message": "The device does not belong to the connected LifeSmart hub (requested hub: {agt}). Add its own hub as a separate local connection and use that one."
     }
   }
 }

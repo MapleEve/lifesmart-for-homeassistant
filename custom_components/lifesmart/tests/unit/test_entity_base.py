@@ -184,6 +184,23 @@ async def test_push_restores_availability_after_refresh_marks_unavailable(
 
 
 @pytest.mark.asyncio
+async def test_unavailable_while_hub_cannot_get_data(hass: HomeAssistant, entry):
+    """hub 取不到数据时不可用，期间的推送也不会让它恢复；hub 恢复后按设备表恢复。"""
+    entity = _TestEntity(entry, _device(), _description("P2", ("P2",)))
+    await _add(hass, entry, entity)
+
+    entry.runtime_data.available = False
+    await _send(hass, refresh_signal(entry.entry_id))
+    assert hass.states.get(entity.entity_id).state == STATE_UNAVAILABLE
+    await _send(hass, _push_signal(entry, "P2"), {"idx": "P2", "val": 1})
+    assert hass.states.get(entity.entity_id).state == STATE_UNAVAILABLE
+
+    entry.runtime_data.available = True
+    await _send(hass, refresh_signal(entry.entry_id))
+    assert hass.states.get(entity.entity_id).state != STATE_UNAVAILABLE
+
+
+@pytest.mark.asyncio
 async def test_multi_io_push_routes_by_io_key_and_keeps_unique_id(
     hass: HomeAssistant, entry
 ):

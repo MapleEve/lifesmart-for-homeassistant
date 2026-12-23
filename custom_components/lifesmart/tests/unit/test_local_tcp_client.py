@@ -16,6 +16,7 @@ LifeSmart 本地TCP客户端测试套件。
 import asyncio
 import contextlib
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -29,13 +30,15 @@ from homeassistant.const import (
     CONF_USERNAME,
     STATE_UNAVAILABLE,
 )
-from homeassistant.core import HomeAssistant, callback as ha_callback
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_track_state_change_event
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.lifesmart.core.client.local_tcp_client import LifeSmartTCPClient
+from custom_components.lifesmart.core.client.local_tcp_client import (
+    LifeSmartTCPClient,
+    gateway_id,
+)
 from custom_components.lifesmart.core.client.protocol import (
     LifeSmartProtocol,
     LifeSmartPacketFactory,
@@ -55,6 +58,10 @@ from custom_components.lifesmart.core.const import (
     DOMAIN,
 )
 from custom_components.lifesmart.core.data.conversion import normalize_device_names
+from custom_components.lifesmart.core.exceptions import (
+    LifeSmartAPIError,
+    LifeSmartCredentialError,
+)
 from custom_components.lifesmart.core.helpers import generate_unique_id
 from custom_components.lifesmart.tests.utils.constants import (
     PROTOCOL_TEST_VALUES,
@@ -65,6 +72,34 @@ from custom_components.lifesmart.tests.utils.constants import (
 
 
 # ==================== 测试数据和Fixtures ====================
+
+
+def _push_frame(changes, **extra):
+    """推送帧：头、notify 字段与 _schg/_sadd/_sdel 三键的形状同真实抓包 F4。"""
+    return LifeSmartProtocol().encode(
+        [
+            {"from": "mga", "to": "*", "noti": "datachg"},
+            {
+                "label": "|||",
+                "_schg": {
+                    path: {"del": {}, "chg": change} for path, change in changes.items()
+                },
+                "_sadd": {},
+                "_sdel": {},
+                **extra,
+            },
+        ]
+    )
+
+
+def _response_frame(sn, body):
+    """应答帧：头 {sn, dict:0} 的形状同真实抓包 F3、F5、F7。"""
+    return LifeSmartProtocol().encode([{"sn": sn, "dict": 0}, body])
+
+
+def _table_frame(eps):
+    """设备表回包：结构同真实抓包 F3，只替换 eps 内容。"""
+    return _response_frame(10, {"ret": {1: {"eps": eps}}})
 
 
 @pytest.fixture
@@ -1530,7 +1565,11 @@ class TestPerformanceAndConcurrency:
         ):
             for i in range(1000):
                 await client.async_send_single_command(
-                    "agt", f"dev{i % 10}", f"L{i % 3 + 1}", CMD_TYPE_ON, 1
+                    PROTOCOL_TEST_VALUES["test_agt"],
+                    f"dev{i % 10}",
+                    f"L{i % 3 + 1}",
+                    CMD_TYPE_ON,
+                    1,
                 )
 
         # 验证客户端仍然正常工作
@@ -1593,7 +1632,12 @@ class TestRealFrameEndToEnd:
         reader.feed_data(local_protocol_frames.schg_push)
         await asyncio.sleep(0.1)
 
-        # /s 路径不匹配推送路径正则，只有 /m/BAT 触发回调
+        # 真实推送只带 heart、ts：写回缓存，不算取值变化
+        callback.assert_not_called()
+        assert lock["data"]["BAT"]["ts"] == 1796268028869, "推送值应写回设备缓存"
+
+        reader.feed_data(_push_frame({f"{agt}/me/ep/61a9/m/BAT": {"val": 44}}))
+        await asyncio.sleep(0.1)
         callback.assert_called_once_with(
             {
                 "type": "io",
@@ -1603,7 +1647,7 @@ class TestRealFrameEndToEnd:
                     "agt": f"{agt}/me",
                     "devtype": "SL_LK_YL",
                     "icon": "",
-                    "val": 45,
+                    "val": 44,
                     "valts": 1795333242887,
                     "valtag": "",
                     "type": 78,
@@ -1614,7 +1658,6 @@ class TestRealFrameEndToEnd:
                 },
             }
         )
-        assert lock["data"]["BAT"]["ts"] == 1796268028869, "推送值应写回设备缓存"
 
         client.disconnect()
         try:
@@ -1690,7 +1733,7 @@ class TestReconnectRefreshCallback:
     async def test_reconnect_calls_refresh_callback_with_updated_devices(
         self, mock_connection, protocol, sample_packets
     ):
-        """断线重连后重新加载设备，回调 refresh 并带上更新后的设备状态。"""
+        """断线先回调 disconnected；重连取到设备表后回调 refresh，带更新后的状态。"""
         reader1, writer1, mock_open = mock_connection
         reader2 = asyncio.StreamReader()
         writer2 = MagicMock()
@@ -1703,7 +1746,9 @@ class TestReconnectRefreshCallback:
 
         client = LifeSmartTCPClient("host", 1234, "user", "pass")
         refreshed = asyncio.Event()
-        callback = AsyncMock(side_effect=lambda _data: refreshed.set())
+        callback = AsyncMock(
+            side_effect=lambda data: data["type"] == "refresh" and refreshed.set()
+        )
         real_sleep = asyncio.sleep
 
         async def fast_sleep(_delay):
@@ -1727,8 +1772,8 @@ class TestReconnectRefreshCallback:
             reader1.feed_eof()
             await asyncio.wait_for(refreshed.wait(), timeout=1.0)
 
-            callback.assert_awaited_once()
-            (payload,) = callback.await_args.args
+            lost, payload = (call.args[0] for call in callback.await_args_list)
+            assert lost == {"type": "disconnected"}
             assert payload["type"] == "refresh"
             assert payload["devices"] == list(client.devices.values())
             assert len(payload["devices"]) == 1
@@ -1874,8 +1919,9 @@ class TestLoadingSkipsFramesWithoutDeviceTable:
             reader1.feed_eof()
             await real_sleep(0.1)
             assert mock_open.await_count == 2, "应重新建立过一次连接"
-            callback.assert_not_called()
+            callback.assert_awaited_once_with({"type": "disconnected"})
             assert len(client.devices) == 3, "等待设备表期间保留原设备表"
+            callback.reset_mock()
 
             reader2.feed_data(local_protocol_frames.r4_device_table)
             await real_sleep(0.1)
@@ -1929,10 +1975,10 @@ class TestLoadingSkipsFramesWithoutDeviceTable:
             await _stop(client, connect_task)
 
     @pytest.mark.asyncio
-    async def test_hub_entities_stay_available_through_reconnect(
+    async def test_hub_entities_recover_only_after_device_table(
         self, hass: HomeAssistant, protocol, local_protocol_frames
     ):
-        """经 hub 装载后按 r4 顺序重连：实体全程可用，随后的推送能更新状态。
+        """经 hub 装载后按 r4 顺序重连：断线即不可用，取到设备表才恢复，推送能更新状态。
 
         同时覆盖真实 8888 型号 SL_LK_YL_V1：按 SL_LK_YL 规格建实体，标识仍是 sl_lk_yl。
         """
@@ -1971,13 +2017,6 @@ class TestLoadingSkipsFramesWithoutDeviceTable:
             )
             assert entity_id is not None
             assert float(hass.states.get(entity_id).state) == 45
-            seen_states = []
-
-            @ha_callback
-            def record(event):
-                seen_states.append(event.data["new_state"].state)
-
-            unsub = async_track_state_change_event(hass, [entity_id], record)
             loaded_table = hub.devices
 
             reader2.feed_data(local_protocol_frames.login_response)
@@ -1986,6 +2025,9 @@ class TestLoadingSkipsFramesWithoutDeviceTable:
             await real_sleep(0.1)
             assert mock_open.await_count == 2, "应重新建立过一次连接"
             assert hub.devices is loaded_table, "设备表到达前不刷新"
+            assert (
+                hass.states.get(entity_id).state == STATE_UNAVAILABLE
+            ), "连接打开、登录成功都不算恢复"
 
             reader2.feed_data(local_protocol_frames.r4_device_table)
             reader2.feed_data(
@@ -1994,10 +2036,534 @@ class TestLoadingSkipsFramesWithoutDeviceTable:
                 )
             )
             async with asyncio.timeout(5):
-                while float(hass.states.get(entity_id).state) != 44:
+                while hass.states.get(entity_id).state != "44":
                     await real_sleep(0.01)
 
             assert len(hub.devices) == 3
-            assert STATE_UNAVAILABLE not in seen_states
-            unsub()
+            assert entry.state is ConfigEntryState.LOADED, "重连不重载条目"
             assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+# ==================== 断线发现、命令结果、增删与多网关测试类（B5a） ====================
+
+
+@pytest.fixture
+async def session(mock_connection, local_protocol_frames):
+    """用真实登录回包与设备表加载好的连接。
+
+    交出命名空间：client、reader、writer、callback（只记首次加载之后的回调）、agt
+    与 sent（之后发出的包，已解码）。
+    """
+    reader, writer, _mock_open = mock_connection
+    client = LifeSmartTCPClient("host", 1234, "user", "pass")
+    callback = AsyncMock()
+    connect_task = asyncio.create_task(client.async_connect(callback))
+    reader.feed_data(local_protocol_frames.login_response)
+    reader.feed_data(local_protocol_frames.get_config_response)
+    await asyncio.wait_for(client.device_ready.wait(), timeout=1.0)
+    writer.write.reset_mock()
+
+    def sent():
+        decode = LifeSmartProtocol().decode
+        return [decode(call.args[0])[1] for call in writer.write.call_args_list]
+
+    yield SimpleNamespace(
+        client=client,
+        reader=reader,
+        writer=writer,
+        callback=callback,
+        agt=local_protocol_frames.agt,
+        sent=sent,
+        task=connect_task,
+    )
+    await _stop(client, connect_task)
+
+
+async def _until(condition):
+    """等到条件成立；5 秒内一直不成立时失败。"""
+    async with asyncio.timeout(5):
+        while not condition():
+            await asyncio.sleep(0.005)
+
+
+class TestSilentDisconnect:
+    """对端不再响应但没有断开报文。"""
+
+    @pytest.mark.asyncio
+    async def test_unanswered_heartbeat_reconnects(self, local_protocol_frames):
+        """心跳发出后时限内没有任何数据：判定断线并重连，取到设备表后刷新。"""
+        connections = [_stream_pair(), _stream_pair()]
+        client = LifeSmartTCPClient("host", 1234, "user", "pass")
+        client.IDLE_TIMEOUT = client.HEARTBEAT_TIMEOUT = 0.05
+        messages = []
+
+        async def callback(message):
+            messages.append(message["type"])
+            client.IDLE_TIMEOUT = 60.0
+
+        for reader, _writer in connections:
+            reader.feed_data(local_protocol_frames.login_response)
+            reader.feed_data(local_protocol_frames.get_config_response)
+        with (
+            _without_reconnect_delay() as real_sleep,
+            patch("asyncio.open_connection", new=AsyncMock(side_effect=connections)),
+        ):
+            connect_task = asyncio.create_task(client.async_connect(callback))
+            async with asyncio.timeout(5):
+                while len(messages) < 2:
+                    await real_sleep(0.005)
+            assert messages == ["disconnected", "refresh"]
+            # 登录、取设备表、一次心跳；没有回应就不再继续发心跳
+            assert connections[0][1].write.call_count == 3
+            await _stop(client, connect_task)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("answer", ["get_config_response", "schg_push"])
+    async def test_any_data_after_heartbeat_keeps_connection(
+        self, session, local_protocol_frames, answer
+    ):
+        """心跳之后收到回包或推送都算连接正常，继续按空闲间隔发心跳。"""
+        session.client.IDLE_TIMEOUT = 0.05
+        session.client.HEARTBEAT_TIMEOUT = 5.0
+        # 让正在等待的读取按新的空闲时限重新开始
+        session.reader.feed_data(local_protocol_frames.schg_push)
+        for count in range(1, 4):
+            await _until(lambda: session.writer.write.call_count >= count)
+            session.reader.feed_data(getattr(local_protocol_frames, answer))
+        assert session.client.is_connected
+        assert {"type": "disconnected"} not in [
+            call.args[0] for call in session.callback.await_args_list
+        ]
+
+
+class TestLoadFailure:
+    """首次加载失败时立即给出原因，由 HA 决定何时重试。"""
+
+    @pytest.mark.asyncio
+    async def test_connection_error_is_reported_at_once(self):
+        """连接被拒绝：等待设备表的一方立即得到原因，不等到超时。"""
+        client = LifeSmartTCPClient("host", 1234, "user", "pass")
+        error = ConnectionRefusedError("connection refused")
+        with patch("asyncio.open_connection", new=AsyncMock(side_effect=error)):
+            connect_task = asyncio.create_task(client.async_connect(None))
+            async with asyncio.timeout(1):
+                with pytest.raises(LifeSmartAPIError, match="connection refused"):
+                    await client.async_get_all_devices()
+            await _stop(client, connect_task)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "body",
+        [{"err": "ENOAUTH"}, {"ret": None}, {"ret": {1: False}}],
+        ids=["err", "ret_none", "ret_false"],
+    )
+    async def test_rejected_login_stops_and_raises(self, mock_connection, body):
+        """登录被拒：不再重连，取设备表抛凭据错误；首次加载不另行回调。"""
+        reader, _writer, mock_open = mock_connection
+        client = LifeSmartTCPClient("host", 1234, "user", "pass")
+        callback = AsyncMock()
+        reader.feed_data(_response_frame(1, body))
+
+        await asyncio.wait_for(client.async_connect(callback), timeout=1.0)
+
+        with pytest.raises(LifeSmartCredentialError):
+            await client.async_get_all_devices()
+        assert mock_open.await_count == 1
+        callback.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_rejected_on_reconnect_is_reported_once(self, local_protocol_frames):
+        """运行中被拒：回调 login_rejected 一次，连接任务结束，不再重试。"""
+        connections = [_stream_pair(), _stream_pair()]
+        connections[0][0].feed_data(local_protocol_frames.login_response)
+        connections[0][0].feed_data(local_protocol_frames.get_config_response)
+        connections[0][0].feed_eof()
+        connections[1][0].feed_data(_response_frame(1, {"err": "ENOAUTH"}))
+        client = LifeSmartTCPClient("host", 1234, "user", "pass")
+        callback = AsyncMock()
+        with (
+            _without_reconnect_delay(),
+            patch(
+                "asyncio.open_connection", new=AsyncMock(side_effect=connections)
+            ) as mock_open,
+        ):
+            await asyncio.wait_for(client.async_connect(callback), timeout=1.0)
+
+        assert [call.args[0]["type"] for call in callback.await_args_list] == [
+            "disconnected",
+            "login_rejected",
+        ]
+        assert mock_open.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_push_before_login_response_is_not_a_rejection(
+        self, mock_connection, local_protocol_frames
+    ):
+        """登录回包之前先到推送：跳过，不当作登录被拒。"""
+        reader, _writer, _mock_open = mock_connection
+        client = LifeSmartTCPClient("host", 1234, "user", "pass")
+        connect_task = asyncio.create_task(client.async_connect(AsyncMock()))
+        reader.feed_data(local_protocol_frames.schg_push)
+        reader.feed_data(local_protocol_frames.login_response)
+        reader.feed_data(local_protocol_frames.get_config_response)
+        assert len(await client.async_get_all_devices()) == 3
+        await _stop(client, connect_task)
+
+
+class TestCommandResult:
+    """命令按 sn 对应网关的应答。"""
+
+    async def _send(self, session, idx="P1"):
+        """发一条命令，等包写出；返回（任务, 该命令的 sn）。"""
+        before = session.writer.write.call_count
+        task = asyncio.create_task(
+            session.client.async_send_single_command(
+                f"{session.agt}/me", "61a9", idx, CMD_TYPE_ON, 1
+            )
+        )
+        await _until(lambda: session.writer.write.call_count == before + 1)
+        return task, session.sent()[-1][0]["sn"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "body, reason",
+        [({"ret": {1: False}}, "ret={1: False}"), ({"err": "ENADF1"}, "ENADF1")],
+        ids=["ret_false", "err"],
+    )
+    async def test_rejected_command_raises(self, session, body, reason):
+        """网关拒绝命令：抛出带翻译的错误和原因。"""
+        task, sn = await self._send(session)
+        session.reader.feed_data(_response_frame(sn, body))
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await task
+        assert exc_info.value.translation_domain == DOMAIN
+        assert exc_info.value.translation_key == "command_rejected"
+        assert exc_info.value.translation_placeholders == {"error": reason}
+
+    @pytest.mark.asyncio
+    async def test_answers_are_matched_by_sn(self, session):
+        """两条并发命令的应答乱序到达：各自得到自己的结果，其间的推送照常送达。"""
+        session.client.COMMAND_TIMEOUT = 5.0
+        first, first_sn = await self._send(session, "P1")
+        second, second_sn = await self._send(session, "P2")
+        assert first_sn != second_sn
+        session.reader.feed_data(
+            _response_frame(second_sn, {"ret": {1: False}})
+            + _push_frame({f"{session.agt}/me/ep/61a9/m/BAT": {"val": 44}})
+            + _response_frame(first_sn, {"ret": {1: True}})
+        )
+        with pytest.raises(HomeAssistantError):
+            await second
+        assert await first == 0
+        session.callback.assert_awaited_once()
+        assert session.callback.await_args.args[0]["msg"]["val"] == 44
+
+    @pytest.mark.asyncio
+    async def test_unmatched_answer_is_not_attributed(self, session):
+        """sn 对不上的拒绝不算在等待中的命令头上；没有应答按已发送返回 0。"""
+        session.client.COMMAND_TIMEOUT = 0.1
+        task, sn = await self._send(session)
+        assert sn != 10
+        session.reader.feed_data(_response_frame(10, {"ret": {1: False}}))
+        assert await task == 0
+
+    @pytest.mark.asyncio
+    async def test_late_rejection_requests_device_table(self, session, caplog):
+        """拒绝在时限之后才到：记日志并重新取设备表，让实体回到实际状态。"""
+        session.client.COMMAND_TIMEOUT = 0.01
+        task, sn = await self._send(session)
+        assert await task == 0
+        session.reader.feed_data(_response_frame(sn, {"ret": {1: False}}))
+        await _until(lambda: session.writer.write.call_count == 2)
+        assert session.sent()[-1][1]["act"] == "91"
+        assert "拒绝了命令" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_connection_lost_while_waiting_is_not_a_failure(self, session):
+        """等应答时连接断开：结果未知，不报失败，也不一直等。"""
+        session.client.COMMAND_TIMEOUT = 5.0
+        task, _sn = await self._send(session)
+        session.reader.feed_eof()
+        assert await asyncio.wait_for(task, timeout=1.0) == 0
+
+    @pytest.mark.asyncio
+    async def test_push_of_commanded_io_ends_waiting(self, session, caplog):
+        """没有应答但该 IO 的取值推送先到：命令立即返回；之后的拒绝仍能认出来。"""
+        session.client.COMMAND_TIMEOUT = 60.0
+        task, sn = await self._send(session, "BAT")
+        bat = f"{session.agt}/me/ep/61a9/m/BAT"
+        session.reader.feed_data(
+            _push_frame({f"{session.agt}/me/ep/61a9/m/P1": {"val": 5}})
+        )
+        session.reader.feed_data(_push_frame({bat: {"ts": 1796268028870}}))
+        await _until(
+            lambda: session.client.devices["61a9"]["data"]["BAT"]["ts"] == 1796268028870
+        )
+        await asyncio.sleep(0.05)
+        assert not task.done(), "别的 IO 与只带时间戳的推送不算"
+
+        session.reader.feed_data(_push_frame({bat: {"val": 44}}))
+        assert await asyncio.wait_for(task, timeout=1.0) == 0
+
+        session.reader.feed_data(_response_frame(sn, {"ret": {1: False}}))
+        await _until(lambda: session.writer.write.call_count == 2)
+        assert session.sent()[-1][1]["act"] == "91"
+        assert "拒绝了命令" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_pending_sn_is_not_reused(self, session):
+        """等应答的命令占满 sn 后再发：不登记、原样发送；拒绝只算在对应的命令上。"""
+        session.client.COMMAND_TIMEOUT = 60.0
+        pending = [await self._send(session) for _ in range(53)]
+        first, first_sn = pending[0]
+        assert len({sn for _task, sn in pending}) == 53
+
+        extra, extra_sn = await self._send(session)
+        assert extra_sn == 10, "包工厂原来的 sn"
+        assert await asyncio.wait_for(extra, timeout=1.0) == 0
+
+        session.reader.feed_data(_response_frame(first_sn, {"ret": {1: False}}))
+        with pytest.raises(HomeAssistantError):
+            await first
+        assert not any(task.done() for task, _sn in pending[1:])
+
+        # 只有刚空出来的 sn 可用
+        again, again_sn = await self._send(session)
+        assert again_sn == first_sn
+        session.reader.feed_eof()
+        others = [task for task, _sn in pending[1:]]
+        assert set(await asyncio.gather(again, *others)) == {0}
+
+    @pytest.mark.asyncio
+    async def test_only_sn_differs_from_factory_packet(self, session):
+        """发出的包与包工厂的结果只差 sn 一个字节。"""
+        session.client.COMMAND_TIMEOUT = 0.01
+        task, sn = await self._send(session)
+        await task
+        expected = LifeSmartPacketFactory(
+            f"{session.agt}/me", session.agt
+        ).build_epset_packet("61a9", "P1", CMD_TYPE_ON, 1)
+        packet = session.writer.write.call_args.args[0]
+        different = [
+            (old, new) for old, new in zip(expected, packet, strict=True) if old != new
+        ]
+        assert different == [(10 << 1, sn << 1)]
+
+
+class TestDeviceSetChange:
+    """设备增删与设备表。"""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("key", ["_sadd", "_sdel"])
+    async def test_change_and_add_or_delete_in_one_frame(self, session, key):
+        """同一帧同时带取值变化和增删：两者都回调。"""
+        session.reader.feed_data(
+            _push_frame(
+                {f"{session.agt}/me/ep/61a9/m/BAT": {"val": 44}}, **{key: {"x": {}}}
+            )
+        )
+        await _until(lambda: session.callback.await_count == 2)
+        change, reload = (call.args[0] for call in session.callback.await_args_list)
+        assert change["msg"]["val"] == 44
+        assert reload == {"reload": True}
+
+    @pytest.mark.asyncio
+    async def test_empty_add_and_delete_is_not_a_change(
+        self, session, local_protocol_frames
+    ):
+        """真实推送里 _sadd、_sdel 是空表：不算增删，只带时间戳也不算取值变化。"""
+        session.reader.feed_data(local_protocol_frames.schg_push)
+        bat = session.client.devices["61a9"]["data"]["BAT"]
+        await _until(lambda: bat["ts"] == 1796268028869)
+        session.callback.assert_not_called()
+
+        # 紧接着的真实变化照常送达
+        session.reader.feed_data(
+            _push_frame({f"{session.agt}/me/ep/61a9/m/BAT": {"type": 79}})
+        )
+        await _until(lambda: session.callback.await_count == 1)
+
+    @pytest.mark.asyncio
+    async def test_requested_table_refreshes_devices(self, session):
+        """请求设备表：回包后按新表回调 refresh，不再多取。"""
+        await session.client.async_request_devices()
+        assert session.writer.write.call_count == 1
+
+        session.reader.feed_data(
+            _table_frame({"0001": {"cls": "SL_OL_V1", "name": "Plug", "agtid": "all"}})
+        )
+        await _until(lambda: session.callback.await_count == 1)
+        message = session.callback.await_args.args[0]
+        assert message["type"] == "refresh"
+        assert [device["me"] for device in message["devices"]] == ["0001"]
+        await asyncio.sleep(0.05)
+        assert session.writer.write.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_change_during_request_fetches_table_again(self, session):
+        """请求未回时又来增删：不并发请求；旧内容的回包到达后再取一次，得到新设备。"""
+        plug = {"cls": "SL_OL_V1", "name": "Plug", "agtid": "all"}
+        for _ in range(3):
+            await session.client.async_request_devices()
+        assert session.writer.write.call_count == 1
+
+        session.reader.feed_data(_table_frame({"0001": plug}))
+        await _until(lambda: session.writer.write.call_count == 2)
+        assert session.sent()[-1][1]["act"] == "91"
+
+        session.reader.feed_data(_table_frame({"0001": plug, "0002": plug}))
+        await _until(lambda: set(session.client.devices) == {"0001", "0002"})
+        await asyncio.sleep(0.05)
+        assert session.writer.write.call_count == 2
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"ret": {1: False}},
+            {"err": "EBUSY"},
+            {"ret": {1: {}}},
+            {"ret": {1: {"eps": {"0001": {"cls": None}}}}},
+        ],
+        ids=["ret_false", "err", "no_table", "bad_record"],
+    )
+    async def test_failed_table_request_does_not_block_next(self, session, body):
+        """取设备表没有取到：保留原设备表，不自行重试；再来增删时仍会请求。"""
+        loaded = dict(session.client.devices)
+        await session.client.async_request_devices()
+        session.reader.feed_data(_response_frame(10, body))
+        await asyncio.sleep(0.05)
+        assert session.client.devices == loaded
+        assert session.writer.write.call_count == 1
+
+        await session.client.async_request_devices()
+        assert session.writer.write.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_change_before_rejected_request_is_not_lost(self, session):
+        """请求未回时又来增删，随后请求被拒：为那次增删再取一次。"""
+        await session.client.async_request_devices()
+        await session.client.async_request_devices()
+        session.reader.feed_data(_response_frame(10, {"err": "EBUSY"}))
+        await _until(lambda: session.writer.write.call_count == 2)
+
+    @pytest.mark.asyncio
+    async def test_missing_name_uses_fallback(self, session):
+        """一条记录缺 name：其余设备照常加载，该设备用后备名称。"""
+        io = {"m": {"_chd": {"L1": {"name": "{$EPN} L1", "type": 129, "val": 1}}}}
+        session.reader.feed_data(
+            _table_frame(
+                {
+                    "0001": {"cls": "SL_OL_V1", "agtid": "all", "_chd": io},
+                    "0002": {"cls": "SL_OL_V1", "agtid": "all", "name": "Plug"},
+                }
+            )
+        )
+        await _until(lambda: session.callback.await_count == 1)
+        devices = session.client.devices
+        assert devices["0001"]["name"] == "Unnamed SL_OL"
+        assert devices["0001"]["data"]["L1"]["name"] == "Unnamed SL_OL L1"
+        assert devices["0002"]["name"] == "Plug"
+
+
+class TestGatewayOwnership:
+    """多台网关互相同步设备时按 agtid 判断归属。"""
+
+    OTHER = "OTHER_GATEWAY_IDENTITY"
+
+    @pytest.fixture
+    async def shared(self, session):
+        """设备表含本机设备（agtid 为 all 或本网关标识）与另一台网关的设备。"""
+        session.reader.feed_data(
+            _table_frame(
+                {
+                    "0001": {"cls": "SL_OL_V1", "name": "All", "agtid": "all"},
+                    "0002": {"cls": "SL_OL_V1", "name": "Own", "agtid": session.agt},
+                    "0003": {"cls": "SL_OL_V1", "name": "Synced", "agtid": self.OTHER},
+                }
+            )
+        )
+        await _until(lambda: session.callback.await_count == 1)
+        session.callback.reset_mock()
+        return session
+
+    @pytest.mark.parametrize(
+        "written",
+        ["LSAGT", "LSAGT/me", "node/LSAGT", "node/LSAGT/me"],
+    )
+    def test_gateway_id_forms_are_unified(self, written):
+        """登录回包、推送路径与 agtid 的写法统一后相同。"""
+        assert gateway_id(written) == "LSAGT"
+
+    @pytest.mark.asyncio
+    async def test_only_own_devices_are_loaded(self, shared, caplog):
+        """只加载本机设备，网关标识不受设备表影响；提示只出现一次。"""
+        client = shared.client
+        assert set(client.devices) == {"0001", "0002"}
+        assert {d["agt"] for d in client.devices.values()} == {f"{shared.agt}/me"}
+        assert client.node_agt == f"{shared.agt}/me"
+        assert set(client.foreign_devices(self.OTHER)) == {"0003"}
+
+        shared.reader.feed_data(
+            _table_frame({"0003": {"cls": "SL_OL_V1", "agtid": self.OTHER}})
+        )
+        await _until(lambda: shared.callback.await_count == 1)
+        assert caplog.text.count("单独添加为本地连接") == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("path", ["{gw}/me/ep", "{gw}/ep", "node/{gw}/ep"])
+    async def test_push_of_other_gateway_is_ignored(self, shared, path, caplog):
+        """设备号相同的另一台网关的推送不更新本机设备；丢弃时留调试日志。"""
+        caplog.set_level("DEBUG")
+        prefix = path.format(gw=self.OTHER)
+        shared.reader.feed_data(
+            _push_frame({f"{prefix}/0001/m/O": {"type": 128, "val": 0}})
+            + _push_frame({f"{shared.agt}/me/ep/0002/m/O": {"type": 129, "val": 1}})
+        )
+        await _until(lambda: shared.callback.await_count == 1)
+        assert shared.callback.await_args.args[0]["msg"]["me"] == "0002"
+        assert shared.client.devices["0001"]["data"] == {}
+        assert f"推送属于其他网关，忽略: {prefix}/0001/m/O" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_relative_push_belongs_to_connected_gateway(self, shared):
+        """hub/me/ep/… 没有网关标识，指当前网关：取值变化送达，只带 ts 的只写缓存。"""
+        path = "hub/me/ep/0001/m/O"
+        shared.reader.feed_data(_push_frame({path: {"type": 129, "val": 1}}))
+        await _until(lambda: shared.callback.await_count == 1)
+        message = shared.callback.await_args.args[0]["msg"]
+        assert (message["agt"], message["me"], message["val"]) == (
+            f"{shared.agt}/me",
+            "0001",
+            1,
+        )
+
+        shared.reader.feed_data(_push_frame({path: {"ts": 1796268028869}}))
+        io = shared.client.devices["0001"]["data"]["O"]
+        await _until(lambda: io.get("ts") == 1796268028869)
+        assert shared.callback.await_count == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "agt, me",
+        [(OTHER, "0001"), (f"{OTHER}/me", "0001"), (None, "0003")],
+        ids=["other_id", "other_node", "synced_device"],
+    )
+    async def test_command_to_other_gateway_is_refused(self, shared, agt, me):
+        """目标是另一台网关或同步来的设备：不发包，直接报错。"""
+        before = shared.writer.write.call_count
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await shared.client.async_send_single_command(
+                agt or f"{shared.agt}/me", me, "O", CMD_TYPE_ON, 1
+            )
+        assert exc_info.value.translation_key == "foreign_hub_device"
+        assert shared.writer.write.call_count == before
+
+    @pytest.mark.asyncio
+    async def test_ir_control_to_other_gateway_is_refused(self, shared):
+        """空调红外命令在选项里带网关标识：属于另一台网关时同样不发包。"""
+        before = shared.writer.write.call_count
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await shared.client.async_ir_control("0001", {"agt": self.OTHER})
+        assert exc_info.value.translation_key == "foreign_hub_device"
+        assert shared.writer.write.call_count == before

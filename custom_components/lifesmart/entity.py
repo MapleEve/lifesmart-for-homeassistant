@@ -4,6 +4,7 @@
 - `LifeSmartDeviceEntity`：绑定网关子设备；一个描述可含一个或多个 IO，按 IO 订阅
   推送并响应全局刷新（两者只收所属 entry 的信号），设备缺失时不可用、IO 缺失时值为
   None 且保持可用。
+- 本地连接断开期间全部实体不可用，由 hub 统一给出，重连并取到设备表后恢复。
 - `lifesmart_device_info`：设备注册表信息，只在有网关设备 ID 时才写入上级网关。
 
 HA 的 button 与 scene 在调用集成的动作之前就已写入时间戳状态：
@@ -100,6 +101,11 @@ class LifeSmartEntity(Entity):
         self._entry = entry
         self._hub = entry.runtime_data
         self._client = self._hub.get_client()
+
+    @property
+    def available(self) -> bool:
+        """hub 取不到数据时不可用，否则按实体自身的状态。"""
+        return self._hub.available and super().available
 
     async def _async_run(self, command: Awaitable[int]) -> None:
         await async_run_command(self.hass, self._entry, command)

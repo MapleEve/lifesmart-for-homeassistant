@@ -61,6 +61,11 @@ EXCEPTION_KEYS = {
     "non_volatile_unsupported": (),
     "scene_not_found": ("name",),
     "scene_name_ambiguous": ("name", "ids"),
+    "local_cannot_connect": ("host", "error"),
+    "local_no_devices": ("host",),
+    "local_login_rejected": ("host", "error"),
+    "command_rejected": ("error",),
+    "foreign_hub_device": ("agt",),
 }
 TRANSLATIONS_DIR = Path(__file__).parents[2] / "translations"
 

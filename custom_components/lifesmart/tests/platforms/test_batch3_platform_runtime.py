@@ -179,6 +179,7 @@ def _unit_climate(device, description, client=None, holder=None):
         get_client=lambda: client or SimpleNamespace(),
         gateway_device_id=lambda agt: None,
         get_device=lambda agt, me: holder[0],
+        available=True,
     )
     climate = LifeSmartClimate(
         SimpleNamespace(runtime_data=hub), device, device[DEVICE_TYPE_KEY], description
