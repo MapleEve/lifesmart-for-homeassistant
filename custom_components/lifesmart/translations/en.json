@@ -274,9 +274,123 @@
       }
     }
   },
+  "entity": {
+    "climate": {
+      "thermostat": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "auto": "Auto",
+              "manual": "Manual",
+              "timer": "Timer",
+              "eco": "Eco",
+              "heating": "Heating",
+              "floor_heating": "Floor heating"
+            }
+          }
+        }
+      }
+    },
+    "number": {
+      "voc_setpoint": {
+        "name": "VOC setpoint"
+      },
+      "temperature_limit": {
+        "name": "Temperature limit"
+      },
+      "outer_probe_diff": {
+        "name": "External probe difference"
+      },
+      "inner_probe_diff": {
+        "name": "Internal probe difference"
+      },
+      "outer_probe_hysteresis": {
+        "name": "External probe hysteresis"
+      },
+      "temperature_correction": {
+        "name": "Temperature correction"
+      },
+      "hysteresis": {
+        "name": "Hysteresis"
+      }
+    },
+    "select": {
+      "exhaust_fan_speed": {
+        "name": "Exhaust fan",
+        "state": {
+          "off": "Stop",
+          "low": "Low",
+          "medium": "Medium",
+          "high": "High"
+        }
+      },
+      "mode_function": {
+        "name": "Function",
+        "state": {
+          "heat_exchange": "Heat exchange",
+          "anti_frost": "Anti-frost"
+        }
+      },
+      "control_mode": {
+        "name": "Temperature control mode",
+        "state": {
+          "in": "In",
+          "out": "Out",
+          "all": "All"
+        }
+      },
+      "thermostat_config": {
+        "name": "System type",
+        "state": {
+          "fresh_air": "Fresh air",
+          "fan_coil_single_valve": "Fan coil (single valve)",
+          "floor_heating": "Floor heating",
+          "fan_coil_floor_heating": "Fan coil + floor heating",
+          "fan_coil_dual_valve": "Fan coil (dual valve)",
+          "floor_heating_fresh_air": "Floor heating + fresh air",
+          "cool_heat_fan_independent": "Independent cool/heat/fan"
+        }
+      }
+    },
+    "sensor": {
+      "fan_speed": {
+        "name": "Fan speed",
+        "state": {
+          "off": "Stop",
+          "low": "Low",
+          "medium": "Medium",
+          "high": "High",
+          "auto": "Auto"
+        }
+      }
+    },
+    "switch": {
+      "anti_freeze": {
+        "name": "Anti-freeze"
+      },
+      "power_restore": {
+        "name": "State after power failure"
+      },
+      "backlight": {
+        "name": "Backlight"
+      },
+      "fan_fn": {
+        "name": "Fan Fn"
+      },
+      "child_lock": {
+        "name": "Child lock"
+      }
+    }
+  },
   "exceptions": {
     "command_not_supported": {
       "message": "Entity {entity_id} does not support command {command}."
+    },
+    "io_state_unknown": {
+      "message": "The current state of IO {io} is unknown for {entity_id}, so the setting was not sent. Try again after the device reports its state."
+    },
+    "fan_mode_requires_manual": {
+      "message": "The fan speed of {entity_id} can only be set in manual mode. Switch the preset to manual first."
     },
     "api_error": {
       "message": "LifeSmart API error: {error}"

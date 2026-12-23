@@ -5,6 +5,10 @@
   推送并响应全局刷新（两者只收所属 entry 的信号），设备缺失时不可用、IO 缺失时值为
   None 且保持可用。
 - 本地连接断开期间全部实体不可用，由 hub 统一给出，重连并取到设备表后恢复。
+- `build_command`：各平台共用的命令构造与校验。
+- 配置写入：`type_from_state` 命令的 type 取该 IO 当前上报值，位段写入以当前 val 为
+  底，只改目标位段；两者未知时抛 ServiceValidationError，不下发。同一 IO 被多个实体
+  共用时，写入按 IO 串行，成功后用推送信号把新值发给同一 IO 的其他实体。
 - `lifesmart_device_info`：设备注册表信息，只在有网关设备 ID 时才写入上级网关。
 
 HA 的 button 与 scene 在调用集成的动作之前就已写入时间戳状态：
@@ -13,18 +17,24 @@ scene 见 components/scene/__init__.py:152、:157-159。
 所以这两个平台的「命令失败」用例只断言抛出 command_failed，不断言「状态未写入」。
 """
 
-from collections.abc import Awaitable, Mapping
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
+from weakref import WeakValueDictionary
 
 from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 from homeassistant.helpers.entity import Entity, EntityDescription
 
-from .core.command_dispatch import async_run_command
+from .core.command_dispatch import async_run_command, resolve_command_type
 from .core.const import (
     DEVICE_ID_KEY,
     DEVICE_NAME_KEY,
@@ -38,12 +48,20 @@ from .core.data.processors import process_io_data
 from .core.helpers import generate_unique_id, push_signal, refresh_signal
 from .core.hub import LifeSmartConfigEntry
 
+_WORD_MASK = 0xFFFFFFFF
+# 同一 IO 的写入锁。hub 与客户端的测试替身有的不可哈希，所以键用 id(hub)；锁由
+# 实体强引用，实体又强引用 hub，锁存活期间 id 不会被复用。
+_IO_LOCKS: WeakValueDictionary[tuple[int, str, str, str], asyncio.Lock] = (
+    WeakValueDictionary()
+)
+
 
 @dataclass(frozen=True, kw_only=True)
 class LifeSmartCommand:
     """一条已解析的 IO 命令；val 为 None 表示须由调用方给出运行时值。
 
     type_from_state 为真时 cmd_type 为 None，下发时由调用方取该 IO 当前的 type；
+    fallback_type 是规格书写明的 type 数值，只在当前 type 未知时使用；
     non_volatile 为真时下发要求设备掉电保存（EpSet 的 nonVolatile）。
     """
 
@@ -51,6 +69,7 @@ class LifeSmartCommand:
     cmd_type: int | None
     val: int | None
     type_from_state: bool = False
+    fallback_type: int | None = None
     non_volatile: bool = False
 
 
@@ -69,6 +88,114 @@ class LifeSmartEntityDescription(EntityDescription):
     """实体描述；ios 为 IO 键到 IO 的映射，单 IO 实体恰一项。"""
 
     ios: Mapping[str, LifeSmartIO]
+
+
+def build_command(
+    io_key: str, cmd_name: str, cmd_meta: Mapping[str, Any]
+) -> LifeSmartCommand:
+    """由命令配置构造命令。
+
+    type_from_state 命令不得同时声明 type；fallback_type 只能与 type_from_state
+    同时出现。不合法时抛 ValueError。
+    """
+    type_from_state = cmd_meta.get("type_from_state", False)
+    if type(type_from_state) is not bool:
+        raise ValueError(
+            f"Command {cmd_name} for {io_key} has non-bool type_from_state: "
+            f"{type_from_state!r}"
+        )
+    non_volatile = cmd_meta.get("non_volatile", False)
+    if type(non_volatile) is not bool:
+        raise ValueError(
+            f"Command {cmd_name} for {io_key} has non-bool non_volatile: "
+            f"{non_volatile!r}"
+        )
+    cmd_type: int | None = None
+    fallback_type: int | None = None
+    if type_from_state:
+        if "type" in cmd_meta:
+            raise ValueError(
+                f"Command {cmd_name} for {io_key} declares both type and "
+                "type_from_state"
+            )
+        if "fallback_type" in cmd_meta:
+            fallback_type = resolve_command_type(cmd_meta["fallback_type"])
+    else:
+        if "fallback_type" in cmd_meta:
+            raise ValueError(
+                f"Command {cmd_name} for {io_key} declares fallback_type without "
+                "type_from_state"
+            )
+        cmd_type = resolve_command_type(cmd_meta["type"])
+    return LifeSmartCommand(
+        idx=cmd_meta.get("idx", io_key),
+        cmd_type=cmd_type,
+        val=cmd_meta.get("val"),
+        type_from_state=type_from_state,
+        fallback_type=fallback_type,
+        non_volatile=non_volatile,
+    )
+
+
+def io_int(raw: Mapping[str, Any] | None, field_name: str) -> int | None:
+    """IO 数据里的整数字段；缺失或不是整数（含 bool）时为 None。"""
+    value = None if raw is None else raw.get(field_name)
+    # 值来自设备推送，这里是外部数据边界
+    return value if type(value) is int else None
+
+
+def read_bits(val: int, shift: int, mask: int) -> int:
+    """取 val 从 shift 起、掩码为 mask 的位段；mask 为 0 表示整个 val。"""
+    return val if mask == 0 else (val >> shift) & mask
+
+
+def write_bits(current: int, shift: int, mask: int, code: int) -> int:
+    """把 code 写入 current 的位段，其余位保留；current 按 32 位无符号数处理。"""
+    current &= _WORD_MASK
+    return (current & ~(mask << shift)) | ((code & mask) << shift)
+
+
+def bit_field(io_key: str, io_config: Mapping[str, Any]) -> tuple[int, int]:
+    """校验并返回 IO 配置的 (bit_shift, bit_mask)；未声明时为 (0, 0)。"""
+    shift, mask = io_config.get("bit_shift", 0), io_config.get("bit_mask", 0)
+    if type(shift) is not int or shift < 0:
+        raise ValueError(f"bit_shift for {io_key} must be int >= 0")
+    if type(mask) is not int or mask < 0:
+        raise ValueError(f"bit_mask for {io_key} must be int >= 0")
+    return shift, mask
+
+
+def parse_value_ranges(
+    io_key: str, raw_ranges: Any
+) -> tuple[tuple[int, int | None, str], ...]:
+    """校验 value_ranges：每项为 (下限, 上限, 名称)，含下限不含上限，上限 None 为不限。"""
+    # 配置来自设备规格数据，这里是外部数据边界
+    if isinstance(raw_ranges, str) or not isinstance(raw_ranges, Sequence):
+        raise ValueError(f"value_ranges for {io_key} must be a list")
+    ranges: list[tuple[int, int | None, str]] = []
+    for item in raw_ranges:
+        if not isinstance(item, Sequence) or len(item) != 3:
+            raise ValueError(f"value_ranges for {io_key} has invalid item {item!r}")
+        low, high, name = item
+        if (
+            type(low) is not int
+            or (high is not None and (type(high) is not int or high <= low))
+            or not isinstance(name, str)
+            or not name
+        ):
+            raise ValueError(f"value_ranges for {io_key} has invalid item {item!r}")
+        ranges.append((low, high, name))
+    return tuple(ranges)
+
+
+def match_value_range(
+    ranges: Sequence[tuple[int, int | None, str]], value: int
+) -> str | None:
+    """value 所在区间的名称；不在任何区间时为 None。"""
+    for low, high, name in ranges:
+        if low <= value and (high is None or value < high):
+            return name
+    return None
 
 
 def lifesmart_device_info(
@@ -134,6 +261,12 @@ class LifeSmartDeviceEntity(LifeSmartEntity):
         self._attr_device_info = lifesmart_device_info(
             device, model, self._hub.gateway_device_id(self._agt)
         )
+        self._io_locks = {
+            io_key: _IO_LOCKS.setdefault(
+                (id(self._hub), self._agt, self._me, io_key), asyncio.Lock()
+            )
+            for io_key in description.ios
+        }
         self._update_from_device(device)
 
     async def async_added_to_hass(self) -> None:
@@ -187,6 +320,69 @@ class LifeSmartDeviceEntity(LifeSmartEntity):
 
     def _supports(self, io_key: str, name: str) -> bool:
         return name in self.entity_description.ios[io_key].commands
+
+    @asynccontextmanager
+    async def _io_lock(self, *io_keys: str) -> AsyncIterator[None]:
+        """串行化同一 IO 的「读当前值、下发、更新」；多个 IO 按固定顺序加锁。"""
+        async with AsyncExitStack() as stack:
+            for io_key in sorted(set(io_keys)):
+                await stack.enter_async_context(self._io_locks[io_key])
+            yield
+
+    def _io_state_unknown(self, io_key: str) -> ServiceValidationError:
+        """该 IO 的当前 type 或 val 未知，不能下发配置。"""
+        return ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="io_state_unknown",
+            translation_placeholders={
+                "entity_id": self.entity_id or self._attr_unique_id or "",
+                "io": io_key,
+            },
+        )
+
+    def _runtime_type(
+        self, io_key: str, name: str, raw: Mapping[str, Any] | None
+    ) -> int | None:
+        """type_from_state 命令本次下发的 type；其余命令返回 None，用命令自带的 type。
+
+        取设备当前上报的 type；未知时用规格书写明的 fallback_type，两者都没有则抛
+        ServiceValidationError。
+        """
+        command = self.entity_description.ios[io_key].commands.get(name)
+        if command is None or not command.type_from_state:
+            return None
+        reported = io_int(raw, "type")
+        if reported is not None:
+            return reported
+        if command.fallback_type is None:
+            raise self._io_state_unknown(io_key)
+        return command.fallback_type
+
+    def _merged_val(
+        self,
+        io_key: str,
+        raw: Mapping[str, Any] | None,
+        shift: int,
+        mask: int,
+        code: int,
+    ) -> int:
+        """下发值：mask 为 0 时就是 code，否则在当前 val 上只改目标位段。"""
+        if mask == 0:
+            return code
+        current = io_int(raw, "val")
+        if current is None:
+            raise self._io_state_unknown(io_key)
+        return write_bits(current, shift, mask, code)
+
+    @callback
+    def _publish_io(self, io_key: str, io: Mapping[str, Any]) -> None:
+        """命令成功后把该 IO 的新值发给同一 IO 的全部实体（含自身）。"""
+        if self.hass is None:
+            return
+        unique_id = generate_unique_id(self._devtype, self._agt, self._me, io_key)
+        async_dispatcher_send(
+            self.hass, push_signal(self._entry.entry_id, unique_id), dict(io)
+        )
 
     async def _async_send(
         self,

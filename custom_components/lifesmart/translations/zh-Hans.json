@@ -518,9 +518,123 @@
       "default": "请查看日志获取详细错误信息或联系开发者。"
     }
   },
+  "entity": {
+    "climate": {
+      "thermostat": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "auto": "自动",
+              "manual": "手动",
+              "timer": "定时",
+              "eco": "节能",
+              "heating": "制热",
+              "floor_heating": "地暖"
+            }
+          }
+        }
+      }
+    },
+    "number": {
+      "voc_setpoint": {
+        "name": "VOC 设定值"
+      },
+      "temperature_limit": {
+        "name": "限温值"
+      },
+      "outer_probe_diff": {
+        "name": "外置探头差"
+      },
+      "inner_probe_diff": {
+        "name": "内置探头差"
+      },
+      "outer_probe_hysteresis": {
+        "name": "外置探头回差"
+      },
+      "temperature_correction": {
+        "name": "温度修正"
+      },
+      "hysteresis": {
+        "name": "回差"
+      }
+    },
+    "select": {
+      "exhaust_fan_speed": {
+        "name": "排风机",
+        "state": {
+          "off": "停止",
+          "low": "低档",
+          "medium": "中档",
+          "high": "高档"
+        }
+      },
+      "mode_function": {
+        "name": "功能",
+        "state": {
+          "heat_exchange": "热交换",
+          "anti_frost": "防霜冻"
+        }
+      },
+      "control_mode": {
+        "name": "控温模式",
+        "state": {
+          "in": "in",
+          "out": "out",
+          "all": "all"
+        }
+      },
+      "thermostat_config": {
+        "name": "设备类型",
+        "state": {
+          "fresh_air": "新风",
+          "fan_coil_single_valve": "风机盘管（单阀）",
+          "floor_heating": "地暖",
+          "fan_coil_floor_heating": "风机盘管+水地暖",
+          "fan_coil_dual_valve": "风机盘管（双阀）",
+          "floor_heating_fresh_air": "水地暖+新风",
+          "cool_heat_fan_independent": "冷/热/风独立"
+        }
+      }
+    },
+    "sensor": {
+      "fan_speed": {
+        "name": "当前风速",
+        "state": {
+          "off": "停止",
+          "low": "低档",
+          "medium": "中档",
+          "high": "高档",
+          "auto": "自动"
+        }
+      }
+    },
+    "switch": {
+      "anti_freeze": {
+        "name": "防冻"
+      },
+      "power_restore": {
+        "name": "停电后来电状态"
+      },
+      "backlight": {
+        "name": "背光"
+      },
+      "fan_fn": {
+        "name": "风机 Fn"
+      },
+      "child_lock": {
+        "name": "儿童锁"
+      }
+    }
+  },
   "exceptions": {
     "command_not_supported": {
       "message": "实体 {entity_id} 不支持命令 {command}。"
+    },
+    "io_state_unknown": {
+      "message": "{entity_id} 的 IO {io} 当前状态未知，设置没有下发。请等设备上报状态后再试。"
+    },
+    "fan_mode_requires_manual": {
+      "message": "{entity_id} 只有在手动模式下才能设置风速，请先把预设切换为手动。"
     },
     "api_error": {
       "message": "LifeSmart 接口错误：{error}"

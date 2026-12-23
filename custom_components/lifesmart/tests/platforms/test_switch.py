@@ -793,8 +793,11 @@ class TestSwitchA32Contracts:
             client.async_send_single_command.assert_called_with(agt, me, "P2", 0x80, 0)
 
     @pytest.mark.asyncio
-    async def test_v_fresh_p_switch_excludes_mode(self, hass: HomeAssistant):
-        """V_FRESH_P 只有 O 为开关；MODE 不再生成开关实体。"""
+    async def test_v_fresh_p_has_climate_and_select_instead_of_switch(
+        self, hass: HomeAssistant
+    ):
+        """规格书第 59 页：V_FRESH_P 的开关 O 由温控实体承担（与 main 的设备级标识
+        一致），MODE 的 2-3 位为选项实体，两者都不是开关实体。"""
         device = {
             "agt": get_hub_id(0),
             "me": "fresh_a32",
@@ -804,8 +807,17 @@ class TestSwitchA32Contracts:
         }
 
         async with _a32_loaded_entry(hass, [device]):
-            assert _a32_entity_id(hass, device, "O") is not None
+            assert _a32_entity_id(hass, device, "O") is None
             assert _a32_entity_id(hass, device, "MODE") is None
+            registry = er.async_get(hass)
+            for platform, io_key in (("climate", None), ("select", "MODE_function")):
+                assert registry.async_get_entity_id(
+                    platform,
+                    DOMAIN,
+                    generate_unique_id(
+                        device["devtype"], device["agt"], device["me"], io_key
+                    ),
+                )
 
     @pytest.mark.asyncio
     async def test_dimmer_indicator_switch_is_config_entity_with_on_off(

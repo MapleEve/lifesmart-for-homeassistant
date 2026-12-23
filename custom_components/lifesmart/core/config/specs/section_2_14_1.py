@@ -56,6 +56,29 @@ def _valve_io() -> dict[str, Any]:
     }
 
 
+def _cfg_select() -> dict[str, Any]:
+    """P6 的 CFG 位段（bit6-8）选项；每次调用返回全新的 dict。"""
+    return {
+        "description": "thermostat_config",
+        "data_type": "config_bitmask",
+        "processor_type": "direct_value",
+        "bit_shift": 6,
+        "bit_mask": 0x7,
+        "options": {
+            0: "fresh_air",
+            1: "fan_coil_single_valve",
+            2: "floor_heating",
+            3: "fan_coil_floor_heating",
+            4: "fan_coil_dual_valve",
+            5: "floor_heating_fresh_air",
+            6: "cool_heat_fan_independent",
+        },
+        "entity_category": "config",
+        "translation_key": "thermostat_config",
+        "commands": {"set_config": {"type": CMD_TYPE_SET_RAW_ON}},
+    }
+
+
 def _fan_speed_io(description: str) -> dict[str, Any]:
     """P9/P10 风速 IO；每次调用返回全新的 dict。"""
     return {
@@ -82,9 +105,17 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     8: "heat_cool",
                 },
             },
+            # 4 制热与 7 地暖在 HA 里都是制热，用预设区分；8 地暖+空调沿用 main 的
+            # heat_cool，老用户的自动化不用改
+            "preset_modes": {
+                "io_field": "P7",
+                "modes": {
+                    4: "heating",
+                    7: "floor_heating",
+                },
+            },
             "fan_modes": {
                 "io_field": "P9",
-                "status_io": "P10",
                 "modes": {
                     0: "off",
                     15: "low",
@@ -99,15 +130,21 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                 "range": [5, 35],
                 "precision": 0.1,
             },
-            # PDF p.72-74：P6 (val>>6)&0x7 决定 P7 可选模式与 P9 可选风速
+            # PDF p.72-74：P6 (val>>6)&0x7 决定 P7 可选模式与 P9 可选风速。
+            # main 在 5 水地暖+新风也列过 heat_cool，PDF p.73 只有 Fan 与 DN，不再列出
             "cfg_mode_gating": {
                 "io_field": "P6",
                 "bit_shift": 6,
                 "bit_mask": 0x7,
                 "modes": {
-                    0: {"hvac_modes": [], "fan_modes": [0, 15, 45, 75, 101]},
+                    # 0 新风、2 水地暖不支持 MODE，开机分别为通风与制热
+                    0: {
+                        "hvac_modes": [],
+                        "fan_modes": [0, 15, 45, 75, 101],
+                        "power_mode": "fan_only",
+                    },
                     1: {"hvac_modes": [2, 3, 4], "fan_modes": [0, 15, 45, 75, 101]},
-                    2: {"hvac_modes": [], "fan_modes": []},
+                    2: {"hvac_modes": [], "fan_modes": [], "power_mode": "heat"},
                     3: {
                         "hvac_modes": [2, 3, 4, 7, 8],
                         "fan_modes": [0, 15, 45, 75, 101],
@@ -175,7 +212,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         },
                     },
                 },
-                "P10": _fan_speed_io("fan_speed"),
             },
             # PDF p.72：P4 当前温度（R），同时作为独立的温度传感器
             "sensor": {
@@ -184,6 +220,23 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "device_class": "temperature",
                     "state_class": "measurement",
                 },
+                # PDF p.73：P10 当前风速（R）
+                "P10": {
+                    **_fan_speed_io("fan_speed"),
+                    "device_class": "enum",
+                    "value_ranges": [
+                        (0, 1, "off"),
+                        (1, 30, "low"),
+                        (30, 65, "medium"),
+                        (65, 100, "high"),
+                        (101, 102, "auto"),
+                    ],
+                    "translation_key": "fan_speed",
+                },
+            },
+            # PDF p.72：P6 只改 CFG 的 3 位，其余位保留
+            "select": {
+                "P6": _cfg_select(),
             },
             "binary_sensor": {
                 "P2": _valve_io(),

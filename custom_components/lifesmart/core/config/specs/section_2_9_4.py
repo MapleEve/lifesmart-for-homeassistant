@@ -1,11 +1,63 @@
 """2.9.4 风机盘管（Fan Coil Unit）
 
 仓库规格 md「#### 2.9.4 风机盘管（Fan Coil Unit）」一节的设备规格。
+
+PDF v2.32 第 57 页（表 2-18-1）：开关机看 P1 的 type 最低位，P1 的 val 按位段存放模式、
+风速与配置，修改时 type 保持当前值、其余位保留。P4 没有写明下发 type，取当前上报值
+（附录 3.5：0xCE 只表示 8 位数据，放不下 25.5 度以上的温度）。
 """
 
 from typing import Any, Final
 
-from .command_types import CMD_TYPE_OFF, CMD_TYPE_ON, CMD_TYPE_SET_CONFIG
+from .command_types import CMD_TYPE_OFF, CMD_TYPE_ON
+
+
+def _bit_number(
+    description: str,
+    shift: int,
+    mask: int,
+    scale: float,
+    offset: float,
+    limits: tuple[float, float],
+) -> dict[str, Any]:
+    """P1 中一个位段的数值配置：数值 = 位段 * scale + offset。"""
+    return {
+        "description": description,
+        "data_type": "config_bitmask",
+        "processor_type": "direct_value",
+        "io": "P1",
+        "bit_shift": shift,
+        "bit_mask": mask,
+        "scale": scale,
+        "offset": offset,
+        "min": limits[0],
+        "max": limits[1],
+        "step": scale,
+        "mode": "box",
+        "device_class": "temperature_delta",
+        "unit_of_measurement": "°C",
+        "entity_category": "config",
+        "translation_key": description,
+        "commands": {"set_value": {"type_from_state": True}},
+    }
+
+
+def _bit_switch(description: str, bit: int) -> dict[str, Any]:
+    """P1 中一位的开关配置；每次调用返回全新的 dict。"""
+    return {
+        "description": description,
+        "data_type": "binary_switch",
+        "processor_type": "direct_value",
+        "io": "P1",
+        "bit": bit,
+        "entity_category": "config",
+        "translation_key": description,
+        "commands": {
+            "on": {"type_from_state": True},
+            "off": {"type_from_state": True},
+        },
+    }
+
 
 DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_CP_AIR": {
@@ -38,7 +90,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                 "target_io": "P4",
                 "current_io": "P5",
                 "range": [10, 35],
-                "precision": 0.1,
+                "precision": 0.5,
             },
         },
         "platforms": {
@@ -57,9 +109,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                                 "type": CMD_TYPE_OFF,
                                 "val": 0,
                             },
-                            "set_config": {
-                                "type": CMD_TYPE_SET_CONFIG,
-                            },
+                            "set_config": {"type_from_state": True},
                         },
                     },
                     "P4": {
@@ -68,11 +118,26 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "processor_type": "val_div_10",
                         "unit_of_measurement": "°C",
                         "commands": {
-                            "set_temperature": {
-                                "type": CMD_TYPE_SET_CONFIG,
-                            },
+                            "set_temperature": {"type_from_state": True},
                         },
                     },
+                },
+            },
+            "number": {
+                "io_configs": {
+                    "P1_outer_probe_diff": _bit_number(
+                        "outer_probe_hysteresis", 8, 0x1F, 0.5, 0, (0, 15.5)
+                    ),
+                    "P1_temp_correction": _bit_number(
+                        "temperature_correction", 3, 0x1F, 0.5, 5, (5, 20.5)
+                    ),
+                },
+            },
+            "switch": {
+                "io_configs": {
+                    "P1_power_restore": _bit_switch("power_restore", 2),
+                    "P1_backlight": _bit_switch("backlight", 1),
+                    "P1_fan_fn": _bit_switch("fan_fn", 0),
                 },
             },
             "binary_sensor": {
@@ -91,6 +156,9 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "description": "fan_speed",
                         "data_type": "fan_speed",
                         "processor_type": "direct_value",
+                        "device_class": "enum",
+                        "value_map": {0: "auto", 1: "low", 2: "medium", 3: "high"},
+                        "translation_key": "fan_speed",
                     },
                     "P5": {
                         "description": "temperature",

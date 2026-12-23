@@ -203,6 +203,26 @@ def _resolve_command_type(command_type: Any) -> int:
     raise ValueError(f"Invalid Gen2 command type: {command_type!r}")
 
 
+def _resolve_io_command_type(
+    command: dict[str, Any], device: dict[str, Any], io_port: str
+) -> int:
+    """命令本次下发的 type；type_from_state 命令取设备数据里该 IO 的当前 type。
+
+    当前 type 未知时用规格书写明的 fallback_type，两者都没有则抛 HomeAssistantError。
+    """
+    if command.get("type_from_state") is not True:
+        return _resolve_command_type(command.get("type"))
+    reported = device.get("data", {}).get(io_port, {}).get("type")
+    # type 来自设备数据，这里是外部数据边界
+    if type(reported) is int:
+        return reported
+    if "fallback_type" in command:
+        return _resolve_command_type(command["fallback_type"])
+    raise HomeAssistantError(
+        f"IO {io_port} has no reported type; command cannot be sent"
+    )
+
+
 def _require_command_value(
     command: dict[str, Any], command_name: str, io_port: str
 ) -> Any:
@@ -1552,7 +1572,7 @@ class LifeSmartClientBase(ABC):
                     agt,
                     me,
                     io_port,
-                    _resolve_command_type(mode_cmd.get("type")),
+                    _resolve_io_command_type(mode_cmd, device, io_port),
                     mode_val,
                 )
 
@@ -1630,7 +1650,7 @@ class LifeSmartClientBase(ABC):
                     agt,
                     me,
                     io_port,
-                    _resolve_command_type(temp_cmd.get("type")),
+                    _resolve_io_command_type(temp_cmd, device, io_port),
                     temp_val,
                 )
 
@@ -1735,7 +1755,7 @@ class LifeSmartClientBase(ABC):
                 agt,
                 me,
                 io_port,
-                _resolve_command_type(fan_cmd.get("type")),
+                _resolve_io_command_type(fan_cmd, device, io_port),
                 fan_val,
             )
 

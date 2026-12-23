@@ -523,12 +523,13 @@ class TestSensorSubdeviceAndGetters:
         """测试超能面板温控版的传感器子设备获取。"""
         climate_devices = create_gen2_devices(["SL_NATURE", "SL_CP_DN", "SL_CP_AIR"])
 
-        # PDF p.72：SL_NATURE 温控版的 P4 当前温度同时作为独立传感器（与 main 一致）
+        # PDF p.72：SL_NATURE 温控版的 P4 当前温度同时作为独立传感器（与 main 一致）；
+        # p.73：P10 当前风速是只读值
         climate_nature_thermo = find_test_device(
             climate_devices, "climate_nature_thermo"
         )
         subdevices = get_sensor_subdevices(climate_nature_thermo)
-        assert subdevices == ["P4"]
+        assert subdevices == ["P4", "P10"]
 
     def test_get_sensor_subdevices_non_sensor_device(self):
         """测试非传感器设备不应该返回传感器子设备。"""
@@ -680,7 +681,8 @@ class TestSubdeviceLogicParametrized:
             ("SL_P_A", "P1", True),  # 烟雾传感器
             ("SL_P_RM", "P1", True),  # 雷达传感器
             ("SL_SC_BB_V2", "P1", False),  # strict Gen2 按显式binary_sensor配置判断
-            ("SL_CP_DN", "P2", True),  # 地暖温控器窗户开关检测
+            ("SL_CP_DN", "P2", False),  # PDF p.55：P2 继电器开关是 RW，为开关实体
+            ("SL_CP_AIR", "P2", True),  # PDF p.57：P2 阀门状态是 R
             ("SL_DF_GG", "A", True),  # 云防门窗感应器
             ("SL_SC_G", "INVALID", False),  # 无效子设备
             ("INVALID_TYPE", "G", False),  # 无效设备类型
@@ -1093,7 +1095,10 @@ class TestGetSubdevicesAdvanced:
         }
 
         subdevices = get_sensor_subdevices(climate_nature)
-        assert subdevices == ["P4"], "温控版超能面板暴露P4温度传感器（PDF p.72）"
+        assert subdevices == [
+            "P4",
+            "P10",
+        ], "温控版超能面板暴露P4温度与P10当前风速（PDF p.72-73）"
 
 
 class TestHelpersCoverageEnhancement:
@@ -1104,8 +1109,9 @@ class TestHelpersCoverageEnhancement:
         # 测试地暖温控器的特殊子设备
         assert is_sensor_subdevice("SL_CP_DN", "P5") is True, "地暖温控器P5应该是传感器"
         assert (
-            is_binary_sensor_subdevice("SL_CP_DN", "P2") is True
-        ), "地暖温控器P2应该是二元传感器"
+            is_binary_sensor_subdevice("SL_CP_DN", "P2") is False
+        ), "地暖温控器P2是RW继电器开关，不是二元传感器（PDF p.55）"
+        assert is_switch_subdevice("SL_CP_DN", "P2") is True, "地暖温控器P2应该是开关"
 
         # 测试温控阀门的特殊子设备
         assert is_sensor_subdevice("SL_CP_VL", "P6") is True, "温控阀门P6应该是传感器"
@@ -2220,10 +2226,10 @@ class TestDeviceTypeClassificationComprehensive:
                     "devtype": "SL_CP_DN",
                     "data": {"P1": {"type": 1, "val": 2147483648}, "P3": {"v": 25.0}},
                 },
+                True,  # P2 继电器开关与 P1 的配置位是开关（PDF p.55-56）
                 False,
                 False,
                 False,
-                True,  # SL_CP_DN在DEVICE_SPECS_DATA中有binary_sensor配置(P2)
                 True,  # SL_CP_DN在DEVICE_SPECS_DATA中有sensor配置(P4,P5)
                 True,
             ),

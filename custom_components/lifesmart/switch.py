@@ -5,6 +5,7 @@
   IO 优先且不重复创建。
 - 状态由 IO 数据经处理器得到；设备数据里没有该 IO 时状态为未知，实体保持可用。
 - 命令来自 IO 配置里的 commands；press 命令仅在配置声明时可用。
+- 声明了 bit 的实体对应 io 指定的 IO 中 val 的一位，写入时其余位保留。
 
 作者: @MapleEve
 """
@@ -22,7 +23,6 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .core.command_dispatch import resolve_command_type
 from .core.const import DEVICE_DATA_KEY, DEVICE_NAME_KEY
 from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import (
@@ -30,10 +30,12 @@ from .core.platform.platform_detection import (
     get_device_platform_mapping,
 )
 from .entity import (
-    LifeSmartCommand,
     LifeSmartDeviceEntity,
     LifeSmartEntityDescription,
     LifeSmartIO,
+    build_command,
+    io_int,
+    read_bits,
 )
 
 PARALLEL_UPDATES = 0
@@ -43,52 +45,20 @@ PARALLEL_UPDATES = 0
 class LifeSmartSwitchEntityDescription(
     SwitchEntityDescription, LifeSmartEntityDescription
 ):
-    """LifeSmart switch 实体描述。"""
+    """LifeSmart switch 实体描述；bit 不为 None 时实体对应 val 的该位。"""
 
-
-def _build_command(
-    io_key: str, cmd_name: str, cmd_meta: Mapping[str, Any]
-) -> LifeSmartCommand:
-    """由命令配置构造命令；type_from_state 命令不得同时声明 type。"""
-    type_from_state = cmd_meta.get("type_from_state", False)
-    if type(type_from_state) is not bool:
-        raise ValueError(
-            f"Command {cmd_name} for {io_key} has non-bool type_from_state: "
-            f"{type_from_state!r}"
-        )
-    non_volatile = cmd_meta.get("non_volatile", False)
-    if type(non_volatile) is not bool:
-        raise ValueError(
-            f"Command {cmd_name} for {io_key} has non-bool non_volatile: "
-            f"{non_volatile!r}"
-        )
-    cmd_type: int | None
-    if type_from_state:
-        if "type" in cmd_meta:
-            raise ValueError(
-                f"Command {cmd_name} for {io_key} declares both type and "
-                "type_from_state"
-            )
-        cmd_type = None
-    else:
-        cmd_type = resolve_command_type(cmd_meta["type"])
-    return LifeSmartCommand(
-        idx=cmd_meta.get("idx", io_key),
-        cmd_type=cmd_type,
-        val=cmd_meta.get("val"),
-        type_from_state=type_from_state,
-        non_volatile=non_volatile,
-    )
+    io: str
+    bit: int | None = None
 
 
 def build_switch_description(
     io_key: str, io_config: Mapping[str, Any]
 ) -> LifeSmartSwitchEntityDescription:
-    """由 switch IO 配置构造实体描述。
+    """由 switch IO 配置构造实体描述；io_key 为实体键，io 未声明时它就是 IO 键。
 
     device_class 未声明时为 SWITCH，声明值不合法时抛 ValueError；
     entity_category 未声明时为 None，声明值不合法时抛 ValueError；
-    缺 processor_type 时抛 ValueError；命令配置不合法时抛 ValueError。
+    缺 processor_type 时抛 ValueError；bit 或命令配置不合法时抛 ValueError。
     """
     declared_class = io_config.get("device_class")
     device_class = (
@@ -101,17 +71,24 @@ def build_switch_description(
     processor_type = io_config.get("processor_type")
     if not processor_type:
         raise ValueError(f"Missing processor_type in switch IO config for {io_key}")
+    io = io_config.get("io", io_key)
+    bit = io_config.get("bit")
+    if bit is not None and (type(bit) is not int or not 0 <= bit < 32):
+        raise ValueError(f"bit for {io_key} must be int in 0..31")
     commands = {
-        cmd_name: _build_command(io_key, cmd_name, cmd_meta)
+        cmd_name: build_command(io, cmd_name, cmd_meta)
         for cmd_name, cmd_meta in io_config.get("commands", {}).items()
     }
     return LifeSmartSwitchEntityDescription(
         key=io_key,
         device_class=device_class,
         entity_category=entity_category,
+        translation_key=io_config.get("translation_key"),
+        io=io,
+        bit=bit,
         ios={
-            io_key: LifeSmartIO(
-                key=io_key,
+            io: LifeSmartIO(
+                key=io,
                 processor_type=processor_type,
                 conversion=io_config.get("conversion"),
                 commands=commands,
@@ -160,7 +137,7 @@ async def async_setup_entry(
 
 
 class LifeSmartSwitch(LifeSmartDeviceEntity, SwitchEntity):
-    """LifeSmart 开关实体：一个实体对应一个 switch IO。"""
+    """LifeSmart 开关实体：一个实体对应一个 switch IO 或 val 的一位。"""
 
     entity_description: LifeSmartSwitchEntityDescription
 
@@ -172,6 +149,8 @@ class LifeSmartSwitch(LifeSmartDeviceEntity, SwitchEntity):
         description: LifeSmartSwitchEntityDescription,
     ) -> None:
         super().__init__(entry, device, model, description)
+        if description.translation_key is not None:
+            return
         io = device.get(DEVICE_DATA_KEY, {}).get(description.key)
         sub_name = io.get(DEVICE_NAME_KEY) if io else None
         self._attr_name = (
@@ -180,27 +159,48 @@ class LifeSmartSwitch(LifeSmartDeviceEntity, SwitchEntity):
             else description.key.upper()
         )
 
+    def _apply_io(self, io: dict[str, Any] | None) -> None:
+        """保存本 IO 的最新原始数据，并据此更新开关状态。"""
+        desc = self.entity_description
+        self._io_data = io
+        if desc.bit is None:
+            self._attr_is_on = self._io_value(desc.io, io)
+            return
+        val = io_int(io, "val")
+        self._attr_is_on = None if val is None else bool(read_bits(val, desc.bit, 1))
+
     def _update_from_device(self, device: dict[str, Any]) -> None:
-        io_key = self.entity_description.key
-        self._attr_is_on = self._io_value(
-            io_key, device.get(DEVICE_DATA_KEY, {}).get(io_key)
-        )
+        self._apply_io(device.get(DEVICE_DATA_KEY, {}).get(self.entity_description.io))
 
     def _update_from_push(self, io_key: str, io: dict[str, Any]) -> None:
-        self._attr_is_on = self._io_value(io_key, io)
+        self._apply_io(io)
+
+    async def _async_switch(self, name: str, is_on: bool) -> None:
+        """下发开或关；位开关在当前 val 上只改自己的位。"""
+        desc = self.entity_description
+        async with self._io_lock(desc.io):
+            cmd_type = self._runtime_type(desc.io, name, self._io_data)
+            if desc.bit is None:
+                await self._async_send(desc.io, name, cmd_type=cmd_type)
+                self._attr_is_on = is_on
+                self.async_write_ha_state()
+                return
+            val = self._merged_val(desc.io, self._io_data, desc.bit, 1, int(is_on))
+            await self._async_send(desc.io, name, val, cmd_type=cmd_type)
+            io = {**(self._io_data or {}), "val": val}
+            io.pop("v", None)
+            self._apply_io(io)
+            self.async_write_ha_state()
+            self._publish_io(desc.io, io)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        await self._async_send(self.entity_description.key, "on")
-        self._attr_is_on = True
-        self.async_write_ha_state()
+        await self._async_switch("on", True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        await self._async_send(self.entity_description.key, "off")
-        self._attr_is_on = False
-        self.async_write_ha_state()
+        await self._async_switch("off", False)
 
     async def async_press(self, duration: int) -> None:
         """点动：按下后约 duration 毫秒自动关闭，命令值为 round(duration / 100)。"""
         await self._async_send(
-            self.entity_description.key, "press", max(1, round(duration / 100))
+            self.entity_description.io, "press", max(1, round(duration / 100))
         )

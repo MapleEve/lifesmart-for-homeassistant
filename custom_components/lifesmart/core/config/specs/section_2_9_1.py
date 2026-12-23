@@ -1,6 +1,9 @@
 """2.9.1 智控器空调面板（Central AIR Board）
 
 仓库规格 md「#### 2.9.1 智控器空调面板（Central AIR Board）」一节的设备规格。
+
+PDF v2.32 第 54 页：MODE、F、tT 下发时 type 保持原样，当前 type 未知时用同页写明的
+0xCE、0xCE、0x88。PDF 没有给目标温度范围，沿用 main 的 10 至 35。
 """
 
 from typing import Any, Final
@@ -31,7 +34,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
             "temperature": {
                 "target_io": "tT",
                 "current_io": "T",
-                "range": [16, 30],
+                "range": [10, 35],
                 "precision": 0.1,
             },
             "fan_modes": {
@@ -63,7 +66,8 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "processor_type": "direct_value",
                         "commands": {
                             "set_mode": {
-                                "type": CMD_TYPE_SET_CONFIG,
+                                "type_from_state": True,
+                                "fallback_type": CMD_TYPE_SET_CONFIG,
                             },
                         },
                     },
@@ -73,7 +77,8 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "processor_type": "direct_value",
                         "commands": {
                             "set_fan_speed": {
-                                "type": CMD_TYPE_SET_CONFIG,
+                                "type_from_state": True,
+                                "fallback_type": CMD_TYPE_SET_CONFIG,
                                 "fan_modes": {"low": 15, "medium": 45, "high": 75},
                             },
                         },
@@ -85,7 +90,8 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "unit_of_measurement": "°C",
                         "commands": {
                             "set_temperature": {
-                                "type": CMD_TYPE_SET_TEMP_DECIMAL,
+                                "type_from_state": True,
+                                "fallback_type": CMD_TYPE_SET_TEMP_DECIMAL,
                             },
                         },
                     },

@@ -54,6 +54,7 @@ from custom_components.lifesmart.event import build_event_description
 from custom_components.lifesmart.light import build_light_description
 from custom_components.lifesmart.lock import build_lock_description
 from custom_components.lifesmart.number import build_number_description
+from custom_components.lifesmart.select import build_select_description
 from custom_components.lifesmart.sensor import build_sensor_description
 from custom_components.lifesmart.siren import build_siren_description
 from custom_components.lifesmart.switch import build_switch_description
@@ -67,7 +68,7 @@ Spec = dict[str, Any]
 # platform_detection.py 的 get_cover_subdevices；lock_features 同为平台级元数据，复制见
 # extended_static_config_preprocessor.py:59，消费见 tests/platforms/test_lock.py:342；
 # climate_config 为 climate 平台级元数据，复制见
-# extended_static_config_preprocessor.py:57，消费见 climate.py:424；
+# extended_static_config_preprocessor.py:57，消费见 climate.py 的 async_setup_entry；
 # dynamic 为动态模式开关，消费见 extended_static_config_preprocessor.py:69、:91；
 # switch_mode 与 climate_mode 为动态模式块，消费见
 # extended_static_config_preprocessor.py:198-208。
@@ -98,17 +99,25 @@ _COVER_FEATURE_KEYS = frozenset(
     }
 )
 _CONTROL_MODE_PLATFORMS = frozenset(
-    {"switch", "sensor", "binary_sensor", "light", "cover", "climate"}
+    {"switch", "sensor", "binary_sensor", "light", "cover", "climate", "select"}
 )
 _LOCK_FEATURE_KEYS = frozenset({"virtual_entities"})
 _LOCK_VIRTUAL_ENTITY_KEYS = frozenset({"alm_bitmask", "evtlo_data"})
 _COVER_ACTIONS = frozenset({"open", "close", "stop", "set_position"})
 _CLIMATE_CONFIG_KEYS = frozenset(
-    {"template", "hvac_modes", "fan_modes", "temperature", "cfg_mode_gating"}
+    {
+        "template",
+        "power_mode",
+        "hvac_modes",
+        "preset_modes",
+        "fan_modes",
+        "temperature",
+        "cfg_mode_gating",
+    }
 )
 _CLIMATE_HVAC_KEYS = frozenset({"io_field", "modes", "bit_shift", "bit_mask"})
 _CLIMATE_FAN_KEYS = frozenset(
-    {"io_field", "status_io", "modes", "bit_shift", "bit_mask"}
+    {"io_field", "modes", "bit_shift", "bit_mask", "requires_preset"}
 )
 _CLIMATE_TEMP_KEYS = frozenset({"target_io", "current_io", "range", "precision"})
 _CLIMATE_HVAC_MODE_NAMES = frozenset(
@@ -117,6 +126,17 @@ _CLIMATE_HVAC_MODE_NAMES = frozenset(
 _CLIMATE_FAN_MODE_NAMES = frozenset({"off", "low", "medium", "high", "auto"})
 _CLIMATE_CFG_GATING_KEYS = frozenset({"io_field", "bit_shift", "bit_mask", "modes"})
 _CLIMATE_CFG_GATING_MODE_KEYS = frozenset({"hvac_modes", "fan_modes"})
+# 预设名须在 translations 的 entity.climate.thermostat 里有翻译
+_CLIMATE_PRESET_NAMES = frozenset(
+    {
+        "auto",
+        "manual",
+        "timer",
+        "eco",
+        "heating",
+        "floor_heating",
+    }
+)
 _DYNAMIC_MODE_META_KEYS = frozenset({"condition", "default_when_missing"})
 _REQUIRED_ROOT_KEYS = frozenset({"name", "category", "platforms"})
 _VERSION_ITEM_KEYS = frozenset({"name", "platforms"})
@@ -155,6 +175,7 @@ _SINGLE_IO_DESCRIPTION_BUILDERS: dict[str, Callable[[str, Mapping[str, Any]], An
     "binary_sensor": build_binary_sensor_description,
     "sensor": build_sensor_description,
     "number": build_number_description,
+    "select": build_select_description,
     "button": build_button_description,
     "siren": build_siren_description,
     "lock": build_lock_description,
@@ -348,14 +369,13 @@ def _check_climate_modes(
     mode_names: frozenset[str],
     known_ios: set[str],
 ) -> None:
-    """hvac_modes 与 fan_modes 共用：键集合、io_field、modes 映射与位段参数。"""
+    """hvac_modes、preset_modes 与 fan_modes 共用：键集合、io_field、modes 映射与位段
+    参数。"""
     assert isinstance(config, dict) and config, f"{name} 须为非空 dict"
     unknown = set(config) - allowed_keys
     assert not unknown, f"{name} 出现未登记的键：{sorted(unknown)}"
     assert "io_field" in config, f"{name} 缺 io_field"
     _check_climate_io(name, config, "io_field", known_ios)
-    if "status_io" in config:
-        _check_climate_io(name, config, "status_io", known_ios)
     modes = config.get("modes")
     assert isinstance(modes, dict) and modes, f"{name}.modes 须为非空 dict"
     for mode_value, mode_name in modes.items():
@@ -389,8 +409,14 @@ def _check_climate_cfg_mode_gating(
     for cfg_value, entry in modes.items():
         assert type(cfg_value) is int, f"{name}.modes 的键须为 int：{cfg_value!r}"
         assert (
-            isinstance(entry, dict) and set(entry) == _CLIMATE_CFG_GATING_MODE_KEYS
-        ), f"{name}.modes[{cfg_value}] 键集合须为 hvac_modes 与 fan_modes"
+            isinstance(entry, dict)
+            and set(entry) - {"power_mode"} == _CLIMATE_CFG_GATING_MODE_KEYS
+        ), f"{name}.modes[{cfg_value}] 键集合须为 hvac_modes、fan_modes 与可选 power_mode"
+        if "power_mode" in entry:
+            assert (
+                entry["power_mode"] in _CLIMATE_HVAC_MODE_NAMES
+                and not entry["hvac_modes"]
+            ), f"{name}.modes[{cfg_value}].power_mode 只用于没有可选模式的取值"
         for key, known in (("hvac_modes", hvac_codes), ("fan_modes", fan_codes)):
             codes = entry[key]
             assert isinstance(codes, list) and all(
@@ -447,7 +473,25 @@ def _check_climate_config(spec: Spec) -> None:
             _CLIMATE_HVAC_MODE_NAMES,
             set(climate_ios),
         )
+    if "power_mode" in config:
+        assert (
+            config["power_mode"] in _CLIMATE_HVAC_MODE_NAMES
+        ), f"power_mode 出现未登记的模式：{config['power_mode']!r}"
+        assert "hvac_modes" not in config, "power_mode 只用于没有模式 IO 的型号"
+    if "preset_modes" in config:
+        _check_climate_modes(
+            "preset_modes",
+            config["preset_modes"],
+            _CLIMATE_HVAC_KEYS,
+            _CLIMATE_PRESET_NAMES,
+            set(climate_ios),
+        )
     if "fan_modes" in config:
+        if "requires_preset" in config["fan_modes"]:
+            assert (
+                config["fan_modes"]["requires_preset"]
+                in config["preset_modes"]["modes"].values()
+            ), "requires_preset 须为 preset_modes 里的预设"
         _check_climate_modes(
             "fan_modes",
             config["fan_modes"],
@@ -538,7 +582,8 @@ def check_processor_references(io_config: Spec) -> None:
 
 def check_commands(io_config: Spec) -> None:
     """6. 命令类型取自 core/const.py 的 CMD_TYPE_*，或声明 type_from_state 且不带
-    type；set_command_by_state 指向本 IO 命令。"""
+    type；fallback_type 同样取自 CMD_TYPE_*，只与 type_from_state 同时出现；
+    set_command_by_state 指向本 IO 命令。"""
     commands = io_config.get("commands", {})
     for command_name, command in commands.items():
         for flag in ("type_from_state", "non_volatile"):
@@ -550,7 +595,15 @@ def check_commands(io_config: Spec) -> None:
             assert (
                 "type" not in command
             ), f"命令 {command_name} 同时声明 type 与 type_from_state"
+            if "fallback_type" in command:
+                fallback = command["fallback_type"]
+                assert (
+                    type(fallback) is int and fallback in _CMD_TYPE_VALUES
+                ), f"命令 {command_name} 的 fallback_type 不是 CMD_TYPE_*：{fallback!r}"
         else:
+            assert (
+                "fallback_type" not in command
+            ), f"命令 {command_name} 的 fallback_type 须配 type_from_state"
             command_type = command.get("type")
             assert (
                 type(command_type) is int and command_type in _CMD_TYPE_VALUES
@@ -1015,6 +1068,22 @@ def _unknown_fan_mode(spec: Spec) -> None:
     spec["climate_config"]["fan_modes"]["modes"][99] = "turbo"
 
 
+def _power_mode_with_hvac_modes(spec: Spec) -> None:
+    spec["climate_config"]["power_mode"] = "heat"
+
+
+def _unknown_preset_mode(spec: Spec) -> None:
+    spec["climate_config"]["preset_modes"]["modes"][3] = "sleep"
+
+
+def _unknown_required_preset(spec: Spec) -> None:
+    spec["climate_config"]["fan_modes"]["requires_preset"] = "eco"
+
+
+def _cfg_power_mode_with_hvac_codes(spec: Spec) -> None:
+    spec["climate_config"]["cfg_mode_gating"]["modes"][1]["power_mode"] = "heat"
+
+
 def _inverted_temperature_range(spec: Spec) -> None:
     spec["climate_config"]["temperature"]["range"] = [30, 16]
 
@@ -1140,6 +1209,24 @@ def _add_lock_virtual_entity(spec: Spec) -> None:
         ),
         pytest.param(
             "V_AIR_P", _unknown_fan_mode, id="climate-config-unknown-fan-mode"
+        ),
+        pytest.param(
+            "V_AIR_P",
+            _power_mode_with_hvac_modes,
+            id="climate-config-power-mode-with-hvac-modes",
+        ),
+        pytest.param(
+            "SL_TR_ACIPM", _unknown_preset_mode, id="climate-config-unknown-preset"
+        ),
+        pytest.param(
+            "SL_TR_ACIPM",
+            _unknown_required_preset,
+            id="climate-config-unknown-required-preset",
+        ),
+        pytest.param(
+            "SL_FCU",
+            _cfg_power_mode_with_hvac_codes,
+            id="cfg-mode-gating-power-mode-with-hvac-codes",
         ),
         pytest.param(
             "V_AIR_P",
@@ -1323,6 +1410,22 @@ def test_commands(platform: str, io_config: Spec) -> None:
         pytest.param(
             _corrupt_dm1_p5(("commands", "set_config", "type_from_state"), False),
             id="type-from-state-false-without-type",
+        ),
+        pytest.param(
+            _corrupt_io(
+                "V_AIR_P",
+                "climate",
+                "MODE",
+                ("commands", "set_mode", "fallback_type"),
+                0x01,
+            ),
+            id="fallback-type-not-a-cmd-type",
+        ),
+        pytest.param(
+            _corrupt_io(
+                "V_AIR_P", "climate", "O", ("commands", "on", "fallback_type"), 0x81
+            ),
+            id="fallback-type-without-type-from-state",
         ),
     ],
 )

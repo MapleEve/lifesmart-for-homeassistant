@@ -12,7 +12,7 @@ p57（2.9.4 SL_CP_AIR 表与表 2-18-1）、附录 3.1（p81 名称）、附录 
 
 通用做法：
 - 设备取自 B10 命名工厂（经 setup_integration_thermostats_2_9 装载 8 个型号各一台，
-  本文件取 2.9.3 与 2.9.4 的 2 个型号，共 8 个实体）；
+  本文件取 2.9.3 与 2.9.4 的 2 个型号，共 20 个实体）；
 - 状态解析覆盖三条路径：初始装载、逐实体推送信号 push_signal、全局刷新；
 - 全局刷新一律模拟 hub 整表替换：hub.get_devices 返回深拷贝后改目标 IO 的新列表，
   装载时交给 hub 的设备列表（夹具对象）保持不动；
@@ -20,18 +20,24 @@ p57（2.9.4 SL_CP_AIR 表与表 2-18-1）、附录 3.1（p81 名称）、附录 
 - 目标温度越界由 HA 服务层拦截，夹取直调实体的 async_set_temperature；下发断言
   mock_client 的 async_send_single_command；
 - 〔基线〕SL_CP_DN 的 P1 的 type 最低位为开关，val 的 bit31 为模式（0 手动、1 自动）；
-  〔配置〕手动映射为 heat；写模式时保留 val 的其余位；
+  〔配置〕手动映射为 heat；写模式时 type 保持当前值，保留 val 的其余位，已开机时只发
+  一条，关机时先开机；
+- 〔基线〕两个型号 P1 的其余位段（表 2-17-1、2-18-1）是各自独立的配置，按位段建数值
+  与开关实体，写入时其余位保留；SL_CP_DN 的 bit18-17、bit16-15 没有取值定义，不建实体；
+- 〔基线〕p55 SL_CP_DN 的 P2 继电器开关为 RW，但下发命令一栏为空；〔推论〕命令按附录 3.5
+  （p86）的开关量定义取 (0x81, 1) 与 (0x80, 0)，待真机确认；
 - 〔基线〕SL_CP_AIR 的 P1 的 type 最低位为开关，val 的 bit13-14 为模式（0 制冷、1 制热、
   2 通风），bit15-16 为风速（0 自动、1 至 3 为 1 至 3 档）；〔配置〕通风映射为
   fan_only，模式 3 没有映射，状态为 unknown；
 - 〔配置〕SL_CP_DN 的室内温度 P4 与 SL_CP_AIR 的室内温度 P5 同时是 sensor 和 climate
   当前温度的来源，两者订阅同一个逐实体信号，一次推送同时更新两个实体；
-- 〔基线〕p55 与 p57 目标温度的 PDF 精度写作 0.5，本集成按 0.1 的步长与 val 除以
-  10 处理，目标温度范围 SL_CP_DN 为 5 至 40，SL_CP_AIR 为 10 至 35〔配置〕。
+- 〔基线〕p55 与 p57 目标温度的精度为 0.5，步长与下发值按 0.5 取整，val 为实际值乘
+  10；目标温度范围 SL_CP_DN 为 5 至 40，SL_CP_AIR 为 10 至 35〔配置〕。
 """
 
 from __future__ import annotations
 
+import asyncio
 import copy
 from collections.abc import Callable
 from typing import Any
@@ -44,7 +50,12 @@ from homeassistant.components.climate import (
     ClimateEntityFeature,
     HVACMode,
 )
+from homeassistant.components.number import (
+    DOMAIN as NUMBER_DOMAIN,
+    SERVICE_SET_VALUE,
+)
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -56,6 +67,7 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityCategory,
 )
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import (
@@ -66,6 +78,10 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
+from custom_components.lifesmart.core.client.protocol import (
+    LifeSmartPacketFactory,
+    LifeSmartProtocol,
+)
 from custom_components.lifesmart.core.const import (
     DOMAIN,
 )
@@ -87,10 +103,14 @@ DEVTYPES = [FLOOR, COIL]
 DEVTYPE_IDS = ["sl-cp-dn", "sl-cp-air"]
 
 # 规格基线下发命令字面值。〔基线〕p55、p57 打开 type=0x81,val=1，关闭 type=0x80,val=0；
-# 修改 val 配置时 type 保持当前值，下发 0xCE〔配置〕。
+# 修改 val 配置时 type 保持当前值。
 TYPE_ON = 0x81
 TYPE_OFF = 0x80
 TYPE_SET_CONFIG = 0xCE
+# 推送用的当前 type，故意不同于 0xCE 与 0x81，用来验证「type 保持当前值」。〔配置〕
+TYPE_P1_ON = 0xFF
+TYPE_P1_OFF = 0xFE
+TYPE_TEMP = 0x88
 
 SERVICE_SET_HVAC_MODE = "set_hvac_mode"
 SERVICE_SET_FAN_MODE = "set_fan_mode"
@@ -101,24 +121,36 @@ SERVICE_SET_TEMPERATURE = "set_temperature"
 SPEC_ENTITIES: dict[str, tuple[tuple[str, str | None], ...]] = {
     FLOOR: (
         (CLIMATE_DOMAIN, None),
-        (BINARY_SENSOR_DOMAIN, "P2"),
+        (SWITCH_DOMAIN, "P2"),
+        (NUMBER_DOMAIN, "P1_limit_temp"),
+        (NUMBER_DOMAIN, "P1_outer_probe_diff"),
+        (NUMBER_DOMAIN, "P1_inner_probe_diff"),
+        (NUMBER_DOMAIN, "P1_temp_correction"),
+        (SWITCH_DOMAIN, "P1_anti_freeze"),
+        (SWITCH_DOMAIN, "P1_power_restore"),
+        (SWITCH_DOMAIN, "P1_backlight"),
         (SENSOR_DOMAIN, "P4"),
         (SENSOR_DOMAIN, "P5"),
     ),
     COIL: (
         (CLIMATE_DOMAIN, None),
         (BINARY_SENSOR_DOMAIN, "P2"),
+        (NUMBER_DOMAIN, "P1_outer_probe_diff"),
+        (NUMBER_DOMAIN, "P1_temp_correction"),
+        (SWITCH_DOMAIN, "P1_power_restore"),
+        (SWITCH_DOMAIN, "P1_backlight"),
+        (SWITCH_DOMAIN, "P1_fan_fn"),
         (SENSOR_DOMAIN, "P3"),
         (SENSOR_DOMAIN, "P5"),
     ),
 }
 
 # sensor (devtype, IO 键, 设备类, 单位, 状态类)。〔基线〕p55 P4、P5 与 p57 P3、P5；设备
-# 类、单位与状态类〔配置〕：SL_CP_AIR 的 P3 是风速状态，没有设备类、单位与状态类。
+# 类、单位与状态类〔配置〕：SL_CP_AIR 的 P3 是风速状态，为枚举，没有单位与状态类。
 SENSOR_META = [
     (FLOOR, "P4", "temperature", "°C", "measurement"),
     (FLOOR, "P5", "temperature", "°C", "measurement"),
-    (COIL, "P3", None, None, None),
+    (COIL, "P3", "enum", None, None),
     (COIL, "P5", "temperature", "°C", "measurement"),
 ]
 SENSOR_META_IDS = ["floor-p4", "floor-p5", "coil-p3", "coil-p5"]
@@ -152,8 +184,45 @@ COIL_COMBO_IDS = [f"mode{mode}-fan{fan}" for mode, fan in COIL_COMBO_CASES]
 COIL_REFRESH_COMBOS = [(0, 0), (2, 3), (3, 2)]
 COIL_REFRESH_IDS = ["mode0-fan0", "mode2-fan3", "mode3-fan2"]
 
-# 同时是 climate 当前温度来源的 sensor IO。〔配置〕SL_CP_DN 为 P4，SL_CP_AIR 为 P5。
-SHARED_CURRENT_IO = {FLOOR: "P4", COIL: "P5"}
+# climate 用到的 IO（一次推送会同时更新 climate）。〔配置〕当前温度来自 sensor 的 IO。
+CLIMATE_IOS = {FLOOR: {"P1", "P3", "P4"}, COIL: {"P1", "P4", "P5"}}
+
+# 〔基线〕表 2-17-1：SL_CP_DN 的 P1 各位段。自动、限温 45、控温模式 2、时段模式 1、
+# 外置探头差 (10-10)/5、内置探头差 (3-10)/5、温度修正 4/2+5、停电后来电状态 1。
+FLOOR_CONFIG_VAL = (
+    (1 << 31)
+    | (5 << 19)
+    | (2 << 17)
+    | (1 << 15)
+    | (10 << 11)
+    | (3 << 8)
+    | (4 << 3)
+    | 0b010
+)
+# 〔基线〕表 2-18-1：SL_CP_AIR 的 P1 各位段。风速 1、模式 1、外置探头回差 4/2、温度修正
+# 2/2+5、背光 1。
+COIL_CONFIG_VAL = (1 << 15) | (1 << 13) | (4 << 8) | (2 << 3) | 0b010
+CONFIG_VALS = {FLOOR: FLOOR_CONFIG_VAL, COIL: COIL_CONFIG_VAL}
+# (型号, 实体键, 起始位, 掩码, 上面配置的读数, 设定值, 设定值的位段码, 下限, 上限, 步长)。
+CONFIG_NUMBERS = [
+    (FLOOR, "P1_limit_temp", 19, 0x3F, 45.0, 60.0, 20, 40, 103, 1),
+    (FLOOR, "P1_outer_probe_diff", 11, 0xF, 0.0, -1.2, 4, -2.0, 1.0, 0.2),
+    (FLOOR, "P1_inner_probe_diff", 8, 0x7, -1.4, -0.6, 7, -2.0, -0.6, 0.2),
+    (FLOOR, "P1_temp_correction", 3, 0x1F, 7.0, 20.5, 31, 5, 20.5, 0.5),
+    (COIL, "P1_outer_probe_diff", 8, 0x1F, 2.0, 15.5, 31, 0, 15.5, 0.5),
+    (COIL, "P1_temp_correction", 3, 0x1F, 6.0, 5.0, 0, 5, 20.5, 0.5),
+]
+CONFIG_NUMBER_IDS = [f"{case[0]}-{case[1]}" for case in CONFIG_NUMBERS]
+# (型号, 实体键, 位, 上面配置的状态)。
+CONFIG_SWITCHES = [
+    (FLOOR, "P1_anti_freeze", 2, STATE_OFF),
+    (FLOOR, "P1_power_restore", 1, STATE_ON),
+    (FLOOR, "P1_backlight", 0, STATE_OFF),
+    (COIL, "P1_power_restore", 2, STATE_OFF),
+    (COIL, "P1_backlight", 1, STATE_ON),
+    (COIL, "P1_fan_fn", 0, STATE_OFF),
+]
+CONFIG_SWITCH_IDS = [f"{case[0]}-{case[1]}" for case in CONFIG_SWITCHES]
 
 # 全部实体 (devtype, domain, IO 键)。
 ENTITY_CASES = [
@@ -169,7 +238,7 @@ ENTITY_IDS = [
 # 缺设备后用来恢复可用的推送 (推送 IO 键, 推送值, 期望状态)。浮点期望按数值比较。
 AVAIL_PUSH: dict[tuple[str, str, str | None], tuple[str, dict[str, Any], Any]] = {
     (FLOOR, CLIMATE_DOMAIN, None): ("P1", {"type": TYPE_OFF, "val": 0}, HVACMode.OFF),
-    (FLOOR, BINARY_SENSOR_DOMAIN, "P2"): (
+    (FLOOR, SWITCH_DOMAIN, "P2"): (
         "P2",
         {"type": TYPE_OFF, "val": 0},
         STATE_OFF,
@@ -182,9 +251,21 @@ AVAIL_PUSH: dict[tuple[str, str, str | None], tuple[str, dict[str, Any], Any]] =
     (FLOOR, SENSOR_DOMAIN, "P5"): ("P5", {"type": 0x08, "val": 270}, 27.0),
     (COIL, CLIMATE_DOMAIN, None): ("P1", {"type": TYPE_OFF, "val": 0}, HVACMode.OFF),
     (COIL, BINARY_SENSOR_DOMAIN, "P2"): ("P2", {"type": TYPE_OFF, "val": 0}, STATE_OFF),
-    (COIL, SENSOR_DOMAIN, "P3"): ("P3", {"val": 2}, "2"),
+    (COIL, SENSOR_DOMAIN, "P3"): ("P3", {"val": 2}, "medium"),
     (COIL, SENSOR_DOMAIN, "P5"): ("P5", {"type": 0x08, "val": 186}, 18.6),
 }
+for _devtype, _key, _, _, _value, *_ in CONFIG_NUMBERS:
+    AVAIL_PUSH[(_devtype, NUMBER_DOMAIN, _key)] = (
+        "P1",
+        {"type": TYPE_ON, "val": CONFIG_VALS[_devtype]},
+        _value,
+    )
+for _devtype, _key, _, _switch_state in CONFIG_SWITCHES:
+    AVAIL_PUSH[(_devtype, SWITCH_DOMAIN, _key)] = (
+        "P1",
+        {"type": TYPE_ON, "val": CONFIG_VALS[_devtype]},
+        _switch_state,
+    )
 AVAIL_PUSH_CASES = [(*case, *AVAIL_PUSH[case]) for case in ENTITY_CASES]
 
 # 设备回到表中并带新值的全局刷新 (IO 替换表, 实体期望状态)。
@@ -204,12 +285,26 @@ REFRESHED_IOS: dict[str, dict[str, dict[str, Any]]] = {
 }
 REFRESHED_STATES: dict[tuple[str, str, str | None], Any] = {
     (FLOOR, CLIMATE_DOMAIN, None): HVACMode.HEAT,
-    (FLOOR, BINARY_SENSOR_DOMAIN, "P2"): STATE_OFF,
+    (FLOOR, SWITCH_DOMAIN, "P2"): STATE_OFF,
+    # P1 val 为 0x05：防冻与背光为 1，其余位段为 0
+    (FLOOR, NUMBER_DOMAIN, "P1_limit_temp"): 40.0,
+    (FLOOR, NUMBER_DOMAIN, "P1_outer_probe_diff"): -2.0,
+    (FLOOR, NUMBER_DOMAIN, "P1_inner_probe_diff"): -2.0,
+    (FLOOR, NUMBER_DOMAIN, "P1_temp_correction"): 5.0,
+    (FLOOR, SWITCH_DOMAIN, "P1_anti_freeze"): STATE_ON,
+    (FLOOR, SWITCH_DOMAIN, "P1_power_restore"): STATE_OFF,
+    (FLOOR, SWITCH_DOMAIN, "P1_backlight"): STATE_ON,
     (FLOOR, SENSOR_DOMAIN, "P4"): 19.9,
     (FLOOR, SENSOR_DOMAIN, "P5"): 27.0,
     (COIL, CLIMATE_DOMAIN, None): HVACMode.COOL,
     (COIL, BINARY_SENSOR_DOMAIN, "P2"): STATE_OFF,
-    (COIL, SENSOR_DOMAIN, "P3"): "2",
+    # P1 val 的低位为 0x03：背光与风机 Fn 为 1，其余配置位为 0
+    (COIL, NUMBER_DOMAIN, "P1_outer_probe_diff"): 0.0,
+    (COIL, NUMBER_DOMAIN, "P1_temp_correction"): 5.0,
+    (COIL, SWITCH_DOMAIN, "P1_power_restore"): STATE_OFF,
+    (COIL, SWITCH_DOMAIN, "P1_backlight"): STATE_ON,
+    (COIL, SWITCH_DOMAIN, "P1_fan_fn"): STATE_ON,
+    (COIL, SENSOR_DOMAIN, "P3"): "medium",
     (COIL, SENSOR_DOMAIN, "P5"): 18.6,
 }
 
@@ -414,6 +509,11 @@ async def _climate_call(
     )
 
 
+def _entity_ios(devtype: str, io_key: str | None) -> set[str]:
+    """实体用到的 IO：climate 见 CLIMATE_IOS，其余为实体键里的 IO 键。"""
+    return CLIMATE_IOS[devtype] if io_key is None else {io_key.partition("_")[0]}
+
+
 def _coil_val(mode_bits: int, fan_bits: int) -> int:
     """SL_CP_AIR P1 的 val：bit15-16 为风速，bit13-14 为模式，低位 0x03 原样保留。"""
     return (fan_bits << 15) | (mode_bits << 13) | 0x03
@@ -464,11 +564,11 @@ class TestDeviceLevel:
     async def test_g1_entity_registry_set(
         self, hass: HomeAssistant, devices: list[dict[str, Any]], devtype: str
     ):
-        """G1 实体注册表集合恰为 SPEC_ENTITIES：每台 4 个实体。SL_CP_DN 为 climate、
-        binary_sensor P2、sensor P4、P5；SL_CP_AIR 为 climate、binary_sensor P2、
-        sensor P3、P5，不多不少。
+        """G1 实体注册表集合恰为 SPEC_ENTITIES：SL_CP_DN 为 climate、switch P2、P1 的 4
+        个数值与 3 个开关、sensor P4、P5 共 11 个；SL_CP_AIR 为 climate、binary_sensor
+        P2、P1 的 2 个数值与 3 个开关、sensor P3、P5 共 9 个，不多不少。
 
-        〔基线〕p55、p57 IO idx 列；平台归属〔配置〕。
+        〔基线〕p55、p57 IO idx 列与 RW 列、表 2-17-1、表 2-18-1；平台归属〔配置〕。
         """
         device = _find_device(devices, devtype)
         expected = {
@@ -477,7 +577,7 @@ class TestDeviceLevel:
         }
 
         assert _registry_entities(hass, device) == expected
-        assert len(expected) == 4
+        assert len(expected) == {FLOOR: 11, COIL: 9}[devtype]
 
     @pytest.mark.parametrize("devtype", DEVTYPES, ids=DEVTYPE_IDS)
     async def test_g2_device_registry_model_and_name(
@@ -569,18 +669,35 @@ class TestDeviceLevel:
         assert state.attributes["max_temp"] == 35.0
         assert state.attributes["supported_features"] == features
 
-    @pytest.mark.parametrize("devtype", DEVTYPES, ids=DEVTYPE_IDS)
-    async def test_g5_binary_sensor_description_and_initial_state(
-        self, hass: HomeAssistant, devices: list[dict[str, Any]], devtype: str
+    @pytest.mark.parametrize(
+        ("devtype", "step"), [(FLOOR, 0.5), (COIL, 0.5)], ids=DEVTYPE_IDS
+    )
+    async def test_g7_target_temperature_step(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        devtype: str,
+        step: float,
     ):
-        """G5 binary_sensor P2：key P2、device_class opening、处理器
+        """G7 目标温度步长为 0.5，当前温度仍按 0.1 显示。
+
+        〔基线〕p55、p57 目标温度精度为 0.5，室内温度精度为 0.1。
+        """
+        entity_id = _climate_id(hass, _find_device(devices, devtype))
+        entity = _entity_object(hass, CLIMATE_DOMAIN, entity_id)
+
+        assert _attr(hass, entity_id, "target_temp_step") == step
+        assert entity.precision == 0.1
+
+    async def test_g5_binary_sensor_description_and_initial_state(
+        self, hass: HomeAssistant, coil_device: dict[str, Any]
+    ):
+        """G5 SL_CP_AIR 的 binary_sensor P2：key P2、device_class opening、处理器
         type_bit_0_switch；初始：工厂 type 0x81 → on。
 
-        〔基线〕p55 P2 继电器开关与 p57 P2 阀门状态均按 type 最低位表示开关；设备类与
-        处理器〔配置〕。
+        〔基线〕p57 P2 阀门状态（R）按 type 最低位表示开关；设备类与处理器〔配置〕。
         """
-        device = _find_device(devices, devtype)
-        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "P2")
+        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, coil_device, "P2")
         description = _entity_object(
             hass, BINARY_SENSOR_DOMAIN, entity_id
         ).entity_description
@@ -608,7 +725,7 @@ class TestDeviceLevel:
         state_class: str | None,
     ):
         """G6 sensor 实体描述与状态属性：key 为 IO 键、device_class、单位、
-        state_class；SL_CP_AIR 的 P3 为风速状态，三项均为空。
+        state_class；SL_CP_AIR 的 P3 为风速状态枚举，没有单位与状态类。
 
         〔基线〕p55 P4、P5 与 p57 P5 的单位为摄氏度；设备类、单位与状态类〔配置〕。
         """
@@ -726,13 +843,15 @@ class TestFloorPower:
         floor_device: dict[str, Any],
         mock_client: AsyncMock,
     ):
-        """P4 经 climate.set_hvac_mode(heat)：先下发开机 (P1, 0x81, 1)，再下发
-        (P1, 0xCE, 0x05)（bit31 清零，低位 0x05 原样保留），成功后状态为 heat。
+        """P4 已开机时经 climate.set_hvac_mode(heat)：只下发一条 (P1, 当前 type, 0x05)
+        （bit31 清零，低位 0x05 原样保留），成功后状态为 heat。
 
-        〔基线〕p55 修改 val 配置时 type 保持当前值，val 等于要配置的值；保留其余位
-        〔配置〕。
+        〔基线〕p55 修改 val 配置时 type 保持当前值，val 等于要配置的值。
         """
         entity_id = _climate_id(hass, floor_device)
+        await _push_entity_update(
+            hass, floor_device, "P1", {"type": TYPE_P1_ON, "val": FLOOR_AUTO_VAL}
+        )
         assert _state(hass, entity_id).state == HVACMode.AUTO
 
         await _climate_call(
@@ -742,7 +861,7 @@ class TestFloorPower:
         _assert_commands(
             mock_client,
             floor_device,
-            [("P1", TYPE_ON, 1), ("P1", TYPE_SET_CONFIG, 0x05)],
+            [("P1", TYPE_P1_ON, 0x05)],
         )
         assert _state(hass, entity_id).state == HVACMode.HEAT
 
@@ -752,16 +871,17 @@ class TestFloorPower:
         floor_device: dict[str, Any],
         mock_client: AsyncMock,
     ):
-        """P5 经 climate.set_hvac_mode(auto)：从 heat 切回时先下发 (P1, 0x81, 1)，
-        再下发 (P1, 0xCE, bit31 置位且低位 0x05 原样保留)，成功后状态为 auto。
+        """P5 关机时经 climate.set_hvac_mode(auto)：先下发 (P1, 0x81, 1)，再下发
+        (P1, 最低位已变为 1 的当前 type, bit31 置位且低位 0x05 原样保留)，成功后状态为
+        auto。第二条命令不会把设备重新关掉。
 
-        先推送 heat 使状态变化可见。〔基线〕表 2-17-1 bit31 为 1 表示自动。
+        〔基线〕表 2-17-1 bit31 为 1 表示自动，type 最低位为开机状态。
         """
         entity_id = _climate_id(hass, floor_device)
         await _push_entity_update(
-            hass, floor_device, "P1", {"type": TYPE_ON, "val": FLOOR_HEAT_VAL}
+            hass, floor_device, "P1", {"type": TYPE_P1_OFF, "val": FLOOR_HEAT_VAL}
         )
-        assert _state(hass, entity_id).state == HVACMode.HEAT
+        assert _state(hass, entity_id).state == HVACMode.OFF
 
         await _climate_call(
             hass, SERVICE_SET_HVAC_MODE, entity_id, hvac_mode=HVACMode.AUTO.value
@@ -770,7 +890,7 @@ class TestFloorPower:
         _assert_commands(
             mock_client,
             floor_device,
-            [("P1", TYPE_ON, 1), ("P1", TYPE_SET_CONFIG, FLOOR_AUTO_VAL)],
+            [("P1", TYPE_ON, 1), ("P1", TYPE_P1_ON, FLOOR_AUTO_VAL)],
         )
         assert _state(hass, entity_id).state == HVACMode.AUTO
 
@@ -855,6 +975,81 @@ class TestFloorPower:
         after = _state(hass, entity_id)
         assert after.state == before.state
         assert dict(after.attributes) == dict(before.attributes)
+
+
+    @pytest.mark.parametrize(
+        "io_data",
+        [{"val": FLOOR_AUTO_VAL}, {"type": TYPE_P1_OFF}],
+        ids=["type-unknown", "val-unknown"],
+    )
+    async def test_p9_nothing_sent_when_type_or_val_unknown(
+        self,
+        hass: HomeAssistant,
+        floor_device: dict[str, Any],
+        mock_client: AsyncMock,
+        io_data: dict[str, Any],
+    ):
+        """P9 P1 的当前 type 或 val 未知时设模式：抛 io_state_unknown，一条命令都不发
+        （含开机），状态不变。
+
+        〔基线〕p55 type 保持当前值；PDF 没有给出数值，不能猜。
+        """
+        entity_id = _climate_id(hass, floor_device)
+        await _push_entity_update(hass, floor_device, "P1", io_data)
+        before = _state(hass, entity_id)
+
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await _climate_call(
+                hass, SERVICE_SET_HVAC_MODE, entity_id, hvac_mode=HVACMode.HEAT.value
+            )
+
+        assert exc_info.value.translation_key == "io_state_unknown"
+        mock_client.async_send_single_command.assert_not_called()
+        assert _state(hass, entity_id) == before
+
+    async def test_p10_config_failure_after_power_on_shows_powered_on(
+        self,
+        hass: HomeAssistant,
+        floor_device: dict[str, Any],
+        mock_client: AsyncMock,
+    ):
+        """P10 关机时设自动：开机成功而模式命令失败 → 抛 command_failed，状态为开机且
+        保持原模式 heat，不显示成自动。
+
+        〔配置〕状态只反映已经成功的命令。
+        """
+        entity_id = _climate_id(hass, floor_device)
+        await _push_entity_update(
+            hass, floor_device, "P1", {"type": TYPE_P1_OFF, "val": FLOOR_HEAT_VAL}
+        )
+        mock_client.async_send_single_command.side_effect = [0, 1]
+
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await _climate_call(
+                hass, SERVICE_SET_HVAC_MODE, entity_id, hvac_mode=HVACMode.AUTO.value
+            )
+
+        assert exc_info.value.translation_key == "command_failed"
+        assert _state(hass, entity_id).state == HVACMode.HEAT
+
+    def test_p11_auto_mode_value_encodes_for_8888(self):
+        """P11 自动模式的 P1（bit31 为 1，超出有符号 32 位）能编码成 8888 下发包，解回来
+        的值与类型不变。
+
+        〔基线〕表 2-17-1 bit31 为 1 表示自动。
+        """
+        packet = LifeSmartPacketFactory("AGT/me", "AGT").build_epset_packet(
+            "floor", "P1", TYPE_P1_ON, FLOOR_AUTO_VAL
+        )
+
+        _, decoded = LifeSmartProtocol().decode(packet)
+
+        args = decoded[1]["args"]
+        assert (args["key"], args["type"], args["val"]) == (
+            "P1",
+            TYPE_P1_ON,
+            FLOOR_AUTO_VAL,
+        )
 
 
 # ============================================================================
@@ -942,8 +1137,8 @@ class TestFloorTarget:
 
     @pytest.mark.parametrize(
         ("temperature", "val"),
-        [(25.5, 255), (5.0, 50), (40.0, 400)],
-        ids=["25-5", "min-5", "max-40"],
+        [(25.5, 255), (5.0, 50), (40.0, 400), (25.3, 255), (25.7, 255)],
+        ids=["25-5", "min-5", "max-40", "round-up", "round-down"],
     )
     async def test_t4_set_temperature_sends_val_times_ten(
         self,
@@ -953,13 +1148,16 @@ class TestFloorTarget:
         temperature: float,
         val: int,
     ):
-        """T4 经 climate.set_temperature：下发恰一条单命令 (P3, 0xCE, 实际值乘 10)，
-        val 为 int，成功后目标温度为设定值。
+        """T4 经 climate.set_temperature：下发恰一条单命令 (P3, 当前 type, 实际值乘
+        10)，按 0.5 取整，val 为 int，成功后目标温度为下发的值。
 
-        〔基线〕p55 修改 val 时 type 保持当前值，val 为原始温度值；范围 5 至 40
-        〔配置〕。
+        〔基线〕p55 修改 val 时 type 保持当前值，val 为原始温度值，精度为 0.5；范围 5 至
+        40〔配置〕。
         """
         entity_id = _climate_id(hass, floor_device)
+        await _push_entity_update(
+            hass, floor_device, "P3", {"type": TYPE_TEMP, "val": 200, "v": 20.0}
+        )
 
         await hass.services.async_call(
             CLIMATE_DOMAIN,
@@ -968,8 +1166,8 @@ class TestFloorTarget:
             blocking=True,
         )
 
-        _assert_commands(mock_client, floor_device, [("P3", TYPE_SET_CONFIG, val)])
-        assert _attr(hass, entity_id, "temperature") == temperature
+        _assert_commands(mock_client, floor_device, [("P3", TYPE_TEMP, val)])
+        assert _attr(hass, entity_id, "temperature") == val / 10
 
     @pytest.mark.parametrize(
         ("temperature", "val", "clamped"),
@@ -1029,8 +1227,264 @@ class TestFloorTarget:
         assert dict(after.attributes) == dict(before.attributes)
 
 
+    async def test_t7_not_sent_when_current_type_unknown(
+        self,
+        hass: HomeAssistant,
+        floor_device: dict[str, Any],
+        mock_client: AsyncMock,
+    ):
+        """T7 P3 的推送不带 type 时设温：抛 io_state_unknown，不下发，目标温度不变；
+        同时带 hvac_mode 时模式命令也不发。
+
+        〔基线〕p55 type 保持当前值；PDF 没有给出数值，不能猜。
+        """
+        entity_id = _climate_id(hass, floor_device)
+        await _push_entity_update(hass, floor_device, "P3", {"val": 200, "v": 20.0})
+
+        for extra in ({}, {"hvac_mode": HVACMode.HEAT.value}):
+            with pytest.raises(ServiceValidationError) as exc_info:
+                await _climate_call(
+                    hass,
+                    SERVICE_SET_TEMPERATURE,
+                    entity_id,
+                    **{ATTR_TEMPERATURE: 25.0, **extra},
+                )
+            assert exc_info.value.translation_key == "io_state_unknown"
+
+        mock_client.async_send_single_command.assert_not_called()
+        assert _attr(hass, entity_id, "temperature") == 20.0
+        assert _state(hass, entity_id).state == HVACMode.AUTO
+
+    async def test_t8_set_temperature_with_hvac_mode(
+        self,
+        hass: HomeAssistant,
+        floor_device: dict[str, Any],
+        mock_client: AsyncMock,
+    ):
+        """T8 climate.set_temperature 同时带 hvac_mode：先设模式，再设温度。"""
+        entity_id = _climate_id(hass, floor_device)
+
+        await _climate_call(
+            hass,
+            SERVICE_SET_TEMPERATURE,
+            entity_id,
+            **{ATTR_TEMPERATURE: 25.0, "hvac_mode": HVACMode.HEAT.value},
+        )
+
+        _assert_commands(
+            mock_client,
+            floor_device,
+            [("P1", TYPE_ON, FLOOR_HEAT_VAL), ("P3", TYPE_SET_CONFIG, 250)],
+        )
+        assert _state(hass, entity_id).state == HVACMode.HEAT
+        assert _attr(hass, entity_id, "temperature") == 25.0
+
+
 # ============================================================================
-# === SL_CP_DN binary_sensor P2、sensor P4（与 climate 共用）、sensor P5 ===
+# === P1 的配置位：数值与开关 ===
+# ============================================================================
+
+
+@pytest.mark.usefixtures("setup_integration_thermostats_2_9")
+class TestConfigBits:
+    """表 2-17-1、表 2-18-1 的配置位段：读写、保留其余位、同一 IO 的实体互相同步。"""
+
+    async def _push_config(self, hass, device, io_type: int) -> int:
+        val = CONFIG_VALS[device["devtype"]]
+        await _push_entity_update(hass, device, "P1", {"type": io_type, "val": val})
+        return val
+
+    @staticmethod
+    async def _set_number(hass, entity_id: str, value: float) -> None:
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            SERVICE_SET_VALUE,
+            {ATTR_ENTITY_ID: entity_id, "value": value},
+            blocking=True,
+        )
+
+    @pytest.mark.parametrize(
+        "io_type", [TYPE_P1_ON, TYPE_P1_OFF], ids=["powered-on", "powered-off"]
+    )
+    @pytest.mark.parametrize("case", CONFIG_NUMBERS, ids=CONFIG_NUMBER_IDS)
+    async def test_b1_number_reads_and_writes_its_bits(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+        case: tuple,
+        io_type: int,
+    ):
+        """B1 按表内公式读数；设值只下发一条 (P1, 当前 type, 只改该位段的 val)，不改变
+        开关机；配置类实体，范围与步长由位段宽度和公式得出。
+
+        〔基线〕表 2-17-1、表 2-18-1 的公式；p55、p57 type 保持当前值。
+        """
+        devtype, key, shift, mask, value, new_value, code, low, high, step = case
+        device = _find_device(devices, devtype)
+        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, key)
+        val = await self._push_config(hass, device, io_type)
+        attributes = _state(hass, entity_id).attributes
+
+        assert _float_state(hass, entity_id) == value
+        assert (attributes["min"], attributes["max"], attributes["step"]) == (
+            low,
+            high,
+            step,
+        )
+        assert (
+            er.async_get(hass).async_get(entity_id).entity_category
+            is EntityCategory.CONFIG
+        )
+
+        await self._set_number(hass, entity_id, new_value)
+
+        expected = (val & ~(mask << shift)) | (code << shift)
+        _assert_commands(mock_client, device, [("P1", io_type, expected)])
+        assert _float_state(hass, entity_id) == new_value
+
+    @pytest.mark.parametrize("case", CONFIG_SWITCHES, ids=CONFIG_SWITCH_IDS)
+    async def test_b2_switch_reads_and_writes_its_bit(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+        case: tuple,
+    ):
+        """B2 位为 1 即开；开与关都下发 (P1, 当前 type, 只改该位的 val)。
+
+        〔基线〕表 2-17-1 bit2-0、表 2-18-1 bit2-0；位的含义 PDF 只有名称〔推论〕。
+        """
+        devtype, key, bit, state = case
+        device = _find_device(devices, devtype)
+        entity_id = _entity_id(hass, SWITCH_DOMAIN, device, key)
+        val = await self._push_config(hass, device, TYPE_P1_OFF)
+        assert _state(hass, entity_id).state == state
+
+        for service, new_state, new_val in (
+            (SERVICE_TURN_ON, STATE_ON, val | (1 << bit)),
+            (SERVICE_TURN_OFF, STATE_OFF, val & ~(1 << bit)),
+        ):
+            mock_client.async_send_single_command.reset_mock()
+            await hass.services.async_call(
+                SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True
+            )
+            _assert_commands(mock_client, device, [("P1", TYPE_P1_OFF, new_val)])
+            assert _state(hass, entity_id).state == new_state
+
+    async def test_b3_entities_on_the_same_io_stay_in_sync(
+        self,
+        hass: HomeAssistant,
+        floor_device: dict[str, Any],
+        mock_client: AsyncMock,
+    ):
+        """B3 设备没有回推时，一个实体写入后同一 IO 的其他实体用的是新值：先改限温值，
+        再改外置探头差，再设手动模式，每条命令都带上之前的修改；climate 开机后，配置
+        实体下发的 type 最低位也为 1。
+
+        〔配置〕命令成功后把新的 type 与 val 发给同一 IO 的实体。
+        """
+        climate_id = _climate_id(hass, floor_device)
+        val = await self._push_config(hass, floor_device, TYPE_P1_OFF)
+        limit = _entity_id(hass, NUMBER_DOMAIN, floor_device, "P1_limit_temp")
+        outer = _entity_id(hass, NUMBER_DOMAIN, floor_device, "P1_outer_probe_diff")
+
+        await self._set_number(hass, limit, 40)
+        await _climate_call(hass, SERVICE_TURN_ON, climate_id)
+        await self._set_number(hass, outer, 1.0)
+        await _climate_call(
+            hass, SERVICE_SET_HVAC_MODE, climate_id, hvac_mode=HVACMode.HEAT.value
+        )
+
+        first = val & ~(0x3F << 19)
+        second = first | (15 << 11)
+        _assert_commands(
+            mock_client,
+            floor_device,
+            [
+                ("P1", TYPE_P1_OFF, first),
+                ("P1", TYPE_ON, 1),
+                ("P1", TYPE_P1_ON, second),
+                ("P1", TYPE_P1_ON, second & ~(1 << 31)),
+            ],
+        )
+
+    async def test_b4_parallel_writes_do_not_overwrite_each_other(
+        self,
+        hass: HomeAssistant,
+        floor_device: dict[str, Any],
+        mock_client: AsyncMock,
+    ):
+        """B4 两个配置并行写入（如场景）：写入按 IO 串行，最后一条命令含两处修改。"""
+        val = await self._push_config(hass, floor_device, TYPE_P1_ON)
+        limit = _entity_id(hass, NUMBER_DOMAIN, floor_device, "P1_limit_temp")
+        backlight = _entity_id(hass, SWITCH_DOMAIN, floor_device, "P1_backlight")
+
+        async def _slow_send(*args):
+            await asyncio.sleep(0)
+            return 0
+
+        mock_client.async_send_single_command.side_effect = _slow_send
+
+        await asyncio.gather(
+            self._set_number(hass, limit, 40),
+            hass.services.async_call(
+                SWITCH_DOMAIN,
+                SERVICE_TURN_ON,
+                {ATTR_ENTITY_ID: backlight},
+                blocking=True,
+            ),
+        )
+
+        sent = mock_client.async_send_single_command.await_args_list
+        assert len(sent) == 2
+        assert sent[-1].args[4] == (val & ~(0x3F << 19)) | 1
+
+    @pytest.mark.parametrize(
+        ("io_data", "return_value", "key"),
+        [
+            ({"val": FLOOR_CONFIG_VAL}, 0, "io_state_unknown"),
+            ({"type": TYPE_P1_ON}, 0, "io_state_unknown"),
+            ({"type": TYPE_P1_ON, "val": FLOOR_CONFIG_VAL}, 1, "command_failed"),
+        ],
+        ids=["type-unknown", "val-unknown", "command-failed"],
+    )
+    async def test_b5_not_sent_or_failed_keeps_state(
+        self,
+        hass: HomeAssistant,
+        floor_device: dict[str, Any],
+        mock_client: AsyncMock,
+        io_data: dict[str, Any],
+        return_value: int,
+        key: str,
+    ):
+        """B5 当前 type 或 val 未知时不下发；命令返回非 0 时抛错；状态都不变。"""
+        await _push_entity_update(hass, floor_device, "P1", io_data)
+        limit = _entity_id(hass, NUMBER_DOMAIN, floor_device, "P1_limit_temp")
+        backlight = _entity_id(hass, SWITCH_DOMAIN, floor_device, "P1_backlight")
+        before = [_state(hass, entity_id) for entity_id in (limit, backlight)]
+        mock_client.async_send_single_command.return_value = return_value
+
+        with pytest.raises(HomeAssistantError) as number_error:
+            await self._set_number(hass, limit, 50)
+        with pytest.raises(HomeAssistantError) as switch_error:
+            await hass.services.async_call(
+                SWITCH_DOMAIN,
+                SERVICE_TURN_ON,
+                {ATTR_ENTITY_ID: backlight},
+                blocking=True,
+            )
+
+        assert number_error.value.translation_key == key
+        assert switch_error.value.translation_key == key
+        assert mock_client.async_send_single_command.await_count == (
+            0 if key == "io_state_unknown" else 2
+        )
+        assert [_state(hass, entity_id) for entity_id in (limit, backlight)] == before
+
+
+# ============================================================================
+# === SL_CP_DN switch P2、sensor P4（与 climate 共用）、sensor P5 ===
 # ============================================================================
 
 
@@ -1056,7 +1510,7 @@ class TestFloorRelayAndSensors:
         先推送与期望相反的 type，确保每条用例都观察到一次状态变化。〔基线〕p55 P2
         type%2==1 表示打开，type%2==0 表示关闭。
         """
-        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, floor_device, "P2")
+        entity_id = _entity_id(hass, SWITCH_DOMAIN, floor_device, "P2")
         seed_type = TYPE_ON if expected == STATE_OFF else TYPE_OFF
         await _push_entity_update(
             hass, floor_device, "P2", {"type": seed_type, "val": 0}
@@ -1081,7 +1535,7 @@ class TestFloorRelayAndSensors:
 
         〔基线〕p55 type%2==0 表示关闭；缺 IO 为未知〔配置〕。
         """
-        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, floor_device, "P2")
+        entity_id = _entity_id(hass, SWITCH_DOMAIN, floor_device, "P2")
 
         await _global_refresh_with_replaced_table(
             hass, entry, _set_ios(FLOOR, {"P2": {"type": TYPE_OFF, "val": 0}})
@@ -1094,6 +1548,52 @@ class TestFloorRelayAndSensors:
         await _refresh_with_table(hass, entry, devices)
 
         assert _state(hass, entity_id).state == STATE_ON
+
+    @pytest.mark.parametrize(
+        ("service", "command", "seed_type", "expected"),
+        [
+            (SERVICE_TURN_ON, ("P2", TYPE_ON, 1), TYPE_OFF, STATE_ON),
+            (SERVICE_TURN_OFF, ("P2", TYPE_OFF, 0), TYPE_ON, STATE_OFF),
+        ],
+        ids=["turn-on", "turn-off"],
+    )
+    async def test_r3_relay_switch_sends_command(
+        self,
+        hass: HomeAssistant,
+        floor_device: dict[str, Any],
+        mock_client: AsyncMock,
+        service: str,
+        command: tuple[str, int, int],
+        seed_type: int,
+        expected: str,
+    ):
+        """R3 switch.turn_on 下发 (P2, 0x81, 1)，turn_off 下发 (P2, 0x80, 0)；失败时
+        抛 command_failed，状态不变。
+
+        〔基线〕p55 P2 为 RW；〔附录〕p86 bit7 为 1 表示输出、bit6-1 为 0 表示开关量、
+        bit0 为开关状态。
+        """
+        entity_id = _entity_id(hass, SWITCH_DOMAIN, floor_device, "P2")
+        await _push_entity_update(
+            hass, floor_device, "P2", {"type": seed_type, "val": 0}
+        )
+        before = _state(hass, entity_id)
+        assert before.state != expected
+
+        mock_client.async_send_single_command.return_value = 1
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call(
+                SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True
+            )
+        assert _state(hass, entity_id) == before
+
+        mock_client.async_send_single_command.reset_mock()
+        mock_client.async_send_single_command.return_value = 0
+        await hass.services.async_call(
+            SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        )
+        _assert_commands(mock_client, floor_device, [command])
+        assert _state(hass, entity_id).state == expected
 
     @pytest.mark.parametrize(
         ("io_data", "expected"),
@@ -1381,16 +1881,18 @@ class TestCoilPower:
         mode_bits: int,
         seed_bits: int,
     ):
-        """P4 经 climate.set_hvac_mode：先下发开机 (P1, 0x81, 1)，再下发 (P1, 0xCE,
-        新模式位段，风速位段与低位 0x03 原样保留)，成功后状态为目标模式、风速仍为
-        low。
+        """P4 已开机时经 climate.set_hvac_mode：只下发一条 (P1, 当前 type, 新模式位段，
+        风速位段与低位 0x03 原样保留)，成功后状态为目标模式、风速仍为 low。
 
         先推送另一个模式使状态变化可见。〔基线〕p57 修改 val 配置时 type 保持当前值，
-        val 等于要配置的值；保留其余位〔配置〕。
+        val 等于要配置的值。
         """
         entity_id = _climate_id(hass, coil_device)
         await _push_entity_update(
-            hass, coil_device, "P1", {"type": TYPE_ON, "val": _coil_val(seed_bits, 1)}
+            hass,
+            coil_device,
+            "P1",
+            {"type": TYPE_P1_ON, "val": _coil_val(seed_bits, 1)},
         )
         assert _state(hass, entity_id).state == COIL_MODES[seed_bits]
 
@@ -1401,7 +1903,7 @@ class TestCoilPower:
         _assert_commands(
             mock_client,
             coil_device,
-            [("P1", TYPE_ON, 1), ("P1", TYPE_SET_CONFIG, _coil_val(mode_bits, 1))],
+            [("P1", TYPE_P1_ON, _coil_val(mode_bits, 1))],
         )
         assert _state(hass, entity_id).state == hvac_mode
         assert _attr(hass, entity_id, "fan_mode") == "low"
@@ -1420,7 +1922,7 @@ class TestCoilPower:
         fan_bits: int,
         seed_bits: int,
     ):
-        """P5 经 climate.set_fan_mode：下发恰一条单命令 (P1, 0xCE, 新风速位段，模式
+        """P5 经 climate.set_fan_mode：下发恰一条单命令 (P1, 当前 type, 新风速位段，模式
         位段与低位 0x03 原样保留)，成功后 fan_mode 为目标档位、状态仍为 heat，不下发
         开机命令。
 
@@ -1429,7 +1931,10 @@ class TestCoilPower:
         """
         entity_id = _climate_id(hass, coil_device)
         await _push_entity_update(
-            hass, coil_device, "P1", {"type": TYPE_ON, "val": _coil_val(1, seed_bits)}
+            hass,
+            coil_device,
+            "P1",
+            {"type": TYPE_P1_ON, "val": _coil_val(1, seed_bits)},
         )
         assert _attr(hass, entity_id, "fan_mode") == COIL_FANS[seed_bits]
 
@@ -1440,7 +1945,7 @@ class TestCoilPower:
         _assert_commands(
             mock_client,
             coil_device,
-            [("P1", TYPE_SET_CONFIG, _coil_val(1, fan_bits))],
+            [("P1", TYPE_P1_ON, _coil_val(1, fan_bits))],
         )
         assert _attr(hass, entity_id, "fan_mode") == fan_mode
         assert _state(hass, entity_id).state == HVACMode.HEAT
@@ -1526,6 +2031,75 @@ class TestCoilPower:
         assert dict(after.attributes) == dict(before.attributes)
 
 
+    async def test_p9_set_hvac_mode_when_off_powers_on_first(
+        self,
+        hass: HomeAssistant,
+        coil_device: dict[str, Any],
+        mock_client: AsyncMock,
+    ):
+        """P9 关机时设制冷：先下发 (P1, 0x81, 1)，再下发 (P1, 最低位已变为 1 的当前
+        type, 新模式)；关机时设风速只下发一条，不开机。
+
+        〔基线〕表 2-18-1 type 最低位为开机状态。
+        """
+        entity_id = _climate_id(hass, coil_device)
+        await _push_entity_update(
+            hass, coil_device, "P1", {"type": TYPE_P1_OFF, "val": _coil_val(1, 1)}
+        )
+
+        await _climate_call(hass, SERVICE_SET_FAN_MODE, entity_id, fan_mode="high")
+        assert _state(hass, entity_id).state == HVACMode.OFF
+        await _climate_call(
+            hass, SERVICE_SET_HVAC_MODE, entity_id, hvac_mode=HVACMode.COOL.value
+        )
+
+        _assert_commands(
+            mock_client,
+            coil_device,
+            [
+                ("P1", TYPE_P1_OFF, _coil_val(1, 3)),
+                ("P1", TYPE_ON, 1),
+                ("P1", TYPE_P1_ON, _coil_val(0, 3)),
+            ],
+        )
+        assert _state(hass, entity_id).state == HVACMode.COOL
+
+    @pytest.mark.parametrize(
+        ("service", "data", "io_key"),
+        [
+            (SERVICE_SET_HVAC_MODE, {"hvac_mode": HVACMode.COOL.value}, "P1"),
+            (SERVICE_SET_FAN_MODE, {"fan_mode": "high"}, "P1"),
+            (SERVICE_SET_TEMPERATURE, {ATTR_TEMPERATURE: 25.0}, "P4"),
+        ],
+        ids=["hvac-mode", "fan-mode", "temperature"],
+    )
+    async def test_p10_not_sent_when_current_type_unknown(
+        self,
+        hass: HomeAssistant,
+        coil_device: dict[str, Any],
+        mock_client: AsyncMock,
+        service: str,
+        data: dict[str, Any],
+        io_key: str,
+    ):
+        """P10 P1 或 P4 的推送不带 type 时：抛 io_state_unknown，不下发，状态不变。
+
+        〔基线〕p57 type 保持当前值，P4 的下发 type 没有写；PDF 没有给出数值，不能猜。
+        """
+        entity_id = _climate_id(hass, coil_device)
+        await _push_entity_update(
+            hass, coil_device, io_key, {"val": coil_device["data"][io_key]["val"]}
+        )
+        before = _state(hass, entity_id)
+
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await _climate_call(hass, service, entity_id, **data)
+
+        assert exc_info.value.translation_key == "io_state_unknown"
+        mock_client.async_send_single_command.assert_not_called()
+        assert _state(hass, entity_id) == before
+
+
 # ============================================================================
 # === SL_CP_AIR climate：P4 目标温度 ===
 # ============================================================================
@@ -1596,8 +2170,8 @@ class TestCoilTarget:
 
     @pytest.mark.parametrize(
         ("temperature", "val"),
-        [(22.5, 225), (10.0, 100), (35.0, 350)],
-        ids=["22-5", "min-10", "max-35"],
+        [(22.5, 225), (10.0, 100), (35.0, 350), (22.7, 225)],
+        ids=["22-5", "min-10", "max-35", "round-to-0-5"],
     )
     async def test_t3_set_temperature_sends_val_times_ten(
         self,
@@ -1607,13 +2181,16 @@ class TestCoilTarget:
         temperature: float,
         val: int,
     ):
-        """T3 经 climate.set_temperature：下发恰一条单命令 (P4, 0xCE, 实际值乘 10)，
-        val 为 int，成功后目标温度为设定值。
+        """T3 经 climate.set_temperature：下发恰一条单命令 (P4, 当前 type, 实际值乘
+        10)，按 0.5 取整，val 为 int，成功后目标温度为下发的值。
 
-        〔基线〕p57 修改 val 时 type 保持当前值，val 为原始温度值；范围 10 至 35
-        〔配置〕。
+        〔基线〕p57 val 为原始温度值，精度为 0.5；没有写下发 type，用当前上报值（〔附录〕
+        p86：0xCE 只表示 8 位数据，放不下 350）；范围 10 至 35〔配置〕。
         """
         entity_id = _climate_id(hass, coil_device)
+        await _push_entity_update(
+            hass, coil_device, "P4", {"type": TYPE_TEMP, "val": 200, "v": 20.0}
+        )
 
         await hass.services.async_call(
             CLIMATE_DOMAIN,
@@ -1622,8 +2199,8 @@ class TestCoilTarget:
             blocking=True,
         )
 
-        _assert_commands(mock_client, coil_device, [("P4", TYPE_SET_CONFIG, val)])
-        assert _attr(hass, entity_id, "temperature") == temperature
+        _assert_commands(mock_client, coil_device, [("P4", TYPE_TEMP, val)])
+        assert _attr(hass, entity_id, "temperature") == val / 10
 
     @pytest.mark.parametrize(
         ("temperature", "val", "clamped"),
@@ -1750,23 +2327,26 @@ class TestCoilValveAndSensors:
         assert _state(hass, entity_id).state == STATE_ON
 
     @pytest.mark.parametrize("val", [0, 2, 3, 1], ids=["auto", "medium", "high", "low"])
-    async def test_f1_fan_status_entity_update_shows_raw_value(
+    async def test_f1_fan_status_entity_update_shows_speed_name(
         self, hass: HomeAssistant, coil_device: dict[str, Any], val: int
     ):
-        """F1 sensor.P3（风速状态）逐实体信号 {val}：0、1、2、3 原样显示为字符串
-        （0 自动、1 低速、2 中速、3 高速），不经数值过滤。
+        """F1 sensor.P3（风速状态）逐实体信号 {val}：0 → auto、1 → low、2 → medium、
+        3 → high；没有定义的 4 → unknown。
 
         先推送另一个值（目标为 2 时推送 3，其余推送 2），确保每条用例都观察到一次
-        变化。〔基线〕p57 P3 val 0 自动、1 低速、2 中速、3 高速；无设备类〔配置〕。
+        变化。〔基线〕p57 P3 val 0 自动、1 低速、2 中速、3 高速。
         """
         entity_id = _entity_id(hass, SENSOR_DOMAIN, coil_device, "P3")
         seed = 3 if val == 2 else 2
         await _push_entity_update(hass, coil_device, "P3", {"val": seed})
-        assert _state(hass, entity_id).state == str(seed)
+        assert _state(hass, entity_id).state == COIL_FANS[seed]
+        assert _attr(hass, entity_id, "options") == list(COIL_FANS.values())
 
         await _push_entity_update(hass, coil_device, "P3", {"val": val})
+        assert _state(hass, entity_id).state == COIL_FANS[val]
 
-        assert _state(hass, entity_id).state == str(val)
+        await _push_entity_update(hass, coil_device, "P3", {"val": 4})
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
 
     async def test_f2_fan_status_initial_refresh_and_missing_io(
         self,
@@ -1775,25 +2355,25 @@ class TestCoilValveAndSensors:
         devices: list[dict[str, Any]],
         coil_device: dict[str, Any],
     ):
-        """F2 sensor.P3：初始值为工厂 val 1 → "1"；全局刷新 val 3 → "3"；去掉 P3 →
-        unknown（不是 unavailable）；换回原表 → 回到 "1"。
+        """F2 sensor.P3：初始值为工厂 val 1 → low；全局刷新 val 3 → high；去掉 P3 →
+        unknown（不是 unavailable）；换回原表 → 回到 low。
 
         〔基线〕p57 P3；缺 IO 为未知〔配置〕。
         """
         entity_id = _entity_id(hass, SENSOR_DOMAIN, coil_device, "P3")
-        assert _state(hass, entity_id).state == "1"
+        assert _state(hass, entity_id).state == "low"
 
         await _global_refresh_with_replaced_table(
             hass, entry, _set_ios(COIL, {"P3": {"val": 3}})
         )
-        assert _state(hass, entity_id).state == "3"
+        assert _state(hass, entity_id).state == "high"
         await _global_refresh_with_replaced_table(
             hass, entry, _drop_ios(COIL, ("P3",))
         )
         assert _state(hass, entity_id).state == STATE_UNKNOWN
         await _refresh_with_table(hass, entry, devices)
 
-        assert _state(hass, entity_id).state == "1"
+        assert _state(hass, entity_id).state == "low"
 
     @pytest.mark.parametrize(
         ("io_data", "expected"),
@@ -1903,7 +2483,7 @@ class TestAvailability:
         devices: list[dict[str, Any]],
         devtype: str,
     ):
-        """A1 缺设备：hub 整表替换去掉该设备 → 该设备的 4 个实体全部 unavailable。
+        """A1 缺设备：hub 整表替换去掉该设备 → 该设备的实体全部 unavailable。
 
         〔配置〕设备缺失即不可用。
         """
@@ -1939,22 +2519,21 @@ class TestAvailability:
         io_data: dict[str, Any],
         expected: Any,
     ):
-        """A2 缺设备后该实体 IO 的逐实体推送让它恢复可用并按推送值更新；对共用 IO
-        的实体（P5）一次推送恢复 sensor 与 climate 两个实体，其余实体仍为
-        unavailable。
+        """A2 缺设备后该实体 IO 的逐实体推送让它恢复可用并按推送值更新；共用同一 IO 的
+        实体（P1 的 climate 与配置、当前温度的 sensor 与 climate）一起恢复，其余实体仍
+        为 unavailable。
 
         〔配置〕_handle_push 先置可用再更新；climate 订阅其全部 IO 的信号。
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, domain, device, io_key)
-        restored = {entity_id}
-        if domain == SENSOR_DOMAIN and io_key == SHARED_CURRENT_IO[devtype]:
-            restored.add(_climate_id(hass, device))
-        others = [
-            _entity_id(hass, other_domain, device, other_key)
-            for other_domain, other_key in SPEC_ENTITIES[devtype]
-        ]
-        others = [other for other in others if other not in restored]
+        restored, others = set(), set()
+        for other_domain, other_key in SPEC_ENTITIES[devtype]:
+            shares_io = push_io in _entity_ios(devtype, other_key)
+            (restored if shares_io else others).add(
+                _entity_id(hass, other_domain, device, other_key)
+            )
+        assert entity_id in restored
         await _global_refresh_with_replaced_table(hass, entry, _drop_device(devtype))
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
@@ -1975,7 +2554,7 @@ class TestAvailability:
         devtype: str,
     ):
         """A3 设备回到表中并带新值的全局刷新：先去掉设备（全部 unavailable），再换成
-        带新值的表 → 4 个实体全部可用且取刷新后的值。装载时的设备列表不变。
+        带新值的表 → 全部实体可用且取刷新后的值。装载时的设备列表不变。
 
         〔配置〕设备缺失即不可用，刷新恢复。
         """
@@ -2007,7 +2586,7 @@ class TestAvailability:
         devices: list[dict[str, Any]],
         devtype: str,
     ):
-        """A4 设备仍在表中但 data 为空字典 → 4 个实体全部 unknown（不是
+        """A4 设备仍在表中但 data 为空字典 → 全部实体 unknown（不是
         unavailable）；换回原表后全局刷新 → 回到工厂状态。
 
         〔配置〕IO 缺失值为未知，实体保持可用。

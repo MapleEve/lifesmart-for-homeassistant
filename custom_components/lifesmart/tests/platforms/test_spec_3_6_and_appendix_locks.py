@@ -259,10 +259,9 @@ MODE_CASES = [
 MODE_IDS = ["auto", "fan-only", "cool", "heat", "dry"]
 MODE_BY_CODE = dict(MODE_CASES)
 
-# 〔基线〕p54 F：val 小于 30 低档、小于 65 中档、大于等于 65 高档；〔配置〕0 无档位，
-# 大于等于 100 且没有自动档时取高档。
+# 〔基线〕p54 F：val 小于 30 低档（含 0，没有停止档）、小于 65 中档、大于等于 65 高档。
 FAN_RANGE_CASES = [
-    (0, None),
+    (0, "low"),
     (1, "low"),
     (15, "low"),
     (29, "low"),
@@ -1243,7 +1242,7 @@ class TestThermostatDeviceLevel:
         self, hass: HomeAssistant, thermo
     ):
         """G3 climate：hvac_modes 为 off 加 PDF 5 个模式，fan_modes 为 low、medium、
-        high，温度范围 16 至 30，精度 0.1，特性为开关机加风速加目标温度；IO 为 O、
+        high，温度范围 10 至 35，精度 0.1，特性为开关机加风速加目标温度；IO 为 O、
         MODE、F、tT、T；初始状态取工厂的 MODE、F、tT、T。
 
         〔基线〕p54 MODE 取值、F 档位、tT 与 T 的 v；hvac_modes 顺序、温度范围、精度
@@ -1274,7 +1273,7 @@ class TestThermostatDeviceLevel:
         assert description.ios["T"].processor_type == "v_field"
         assert list(entity.hvac_modes) == expected_modes
         assert list(entity.fan_modes) == ["low", "medium", "high"]
-        assert (entity.min_temp, entity.max_temp) == (16.0, 30.0)
+        assert (entity.min_temp, entity.max_temp) == (10.0, 35.0)
         assert entity.precision == 0.1
         assert entity.supported_features == features
         assert state.state == INITIAL_MODE[devtype]
@@ -1283,13 +1282,13 @@ class TestThermostatDeviceLevel:
         assert state.attributes["current_temperature"] == INITIAL_CURRENT[devtype]
         assert list(state.attributes["hvac_modes"]) == expected_modes
         assert list(state.attributes["fan_modes"]) == ["low", "medium", "high"]
-        assert state.attributes["min_temp"] == 16.0
-        assert state.attributes["max_temp"] == 30.0
+        assert state.attributes["min_temp"] == 10.0
+        assert state.attributes["max_temp"] == 35.0
         assert state.attributes["supported_features"] == features
 
     async def test_g4_resolved_climate_config_matches_v_air_p(self, thermo):
         """G4 解析后的 climate_config 与 V_AIR_P 的一致：模式码 1 至 5、风速码 15、
-        45、75、tT 与 T 的 IO、温度范围 16 至 30、精度 0.1。
+        45、75、tT 与 T 的 IO、温度范围 10 至 35、精度 0.1。
 
         〔基线〕p90-91 该规格属性参考 V_AIR_P；p54 的取值。
         """
@@ -1312,7 +1311,7 @@ class TestThermostatDeviceLevel:
         assert config["temperature"] == {
             "target_io": "tT",
             "current_io": "T",
-            "range": [16, 30],
+            "range": [10, 35],
             "precision": 0.1,
         }
 
@@ -1662,12 +1661,12 @@ class TestThermostatFan:
     async def test_f1_entity_update_decodes_ranges(
         self, hass: HomeAssistant, thermo, val: int, expected: str | None
     ):
-        """F1 逐实体信号 F {type 0xCE, val}：0 → 无档位，1、15、29 → low，30、45、
+        """F1 逐实体信号 F {type 0xCE, val}：0、1、15、29 → low，30、45、
         64 → medium，65、75、99、100、101 → high（风速档位里没有自动，大于等于 100
         也取高档）。
 
         先推送另一档（目标为高档时推送低档，其余推送高档），确保每条用例都观察到
-        一次变化。〔基线〕p54 F 的区间；0 与大于等于 100〔配置〕。
+        一次变化。〔基线〕p54 F 的区间：val<30 低档、val>=65 高档。
         """
         _, device = thermo
         entity_id = _climate_id(hass, device)
@@ -1891,8 +1890,8 @@ class TestThermostatTemperature:
 
     @pytest.mark.parametrize(
         ("temperature", "val"),
-        [(25.0, 250), (16.0, 160), (30.0, 300)],
-        ids=["25", "min-16", "max-30"],
+        [(25.0, 250), (10.0, 100), (35.0, 350)],
+        ids=["25", "min-10", "max-35"],
     )
     async def test_t4_set_temperature_sends_val_times_ten(
         self,
@@ -1905,7 +1904,7 @@ class TestThermostatTemperature:
         """T4 经 climate.set_temperature：下发恰一条单命令 (tT, 0x88, 实际值乘 10)，
         val 为 int，成功后目标温度为设定值。
 
-        〔基线〕p54 下发设定温度 25 摄氏度时 val=250，type 为 0x88；范围 16 至 30
+        〔基线〕p54 下发设定温度 25 摄氏度时 val=250，type 为 0x88；范围 10 至 35
         〔配置〕。
         """
         _, device = thermo
@@ -1923,7 +1922,7 @@ class TestThermostatTemperature:
 
     @pytest.mark.parametrize(
         ("temperature", "val", "clamped"),
-        [(10.0, 160, 16.0), (35.0, 300, 30.0)],
+        [(5.0, 100, 10.0), (40.0, 350, 35.0)],
         ids=["below-min", "above-max"],
     )
     async def test_t5_direct_set_temperature_clamps_to_range(
@@ -1935,10 +1934,10 @@ class TestThermostatTemperature:
         val: int,
         clamped: float,
     ):
-        """T5 直调实体 async_set_temperature（HA 服务层会先拦截越界值）：10.0 夹到
-        16.0 下发 160，35.0 夹到 30.0 下发 300，目标温度为夹取后的值。
+        """T5 直调实体 async_set_temperature（HA 服务层会先拦截越界值）：5.0 夹到
+        10.0 下发 100，40.0 夹到 35.0 下发 350，目标温度为夹取后的值。
 
-        〔配置〕温度范围 16 至 30，越界值夹取。
+        〔配置〕温度范围 10 至 35（main 的范围，PDF 没有给出），越界值夹取。
         """
         _, device = thermo
         entity_id = _climate_id(hass, device)

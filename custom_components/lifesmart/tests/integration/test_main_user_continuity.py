@@ -4,6 +4,8 @@ main 的实体集合取自 tests/utils/main_entity_baseline.py（由 main 自己
 
 - 集合对照：main 有而本线没有的实体必须严格等于 KNOWN_DIFFERENCES。新的丢失会失败，
   后续批次恢复了实体却没有删清单也会失败。
+- 温控模式对照：main 列出而本线不可选的模式必须严格等于 KNOWN_MODE_DIFFERENCES，main
+  能显示的模式本线显示相同。
 - 注册表延续：用 main 的 unique_id 预登记自定义 entity_id，装载后 entity_id 不变、可用。
 - 推送到达：对延续的实体发一条走真实路径的推送，状态随之变化。
 """
@@ -84,12 +86,6 @@ KNOWN_DIFFERENCES: tuple[KnownDifference, ...] = (
             "cloud SL_LK_LS": "binary_sensor:EVTLO",
             "8888 SL_LK_YL_V1": "binary_sensor:EVTLO binary_sensor:ALM",
         },
-    ),
-    KnownDifference(
-        handling="V_FRESH_P 的温控实体，本线为开关 O 与传感器 F1、F2、T",
-        pdf="p60",
-        batch="D1",
-        lost={"cloud V_FRESH_P": "climate:"},
     ),
     KnownDifference(
         handling="V_IND_S 有 P1 时的开关，本线为传感器 P1",
@@ -173,6 +169,58 @@ KNOWN_DIFFERENCES: tuple[KnownDifference, ...] = (
             "cloud SL_P fullCls_V2 mode8": "switch:P2 switch:P3 switch:P4",
             "8888 SL_P_V2 mode8": "switch:P2 switch:P3 switch:P4",
         },
+    ),
+)
+
+
+@dataclass(frozen=True)
+class KnownModeDifference:
+    """一条 main 可选而本线不可选的温控模式差异。"""
+
+    handling: str
+    pdf: str
+    # 用例名
+    cases: tuple[str, ...]
+    # P6 的 (val>>6)&0x7 → 丢失的 hvac_mode（空格分隔）
+    lost: dict[int, str]
+
+
+# main 的 SL_NATURE 温控版与 SL_FCU 按 P6 的 (val>>6)&0x7 列出的模式，取自 main 提交
+# 4e650ac 的 climate.py:342-349；6 与 7 在 main 上没有可选模式。不随本线规格修改。
+MAIN_CLIMATE_MODES: dict[int, str] = {
+    0: "fan_only",
+    1: "fan_only cool heat",
+    2: "heat",
+    3: "fan_only cool heat heat_cool",
+    4: "auto fan_only cool heat",
+    5: "fan_only heat_cool",
+    6: "",
+    7: "",
+}
+# main 开机时 P7 的值对应的状态，取自 main 的 const.py LIFESMART_HVAC_MODE_MAP；5 在这两个
+# 型号的 PDF 表里没有定义，不对照。
+MAIN_CLIMATE_STATES: dict[int, str] = {
+    1: "auto",
+    2: "fan_only",
+    3: "cool",
+    4: "heat",
+    7: "heat",
+    8: "heat_cool",
+}
+MAIN_CLIMATE_CASES = (
+    "cloud SL_NATURE p5_3",
+    "cloud SL_NATURE p5_6",
+    "cloud SL_FCU",
+)
+KNOWN_MODE_DIFFERENCES: tuple[KnownModeDifference, ...] = (
+    KnownModeDifference(
+        handling=(
+            "无法保留：P6 为 5（水地暖+新风）时 main 列出 heat_cool，PDF 只有通风与地暖；"
+            "改用 heat（下发 7 地暖）"
+        ),
+        pdf="p73、p76",
+        cases=MAIN_CLIMATE_CASES,
+        lost={5: "heat_cool"},
     ),
 )
 
@@ -340,6 +388,58 @@ def test_known_differences_are_consistent_with_main_baseline():
             assert set(lost.split()) <= main_entities, name
 
 
+# ==================== 温控模式对照 ====================
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case_name", MAIN_CLIMATE_CASES)
+async def test_missing_main_climate_modes_equal_known_differences(
+    hass: HomeAssistant, mock_client: MagicMock, case_name
+):
+    """逐个 P6 取值推送：main 可选模式减本线可选模式严格等于差异清单；P6 为 0、2 以外
+    （PDF p73、p76：0、2 不支持 MODE）时，开机后每个 P7 值的状态与 main 相同。"""
+    case = MAIN_ENTITY_CASES_BY_NAME[case_name]
+    entry = _make_entry(hass, is_local=False)
+    push_callback = await _setup_cloud(hass, entry, mock_client, [case])
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "climate", DOMAIN, case.main_unique_id(CLOUD_AGT, "")
+    )
+
+    async def push(io_key: str, io_type: int, val: int) -> None:
+        msg = {
+            "agt": CLOUD_AGT,
+            "me": case.me,
+            "devtype": case.reported["devtype"],
+            "idx": io_key,
+            "type": io_type,
+            "val": val,
+        }
+        await push_callback({"type": "io", "msg": msg})
+        await hass.async_block_till_done()
+
+    await push("P1", 0x81, 1)
+    missing = {}
+    for cfg, main_modes in MAIN_CLIMATE_MODES.items():
+        await push("P6", 0, cfg << 6)
+        modes = set(hass.states.get(entity_id).attributes["hvac_modes"])
+        if lost := set(main_modes.split()) - modes:
+            missing[cfg] = lost
+        if cfg in (0, 2):
+            continue
+        for code, main_state in MAIN_CLIMATE_STATES.items():
+            await push("P7", 0, code)
+            assert hass.states.get(entity_id).state == main_state, (cfg, code)
+
+    assert missing == {
+        cfg: set(lost.split())
+        for difference in KNOWN_MODE_DIFFERENCES
+        if case_name in difference.cases
+        for cfg, lost in difference.lost.items()
+    }
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
 # ==================== 注册表延续与推送到达 ====================
 
 
@@ -406,6 +506,36 @@ def test_known_differences_are_consistent_with_main_baseline():
             {"type": 0, "val": 235, "v": 23.5},
             "23.5",
             id="sl_nature_p4_sensor",
+        ),
+        # 规格 PDF p59：O 的 type%2==1 为打开，新风开机为通风
+        pytest.param(
+            "cloud V_FRESH_P",
+            "climate",
+            "",
+            "O",
+            {"type": 0x81, "val": 1},
+            "fan_only",
+            id="v_fresh_p_climate",
+        ),
+        # 规格 PDF p60：P1 的 type%2==1 为打开，地暖开机为制热
+        pytest.param(
+            "cloud SL_DN",
+            "climate",
+            "",
+            "P1",
+            {"type": 0x81, "val": 1},
+            "heat",
+            id="sl_dn_climate",
+        ),
+        # 规格 PDF p59：P1 的 type 最低位为开机，val 的 bit2-1 为 2 是自动模式
+        pytest.param(
+            "cloud SL_CP_VL",
+            "climate",
+            "",
+            "P1",
+            {"type": 0x81, "val": 4},
+            "auto",
+            id="sl_cp_vl_climate",
         ),
     ],
 )

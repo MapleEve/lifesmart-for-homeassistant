@@ -272,6 +272,7 @@ SUPPORTED_PLATFORMS: set[Platform] = {
     Platform.LOCK,  # 新增: 门锁平台
     Platform.REMOTE,
     Platform.NUMBER,  # 新增: 数值平台
+    Platform.SELECT,  # 新增: 选项平台
     Platform.SIREN,  # 新增: 警报平台
     Platform.SCENE,  # 新增: 场景平台
     Platform.EVENT,  # 新增: 事件平台

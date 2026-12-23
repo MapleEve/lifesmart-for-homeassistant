@@ -12,12 +12,14 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.components.climate import HVACMode
+from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.lifesmart.core.client_base import LifeSmartClientBase
 from custom_components.lifesmart.core.const import (
     CMD_TYPE_ON,
     CMD_TYPE_SET_VAL,
     CMD_TYPE_SET_CONFIG,
+    CMD_TYPE_SET_TEMP_DECIMAL,
 )
 from ..utils.constants import (
     CLIENT_BASE_TEST_VALUES,
@@ -241,12 +243,23 @@ class TestLifeSmartClientBase:
             CLIENT_BASE_TEST_VALUES["command_agt_1"],
             CLIENT_BASE_TEST_VALUES["command_device_1"],
             "P1",
-            CMD_TYPE_SET_CONFIG,
+            CMD_TYPE_ON,  # 规格书第 57 页：改配置时 type 保持当前值，工厂数据为 0x81
             0,
         )
 
         mock_client._send_single_command.reset_mock()
 
+        # 规格书第 57 页没有写 P4 的下发 type，用当前上报值；未知时不下发
+        with pytest.raises(HomeAssistantError, match="no reported type"):
+            await mock_client.async_set_climate_temperature(
+                CLIENT_BASE_TEST_VALUES["command_agt_1"],
+                CLIENT_BASE_TEST_VALUES["command_device_1"],
+                device,
+                24.5,
+            )
+        mock_client._send_single_command.assert_not_called()
+
+        device["data"]["P4"]["type"] = CMD_TYPE_SET_TEMP_DECIMAL
         result = await mock_client.async_set_climate_temperature(
             CLIENT_BASE_TEST_VALUES["command_agt_1"],
             CLIENT_BASE_TEST_VALUES["command_device_1"],
@@ -258,7 +271,7 @@ class TestLifeSmartClientBase:
             CLIENT_BASE_TEST_VALUES["command_agt_1"],
             CLIENT_BASE_TEST_VALUES["command_device_1"],
             "P4",
-            CMD_TYPE_SET_CONFIG,
+            CMD_TYPE_SET_TEMP_DECIMAL,
             245,
         )
 

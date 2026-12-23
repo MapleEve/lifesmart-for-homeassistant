@@ -78,6 +78,7 @@ PLATFORM_KEYS = (
     "siren",
     "valve",
     "air_quality",
+    "select",
 )
 
 COMMAND_COMPLETE_PLATFORMS = {
@@ -88,12 +89,13 @@ COMMAND_COMPLETE_PLATFORMS = {
     "cover",
     "climate",
     "siren",
+    "select",
 }
 
 READ_ONLY_COMMANDLESS_IOS = {
     # Official docs mark these status/current-value IOs as R only: SL_DOOYA P1,
     # V_AIR_P T (and V_SZJSXR_P/V_T8600_P by appendix reference), SL_ETDOOR P2,
-    # and SL_NATURE thermostat P4/P5/P10.
+    # and SL_NATURE thermostat P4/P5 (P10 is a sensor, PDF p.73).
     ("SL_DOOYA", "SL_DOOYA.platforms", "cover", "P1"),
     ("V_AIR_P", "V_AIR_P.platforms", "climate", "T"),
     ("V_SZJSXR_P", "V_SZJSXR_P.platforms", "climate", "T"),
@@ -101,7 +103,6 @@ READ_ONLY_COMMANDLESS_IOS = {
     ("SL_ETDOOR", "SL_ETDOOR.platforms", "cover", "P2"),
     ("SL_NATURE", "SL_NATURE.climate_mode", "climate", "P4"),
     ("SL_NATURE", "SL_NATURE.climate_mode", "climate", "P5"),
-    ("SL_NATURE", "SL_NATURE.climate_mode", "climate", "P10"),
 }
 
 NUMBER_SET_CAPABLE_COMMANDS = {
@@ -302,7 +303,13 @@ def test_production_platform_io_processor_type_migration_ledger_is_exact():
                         pending_registry_types.add(processor_type)
 
     # 701 + SL_P、SL_JEMA 自由模式各 3 个开关 P2~P4 + SL_NATURE 温控版传感器 P4
-    assert scanned == 708
+    # = 708；PDF p54-61、p72-76 的温控批次 +19：
+    # SL_CP_DN +7（数值 4、位开关 3；P2 由二元传感器改为开关，数量不变）、
+    # SL_CP_AIR +5（数值 2、位开关 3）、SL_CP_VL +1（儿童锁）、
+    # V_FRESH_P +2（climate O/MODE/F1、select F2/MODE_function、sensor T，原 4 项）、
+    # SL_DN +2（P2 由 climate 改为数值 2、选项 1）、SL_NATURE 温控版 +1 与
+    # SL_FCU +1（选项 P6）
+    assert scanned == 727
     assert missing == EXPECTED_PLATFORM_IO_PROCESSOR_TYPE_MISSING
     assert pending_registry_types == PENDING_PROCESSOR_REGISTRY_TYPES
 
