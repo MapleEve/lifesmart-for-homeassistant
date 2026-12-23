@@ -259,11 +259,16 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_local(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """处理本地连接配置。"""
+        """处理本地连接配置；重新认证时只填用户名和密码，网关地址沿用条目。"""
         errors = {}
+        entry = self._reauth_entry
         if user_input is not None:
+            if entry:
+                user_input = {**entry.data, **user_input}
             try:
                 await validate_local_input(self.hass, user_input)
+                if entry:
+                    return await self._async_finish_flow({"data": user_input})
                 return self.async_create_entry(
                     title=f"Local Hub ({user_input[CONF_HOST]})",
                     data={
@@ -279,11 +284,15 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 _LOGGER.exception("本地连接流程发生未知错误")
                 errors["base"] = "unknown"
 
+        address = {
+            vol.Required(CONF_HOST, default=""): str,
+            vol.Required(CONF_PORT, default=DEFAULT_LOCAL_PORT): int,
+        }
+        username = entry.data.get(CONF_USERNAME, "admin") if entry else "admin"
         local_schema = vol.Schema(
             {
-                vol.Required(CONF_HOST, default=""): str,
-                vol.Required(CONF_PORT, default=DEFAULT_LOCAL_PORT): int,
-                vol.Required(CONF_USERNAME, default="admin"): str,
+                **({} if entry else address),
+                vol.Required(CONF_USERNAME, default=username): str,
                 vol.Required(CONF_PASSWORD, default="admin"): selector.TextSelector(
                     selector.TextSelectorConfig(type="password")
                 ),
@@ -481,6 +490,12 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             )
             return self.async_abort(reason="reauth_entry_not_found")
 
+        # 本地条目只需要网关的用户名和密码，不进入云端表单
+        if self._reauth_entry.data.get(CONF_TYPE) == (
+            config_entries.CONN_CLASS_LOCAL_PUSH
+        ):
+            return await self.async_step_local()
+
         # 使用状态管理器初始化重认证状态
         self._state = ConfigFlowStateManager.create_reauth_state(self._reauth_entry)
 
@@ -607,14 +622,13 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
 
         条目已加载且数据有变化时由更新监听器重载。未加载时没有监听器；数据没有变化时
         监听器不触发，但推送可能因凭据失效暂停。这两种情况在这里重载。
+        监听器在更新时就开始重载并改变条目状态，所以先记下更新前的状态。
         """
+        was_loaded = self.config_entry.state is config_entries.ConfigEntryState.LOADED
         changed = self.hass.config_entries.async_update_entry(
             self.config_entry, data=self.temp_data
         )
-        if (
-            not changed
-            or self.config_entry.state is not config_entries.ConfigEntryState.LOADED
-        ):
+        if not (changed and was_loaded):
             self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
         # data 会整体替换条目选项，原样写回已有选项
         return self.async_create_entry(title="", data=self.options_data)

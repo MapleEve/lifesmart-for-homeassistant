@@ -548,6 +548,21 @@
     },
     "scene_name_ambiguous": {
       "message": "该中枢下有多个名为“{name}”的场景（ID：{ids}），请改用场景 ID。"
+    },
+    "local_cannot_connect": {
+      "message": "无法从地址为 {host} 的 LifeSmart 网关加载设备：{error}"
+    },
+    "local_no_devices": {
+      "message": "地址为 {host} 的 LifeSmart 网关没有返回属于它自己的设备。"
+    },
+    "local_login_rejected": {
+      "message": "地址为 {host} 的 LifeSmart 网关拒绝登录：{error}"
+    },
+    "command_rejected": {
+      "message": "LifeSmart 网关拒绝了命令：{error}"
+    },
+    "foreign_hub_device": {
+      "message": "该设备不属于当前连接的 LifeSmart 网关（指定的网关：{agt}）。请把它所属的网关单独添加为本地连接，再从那里控制。"
     }
   }
 }
