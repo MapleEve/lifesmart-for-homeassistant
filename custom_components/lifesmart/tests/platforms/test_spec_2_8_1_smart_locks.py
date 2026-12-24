@@ -559,6 +559,36 @@ class TestSmartLockEvtlo:
         assert "last_updated" in state.attributes
         assert "second_unlocking_user" not in state.attributes
 
+    @pytest.mark.parametrize(
+        ("io_data", "expected_state", "expected_success"),
+        [
+            ({"type": 1, "val": SINGLE_UNLOCK}, STATE_ON, True),
+            ({"type": 1, "val": (15 << 12) | 42}, STATE_ON, False),
+            ({"type": 1, "val": 2 << 12}, STATE_ON, False),
+            ({"type": 0, "val": SINGLE_UNLOCK}, STATE_OFF, False),
+            ({"type": 1}, STATE_ON, False),
+        ],
+        ids=["fingerprint", "method-15", "user-0", "even-type", "missing-val"],
+    )
+    async def test_l6b_unlocking_success_follows_main(
+        self,
+        hass: HomeAssistant,
+        device: dict[str, Any],
+        io_data: dict[str, Any],
+        expected_state: str,
+        expected_success: bool,
+    ):
+        """L6b 实体状态只看 type 最低位。〔基线〕p50 type%2==1 表示打开。
+        unlocking_success PDF 没有定义，沿用 main：打开、用户编号非 0 且方式
+        不是 15。"""
+        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "EVTLO")
+
+        await _push_entity_update(hass, device, "EVTLO", io_data)
+
+        state = _state(hass, entity_id)
+        assert state.state == expected_state
+        assert state.attributes["unlocking_success"] is expected_success
+
     async def test_l7_dual_unlock_gives_both_groups(
         self, hass: HomeAssistant, device: dict[str, Any]
     ):

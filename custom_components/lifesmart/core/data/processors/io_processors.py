@@ -136,6 +136,8 @@ class DoorLockAttributeGenerator(AttributeGenerator):
     """门锁实时开锁（EVTLO）属性。
 
     五个属性名与取值沿用 main，取不到 val 时按 0 处理；方式取 bit12-15。
+    实体状态只看 type 最低位（PDF 第 50 页）；unlocking_success PDF 没有定义，
+    沿用 main：打开、用户编号非 0 且方式不是 15，双开时看第一组。
     """
 
     def generate_attributes(
@@ -155,8 +157,8 @@ class DoorLockAttributeGenerator(AttributeGenerator):
             attr_config.get("device_type_field", "device_type"): io_config.get(
                 "device_type", "unknown"
             ),
-            attr_config.get("unlocking_success_field", "unlocking_success"): bool(
-                current_state
+            attr_config.get("unlocking_success_field", "unlocking_success"): (
+                bool(current_state) and val & 0xFFF != 0 and (val >> 12) & 0xF != 15
             ),
             attr_config.get("last_updated_field", "last_updated"): _format_valts(
                 raw_data.get("valts", 0)
