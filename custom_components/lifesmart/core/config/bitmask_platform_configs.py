@@ -52,7 +52,7 @@ ALM_BITMASK_CONFIG = {
         3: {
             "name": "key_alarm",
             "description": "机械钥匙报警",
-            "device_class": BinarySensorDeviceClass.LOCK,
+            "device_class": BinarySensorDeviceClass.PROBLEM,
             "platform": "binary_sensor",
             "extraction_logic": "bit_extract",
             "friendly_name": "机械钥匙报警",
@@ -161,7 +161,6 @@ EVTLO_BITMASK_CONFIG = {
             "name": "双开模式",
             "description": "是否为双开模式",
             "platform": "binary_sensor",
-            "device_class": BinarySensorDeviceClass.LOCK,
             "extraction_logic": "dual_unlock_detection",
             "extraction_params": {},
             "friendly_name": "双开模式",

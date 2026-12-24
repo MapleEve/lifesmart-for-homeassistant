@@ -118,6 +118,7 @@ class LifeSmartBinarySensor(LifeSmartDeviceEntity, BinarySensorEntity):
                 {
                     "attribute_generator": self.entity_description.attribute_generator,
                     "attribute_config": self.entity_description.attribute_config,
+                    "device_type": self._devtype,
                 },
                 raw,
                 self._attr_is_on,

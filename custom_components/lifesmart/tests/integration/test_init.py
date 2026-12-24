@@ -2032,6 +2032,8 @@ GEN2_ENTITY_BASELINE = {
         "sl_li_gd1_a3eaaabgaewqrzmonjg1na_wall_dimmer_light_p2",
         "sl_li_ug1_a3eaaabgaewqrzmonjg1na_outdoor_light_p3",
         "sl_lk_ls_f8jfffglej1vwzrtrok6sf_sl_lk_ls_alm",
+        # PDF p50：EVTLO 只读，type%2 表示开关
+        "sl_lk_ls_f8jfffglej1vwzrtrok6sf_sl_lk_ls_evtlo",
         "sl_nature_h0lhhhingl3xyztvtqm8uh_climate_nature_thermo_p2",
         "sl_nature_h0lhhhingl3xyztvtqm8uh_climate_nature_thermo_p3",
         "sl_sc_g_f8jfffglej1vwzrtrok6sf_sl_sc_g_g",
@@ -2137,9 +2139,6 @@ GEN2_ENTITY_BASELINE = {
         "sl_sw_rc_a3eaaabtaewqrzmonjg5na_sl_sw_rc_dark",
         "sl_sw_win_a3eaaabgaewqrzmonjg1na_sl_sw_win_bright",
         "sl_sw_win_a3eaaabgaewqrzmonjg1na_sl_sw_win_dark",
-    },
-    "lock": {
-        "sl_lk_ls_f8jfffglej1vwzrtrok6sf_sl_lk_ls_evtlo",
     },
     "number": {
         # PDF p57 表 2-18-1：P1 位段 7~3 温度修正、12~8 外置探头回差

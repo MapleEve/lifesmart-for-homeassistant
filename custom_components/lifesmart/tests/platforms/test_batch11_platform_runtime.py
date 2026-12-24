@@ -168,7 +168,7 @@ class TestBatch11BinarySensorRuntime:
         description = build_binary_sensor_description(
             "ALM", config.platforms["binary_sensor"]["ALM"]
         )
-        assert description.attribute_generator == "raw_value_attributes"
+        assert description.attribute_generator == "door_lock_alarm_attributes"
         assert description.device_class == BinarySensorDeviceClass.PROBLEM
 
         binary = _entity_ready(
@@ -179,14 +179,14 @@ class TestBatch11BinarySensorRuntime:
         legacy_keys = {"agt", "me", "devtype"}
         assert binary.is_on is True
         assert binary.device_class == BinarySensorDeviceClass.PROBLEM
-        assert binary.extra_state_attributes["val"] == 2
+        assert binary.extra_state_attributes["alarm_type"] == 2
         assert not legacy_keys & set(binary.extra_state_attributes)
 
-        # 扁平推送：值与原始 val 属性同步更新。
+        # 扁平推送：值与 alarm_type 属性同步更新。
         binary.async_write_ha_state.reset_mock()
         binary._handle_push("ALM", {"val": 0})
         assert binary.is_on is False
-        assert binary.extra_state_attributes["val"] == 0
+        assert binary.extra_state_attributes["alarm_type"] == 0
         binary.async_write_ha_state.assert_called_once()
 
         # 推送为 None：值未知，不带属性，不报错。
@@ -278,6 +278,7 @@ class TestBatch11ButtonFanLockRuntime:
         )
         assert runtime_only.device_class is None
 
+    @pytest.mark.usefixtures("ls_lock_platform")
     @pytest.mark.asyncio
     async def test_lock_commands_attributes_update_and_setup_item_resolution(
         self, hass
@@ -352,6 +353,7 @@ class TestBatch11ButtonFanLockRuntime:
         assert added[0].is_locked is None
         assert added[0].available is True
 
+    @pytest.mark.usefixtures("ls_lock_platform")
     @pytest.mark.asyncio
     async def test_non_light_write_command_failures_propagate_for_siren_number_remote_lock(
         self, hass

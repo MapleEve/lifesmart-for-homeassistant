@@ -64,30 +64,6 @@ class KnownDifference:
 
 KNOWN_DIFFERENCES: tuple[KnownDifference, ...] = (
     KnownDifference(
-        handling="恢复原实体：门锁的二元 EVTLO 与 ALM",
-        pdf="p50-52",
-        batch="D1",
-        lost={
-            **{
-                f"cloud {model}": "binary_sensor:EVTLO binary_sensor:ALM"
-                for model in (
-                    "SL_LK_GTM",
-                    "SL_LK_AG",
-                    "SL_LK_SG",
-                    "SL_LK_YL",
-                    "SL_LK_SWIFTE",
-                    "SL_LK_TY",
-                    "SL_LK_DJ",
-                    "SL_P_BDLK",
-                    "OD_JIUWANLI_LOCK1",
-                )
-            },
-            # SL_LK_LS 的二元 ALM 本线已有
-            "cloud SL_LK_LS": "binary_sensor:EVTLO",
-            "8888 SL_LK_YL_V1": "binary_sensor:EVTLO binary_sensor:ALM",
-        },
-    ),
-    KnownDifference(
         handling="无法保留：恒星/辰星一键的 P2、二键的 P3 是只读电量",
         pdf="p12",
         batch="说明",

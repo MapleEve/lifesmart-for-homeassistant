@@ -244,7 +244,7 @@ def test_production_gen2_lock_alm_bitmask_expands_from_resolver_schema():
     assert platform_config is not None
     assert platform_config["ALM"]["data_type"] == "alarm_status"
 
-    assert pd.get_binary_sensor_subdevices(device) == ["ALM"]
+    assert pd.get_binary_sensor_subdevices(device) == ["EVTLO", "ALM"]
 
 
 def test_platform_detection_mapping_subdevices_and_io_config(monkeypatch):

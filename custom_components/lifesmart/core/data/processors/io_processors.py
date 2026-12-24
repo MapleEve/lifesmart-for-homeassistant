@@ -23,6 +23,7 @@ from .logic_processors import (
     process_io_data,
     get_processor_registry,
 )
+from ...config.alm_config import ALM_BIT_CONFIG
 from ...const import (
     UNLOCK_METHOD,
 )
@@ -100,46 +101,67 @@ class ValAboveAttributeGenerator(AttributeGenerator):
         return "val_above_attributes"
 
 
+def _lock_val(raw_data: dict[str, Any]) -> int | None:
+    """门锁 IO 的 val；不是数字或 type 是无效数据时为 None。"""
+    io_type = normalize_io_type(raw_data.get("type"))
+    if io_type is not None and is_invalid_io_type(io_type):
+        return None
+    return _coerce_optional_int(raw_data.get("val"))
+
+
+def _unlock_method(val: int, shift: int) -> str:
+    return UNLOCK_METHOD.get((val >> shift) & 0xF, "Unknown")
+
+
+def _second_unlock(val: int) -> dict[str, Any]:
+    """双开时的第二组用户与方式（bit16-31，PDF 第 50、52 页）；单开时高位为 0。"""
+    if not (val >> 16) & 0xFFFF:
+        return {}
+    return {
+        "second_unlocking_method": _unlock_method(val, 28),
+        "second_unlocking_user": (val >> 16) & 0xFFF,
+    }
+
+
+def _format_valts(valts: Any) -> str:
+    """毫秒时间戳的本地时间；取不到时与 main 一样按 0 处理。"""
+    try:
+        moment = datetime.datetime.fromtimestamp(valts / 1000)
+    except (TypeError, ValueError, OverflowError, OSError):
+        moment = datetime.datetime.fromtimestamp(0)
+    return moment.strftime("%Y-%m-%d %H:%M:%S")
+
+
 class DoorLockAttributeGenerator(AttributeGenerator):
-    """门锁属性生成器 - 配置驱动"""
+    """门锁实时开锁（EVTLO）属性。
+
+    五个属性名与取值沿用 main，取不到 val 时按 0 处理；方式取 bit12-15。
+    """
 
     def generate_attributes(
         self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
     ) -> dict[str, Any]:
         """生成门锁事件属性"""
-        # 外部数据：非数字的 val、valts 按未知处理，不能让属性生成抛错
-        val = _coerce_optional_int(raw_data.get("val"))
-        valts = raw_data.get("valts", 0)
+        val = _lock_val(raw_data) or 0
 
         # 从配置获取属性字段映射
-        attr_config = io_config.get("attribute_config", {})
+        attr_config = io_config.get("attribute_config") or {}
 
         return {
             attr_config.get(
                 "unlocking_method_field", "unlocking_method"
-            ): (
-                UNLOCK_METHOD.get(val >> 12, "Unknown")
-                if val is not None
-                else "Unknown"
-            ),
-            attr_config.get("unlocking_user_field", "unlocking_user"): (
-                val & 0xFFF if val is not None else None
-            ),
+            ): _unlock_method(val, 12),
+            attr_config.get("unlocking_user_field", "unlocking_user"): val & 0xFFF,
             attr_config.get("device_type_field", "device_type"): io_config.get(
                 "device_type", "unknown"
             ),
-            attr_config.get(
-                "unlocking_success_field", "unlocking_success"
-            ): current_state,
-            attr_config.get(
-                "last_updated_field", "last_updated"
-            ): (
-                datetime.datetime.fromtimestamp(valts / 1000).strftime(
-                    "%Y-%m-%d %H:%M:%S"
-                )
-                if type(valts) in (int, float)
-                else None
+            attr_config.get("unlocking_success_field", "unlocking_success"): bool(
+                current_state
             ),
+            attr_config.get("last_updated_field", "last_updated"): _format_valts(
+                raw_data.get("valts", 0)
+            ),
+            **_second_unlock(val),
         }
 
     def get_generator_type(self) -> str:
@@ -147,19 +169,76 @@ class DoorLockAttributeGenerator(AttributeGenerator):
 
 
 class DoorLockAlarmAttributeGenerator(AttributeGenerator):
-    """门锁报警属性生成器"""
+    """门锁告警（ALM）属性：main 的 alarm_type 加按位命名的告警（PDF 第 50 页）。"""
 
     def generate_attributes(
         self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
     ) -> dict[str, Any]:
         """生成门锁报警属性"""
-        val = raw_data.get("val")
-        attr_config = io_config.get("attribute_config", {})
-
-        return {attr_config.get("alarm_type_field", "alarm_type"): val}
+        val = _lock_val(raw_data)
+        attr_config = io_config.get("attribute_config") or {}
+        attributes = {
+            attr_config.get("alarm_type_field", "alarm_type"): raw_data.get("val", 0)
+        }
+        for bit, bit_config in ALM_BIT_CONFIG.items():
+            attributes[bit_config["name"]] = (
+                None if val is None else bool(val & (1 << bit))
+            )
+        return attributes
 
     def get_generator_type(self) -> str:
         return "door_lock_alarm_attributes"
+
+
+class DoorLockHistoryAttributeGenerator(AttributeGenerator):
+    """最近一次开锁（HISLK）属性；没有可用的 val 时不给属性。"""
+
+    def generate_attributes(
+        self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
+    ) -> dict[str, Any]:
+        val = _lock_val(raw_data)
+        if val is None:
+            return {}
+        io_type = normalize_io_type(raw_data.get("type"))
+        return {
+            "unlocking_method": _unlock_method(val, 12),
+            "unlocking_user": val & 0xFFF,
+            "door_open": None if io_type is None else bool(io_type & 1),
+            **_second_unlock(val),
+        }
+
+    def get_generator_type(self) -> str:
+        return "door_lock_history_attributes"
+
+
+# EVTOP 32 位记录的 type（PDF 第 50 页：0x40+(32-1)*2），最低位不表示长度
+_RECORD_32BIT_TYPE = 0x40 + (32 - 1) * 2
+_USER_ROLES = {0b11: "Admin", 0b01: "User", 0b00: "Deleted"}
+
+
+class DoorLockRecordAttributeGenerator(AttributeGenerator):
+    """操作记录（EVTOP）属性。
+
+    只解码 32 位记录：1 字节记录类型、2 字节用户 id、1 字节用户标志。较短记录的
+    长度写法 PDF 前后矛盾，只保留原始状态值。
+    """
+
+    def generate_attributes(
+        self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
+    ) -> dict[str, Any]:
+        val = _lock_val(raw_data)
+        io_type = normalize_io_type(raw_data.get("type"))
+        if val is None or io_type is None or io_type & ~1 != _RECORD_32BIT_TYPE:
+            return {}
+        word = val & 0xFFFFFFFF
+        return {
+            "record_type": word >> 24,
+            "user_id": (word >> 8) & 0xFFFF,
+            "user_role": _USER_ROLES.get(word & 0b11, "Unknown"),
+        }
+
+    def get_generator_type(self) -> str:
+        return "door_lock_record_attributes"
 
 
 class WaterSensorAttributeGenerator(AttributeGenerator):
@@ -235,6 +314,8 @@ class AttributeGeneratorRegistry:
             ValAboveAttributeGenerator(),
             DoorLockAttributeGenerator(),
             DoorLockAlarmAttributeGenerator(),
+            DoorLockHistoryAttributeGenerator(),
+            DoorLockRecordAttributeGenerator(),
             WaterSensorAttributeGenerator(),
             BitmaskAlarmAttributeGenerator(),
         ]

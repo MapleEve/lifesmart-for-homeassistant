@@ -97,6 +97,7 @@ def generate_binary_sensor_test_cases():
             BinarySensorDeviceClass.PROBLEM,
             STATE_ON,
         ),  # 智能门锁报警
+        ("SL_LK_LS", "EVTLO"): (BinarySensorDeviceClass.LOCK, STATE_ON),  # 门锁开关
     }
 
     for device in devices:
@@ -191,8 +192,9 @@ DEVICE_TYPE_MAPPINGS = {
     "SL_LK_LS": {
         "device_classes": {
             "ALM": BinarySensorDeviceClass.PROBLEM,
+            "EVTLO": BinarySensorDeviceClass.LOCK,
         },
-        "sub_keys": ["ALM"],
+        "sub_keys": ["ALM", "EVTLO"],
     },
 }
 
@@ -293,8 +295,8 @@ class TestBinarySensorSetup:
         # SL_SC_G: 1个实体 (G)
         # SL_SC_MHW: 1个实体 (M)
         # SL_SC_WA: 1个实体 (WA)
-        # SL_LK_LS: 1个实体 (ALM)
-        expected_entity_count = 4
+        # SL_LK_LS: 2个实体 (ALM、EVTLO)
+        expected_entity_count = 5
 
         assert (
             len(created_entities) >= expected_entity_count
@@ -446,7 +448,7 @@ class TestDeviceClassification:
         hass: HomeAssistant,
         setup_integration_binary_sensor_only: ConfigEntry,
     ):
-        """测试当前Gen2门锁只为ALM创建二元传感器实体。"""
+        """门锁为 EVTLO 与 ALM 创建二元传感器实体，ALM 带 alarm_type（PDF p50）。"""
         mock_lifesmart_devices = create_gen2_devices(["SL_LK_LS"])
         lock_device = find_test_device(mock_lifesmart_devices, "SL_LK_LS")
         assert lock_device is not None, "应该找到门锁测试设备"
@@ -459,12 +461,10 @@ class TestDeviceClassification:
             lock_device[DEVICE_ID_KEY],
             "EVTLO",
         )
-        assert (
-            entity_registry.async_get_entity_id(
-                BINARY_SENSOR_DOMAIN, DOMAIN, evtlo_unique_id
-            )
-            is None
-        ), "EVTLO 在Gen2中属于 lock/sensor 映射，不应创建 binary_sensor"
+        evtlo_entity_id = entity_registry.async_get_entity_id(
+            BINARY_SENSOR_DOMAIN, DOMAIN, evtlo_unique_id
+        )
+        assert hass.states.get(evtlo_entity_id).state == STATE_ON
 
         alm_unique_id = generate_unique_id(
             lock_device[DEVICE_TYPE_KEY],
@@ -477,7 +477,7 @@ class TestDeviceClassification:
         )
         alm_state = hass.states.get(alm_entity_id)
         assert alm_state is not None, "门锁报警传感器应该存在"
-        assert alm_state.attributes.get("val") == 2, "当前Gen2默认属性保留原始ALM值"
+        assert alm_state.attributes.get("alarm_type") == 2, "ALM 沿用 main 的属性名"
 
     @pytest.mark.asyncio
     async def test_water_sensor_attributes(
@@ -1074,10 +1074,10 @@ class TestBinarySensorA33Contracts:
             assert hass.states.get(entity_id).state == STATE_ON
 
     @pytest.mark.asyncio
-    async def test_no_legacy_extra_state_attributes_while_preserving_raw_val(
+    async def test_no_legacy_extra_state_attributes_while_keeping_alarm_type(
         self, hass: HomeAssistant
     ):
-        """状态属性不再带 agt、me、devtype；门锁 ALM 仍保留原始 val。"""
+        """状态属性不再带 agt、me、devtype；门锁 ALM 带 main 的 alarm_type。"""
         door = create_gen2_devices(["SL_SC_G"])[0]
         lock = create_gen2_devices(["SL_LK_LS"])[0]
 
@@ -1090,5 +1090,5 @@ class TestBinarySensorA33Contracts:
 
             alm_state = hass.states.get(_a33_entity_id(hass, lock, "ALM"))
             assert alm_state is not None
-            assert alm_state.attributes.get("val") == 2
+            assert alm_state.attributes.get("alarm_type") == 2
             assert not legacy & set(alm_state.attributes)

@@ -316,7 +316,10 @@ def test_production_platform_io_processor_type_migration_ledger_is_exact():
     # SL_P 25 → 51、SL_JEMA 37 → 66，合计 785
     # 告警二元传感器 +7：p38-39、p45 的超限 P1（SL_SC_CH、SL_SC_CP、SL_SC_CN），
     # p43-45 的低电 V（SL_DF_GG、SL_DF_MM、SL_DF_SR、SL_DF_BB）
-    assert scanned == 792
+    # 门锁 +20：p50-52 的二元 EVTLO、ALM（11 个型号，SL_LK_LS 原有 ALM，+21）；
+    # p50 EVTLO 只读，去掉 SL_LK_LS 的 lock（-1）。p82 SL_LK_DJ 的 V1、V2 共用一张
+    # 表，两个版本各按 7 个 IO 计（+14），合计 826
+    assert scanned == 826
     assert missing == EXPECTED_PLATFORM_IO_PROCESSOR_TYPE_MISSING
     assert pending_registry_types == PENDING_PROCESSOR_REGISTRY_TYPES
 
