@@ -57,7 +57,12 @@ from custom_components.lifesmart.core.helpers import (
     refresh_signal,
 )
 
-from ..utils.helpers import get_attached_hub, get_loaded_entry_id
+from ..utils.helpers import (
+    async_return_to_table,
+    current_table,
+    get_attached_hub,
+    get_loaded_entry_id,
+)
 
 # ============================================================================
 # === 规格基线 2.12 参数表 ===
@@ -95,7 +100,7 @@ PARITY_CASES = [
 ]
 PARITY_IDS = ["type-0x81", "type-0x80", "odd-type-1", "even-type-0"]
 
-# 缺设备后用来恢复可用的推送。〔配置〕entity.py 的 _handle_push 先置可用再更新。
+# 缺设备期间发送的推送。〔配置〕缺设备期间的推送只更新值，设备回到表里才可用。
 PUSH_ON = {"type": TYPE_ON, "val": 1}
 
 
@@ -565,7 +570,7 @@ class TestAlarmCommands:
 
 @pytest.mark.usefixtures("setup_integration_controllers_2_10_to_2_12")
 class TestAlarmAvailability:
-    """缺设备 → unavailable，刷新或推送恢复；缺 IO → unknown 但保持可用。"""
+    """缺设备 → unavailable，只有刷新恢复，推送不恢复；缺 IO → unknown 但保持可用。"""
 
     async def test_a1_missing_device_unavailable_and_refresh_recovery(
         self,
@@ -589,28 +594,35 @@ class TestAlarmAvailability:
             assert _state(hass, _entity_id(hass, alarm, io_key)).state == initial
 
     @pytest.mark.parametrize("io_key", IO_KEYS, ids=IO_IDS)
-    async def test_a2_missing_device_push_recovery(
+    async def test_a2_missing_device_push_while_missing(
         self,
         hass: HomeAssistant,
         entry: ConfigEntry,
         alarm: dict[str, Any],
         io_key: str,
     ):
-        """A2 缺设备后该 IO 的逐实体推送让它恢复可用并按推送值更新（on），另一个 IO
+        """A2 缺设备后该 IO 的逐实体推送不让它恢复可用；回到设备表后它可用并按推送值更新（on），另一个 IO
         仍 unavailable。
 
-        〔配置〕entity.py 的 _handle_push 先置可用再更新；各 switch 只订阅自己的 IO。
+        〔配置〕缺设备期间的推送只更新值，设备回到表里才可用；各 switch 只订阅自己的 IO。
         """
         entity_id = _entity_id(hass, alarm, io_key)
         other_key = "P2" if io_key == "P1" else "P1"
+        before = {
+            other: hass.states.get(other).state
+            for other in [_entity_id(hass, alarm, "P1" if io_key == "P2" else "P2")]
+        }
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(hass, entry, _drop_device)
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, alarm, io_key, PUSH_ON)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
 
         assert _state(hass, entity_id).state == STATE_ON
         other_id = _entity_id(hass, alarm, other_key)
-        assert _state(hass, other_id).state == STATE_UNAVAILABLE
+        assert _state(hass, other_id).state == before[other_id]
 
     async def test_a3_missing_ios_are_unknown_and_stay_available(
         self,

@@ -89,7 +89,12 @@ from custom_components.lifesmart.core.helpers import (
     refresh_signal,
 )
 
-from ..utils.helpers import get_attached_hub, get_loaded_entry_id
+from ..utils.helpers import (
+    async_return_to_table,
+    current_table,
+    get_attached_hub,
+    get_loaded_entry_id,
+)
 
 # ============================================================================
 # === 规格基线 2.9.7、2.9.8 参数表 ===
@@ -189,7 +194,7 @@ ENTITY_IDS = [
     for devtype, domain, io_key in ENTITY_CASES
 ]
 
-# 缺设备后用来恢复可用的推送 (推送 IO 键, 推送值, 期望状态)。浮点期望按数值比较。
+# 缺设备期间发送的推送 (推送 IO 键, 推送值, 期望状态)。浮点期望按数值比较。
 AVAIL_PUSH: dict[tuple[str, str, str | None], tuple[str, dict[str, Any], Any]] = {
     (FRESH, CLIMATE_DOMAIN, None): (
         "O",
@@ -1684,7 +1689,7 @@ class TestSmartTemperatures:
 
 @pytest.mark.usefixtures("setup_integration_thermostats_2_9")
 class TestAvailability:
-    """缺设备 → 全部实体 unavailable，推送或刷新恢复；设备 data 为空 → unknown。"""
+    """缺设备 → 全部实体 unavailable，只有刷新恢复，推送不恢复；设备 data 为空 → unknown。"""
 
     @pytest.mark.parametrize("devtype", DEVTYPES, ids=DEVTYPE_IDS)
     async def test_a1_missing_device_makes_all_entities_unavailable(
@@ -1718,7 +1723,7 @@ class TestAvailability:
         AVAIL_PUSH_CASES,
         ids=ENTITY_IDS,
     )
-    async def test_a2_push_restores_only_the_pushed_entity(
+    async def test_a2_push_while_missing_only_the_pushed_entity(
         self,
         hass: HomeAssistant,
         entry: ConfigEntry,
@@ -1730,10 +1735,10 @@ class TestAvailability:
         io_data: dict[str, Any],
         expected: Any,
     ):
-        """A2 缺设备后该实体 IO 的逐实体推送让它恢复可用并按推送值更新；共用同一
+        """A2 缺设备后该实体 IO 的逐实体推送不让它恢复可用；回到设备表后它可用并按推送值更新；共用同一
         IO 的实体一起恢复，同一设备的其余实体仍为 unavailable。
 
-        〔配置〕_handle_push 先置可用再更新。
+        〔配置〕缺设备期间的推送只更新值，设备回到表里才可用。
         """
         device = _find_device(devices, devtype)
         entity_ids = {
@@ -1743,15 +1748,22 @@ class TestAvailability:
             for other_domain, other_key in SPEC_ENTITIES[devtype]
         }
         entity_id = entity_ids[(domain, io_key)]
+        before = {
+            other: hass.states.get(other).state for other in entity_ids.values()
+        }
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(hass, entry, _drop_device(devtype))
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, push_io, io_data)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
 
         _assert_state_matches(hass, entity_id, expected)
         for (_, other_key), other_id in entity_ids.items():
             restored = push_io in _entity_ios(devtype, other_key)
-            assert (_state(hass, other_id).state != STATE_UNAVAILABLE) is restored
+            if not restored:
+                assert _state(hass, other_id).state == before[other_id]
 
     @pytest.mark.parametrize("devtype", DEVTYPES, ids=DEVTYPE_IDS)
     async def test_a3_device_back_refresh_restores_all_entities(

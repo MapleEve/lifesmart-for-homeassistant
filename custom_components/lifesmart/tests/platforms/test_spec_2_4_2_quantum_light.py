@@ -67,7 +67,12 @@ from custom_components.lifesmart.core.helpers import (
 )
 from custom_components.lifesmart.core.resolver import get_device_resolver
 
-from ..utils.helpers import get_attached_hub, get_loaded_entry_id
+from ..utils.helpers import (
+    async_return_to_table,
+    current_table,
+    get_attached_hub,
+    get_loaded_entry_id,
+)
 
 # ============================================================================
 # === 规格基线 2.4.2 参数表 ===
@@ -1015,7 +1020,7 @@ class TestQuantumCommands:
 
 @pytest.mark.usefixtures("setup_integration_lights_spots_2_4_to_2_5")
 class TestQuantumAvailability:
-    """缺设备 → unavailable，刷新或推送恢复；缺 IO → unknown 但保持可用。"""
+    """缺设备 → unavailable，只有刷新恢复，推送不恢复；缺 IO → unknown 但保持可用。"""
 
     async def test_a1_missing_device_unavailable_and_refresh_recovery(
         self,
@@ -1045,7 +1050,7 @@ class TestQuantumAvailability:
         ],
         ids=["p1-signal", "p2-signal"],
     )
-    async def test_a2_missing_device_push_recovery(
+    async def test_a2_missing_device_push_while_missing(
         self,
         hass: HomeAssistant,
         setup_integration_lights_spots_2_4_to_2_5: ConfigEntry,
@@ -1053,19 +1058,22 @@ class TestQuantumAvailability:
         io_key: str,
         io_data: dict[str, Any],
     ):
-        """A2 缺设备后 P1 或 P2 任一 IO 的逐实体推送都让整机灯恢复可用并按推送值更新：
+        """A2 缺设备后 P1 或 P2 任一 IO 的逐实体推送不让整机灯恢复可用；回到设备表后整机灯可用并按推送值更新：
         P1 {0x80, 20} → off；P2 {0x81, 绿} → on、rgb (0,255,0)。
 
-        〔配置〕entity.py 的 _handle_push 先置可用再更新。
+        〔配置〕缺设备期间的推送只更新值，设备回到表里才可用。
         """
         device = _find_device(mock_light_spot_devices_2_4_to_2_5, DEVTYPE)
         entity_id = _entity_id(hass, device)
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(
             hass, setup_integration_lights_spots_2_4_to_2_5, _drop_device
         )
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, io_key, io_data)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
 
         state = _state(hass, entity_id)
         if io_key == "P1":

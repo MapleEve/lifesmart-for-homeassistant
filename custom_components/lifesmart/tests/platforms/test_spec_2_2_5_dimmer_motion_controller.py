@@ -66,7 +66,12 @@ from custom_components.lifesmart.core.helpers import (
 )
 from custom_components.lifesmart.core.resolver import get_device_resolver
 
-from ..utils.helpers import get_attached_hub, get_loaded_entry_id
+from ..utils.helpers import (
+    async_return_to_table,
+    current_table,
+    get_attached_hub,
+    get_loaded_entry_id,
+)
 
 # ============================================================================
 # === 规格基线 2.2.5 参数表 ===
@@ -767,19 +772,20 @@ class TestDimmerDeviceLevel:
         for entity_id in entity_ids:
             assert _state(hass, entity_id).state != STATE_UNAVAILABLE, entity_id
 
-    async def test_d2_missing_device_push_recovery(
+    async def test_d2_missing_device_push_while_missing(
         self,
         hass: HomeAssistant,
         setup_integration_switches_2_2_2_to_2_2_7: ConfigEntry,
         mock_switch_devices_2_2_2_to_2_2_7: list,
     ):
-        """D2 缺设备后 P1 的逐实体推送让 light 恢复可用并按推送值更新。
+        """D2 缺设备后 P1 的逐实体推送不让 light 恢复可用；回到设备表后 light 可用并按推送值更新。
 
-        〔配置〕core/entity.py 的 _handle_push 先置可用再更新。
+        〔配置〕缺设备期间的推送只更新值，设备回到表里才可用。
         """
         device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, DEVTYPE)
         entity_id = _entity_id(hass, LIGHT_DOMAIN, device, "P1")
 
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(
             hass,
             setup_integration_switches_2_2_2_to_2_2_7,
@@ -789,6 +795,8 @@ class TestDimmerDeviceLevel:
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, "P1", {"type": 0x81, "val": 64})
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
         assert state.attributes.get(ATTR_BRIGHTNESS) == 64

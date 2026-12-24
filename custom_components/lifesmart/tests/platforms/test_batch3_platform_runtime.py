@@ -322,7 +322,7 @@ class TestBatch3ClimateRuntime:
         assert climate.hvac_mode == HVACMode.AUTO
 
         climate._handle_push("P1", {"type": CMD_TYPE_OFF, "val": 0})
-        assert climate.available is True
+        assert climate.available is False
         assert climate.hvac_mode == HVACMode.OFF
 
 
@@ -547,7 +547,7 @@ class TestBatch3LightRuntime:
         assert light.available is False
 
         light._handle_push(light_io, {"type": CMD_TYPE_ON, "val": 1})
-        assert light.available is True
+        assert light.available is False
         assert light.is_on is True
 
 

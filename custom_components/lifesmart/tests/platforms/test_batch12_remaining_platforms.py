@@ -323,9 +323,9 @@ class TestBatch12EventRuntime:
         assert event.async_write_ha_state.call_count == 3
         assert event._trigger_event.call_count == 3
 
-        # 设备缺失后，该 IO 的推送恢复可用并照常触发。
+        # 设备缺失后，该 IO 的推送照常触发，但不恢复可用。
         event._handle_push("B", {**flat, "val": 1})
-        assert event.available is True
+        assert event.available is False
         assert event._trigger_event.call_count == 4
 
     @pytest.mark.asyncio

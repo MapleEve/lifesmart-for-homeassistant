@@ -68,7 +68,13 @@ from custom_components.lifesmart.core.helpers import (
     refresh_signal,
 )
 
-from ..utils.helpers import create_mock_hub, get_attached_hub, get_loaded_entry_id
+from ..utils.helpers import (
+    async_return_to_table,
+    create_mock_hub,
+    current_table,
+    get_attached_hub,
+    get_loaded_entry_id,
+)
 from ..utils.typed_factories import create_controller_v_485_p
 
 # ============================================================================
@@ -261,7 +267,7 @@ PARITY_CASES = [
 ]
 PARITY_IDS = ["type-0x81", "type-0x80", "odd-val-0", "even-val-1"]
 
-# 缺设备后用来恢复可用的推送。〔配置〕entity.py 的 _handle_push 先置可用再更新。
+# 缺设备期间发送的推送。〔配置〕缺设备期间的推送只更新值，设备回到表里才可用。
 PUSH_ON = {"type": TYPE_ON, "val": 1}
 PUSH_VALUE = {"v": 9.5}
 
@@ -1074,13 +1080,13 @@ class TestRs485Switches:
 
 
 # ============================================================================
-# === 可用性：缺设备 → unavailable，刷新或推送恢复 ===
+# === 可用性：缺设备 → unavailable，只有刷新恢复，推送不恢复 ===
 # ============================================================================
 
 
 @pytest.mark.usefixtures("setup_integration_controllers_2_10_to_2_12")
 class TestAvailability:
-    """缺设备 → 该设备的实体 unavailable，刷新或推送恢复。"""
+    """缺设备 → 该设备的实体 unavailable，只有刷新恢复，推送不恢复。"""
 
     @pytest.mark.parametrize(
         ("me", "domain", "io_key", "initial"), ENTITIES, ids=ENTITY_IDS
@@ -1109,7 +1115,7 @@ class TestAvailability:
         _assert_state_matches(hass, entity_id, initial)
 
     @pytest.mark.parametrize(("me", "domain", "io_key"), ENTITY_KEYS, ids=ENTITY_IDS)
-    async def test_a2_missing_device_push_recovery(
+    async def test_a2_missing_device_push_while_missing(
         self,
         hass: HomeAssistant,
         entry: ConfigEntry,
@@ -1118,18 +1124,21 @@ class TestAvailability:
         domain: str,
         io_key: str,
     ):
-        """A2 缺设备后该 IO 的逐实体推送让实体恢复可用并按推送值更新：switch 推送
+        """A2 缺设备后该 IO 的逐实体推送不让实体恢复可用；回到设备表后实体可用并按推送值更新：switch 推送
         type 0x81 → on，sensor 推送 {v 9.5} → 9.5。
 
-        〔配置〕entity.py 的 _handle_push 先置可用再更新。
+        〔配置〕缺设备期间的推送只更新值，设备回到表里才可用。
         """
         device = _find_device(devices, me)
         entity_id = _entity_id(hass, domain, device, io_key)
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(hass, entry, _drop_device(me))
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         if domain == SWITCH_DOMAIN:
             await _push_entity_update(hass, device, io_key, PUSH_ON)
+            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+            await async_return_to_table(hass, table)
             assert _state(hass, entity_id).state == STATE_ON
         else:
             await _push_entity_update(hass, device, io_key, PUSH_VALUE)

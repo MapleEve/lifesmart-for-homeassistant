@@ -2,9 +2,9 @@
 
 - `LifeSmartEntity`：命名方式、entry、hub、客户端与统一命令入口。
 - `LifeSmartDeviceEntity`：绑定网关子设备；一个描述可含一个或多个 IO，按 IO 订阅
-  推送并响应全局刷新（两者只收所属 entry 的信号），设备缺失时不可用、IO 缺失时值为
-  None 且保持可用。
-- 本地连接断开期间全部实体不可用，由 hub 统一给出，重连并取到设备表后恢复。
+  推送并响应全局刷新（两者只收所属 entry 的信号），IO 缺失时值为 None 且保持可用。
+- 子设备实体是否可用只由 hub.device_available 给出；不可用期间收到的推送照常更新
+  实体的值。
 - `build_command`：各平台共用的命令构造与校验。
 - 配置写入：`type_from_state` 命令的 type 取该 IO 当前上报值，位段写入以当前 val 为
   底，只改目标位段；两者未知时抛 ServiceValidationError，不下发。同一 IO 被多个实体
@@ -304,17 +304,19 @@ class LifeSmartDeviceEntity(LifeSmartEntity):
 
     @callback
     def _handle_push(self, io_key: str, io: dict[str, Any]) -> None:
-        self._attr_available = True
         self._update_from_push(io_key, io)
         self.async_write_ha_state()
 
     @callback
-    def _handle_refresh(self) -> None:
-        device = self._hub.get_device(self._agt, self._me)
-        self._attr_available = device is not None
-        if device is not None:
+    def _handle_refresh(self, reread: bool = True) -> None:
+        """reread 为假时只是可用性变了，实体的值保持不动。"""
+        if reread and (device := self._hub.get_device(self._agt, self._me)):
             self._update_from_device(device)
         self.async_write_ha_state()
+
+    @property
+    def available(self) -> bool:
+        return self._hub.device_available(self._agt, self._me)
 
     def _io_value(self, io_key: str, raw: dict[str, Any] | None) -> Any:
         """raw 为 None（数据中没有该 IO）时返回 None；否则经 process_io_data。"""

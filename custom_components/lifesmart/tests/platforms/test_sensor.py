@@ -45,14 +45,16 @@ from custom_components.lifesmart.sensor import (
 
 from ..utils.constants import TEST_HUB_IDS
 from ..utils.helpers import (
+    async_return_to_table,
     create_mock_hub,
-    get_attached_hub,
+    current_table,
     filter_devices_by_hub,
+    get_attached_hub,
     get_hub_id,
+    get_loaded_entry_id,
     group_devices_by_hub,
     patched_hub_setup,
     validate_device_data,
-    get_loaded_entry_id,
 )
 from ..utils.typed_factories import create_mock_config_data, create_power_meter_plug
 
@@ -663,14 +665,15 @@ class TestSensorA33Contracts:
             assert hass.states.get(entity_id).state == STATE_UNKNOWN
 
     @pytest.mark.asyncio
-    async def test_push_restores_sensor_availability_after_missing_device(
+    async def test_push_while_missing_keeps_sensor_unavailable(
         self, hass: HomeAssistant
     ):
-        """设备缺失致不可用后，该 IO 的推送让实体恢复可用并带上新值。"""
+        """设备缺失致不可用后，该 IO 的推送不让实体恢复可用；回到设备表后实体可用并带上新值。"""
         device = _device_by_me("SL_SC_THL")
 
         async with _a33_loaded_entry(hass, [device]) as (_, get_devices):
             entity_id = _a33_entity_id(hass, device, "T")
+            table = current_table(hass)
             get_devices.return_value = []
             await _a33_refresh(hass)
             assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
@@ -683,6 +686,8 @@ class TestSensorA33Contracts:
                 {"val": 245},
             )
             await hass.async_block_till_done()
+            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+            await async_return_to_table(hass, table)
             assert float(hass.states.get(entity_id).state) == 24.5
 
     @pytest.mark.asyncio

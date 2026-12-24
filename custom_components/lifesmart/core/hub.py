@@ -6,8 +6,11 @@
 - 推送分发：把云端 WebSocket 与本地连接收到的设备状态推送按实体信号分发，
   按 entry 选项过滤设备与网关、识别 AI 事件；刷新与推送信号都带 entry_id，
   多个 entry 并存时互不影响。
-- 可用性：本地连接断开时实体不可用，重连并取到设备表后恢复；云端刷新失败时沿用
-  上一次设备表。
+- 可用性：由 device_available 一处计算，设备在表里、设备在线、所属网关在线、通道
+  能取数四者都满足才可用。设备表的 stat 为 0 表示设备离线；网关离线只由推送给出，
+  每次取到设备表时清除。本地连接断开时实体不可用；云端刷新失败时沿用上一次设备表。
+- idx 为 s 的推送（云平台服务接口 PDF p122-125）：上下线立即改可用性，上线后补一次
+  全量刷新；设备、网关的增删与全量同步触发刷新；同一批事件合并为一次。
 - 后台任务：定时刷新、云端 WebSocket 状态管理器（LifeSmartStateManager）与本地连接任务
   都绑定在 entry 上，随卸载或 setup 失败一起取消。
 """
@@ -97,6 +100,14 @@ _LOGGER = get_logger(__name__)
 # 设备 IO 与推送中表示取值的字段（云平台服务接口 PDF p123）；valts 是取值的时间
 _IO_VALUE_KEYS = frozenset({"type", "val", "v", "valts"})
 
+# 设备表的在线状态字段：0 离线、1 在线（云平台服务接口 PDF p20）
+_STAT_KEY = "stat"
+# 非 IO 事件的 idx；没有 info 时是上下线，v 为 1 上线、2 离线（PDF p122-125）
+_EVENT_IDX = "s"
+_ONLINE_VALUE, _OFFLINE_VALUE = 1, 2
+# 收到上线、增删、全量同步后等这么久再取设备表，期间的同类事件合并为一次
+_EVENT_REFRESH_DELAY = 5
+
 
 def _error_code(code: Any) -> int | None:
     """把服务端给出的 code 整理为整数；数字字符串换成整数，其他类型为 None。"""
@@ -165,10 +176,10 @@ def _merge_pushes(
     devices: list[dict[str, Any]],
     pushes: dict[tuple[str, str], dict[str, dict[str, Any]]],
 ) -> list[dict[str, Any]]:
-    """把请求期间收到的 IO 推送合并进全量快照，返回新的设备表。
+    """把请求期间收到的 IO 与上下线推送合并进全量快照，返回新的设备表。
 
     推送给出的取值（见 _IO_VALUE_KEYS）整组替换快照中的旧值，其余字段（如 name）保留。
-    快照中没有的设备不补。
+    上下线推送改写设备的 stat。快照中没有的设备不补。
     """
     if not pushes:
         return devices
@@ -177,7 +188,11 @@ def _merge_pushes(
         ios = pushes.get((device.get(HUB_ID_KEY), device.get(DEVICE_ID_KEY)))
         if ios:
             data = dict(device.get(DEVICE_DATA_KEY) or {})
+            state = None
             for idx, push in ios.items():
+                if idx == _EVENT_IDX:
+                    state = int(push.get("v") == _ONLINE_VALUE)
+                    continue
                 old = data.get(idx)
                 kept = old if isinstance(old, dict) else {}
                 data[idx] = {
@@ -185,6 +200,8 @@ def _merge_pushes(
                     **{k: v for k, v in push.items() if k in _IO_VALUE_KEYS},
                 }
             device = {**device, DEVICE_DATA_KEY: data}
+            if state is not None:
+                device[_STAT_KEY] = state
         merged.append(device)
     return merged
 
@@ -266,8 +283,15 @@ class LifeSmartHub:
 
         # 能否取到数据：只有本地连接会改变它
         self._connected = True
-        # 本地条目加载时设备表里的设备，用来认出之后新增的设备
+        # 加载时设备表里的设备，用来认出之后新增的设备
         self._loaded_devices: Optional[set[tuple[str, str, str]]] = None
+        # 云端收到过设备或网关的添加、全量同步：之后的刷新要对照出新增设备
+        self._watch_additions = False
+        # 推送报告离线的网关
+        self._offline_hubs: set[str] = set()
+        # 上线、增删事件要求的刷新
+        self._event_refresh_wanted = False
+        self._event_refresh_task: Optional[asyncio.Task] = None
         # 建实体时各通用控制器的工作模式，用来认出之后的切换
         self._work_modes: dict[tuple[str, str], int] = {}
         # 本实例已安排过重载，之后的变化由重载后的新实例处理
@@ -388,6 +412,7 @@ class LifeSmartHub:
 
             # 获取设备列表
             self.devices = await self.client.async_get_all_devices()
+            self._loaded_devices = self._device_keys()
             return auth_response
 
         except (LifeSmartAPIError, TimeoutError) as err:
@@ -825,8 +850,16 @@ class LifeSmartHub:
                 return True
             self._applied_refresh_seq = seq
             self.devices = _merge_pushes(new_devices, pushes)
+            # 上线推送可能丢失：网关状态以这次取到的表为准，只保留请求期间报告的离线
+            self._offline_hubs = {
+                agt
+                for (agt, me), ios in pushes.items()
+                if not me and ios.get(_EVENT_IDX, {}).get("v") == _OFFLINE_VALUE
+            }
             async_dispatcher_send(self.hass, refresh_signal(self.config_entry.entry_id))
             self._reload_for_changed_modes()
+            if self._watch_additions:
+                self._reload_for_added_devices()
             _LOGGER.debug("全局设备数据刷新完成。")
             return True
         except LifeSmartAPIError as e:
@@ -868,9 +901,10 @@ class LifeSmartHub:
         if self._should_filter_device(device_id, hub_id):
             return
 
-        # 处理特殊子设备（AI事件）
-        if sub_device_key == "s":
+        # 非 IO 事件：AI、上下线、增删等
+        if sub_device_key == _EVENT_IDX:
             self._handle_ai_event(data, device_id, hub_id)
+            self._handle_device_event(data, device_type, hub_id, device_id)
             return
 
         for pushes in self._pending_refreshes.values():
@@ -884,6 +918,65 @@ class LifeSmartHub:
 
         if sub_device_key == "P1":
             self._reload_if_mode_changed(hub_id, device_id, data)
+
+    @callback
+    def _handle_device_event(
+        self, data: dict, device_type: Any, hub_id: str, device_id: str
+    ) -> None:
+        """上下线与增删、全量同步事件；AI、安防与改名事件不处理。
+
+        devtype 为 agt 的事件是网关级的，没有设备号（PDF p122-125）。
+        """
+        if not hub_id or device_type in ("ai", "elog"):
+            return
+        if (info := data.get("info")) is not None:
+            if info in ("add", "del", "full"):
+                if info != "del":
+                    self._watch_additions = True
+                self._request_refresh()
+            return
+
+        value = data.get("v")
+        if value not in (_ONLINE_VALUE, _OFFLINE_VALUE):
+            return
+        online = value == _ONLINE_VALUE
+        if device_type == "agt":
+            device_id = ""
+            if online:
+                self._offline_hubs.discard(hub_id)
+            else:
+                self._offline_hubs.add(hub_id)
+        elif not device_id:
+            return
+        elif (device := self.get_device(hub_id, device_id)) is not None:
+            device[_STAT_KEY] = int(online)
+
+        for pushes in self._pending_refreshes.values():
+            pushes.setdefault((hub_id, device_id), {})[_EVENT_IDX] = data
+        # 只让实体按新状态重写，不回读设备表：表里的取值可能比推送给实体的旧
+        async_dispatcher_send(
+            self.hass, refresh_signal(self.config_entry.entry_id), False
+        )
+        if online:
+            self._request_refresh()
+
+    @callback
+    def _request_refresh(self) -> None:
+        """安排一次全量刷新；开始取表之前的多次请求只取一次。"""
+        self._event_refresh_wanted = True
+        if self._event_refresh_task is None or self._event_refresh_task.done():
+            self._event_refresh_task = self.config_entry.async_create_background_task(
+                self.hass,
+                self._async_refresh_for_events(),
+                name=f"lifesmart_event_refresh_{self.config_entry.entry_id}",
+            )
+
+    async def _async_refresh_for_events(self) -> None:
+        """执行事件要求的刷新；取表期间又有事件时再取一次。失败留给定时刷新。"""
+        while self._event_refresh_wanted:
+            await asyncio.sleep(_EVENT_REFRESH_DELAY)
+            self._event_refresh_wanted = False
+            await self._async_periodic_refresh()
 
     def _should_filter_device(self, device_id: str, hub_id: str) -> bool:
         """检查设备是否应被过滤。
@@ -931,6 +1024,13 @@ class LifeSmartHub:
     def available(self) -> bool:
         """能否取到数据；为 False 时本条目的实体全部不可用。"""
         return self._connected
+
+    def device_available(self, agt: str, me: str) -> bool:
+        """子设备实体是否可用；设备表没有 stat 时按在线。"""
+        if not self.available or agt in self._offline_hubs:
+            return False
+        device = self.get_device(agt, me)
+        return device is not None and device.get(_STAT_KEY) != 0
 
     # 便利方法，供平台实体使用
     def get_devices(self) -> list[dict]:

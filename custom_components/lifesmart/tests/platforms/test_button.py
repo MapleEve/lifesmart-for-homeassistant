@@ -37,6 +37,8 @@ from custom_components.lifesmart.core.helpers import (
     refresh_signal,
 )
 from custom_components.lifesmart.tests.utils.helpers import (
+    async_return_to_table,
+    current_table,
     get_loaded_entry_id,
     patched_hub_setup,
     resolve_test_io_command,
@@ -264,16 +266,17 @@ class TestButtonA34Contracts:
             assert len(flows) == (1 if reauth else 0)
 
     @pytest.mark.asyncio
-    async def test_missing_device_is_unavailable_and_push_restores(
+    async def test_missing_device_stays_unavailable_after_push(
         self, hass: HomeAssistant
     ):
-        """T3：设备缺失致不可用；该 IO 的推送让实体恢复可用。"""
+        """T3：设备缺失致不可用；该 IO 的推送不让实体恢复可用；回到设备表后实体可用。"""
         device = _a34_nine_way()
 
         async with _a34_loaded_entry(hass, [device]) as (_, get_devices):
             entity_id = _a34_entity_id(hass, device, "P1")
             assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
 
+            table = current_table(hass)
             get_devices.return_value = []
             await _a34_refresh(hass)
             assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
@@ -287,6 +290,8 @@ class TestButtonA34Contracts:
                 {"type": 0x81, "val": 1},
             )
             await hass.async_block_till_done()
+            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+            await async_return_to_table(hass, table)
             assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
 
     @pytest.mark.asyncio

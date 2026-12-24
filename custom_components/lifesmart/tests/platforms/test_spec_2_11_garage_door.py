@@ -68,7 +68,12 @@ from custom_components.lifesmart.core.helpers import (
     refresh_signal,
 )
 
-from ..utils.helpers import get_attached_hub, get_loaded_entry_id
+from ..utils.helpers import (
+    async_return_to_table,
+    current_table,
+    get_attached_hub,
+    get_loaded_entry_id,
+)
 
 # ============================================================================
 # === 规格基线 2.11 参数表 ===
@@ -723,7 +728,7 @@ class TestGarageCommands:
 
 @pytest.mark.usefixtures("setup_integration_controllers_2_10_to_2_12")
 class TestGarageAvailability:
-    """缺设备 → unavailable，刷新或推送恢复；缺 P2 → unknown 但保持可用。"""
+    """缺设备 → unavailable，只有刷新恢复，推送不恢复；缺 P2 → unknown 但保持可用。"""
 
     async def test_a1_missing_device_unavailable_and_refresh_recovery(
         self,
@@ -752,44 +757,57 @@ class TestGarageAvailability:
             assert state.state == CoverState.CLOSED
             assert state.attributes.get(ATTR_CURRENT_POSITION) == 0
 
-    async def test_a2_missing_device_p2_push_recovers_cover(
+    async def test_a2_missing_device_p2_push_while_missing_cover(
         self, hass: HomeAssistant, entry: ConfigEntry, garage: dict[str, Any]
     ):
-        """A2 缺设备后 P2 的逐实体推送让 cover.P2 恢复可用并按推送值更新
+        """A2 缺设备后 P2 的逐实体推送不让 cover.P2 恢复可用；回到设备表后 cover.P2 可用并按推送值更新
         （正在开、位置 50），light.P1 仍 unavailable。
 
-        〔配置〕entity.py 的 _handle_push 先置可用再更新；cover 订阅 P2 与 P3 的信号，
+        〔配置〕缺设备期间的推送只更新值，设备回到表里才可用；cover 订阅 P2 与 P3 的信号，
         light 只订阅 P1。
         """
         light_id = _entity_id(hass, LIGHT_DOMAIN, garage, "P1")
         cover_ids = [_entity_id(hass, COVER_DOMAIN, garage, key) for key in COVER_KEYS]
+        before = {
+            other: hass.states.get(other).state for other in [light_id]
+        }
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(hass, entry, _drop_device)
 
         await _push_entity_update(hass, garage, "P2", {"type": 0x81, "val": 50 | 0x80})
+        for entity_id in cover_ids:
+            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
 
         for entity_id in cover_ids:
             state = _state(hass, entity_id)
             assert state.state == CoverState.OPENING
             assert state.attributes.get(ATTR_CURRENT_POSITION) == 50
-        assert _state(hass, light_id).state == STATE_UNAVAILABLE
+        assert _state(hass, light_id).state == before[light_id]
 
-    async def test_a3_missing_device_p1_push_recovers_light(
+    async def test_a3_missing_device_p1_push_while_missing_light(
         self, hass: HomeAssistant, entry: ConfigEntry, garage: dict[str, Any]
     ):
-        """A3 缺设备后 P1 的逐实体推送让 light.P1 恢复可用并按推送值更新（on），
+        """A3 缺设备后 P1 的逐实体推送不让 light.P1 恢复可用；回到设备表后 light.P1 可用并按推送值更新（on），
         cover 仍 unavailable。
 
-        〔配置〕entity.py 的 _handle_push 先置可用再更新。
+        〔配置〕缺设备期间的推送只更新值，设备回到表里才可用。
         """
         light_id = _entity_id(hass, LIGHT_DOMAIN, garage, "P1")
         cover_ids = [_entity_id(hass, COVER_DOMAIN, garage, key) for key in COVER_KEYS]
+        before = {
+            other: hass.states.get(other).state for other in cover_ids
+        }
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(hass, entry, _drop_device)
 
         await _push_entity_update(hass, garage, "P1", {"type": TYPE_ON, "val": 1})
+        assert hass.states.get(light_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
 
         assert _state(hass, light_id).state == STATE_ON
         for entity_id in cover_ids:
-            assert _state(hass, entity_id).state == STATE_UNAVAILABLE
+            assert _state(hass, entity_id).state == before[entity_id]
 
     async def test_a4_missing_p2_is_unknown_and_stays_available(
         self,

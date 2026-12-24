@@ -59,7 +59,12 @@ from custom_components.lifesmart.core.helpers import (
 )
 from custom_components.lifesmart.core.resolver import get_device_resolver
 
-from ..utils.helpers import get_attached_hub, get_loaded_entry_id
+from ..utils.helpers import (
+    async_return_to_table,
+    current_table,
+    get_attached_hub,
+    get_loaded_entry_id,
+)
 
 # ============================================================================
 # === 规格基线 2.2.3 参数表 ===
@@ -370,9 +375,9 @@ class TestSwitchControllerS:
         setup_integration_switches_2_2_2_to_2_2_7: ConfigEntry,
         mock_switch_devices_2_2_2_to_2_2_7: list,
     ):
-        """S6 缺设备 → unavailable；表恢复后全局刷新 → on；再缺设备后推送 → 恢复。
+        """S6 缺设备 → unavailable；表恢复后全局刷新 → on；再缺设备后推送 → 仍不可用，回到表里后带着推送值。
 
-        〔配置〕设备缺失即不可用，刷新与逐实体推送均可恢复。
+        〔配置〕设备缺失即不可用，推送不恢复，回到设备表后恢复。
         """
         device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, "SL_S")
         entity_id = _entity_id(hass, SWITCH_DOMAIN, device, "P2")
@@ -386,12 +391,15 @@ class TestSwitchControllerS:
         await _refresh_with_table(hass, entry, mock_switch_devices_2_2_2_to_2_2_7)
         assert _state(hass, entity_id).state == STATE_ON
 
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(
             hass, entry, mock_switch_devices_2_2_2_to_2_2_7, _drop_device("SL_S")
         )
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, "P2", {"type": 0x80, "val": 0})
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
         assert _state(hass, entity_id).state == STATE_OFF
 
     async def test_s7_registry_and_name(
@@ -634,9 +642,9 @@ class TestDimmableSwitchControllerSPWM:
         setup_integration_switches_2_2_2_to_2_2_7: ConfigEntry,
         mock_switch_devices_2_2_2_to_2_2_7: list,
     ):
-        """P9 缺设备 → unavailable；表恢复后全局刷新 → on；再缺设备后推送 → 恢复。
+        """P9 缺设备 → unavailable；表恢复后全局刷新 → on；再缺设备后推送 → 仍不可用，回到表里后带着推送值。
 
-        〔配置〕设备缺失即不可用，刷新与逐实体推送均可恢复。
+        〔配置〕设备缺失即不可用，推送不恢复，回到设备表后恢复。
         """
         device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, "SL_SPWM")
         entity_id = _entity_id(hass, LIGHT_DOMAIN, device, "P1")
@@ -650,12 +658,15 @@ class TestDimmableSwitchControllerSPWM:
         await _refresh_with_table(hass, entry, mock_switch_devices_2_2_2_to_2_2_7)
         assert _state(hass, entity_id).state == STATE_ON
 
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(
             hass, entry, mock_switch_devices_2_2_2_to_2_2_7, _drop_device("SL_SPWM")
         )
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, "P1", {"type": 0x81, "val": 64})
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
         assert state.attributes.get(ATTR_BRIGHTNESS) == 64
@@ -888,7 +899,7 @@ class TestNineSwitchControllerPSW:
         sub_key: str,
     ):
         """W8 缺设备 → switch 与 button 均 unavailable；表恢复后全局刷新 → switch
-        回到工厂状态；再缺设备后推送 → switch 恢复。〔配置〕。"""
+        回到工厂状态；再缺设备后推送 → 仍不可用，回到表里后 switch 带着推送值。〔配置〕。"""
         device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, "SL_P_SW")
         switch_id = _entity_id(hass, SWITCH_DOMAIN, device, sub_key)
         button_id = _entity_id(hass, BUTTON_DOMAIN, device, sub_key)
@@ -904,12 +915,15 @@ class TestNineSwitchControllerPSW:
         expected = STATE_ON if int(sub_key[1:]) % 2 == 1 else STATE_OFF
         assert _state(hass, switch_id).state == expected
 
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(
             hass, entry, mock_switch_devices_2_2_2_to_2_2_7, _drop_device("SL_P_SW")
         )
         assert _state(hass, switch_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, sub_key, {"type": 0x81, "val": 1})
+        assert hass.states.get(switch_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
         assert _state(hass, switch_id).state == STATE_ON
 
     async def test_w9_registry_and_name(

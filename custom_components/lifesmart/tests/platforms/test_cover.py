@@ -59,7 +59,13 @@ from custom_components.lifesmart.cover import (
     LifeSmartCoverEntityDescription,
     build_cover_description,
 )
-from ..utils.helpers import get_hub_id, get_loaded_entry_id, patched_hub_setup
+from ..utils.helpers import (
+    async_return_to_table,
+    current_table,
+    get_hub_id,
+    get_loaded_entry_id,
+    patched_hub_setup,
+)
 from ..utils.typed_factories import create_gen2_devices, create_mock_config_data
 
 _ENTRY_ID = "cover_a36_entry"
@@ -971,19 +977,22 @@ class TestCoverIntegrationContracts:
             assert after.attributes[ATTR_CURRENT_POSITION] == 100
 
     @pytest.mark.asyncio
-    async def test_missing_device_is_unavailable_and_push_restores(
+    async def test_missing_device_stays_unavailable_after_push(
         self, hass: HomeAssistant
     ):
-        """T3：设备缺失致不可用；该 IO 的推送让实体恢复可用并带上新状态。"""
+        """T3：设备缺失致不可用；该 IO 的推送不让实体恢复可用；回到设备表后实体可用并带上新状态。"""
         device = _dooya()
 
         async with _loaded_entry(hass, [device]) as (_, get_devices):
             entity_id = _entity_id(hass, device, "P1")
+            table = current_table(hass)
             get_devices.return_value = []
             await _refresh(hass)
             assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
             await _push(hass, device, "P1", {"type": CMD_TYPE_OFF, "val": 0})
+            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+            await async_return_to_table(hass, table)
             assert hass.states.get(entity_id).state == CoverState.CLOSED
 
     @pytest.mark.asyncio

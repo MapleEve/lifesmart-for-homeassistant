@@ -49,7 +49,12 @@ from custom_components.lifesmart.core.helpers import (
     refresh_signal,
 )
 
-from ..utils.helpers import get_attached_hub, get_loaded_entry_id
+from ..utils.helpers import (
+    async_return_to_table,
+    current_table,
+    get_attached_hub,
+    get_loaded_entry_id,
+)
 
 # ============================================================================
 # === 规格基线 2.6.1 参数表 ===
@@ -842,7 +847,7 @@ class TestGuardBattery:
 # ============================================================================
 
 
-# 推送恢复用例：(devtype, domain, IO 键, 推送值, 期望状态)。门禁 G 推送与工厂相反
+# 缺设备推送用例：(devtype, domain, IO 键, 推送值, 期望状态)。门禁 G 推送与工厂相反
 # 的值，B、AXS 推送有动作，P1、P2 推送奇数 type，电量推送 v 33。
 PUSH_CASES = [
     ("SL_SC_G", BINARY_SENSOR_DOMAIN, "G", {"val": 1}, STATE_OFF),
@@ -871,7 +876,7 @@ AVAILABILITY_IDS = [
 
 @pytest.mark.usefixtures("setup_integration_sensors_2_6_1_to_2_6_6")
 class TestGuardAvailability:
-    """缺设备 → unavailable，刷新或推送恢复；缺 IO → unknown 但保持可用。"""
+    """缺设备 → unavailable，只有刷新恢复，推送不恢复；缺 IO → unknown 但保持可用。"""
 
     @pytest.mark.parametrize(
         ("devtype", "domain", "io_key"), AVAILABILITY_CASES, ids=AVAILABILITY_IDS
@@ -903,7 +908,7 @@ class TestGuardAvailability:
         PUSH_CASES,
         ids=AVAILABILITY_IDS,
     )
-    async def test_a2_missing_device_push_recovery(
+    async def test_a2_missing_device_push_while_missing(
         self,
         hass: HomeAssistant,
         entry: ConfigEntry,
@@ -914,17 +919,20 @@ class TestGuardAvailability:
         io_data: dict[str, Any],
         expected_state: str,
     ):
-        """A2 缺设备后该实体 IO 的逐实体推送让它恢复可用并按推送值更新（binary_sensor
+        """A2 缺设备后该实体 IO 的逐实体推送不让它恢复可用；回到设备表后它可用并按推送值更新（binary_sensor
         为推送值对应的 on 或 off，sensor 为 33）。
 
-        〔配置〕_handle_push 先置可用再更新。
+        〔配置〕缺设备期间的推送只更新值，设备回到表里才可用。
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, domain, device, io_key)
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(hass, entry, _drop_device(devtype))
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, io_key, io_data)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
 
         actual = _state(hass, entity_id).state
         if domain == SENSOR_DOMAIN:

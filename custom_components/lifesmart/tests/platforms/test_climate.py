@@ -73,7 +73,13 @@ from custom_components.lifesmart.core.helpers import (
     refresh_signal,
 )
 from custom_components.lifesmart.core.resolver import get_device_resolver
-from ..utils.helpers import get_hub_id, get_loaded_entry_id, patched_hub_setup
+from ..utils.helpers import (
+    async_return_to_table,
+    current_table,
+    get_hub_id,
+    get_loaded_entry_id,
+    patched_hub_setup,
+)
 from ..utils.typed_factories import (
     create_gen2_devices,
     create_mock_config_data,
@@ -1779,7 +1785,7 @@ class TestClimateIntegrationContracts:
             assert hass.states.get(entity_id).state == before.state
 
     @pytest.mark.asyncio
-    async def test_missing_device_is_unavailable_and_push_restores(
+    async def test_missing_device_stays_unavailable_after_push(
         self, hass: HomeAssistant
     ):
         """T3：设备缺失致不可用；任一订阅 IO 的推送恢复可用，含传感器 IO 的当前温度。"""
@@ -1789,11 +1795,14 @@ class TestClimateIntegrationContracts:
             entity_id = _entity_id(hass, device)
             assert hass.states.get(entity_id).attributes["current_temperature"] == 21.5
 
+            table = current_table(hass)
             get_devices.return_value = []
             await _refresh(hass)
             assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
             await _push(hass, device, "P4", {"v": 19.0, "val": 190})
+            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+            await async_return_to_table(hass, table)
             state = hass.states.get(entity_id)
             assert state.state == HVACMode.AUTO
             assert state.attributes["current_temperature"] == 19.0

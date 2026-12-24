@@ -53,7 +53,12 @@ from custom_components.lifesmart.core.helpers import (
 )
 from custom_components.lifesmart.core.resolver import get_device_resolver
 
-from ..utils.helpers import get_attached_hub, get_loaded_entry_id
+from ..utils.helpers import (
+    async_return_to_table,
+    current_table,
+    get_attached_hub,
+    get_loaded_entry_id,
+)
 
 # ============================================================================
 # === 规格基线 2.2.14 参数表 ===
@@ -397,7 +402,7 @@ class TestScenePanelSwitchIO:
 
 @pytest.mark.usefixtures("setup_integration_switches_2_2_8_to_2_2_14")
 class TestScenePanelAvailability:
-    """缺设备 → unavailable，刷新或推送恢复；缺 IO → unknown 但保持可用。"""
+    """缺设备 → unavailable，只有刷新恢复，推送不恢复；缺 IO → unknown 但保持可用。"""
 
     async def test_a1_missing_device_makes_all_switches_unavailable(
         self,
@@ -424,7 +429,7 @@ class TestScenePanelAvailability:
             _assert_factory_state(hass, domain, entity_id, sub_key)
 
     @pytest.mark.parametrize(("domain", "sub_key"), ALL_IOS, ids=ALL_IO_IDS)
-    async def test_a2_missing_device_push_recovery(
+    async def test_a2_missing_device_push_while_missing(
         self,
         hass: HomeAssistant,
         setup_integration_switches_2_2_8_to_2_2_14: ConfigEntry,
@@ -432,19 +437,22 @@ class TestScenePanelAvailability:
         domain: str,
         sub_key: str,
     ):
-        """A2 缺设备后该 IO 的逐实体推送让实体恢复可用并按推送值更新。
+        """A2 缺设备后该 IO 的逐实体推送不让实体恢复可用；回到设备表后实体可用并按推送值更新。
 
-        〔配置〕entity.py 的 _handle_push 先置可用再更新。
+        〔配置〕缺设备期间的推送只更新值，设备回到表里才可用。
         """
         device = _find_device(mock_switch_devices_2_2_8_to_2_2_14)
         entity_id = _entity_id(hass, domain, device, sub_key)
 
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(
             hass, setup_integration_switches_2_2_8_to_2_2_14, _drop_device
         )
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, sub_key, {"type": 0x81, "val": 0})
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
         assert _state(hass, entity_id).state == STATE_ON
 
     @pytest.mark.parametrize(("domain", "sub_key"), ALL_IOS, ids=ALL_IO_IDS)
