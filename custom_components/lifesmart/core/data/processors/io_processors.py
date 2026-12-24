@@ -18,7 +18,11 @@ import datetime
 from abc import ABC, abstractmethod
 from typing import Any, Optional
 
-from .logic_processors import process_io_data, get_processor_registry
+from .logic_processors import (
+    _coerce_optional_int,
+    process_io_data,
+    get_processor_registry,
+)
 from ...const import (
     UNLOCK_METHOD,
 )
@@ -82,7 +86,9 @@ class DoorLockAttributeGenerator(AttributeGenerator):
         self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
     ) -> dict[str, Any]:
         """生成门锁事件属性"""
-        val = raw_data.get("val")
+        # 外部数据：非数字的 val、valts 按未知处理，不能让属性生成抛错
+        val = _coerce_optional_int(raw_data.get("val"))
+        valts = raw_data.get("valts", 0)
 
         # 从配置获取属性字段映射
         attr_config = io_config.get("attribute_config", {})
@@ -106,10 +112,12 @@ class DoorLockAttributeGenerator(AttributeGenerator):
             ): current_state,
             attr_config.get(
                 "last_updated_field", "last_updated"
-            ): datetime.datetime.fromtimestamp(
-                raw_data.get("valts", 0) / 1000
-            ).strftime(
-                "%Y-%m-%d %H:%M:%S"
+            ): (
+                datetime.datetime.fromtimestamp(valts / 1000).strftime(
+                    "%Y-%m-%d %H:%M:%S"
+                )
+                if type(valts) in (int, float)
+                else None
             ),
         }
 
@@ -161,7 +169,8 @@ class BitmaskAlarmAttributeGenerator(AttributeGenerator):
         self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
     ) -> dict[str, Any]:
         """生成位运算告警属性"""
-        val = raw_data.get("val")
+        # 与状态处理器同样归一：非数字时各告警位为未知
+        val = _coerce_optional_int(raw_data.get("val"))
         attr_config = io_config.get("attribute_config", {})
 
         # 可配置的位字段映射

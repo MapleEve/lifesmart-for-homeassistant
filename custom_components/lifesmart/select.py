@@ -28,10 +28,10 @@ from .entity import (
     LifeSmartIO,
     bit_field,
     build_command,
-    io_int,
     match_value_range,
     parse_value_ranges,
     read_bits,
+    valid_io_val,
 )
 
 PARALLEL_UPDATES = 0
@@ -157,7 +157,7 @@ class LifeSmartSelect(LifeSmartDeviceEntity, SelectEntity):
     def _current_code(self) -> int | None:
         """当前 val 的位段；val 未知时为 None。"""
         desc = self.entity_description
-        val = io_int(self._io_data, "val")
+        val = valid_io_val(self._io_data)
         return None if val is None else read_bits(val, desc.bit_shift, desc.bit_mask)
 
     def _apply_io(self, io: dict[str, Any] | None) -> None:

@@ -18,7 +18,9 @@
 作者: @MapleEve
 """
 
+import asyncio
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
@@ -536,6 +538,8 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
         self._active_reverse_fan_mode_map: Mapping[str, int] = {}
         # 「风速设置不被设备采用」的警告每个实体只记一次
         self._fan_ignored_warned = False
+        # 风速依赖预设的型号：预设与风速命令按调用顺序串行
+        self._preset_fan_lock = asyncio.Lock()
         super().__init__(entry, device, model, description)
         self._attr_target_temperature_step = description.temp_step
         if description.min_temp is not None:
@@ -767,6 +771,26 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
     async def async_turn_off(self) -> None:
         await self._async_send_power("off", False)
 
+    def _preset_fan_guard(self) -> AbstractAsyncContextManager[Any]:
+        """风速只在特定预设下生效时返回串行锁，其他型号不加锁。
+
+        只在最外层获取（之后才取 IO 锁），不会形成锁环。
+        """
+        if self.entity_description.fan_requires_preset is None:
+            return nullcontext()
+        return self._preset_fan_lock
+
+    def _record_write(self, io_key: str, val: int, cmd_type: int | None) -> None:
+        """命令成功后记录下发的 val。
+
+        原 type 是无效数据且本次用备用类型下发时，记下实际下发的 type。
+        """
+        target = self._io_data.setdefault(io_key, {})
+        if cmd_type is not None and _is_invalid_io(target):
+            target["type"] = cmd_type
+        target["val"] = val
+        target.pop("v", None)
+
     async def _async_write_code(
         self,
         io_key: str,
@@ -809,9 +833,7 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
                 await self._async_send(io_key, command, val, cmd_type=cmd_type)
                 if applies is not None and not applies():
                     return False
-                target = self._io_data.setdefault(io_key, {})
-                target["val"] = val
-                target.pop("v", None)
+                self._record_write(io_key, val, cmd_type)
                 if io_key not in changed:
                     changed.append(io_key)
                 return True
@@ -875,12 +897,13 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
         )
         if code is None or desc.preset_io is None or desc.preset_command is None:
             raise self._not_supported("set_preset_mode")
-        await self._async_write_code(
-            desc.preset_io,
-            desc.preset_command,
-            (desc.preset_bit_shift, desc.preset_bit_mask),
-            code,
-        )
+        async with self._preset_fan_guard():
+            await self._async_write_code(
+                desc.preset_io,
+                desc.preset_command,
+                (desc.preset_bit_shift, desc.preset_bit_mask),
+                code,
+            )
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         desc = self.entity_description
@@ -892,16 +915,18 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
             raise self._not_supported("set_fan_mode")
         # 规格书第 55 页：非手动模式下设备不采用风速，命令照发但不更新状态。命令
         # 发出后再判定，同时下发的切到手动模式的命令此时已经生效
-        applied = await self._async_write_code(
-            desc.fan_io,
-            desc.fan_command,
-            (desc.fan_bit_shift, desc.fan_bit_mask),
-            self._active_reverse_fan_mode_map[fan_mode],
-            applies=lambda: (
-                desc.fan_requires_preset is None
-                or self._attr_preset_mode == desc.fan_requires_preset
-            ),
-        )
+        code = self._active_reverse_fan_mode_map[fan_mode]
+        async with self._preset_fan_guard():
+            applied = await self._async_write_code(
+                desc.fan_io,
+                desc.fan_command,
+                (desc.fan_bit_shift, desc.fan_bit_mask),
+                code,
+                applies=lambda: (
+                    desc.fan_requires_preset is None
+                    or self._attr_preset_mode == desc.fan_requires_preset
+                ),
+            )
         if not applied and not self._fan_ignored_warned:
             self._fan_ignored_warned = True
             _LOGGER.warning(
@@ -941,7 +966,6 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
             await self._async_send(
                 io_key, "set_temperature", send_val, cmd_type=cmd_type
             )
-            target = self._io_data.setdefault(io_key, {})
-            target["val"] = send_val
-            target["v"] = send_val / 10
+            self._record_write(io_key, send_val, cmd_type)
+            self._io_data[io_key]["v"] = send_val / 10
             self._commit(io_key)

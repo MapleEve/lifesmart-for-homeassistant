@@ -37,6 +37,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 from collections.abc import Callable
 from typing import Any
@@ -1761,6 +1762,43 @@ class TestFreshClimateFan:
         ]
         assert len(warnings) == 1
 
+    async def test_p6_parallel_preset_and_fan_mode_are_serialized(
+        self,
+        hass: HomeAssistant,
+        fresh_device: dict[str, Any],
+        mock_client: AsyncMock,
+    ):
+        """并行切手动与设风速、风速命令先返回时，风速仍记为生效（p55）。"""
+        entity_id = _climate_id(hass, fresh_device)
+        await _push_entity_update(
+            hass, fresh_device, "P1", {"type": TYPE_ON, "val": _p1(1)}
+        )
+        await _push_entity_update(
+            hass, fresh_device, "P2", {"type": TYPE_P2, "val": 1}
+        )
+
+        async def _slow_preset(*args: Any, **kwargs: Any) -> int:
+            if args[2] == "P1":
+                await asyncio.sleep(0.05)
+            return 0
+
+        mock_client.async_send_single_command.side_effect = _slow_preset
+
+        await asyncio.gather(
+            _climate_call(
+                hass, SERVICE_SET_PRESET_MODE, entity_id, preset_mode="manual"
+            ),
+            _climate_call(hass, SERVICE_SET_FAN_MODE, entity_id, fan_mode="high"),
+        )
+
+        _assert_commands(
+            mock_client,
+            fresh_device,
+            [("P1", TYPE_ON, _p1(2)), ("P2", TYPE_P2, 3)],
+        )
+        assert _attr(hass, entity_id, "preset_mode") == "manual"
+        assert _attr(hass, entity_id, "fan_mode") == "high"
+
 
 # ============================================================================
 # === SL_TR_ACIPM number：P3 设置 VOC ===
@@ -2214,3 +2252,62 @@ class TestAvailability:
 
         await _refresh_with_table(hass, entry, devices)
         assert [_state(hass, entity_id).state for entity_id in entity_ids] == initial
+
+
+class TestAirIOType:
+    """V_AIR_P 的字符串 type 与无效数据（规格书 p86）。"""
+
+    async def test_string_type_is_normalized(
+        self, hass: HomeAssistant, air_device: dict[str, Any]
+    ):
+        entity_id = _climate_id(hass, air_device)
+
+        await _push_entity_update(
+            hass, air_device, "O", {"type": "0x81", "val": 1}
+        )
+        await _push_entity_update(
+            hass, air_device, "MODE", {"type": "0xCE", "val": 3}
+        )
+
+        assert _state(hass, entity_id).state == "cool"
+
+    @pytest.mark.parametrize("io_type", [0x1F, 0x9E, 0x9F, "0x1F"])
+    async def test_invalid_power_type_is_unknown(
+        self, hass: HomeAssistant, air_device: dict[str, Any], io_type: Any
+    ):
+        entity_id = _climate_id(hass, air_device)
+
+        await _push_entity_update(hass, air_device, "O", {"type": io_type, "val": 1})
+
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
+
+    @pytest.mark.parametrize("io_type", [0x1F, 0x9E, 0x9F])
+    async def test_fallback_type_is_sent_and_recorded(
+        self,
+        hass: HomeAssistant,
+        air_device: dict[str, Any],
+        mock_client: AsyncMock,
+        io_type: int,
+    ):
+        """无效 type 时用备用类型下发（p54），成功后显示下发的值。"""
+        entity_id = _climate_id(hass, air_device)
+        await _push_entity_update(hass, air_device, "O", {"type": 0x81, "val": 1})
+        await _push_entity_update(
+            hass, air_device, "MODE", {"type": io_type, "val": 0}
+        )
+        await _push_entity_update(hass, air_device, "tT", {"type": io_type, "val": 0})
+
+        await _climate_call(
+            hass, SERVICE_SET_HVAC_MODE, entity_id, hvac_mode="cool"
+        )
+        await _climate_call(
+            hass, SERVICE_SET_TEMPERATURE, entity_id, temperature=22
+        )
+
+        _assert_commands(
+            mock_client,
+            air_device,
+            [("O", 0x81, 1), ("MODE", 0xCE, 3), ("tT", 0x88, 220)],
+        )
+        assert _state(hass, entity_id).state == "cool"
+        assert _attr(hass, entity_id, "temperature") == 22.0

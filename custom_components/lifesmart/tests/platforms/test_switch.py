@@ -29,6 +29,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.lifesmart.core.config.device_specs import DEVICE_SPECS_DATA
 from custom_components.lifesmart.core.const import (
     CMD_TYPE_ON,
     CONF_EXCLUDE_AGTS,
@@ -985,3 +986,25 @@ class TestBuildSwitchDescriptionCommands:
             build_switch_description(
                 "P1", self._config(type=CMD_TYPE_ON, type_from_state=True)
             )
+
+
+def test_every_declared_switch_io_config_builds_a_description():
+    """静态规格里的 switch IO（含按位开关）都能按真实 IO 名构造描述。"""
+    declared = [
+        (devtype, io_key, io_config)
+        for devtype, spec in DEVICE_SPECS_DATA.items()
+        for container in (spec, *spec.get("version_modes", {}).values())
+        for io_key, io_config in container.get("platforms", {})
+        .get("switch", {})
+        .get("io_configs", {})
+        .items()
+    ]
+
+    assert any("bit" in io_config for _, _, io_config in declared)
+    for devtype, io_key, io_config in declared:
+        description = build_switch_description(io_key, io_config)
+        io_name = io_config.get("io", io_key)
+        assert description.key == io_key, devtype
+        assert description.io == io_name, devtype
+        assert list(description.ios) == [io_name], devtype
+        assert description.ios[io_name].processor_type, devtype

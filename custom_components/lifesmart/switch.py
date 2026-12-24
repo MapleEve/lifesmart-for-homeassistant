@@ -34,8 +34,8 @@ from .entity import (
     LifeSmartEntityDescription,
     LifeSmartIO,
     build_command,
-    io_int,
     read_bits,
+    valid_io_val,
 )
 
 PARALLEL_UPDATES = 0
@@ -166,7 +166,7 @@ class LifeSmartSwitch(LifeSmartDeviceEntity, SwitchEntity):
         if desc.bit is None:
             self._attr_is_on = self._io_value(desc.io, io)
             return
-        val = io_int(io, "val")
+        val = valid_io_val(io)
         self._attr_is_on = None if val is None else bool(read_bits(val, desc.bit, 1))
 
     def _update_from_device(self, device: dict[str, Any]) -> None:

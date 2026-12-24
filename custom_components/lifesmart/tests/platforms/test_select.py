@@ -33,6 +33,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 import custom_components.lifesmart.select as select_module
 from custom_components.lifesmart import _get_active_platforms
+from custom_components.lifesmart.core.config.device_specs import DEVICE_SPECS_DATA
 from custom_components.lifesmart.core.const import DOMAIN
 from custom_components.lifesmart.core.helpers import (
     generate_unique_id,
@@ -397,3 +398,79 @@ def test_every_translation_key_and_option_is_translated():
                         assert values <= set(text.get("state", {})), (devtype, key)
                         checked += 1
         assert checked
+
+
+def test_every_declared_select_io_config_builds_a_description():
+    """静态规格里的 select IO（含位段配置）都能按真实 IO 名构造描述。"""
+    declared = list(_declared_io_configs("select"))
+
+    assert declared
+    for devtype, io_key, io_config in declared:
+        description = build_select_description(io_key, io_config)
+        io_name = io_config.get("io", io_key)
+        assert description.key == io_key, devtype
+        assert description.io == io_name, devtype
+        assert list(description.ios) == [io_name], devtype
+        assert description.ios[io_name].processor_type, devtype
+
+
+def _declared_io_configs(platform: str):
+    """静态设备规格里声明的某平台全部 IO 配置（含各版本模式）。"""
+    for devtype, spec in DEVICE_SPECS_DATA.items():
+        for container in (spec, *spec.get("version_modes", {}).values()):
+            section = container.get("platforms", {}).get(platform)
+            if section:
+                for io_key, io_config in section["io_configs"].items():
+                    yield devtype, io_key, io_config
+
+
+class TestIOTypeHandling:
+    """字符串 type 归一后下发；无效数据（规格书 p86）显示未知且不下发。"""
+
+    async def test_bit_switch_sends_normalized_string_type(self, hass: HomeAssistant):
+        device = _device("SL_CP_DN", {"P1": {"type": "0x81", "val": 0}})
+        client = _client()
+        async with _loaded(hass, [device], client):
+            entity_id = _entity_id(hass, "switch", device, "P1_backlight")
+
+            await hass.services.async_call(
+                "switch", "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True
+            )
+
+            assert client.async_send_single_command.await_args_list == [
+                _sent(device, "P1", 0x81, 1)
+            ]
+
+    @pytest.mark.parametrize("io_type", [0x1E, 0x1F, 0x9E, 0x9F, "0x1F"])
+    async def test_invalid_type_is_unknown_and_not_sent(
+        self, hass: HomeAssistant, io_type
+    ):
+        device = _device("SL_CP_DN", {"P1": {"type": 0x81, "val": 1}})
+        client = _client()
+        async with _loaded(hass, [device], client):
+            switch_id = _entity_id(hass, "switch", device, "P1_backlight")
+            number_id = _entity_id(hass, "number", device, "P1_limit_temp")
+
+            await _push(hass, device, "P1", {"type": io_type, "val": 1})
+
+            assert hass.states.get(switch_id).state == STATE_UNKNOWN
+            assert hass.states.get(number_id).state == STATE_UNKNOWN
+            with pytest.raises(ServiceValidationError) as exc_info:
+                await hass.services.async_call(
+                    "switch", "turn_off", {ATTR_ENTITY_ID: switch_id}, blocking=True
+                )
+            assert exc_info.value.translation_key == "io_state_unknown"
+            client.async_send_single_command.assert_not_called()
+
+    async def test_invalid_type_select_is_unknown(self, hass: HomeAssistant):
+        device = _device(
+            "SL_NATURE",
+            {"P5": {"type": _TYPE, "val": 3}, "P6": {"type": _TYPE, "val": 1 << 6}},
+        )
+        async with _loaded(hass, [device], _client()):
+            entity_id = _entity_id(hass, SELECT_DOMAIN, device, "P6")
+            assert hass.states.get(entity_id).state != STATE_UNKNOWN
+
+            await _push(hass, device, "P6", {"type": 0x1E, "val": 1 << 6})
+
+            assert hass.states.get(entity_id).state == STATE_UNKNOWN

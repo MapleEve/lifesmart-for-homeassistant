@@ -766,6 +766,24 @@ class TestNumberA34Contracts:
 
             client.async_send_single_command.assert_not_called()
 
+    @pytest.mark.parametrize("raw_type", [0x1E, 0x1F, 0x9E, 0x9F, "0x1E"])
+    @pytest.mark.parametrize("io_key", ["P5", "P6"])
+    @pytest.mark.asyncio
+    async def test_dimmer_config_number_invalid_type_is_not_sent(
+        self, hass: HomeAssistant, io_key, raw_type
+    ):
+        """type 是无效数据（规格书 p86）时不下发。"""
+        device = _dimmer_with_config_types(**{io_key: raw_type})
+        client = _a34_client()
+
+        async with _a34_loaded_entry(hass, [device], client):
+            entity_id = _a34_entity_id(hass, device, io_key)
+
+            with pytest.raises(HomeAssistantError, match="no reported int type"):
+                await _a34_set_value(hass, entity_id, 60)
+
+            client.async_send_single_command.assert_not_called()
+
     @pytest.mark.parametrize("raw_type", ["0x81", "129"], ids=["hex", "decimal"])
     @pytest.mark.asyncio
     async def test_dimmer_config_number_string_type_is_normalized(
@@ -825,7 +843,11 @@ def test_every_declared_number_io_config_builds_a_description():
     for devtype, io_key, io_config in declared:
         description = build_number_description(io_key, io_config)
         assert description.key == io_key, devtype
-        assert description.ios[io_key].processor_type, devtype
+        # 位段配置的实体键与 IO 名不同，描述里的 IO 以配置的 io 字段为准
+        io_name = io_config.get("io", io_key)
+        assert description.io == io_name, devtype
+        assert list(description.ios) == [io_name], devtype
+        assert description.ios[io_name].processor_type, devtype
 
 
 def test_removed_number_mapping_helpers_are_gone():
