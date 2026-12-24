@@ -9,7 +9,11 @@ from unittest.mock import patch
 
 import pytest
 from aiohttp import ClientConnectionError
-from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_USER
+from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    SOURCE_USER,
+    ConfigEntryState,
+)
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -116,7 +120,7 @@ class TestAddGateway:
         result = await _submit(hass, result, USER_INPUT)
 
         assert result["type"] == FlowResultType.CREATE_ENTRY
-        assert result["data"] == ENTRY_DATA
+        assert result["data"] == {**ENTRY_DATA, "gateways": [WEB_GATEWAY]}
         assert result["result"].unique_id == f"local_web_{WEB_GATEWAY}"
         assert PASSWORD not in result["title"]
         assert PASSWORD not in caplog.text
@@ -168,14 +172,72 @@ class TestAddGateway:
         assert PASSWORD not in caplog.text
         discovered.assert_awaited_once()
 
-    async def test_same_gateway_twice_is_aborted(
+    async def test_empty_device_list_creates_nothing(
+        self, hass: HomeAssistant, fake, discovered
+    ):
+        fake.messages["EpGetAll"] = []
+        result = await _submit(hass, await _open_form(hass), USER_INPUT)
+
+        assert result["errors"] == {"base": "local_web_no_devices"}
+        assert not hass.config_entries.async_entries(DOMAIN)
+
+    @pytest.mark.parametrize(
+        "state", [ConfigEntryState.LOADED, ConfigEntryState.SETUP_RETRY]
+    )
+    async def test_new_address_updates_entry_and_reloads_once(
+        self, hass: HomeAssistant, fake, discovered, state
+    ):
+        if state is ConfigEntryState.SETUP_RETRY:
+            fake.messages["EpGetAll"] = []
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={**ENTRY_DATA, "gateways": [WEB_GATEWAY]},
+            unique_id=f"local_web_{WEB_GATEWAY}",
+        )
+        entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(entry.entry_id)
+        assert entry.state is state
+        fake.messages["EpGetAll"] = [_plug()]
+
+        with patch.object(
+            hass.config_entries,
+            "async_reload",
+            wraps=hass.config_entries.async_reload,
+        ) as reload:
+            result = await _submit(
+                hass,
+                await _open_form(hass),
+                {**USER_INPUT, CONF_HOST: "192.0.2.2", CONF_PORT: 8009},
+            )
+
+        assert result["reason"] == "local_web_updated"
+        assert (entry.data[CONF_HOST], entry.data[CONF_PORT]) == ("192.0.2.2", 8009)
+        assert entry.state is ConfigEntryState.LOADED
+        reload.assert_awaited_once_with(entry.entry_id)
+
+    async def test_overlapping_gateways_are_the_same_entry(
+        self, hass: HomeAssistant, fake, discovered
+    ):
+        other = {**_plug(), "agt": "OTHER_GATEWAY"}
+        fake.messages["EpGetAll"] = [_plug(), other]
+        await _submit(hass, await _open_form(hass), USER_INPUT)
+        fake.messages["EpGetAll"] = [other]
+        result = await _submit(hass, await _open_form(hass), USER_INPUT)
+
+        assert result["reason"] == "local_web_updated"
+        assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+    async def test_different_gateways_are_added_separately(
         self, hass: HomeAssistant, fake, discovered
     ):
         await _submit(hass, await _open_form(hass), USER_INPUT)
+        fake.messages["EpGetAll"] = [{**_plug(), "agt": "OTHER_GATEWAY"}]
         result = await _submit(
             hass, await _open_form(hass), {**USER_INPUT, CONF_HOST: "192.0.2.2"}
         )
-        assert result["reason"] == "already_configured"
+
+        assert result["type"] == FlowResultType.CREATE_ENTRY
+        assert len(hass.config_entries.async_entries(DOMAIN)) == 2
 
 
 async def test_reauth_updates_credentials(hass: HomeAssistant, fake):

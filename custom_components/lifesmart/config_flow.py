@@ -34,6 +34,7 @@ from .core.const import (
     CONF_LIFESMART_USERTOKEN,
     CONF_LIFESMART_USERPASSWORD,
     CONF_LIFESMART_AUTH_METHOD,
+    CONF_LOCAL_WEB_GATEWAYS,
     CONN_TYPE_LOCAL_WEB,
     DEFAULT_LOCAL_PORT,
     DEFAULT_LOCAL_WEB_PORT,
@@ -361,18 +362,11 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         errors = {}
         if user_input is not None:
             devices, error = await _validate_local_web(self.hass, user_input)
+            if error is None and not devices:
+                # 设备表里没有设备时认不出网关，不建条目
+                error = "local_web_no_devices"
             if error is None:
-                # 设备表里没有设备时认不出网关，退回用地址区分
-                gateways = sorted({device[HUB_ID_KEY] for device in devices})
-                identity = ",".join(gateways) or (
-                    f"{user_input[CONF_HOST]}:{user_input[CONF_PORT]}"
-                )
-                await self.async_set_unique_id(f"{CONN_TYPE_LOCAL_WEB}_{identity}")
-                self._abort_if_unique_id_configured()
-                return self.async_create_entry(
-                    title=f"Local Web ({user_input[CONF_HOST]})",
-                    data={**user_input, CONF_TYPE: CONN_TYPE_LOCAL_WEB},
-                )
+                return await self._async_add_local_web(user_input, devices)
             errors["base"] = error
 
         if self._discovered is None:
@@ -409,6 +403,42 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         )
         return self.async_show_form(
             step_id="local_web", data_schema=schema, errors=errors
+        )
+
+    async def _async_add_local_web(
+        self, user_input: dict[str, Any], devices: list[dict[str, Any]]
+    ) -> FlowResult:
+        """建本地 Web 条目；与已有条目有相同网关时改为更新它的地址和账号。"""
+        gateways = sorted({device[HUB_ID_KEY] for device in devices})
+        # 网关集合取自条目数据：等待重试的条目没有 hub，拿不到设备表
+        existing = next(
+            (
+                entry
+                for entry in self._async_current_entries()
+                if entry.data.get(CONF_TYPE) == CONN_TYPE_LOCAL_WEB
+                and set(gateways) & set(entry.data.get(CONF_LOCAL_WEB_GATEWAYS, []))
+            ),
+            None,
+        )
+        if existing:
+            await self.async_set_unique_id(existing.unique_id)
+            # 已加载的条目由 update listener 重载；等待重试的没有 listener，在此重载
+            self._abort_if_unique_id_configured(
+                updates=user_input,
+                reload_on_update=existing.state
+                is config_entries.ConfigEntryState.SETUP_RETRY,
+                error="local_web_updated",
+            )
+
+        await self.async_set_unique_id(f"{CONN_TYPE_LOCAL_WEB}_{gateways[0]}")
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(
+            title=f"Local Web ({user_input[CONF_HOST]})",
+            data={
+                **user_input,
+                CONF_TYPE: CONN_TYPE_LOCAL_WEB,
+                CONF_LOCAL_WEB_GATEWAYS: gateways,
+            },
         )
 
     async def async_step_local_web_reauth(
