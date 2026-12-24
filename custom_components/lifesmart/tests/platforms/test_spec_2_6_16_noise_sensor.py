@@ -1005,7 +1005,7 @@ class TestNoiseAvailability:
 
 
 @pytest.mark.usefixtures("setup_integration_sensors_2_6_7_to_2_7")
-class TestNoiseAlarm:
+class TestNoiseOverLimitAlarm:
     """P1 的 type%2==1 表示超过告警门限；数值传感器不受影响。"""
 
     async def test_b1_type_parity_drives_alarm(

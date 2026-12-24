@@ -30,8 +30,9 @@ SL_P_A 与 SL_SC_CA 在 p41，SL_SC_CA 的 P5 在 p42）、附录 3.1（p81 名�
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
+from unittest.mock import PropertyMock, patch
 
 import pytest
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
@@ -248,6 +249,28 @@ async def _unpower(hass: HomeAssistant, device: dict[str, Any]) -> None:
         await _push_entity_update(hass, device, "P6", {"val": 0})
 
 
+async def _refresh_unpowered(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    devices: list[dict[str, Any]],
+    devtype: str,
+    io_key: str,
+) -> list[dict[str, Any]]:
+    """测 SL_SC_CQ 的电量 P5 时，整表换成供电口 P6 为 0 的副本并返回它。
+
+    工厂 P6=420 时电量恒为 unknown，无法验证数值恢复；其它用例返回原表。
+    """
+    if (devtype, io_key) != ("SL_SC_CQ", "P5"):
+        return devices
+    table = copy.deepcopy(devices)
+    data = _find_device(table, devtype)["data"]
+    data["P6"] = {**data["P6"], "val": 0}
+    await _refresh_with_table(hass, entry, table)
+    entity_id = _entity_id(hass, SENSOR_DOMAIN, _find_device(table, devtype), io_key)
+    assert _state(hass, entity_id).state != STATE_UNKNOWN
+    return table
+
+
 def _set_ios(devtype: str, io_map: dict[str, dict[str, Any]]):
     """返回 mutate 函数：把新表中目标设备的若干 IO 整个替换为 io_map 给的值。"""
 
@@ -306,6 +329,17 @@ def _registry_entities(
 def devices(mock_sensor_devices_2_6_7_to_2_7: list) -> list[dict[str, Any]]:
     """装载时交给 hub 的 11 台设备（夹具对象）。"""
     return mock_sensor_devices_2_6_7_to_2_7
+
+
+@pytest.fixture
+def entity_registry_enabled_by_default() -> Iterator[None]:
+    """让默认停用的实体在装载时启用；须排在装载集成的夹具之前。"""
+    with patch(
+        "homeassistant.helpers.entity.Entity.entity_registry_enabled_default",
+        new_callable=PropertyMock,
+        return_value=True,
+    ):
+        yield
 
 
 @pytest.fixture
@@ -1085,12 +1119,13 @@ class TestEnvSmokePowerAvailability:
         回到工厂状态。〔配置〕设备缺失即不可用，刷新恢复。"""
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, domain, device, io_key)
+        table = await _refresh_unpowered(hass, entry, devices, devtype, io_key)
         initial = _state(hass, entity_id).state
 
         await _global_refresh_with_replaced_table(hass, entry, _drop_device(devtype))
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
-        await _refresh_with_table(hass, entry, devices)
+        await _refresh_with_table(hass, entry, table)
         assert _state(hass, entity_id).state == initial
         assert io_key in device["data"]
 
@@ -1149,6 +1184,7 @@ class TestEnvSmokePowerAvailability:
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, domain, device, io_key)
+        table = await _refresh_unpowered(hass, entry, devices, devtype, io_key)
         initial = _state(hass, entity_id).state
 
         await _global_refresh_with_replaced_table(
@@ -1156,7 +1192,7 @@ class TestEnvSmokePowerAvailability:
         )
         assert _state(hass, entity_id).state == STATE_UNKNOWN
 
-        await _refresh_with_table(hass, entry, devices)
+        await _refresh_with_table(hass, entry, table)
         assert _state(hass, entity_id).state == initial
 
 
