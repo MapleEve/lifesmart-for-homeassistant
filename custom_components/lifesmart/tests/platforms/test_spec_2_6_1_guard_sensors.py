@@ -596,6 +596,23 @@ class TestDoorWindowSensorBinary:
         assert state.state == STATE_OFF
         assert state.attributes.get("device_class") == device_class
 
+    async def test_s4_vibration_strength_attribute(
+        self, hass: HomeAssistant, devices: list[dict[str, Any]]
+    ):
+        """S4 P2 的 val 是震动强度，作为属性 val 给出；缺 type 时状态未知。
+
+        〔基线〕p36 P2「val 值表示震动强度」；属性名〔配置〕。
+        """
+        device = _find_device(devices, GS_DEVTYPE)
+        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "P2")
+
+        await _push_entity_update(hass, device, "P2", {"type": 1, "val": 37})
+        assert _state(hass, entity_id).state == STATE_ON
+        assert _state(hass, entity_id).attributes["val"] == 37
+
+        await _push_entity_update(hass, device, "P2", {"val": "x"})
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
+
     @pytest.mark.parametrize("io_key", GS_IO_KEYS)
     @pytest.mark.parametrize(
         ("io_type", "val", "expected_state"),
@@ -616,23 +633,6 @@ class TestDoorWindowSensorBinary:
             "type-2",
         ],
     )
-    async def test_s4_vibration_strength_attribute(
-        self, hass: HomeAssistant, devices: list[dict[str, Any]]
-    ):
-        """S4 P2 的 val 是震动强度，作为属性 val 给出；缺 type 时状态未知。
-
-        〔基线〕p36 P2「val 值表示震动强度」；属性名〔配置〕。
-        """
-        device = _find_device(devices, GS_DEVTYPE)
-        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "P2")
-
-        await _push_entity_update(hass, device, "P2", {"type": 1, "val": 37})
-        assert _state(hass, entity_id).state == STATE_ON
-        assert _state(hass, entity_id).attributes["val"] == 37
-
-        await _push_entity_update(hass, device, "P2", {"val": "x"})
-        assert _state(hass, entity_id).state == STATE_UNKNOWN
-
     async def test_s2_entity_update_follows_type_parity(
         self,
         hass: HomeAssistant,

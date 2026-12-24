@@ -2606,9 +2606,10 @@ class TestSwitchMode:
         self, hass: HomeAssistant, entry: ConfigEntry, devices: list[dict[str, Any]]
     ):
         """W6 全局刷新：P5 改为 val 0x0301 → 开关面板；去掉 P5 → unknown（不是
-        unavailable）；换回原表 → 回到 "513"。装载时交给 hub 的设备列表不变。
+        unavailable）；换回原表 → 回到 "switch_panel"。装载时交给 hub 的设备列表
+        不变。
 
-        〔基线〕p72 P5；缺 IO 为未知〔配置〕。
+        〔基线〕p74 P5；缺 IO 为未知〔配置〕。
         """
         device = _find_device(devices, SWITCH_1)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P5")

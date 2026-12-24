@@ -58,8 +58,9 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
             },
             "sensor": {
                 "io_configs": {
-                    # PDF p.37：USB 供电在工作时忽略 P3。判定条件 P4>0 是按
-                    # p.42 同名口推断的，本表没有给阈值
+                    # PDF p.37 要求 USB 供电在工作时忽略 P3，没写判定办法；p.42 对
+                    # 同名口写明 val 大于 0 表示供电在工作，P4>0 沿用该写法。
+                    # 纯电池供电时 P4 的上报值待真机确认
                     "P3": {**_battery_io(), "unknown_when_powered": "P4"},
                     # PDF p.37：val 是原始电压值，倍数没有给出，不标单位；
                     # 大于 430 为已充满

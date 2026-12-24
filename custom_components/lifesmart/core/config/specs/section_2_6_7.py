@@ -44,8 +44,9 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "unit_of_measurement": "mg/m³",
                         "state_class": "measurement",
                     },
-                    # PDF p.40：USB 供电在工作时忽略电量（原文写成 P3，本表电量是
-                    # P5）。判定条件 P6>0 是按 p.42 同名口推断的
+                    # PDF p.40 要求 USB 供电在工作时忽略电量（原文写成 P3，本表电量
+                    # 是 P5），没写判定办法；p.42 对同名口写明 val 大于 0 表示供电在
+                    # 工作，P6>0 沿用该写法。纯电池供电时 P6 的上报值待真机确认
                     "P5": {
                         "unknown_when_powered": "P6",
                         "description": "energy",

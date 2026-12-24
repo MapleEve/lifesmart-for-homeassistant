@@ -200,6 +200,28 @@ async def _unpower(hass: HomeAssistant, device: dict[str, Any]) -> None:
         await _push_entity_update(hass, device, "P4", {"val": 0})
 
 
+async def _refresh_unpowered(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    devices: list[dict[str, Any]],
+    devtype: str,
+    io_key: str,
+) -> list[dict[str, Any]]:
+    """测 SL_SC_CM 的电量 P3 时，整表换成供电口 P4 为 0 的副本并返回它。
+
+    工厂 P4=420 时电量恒为 unknown，无法验证数值恢复；其它用例返回原表。
+    """
+    if (devtype, io_key) != (CM_DEVTYPE, "P3"):
+        return devices
+    table = copy.deepcopy(devices)
+    data = _find_device(table, devtype)["data"]
+    data["P4"] = {**data["P4"], "val": 0}
+    await _refresh_with_table(hass, entry, table)
+    entity_id = _entity_id(hass, SENSOR_DOMAIN, _find_device(table, devtype), io_key)
+    assert _state(hass, entity_id).state != STATE_UNKNOWN
+    return table
+
+
 def _set_ios(devtype: str, io_map: dict[str, dict[str, Any]]):
     """返回 mutate 函数：把新表中目标设备的若干 IO 整个替换为 io_map 给的值。"""
 
@@ -899,12 +921,13 @@ class TestMotionAvailability:
         回到工厂状态。〔配置〕设备缺失即不可用，刷新恢复。"""
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, domain, device, io_key)
+        table = await _refresh_unpowered(hass, entry, devices, devtype, io_key)
         initial = _state(hass, entity_id).state
 
         await _global_refresh_with_replaced_table(hass, entry, _drop_device(devtype))
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
-        await _refresh_with_table(hass, entry, devices)
+        await _refresh_with_table(hass, entry, table)
         assert _state(hass, entity_id).state == initial
         assert io_key in device["data"]
 
@@ -963,6 +986,7 @@ class TestMotionAvailability:
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, domain, device, io_key)
+        table = await _refresh_unpowered(hass, entry, devices, devtype, io_key)
         initial = _state(hass, entity_id).state
 
         await _global_refresh_with_replaced_table(
@@ -970,5 +994,5 @@ class TestMotionAvailability:
         )
         assert _state(hass, entity_id).state == STATE_UNKNOWN
 
-        await _refresh_with_table(hass, entry, devices)
+        await _refresh_with_table(hass, entry, table)
         assert _state(hass, entity_id).state == initial
