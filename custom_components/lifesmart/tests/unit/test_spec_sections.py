@@ -858,8 +858,8 @@ _MISSING = object()
 
 
 def _corrupt_dm1_p5(field_path: tuple[str, ...], value: Any) -> Spec:
-    """SL_SW_DM1 V1 number.P5（type_from_state 命令）副本中改写或删除一个字段。"""
-    io_config = _version_io("SL_SW_DM1", "V1", "number", "P5")
+    """SL_SW_DM1 V1 number.P5_min_brightness（type_from_state 命令）副本中改写或删除字段。"""
+    io_config = _version_io("SL_SW_DM1", "V1", "number", "P5_min_brightness")
     target = io_config
     for key in field_path[:-1]:
         target = target[key]
@@ -1400,24 +1400,24 @@ def test_commands(platform: str, io_config: Spec) -> None:
         ),
         pytest.param(
             _corrupt_dm1_p5(
-                ("commands", "set_config", "type"), command_types.CMD_TYPE_SET_CONFIG
+                ("commands", "set_value", "type"), command_types.CMD_TYPE_SET_CONFIG
             ),
             id="type-and-type-from-state",
         ),
         pytest.param(
-            _corrupt_dm1_p5(("commands", "set_config", "type_from_state"), _MISSING),
+            _corrupt_dm1_p5(("commands", "set_value", "type_from_state"), _MISSING),
             id="neither-type-nor-type-from-state",
         ),
         pytest.param(
-            _corrupt_dm1_p5(("commands", "set_config", "non_volatile"), 1),
+            _corrupt_dm1_p5(("commands", "set_value", "non_volatile"), 1),
             id="non-bool-non-volatile",
         ),
         pytest.param(
-            _corrupt_dm1_p5(("commands", "set_config", "type_from_state"), 1),
+            _corrupt_dm1_p5(("commands", "set_value", "type_from_state"), 1),
             id="non-bool-type-from-state",
         ),
         pytest.param(
-            _corrupt_dm1_p5(("commands", "set_config", "type_from_state"), False),
+            _corrupt_dm1_p5(("commands", "set_value", "type_from_state"), False),
             id="type-from-state-false-without-type",
         ),
         pytest.param(

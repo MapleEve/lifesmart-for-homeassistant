@@ -20,9 +20,8 @@
 - 〔基线〕p70 P1 的 val 为 32 位值 0xAABBCCDD（AABB 为时间或循环次数、CC 为音量、DD
   为音频序号），P2 的 val 为音量，有效位为 0x000000F0；两者的开关状态只看 type 的
   奇偶，不看 val；
-- 〔配置〕switch 实体只表达播放与静音的开关：P1 的 set_config_on、set_config_off、
-  set_config_keep 与 P2 的 set_volume 只在实体描述里声明，switch 平台没有对应的服务
-  入口。
+- 〔配置〕switch 实体只表达播放与静音的开关；P1 的时长、音量、音频与 P2 的音量由
+  number、select 实体读写（见 test_spec_writable_settings.py）。
 """
 
 from __future__ import annotations
@@ -287,13 +286,18 @@ class TestAlarmDeviceLevel:
     async def test_g1_entity_registry_set(
         self, hass: HomeAssistant, alarm: dict[str, Any]
     ):
-        """G1 实体注册表集合恰为 switch P1 与 switch P2 两个，不多不少。
+        """G1 实体注册表集合恰为 switch P1、P2 与 P1、P2 的设置实体，不多不少。
 
         〔基线〕p70 IO idx 列；平台归属〔配置〕。
         """
         assert _registry_entities(hass, alarm) == {
             (SWITCH_DOMAIN, _unique_id(alarm, "P1")),
             (SWITCH_DOMAIN, _unique_id(alarm, "P2")),
+            ("select", _unique_id(alarm, "P1_duration_mode")),
+            ("number", _unique_id(alarm, "P1_duration")),
+            ("number", _unique_id(alarm, "P1_volume")),
+            ("number", _unique_id(alarm, "P1_tone")),
+            ("number", _unique_id(alarm, "P2_volume")),
         }
 
     async def test_g2_device_registry_model_and_name(

@@ -25,7 +25,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Callable
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
@@ -37,7 +37,7 @@ from homeassistant.components.light import (
     ColorMode,
 )
 from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN
-from homeassistant.components.number.const import ATTR_VALUE, SERVICE_SET_VALUE
+from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import ConfigEntry
@@ -52,12 +52,9 @@ from homeassistant.const import (
     EntityCategory,
 )
 from homeassistant.core import HomeAssistant, State
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from custom_components.lifesmart.core.client.local_tcp_client import LifeSmartTCPClient
-from custom_components.lifesmart.core.client.protocol import LifeSmartPacketFactory
 from custom_components.lifesmart.core.config.device_specs import DEVICE_SPECS_DATA
 from custom_components.lifesmart.core.const import (
     DOMAIN,
@@ -77,19 +74,30 @@ from ..utils.helpers import get_attached_hub, get_loaded_entry_id
 
 DEVTYPE = "SL_SW_DM1"
 
-# V1 的 7 个实体（domain, IO）。〔基线〕p14 IO idx 列；平台归属〔配置〕。
+# V1 的实体 (domain, 实体键)。〔基线〕p14 IO idx 列与 p15-16 位定义；平台归属〔配置〕。
 V1_ENTITIES = [
     (LIGHT_DOMAIN, "P1"),
     (SWITCH_DOMAIN, "P2"),
-    (NUMBER_DOMAIN, "P2"),
+    (NUMBER_DOMAIN, "P2_on_brightness"),
+    (NUMBER_DOMAIN, "P2_off_brightness"),
     (BINARY_SENSOR_DOMAIN, "P3"),
     (SENSOR_DOMAIN, "P4"),
-    (NUMBER_DOMAIN, "P5"),
-    (NUMBER_DOMAIN, "P6"),
+    (SENSOR_DOMAIN, "P5"),
+    (SELECT_DOMAIN, "P5_dimming_type"),
+    (SELECT_DOMAIN, "P5_dimming_speed"),
+    (SELECT_DOMAIN, "P5_sensitivity"),
+    (SELECT_DOMAIN, "P5_keep_default_brightness"),
+    (NUMBER_DOMAIN, "P5_default_brightness"),
+    (NUMBER_DOMAIN, "P5_min_brightness"),
+    (NUMBER_DOMAIN, "P5_max_brightness"),
+    (NUMBER_DOMAIN, "P6_lock_time"),
+    (SELECT_DOMAIN, "P6_motion_turns_on"),
+    (SELECT_DOMAIN, "P6_motion_end_turns_off"),
+    (SELECT_DOMAIN, "P6_motion_keeps_brightness"),
 ]
 V1_ENTITY_IDS = [f"{domain}.{sub_key}" for domain, sub_key in V1_ENTITIES]
-# V2（星玉调光开关）只共享前 3 个实体。〔配置〕版本差异覆盖。
-V2_ENTITIES = V1_ENTITIES[:3]
+# V2（星玉调光开关）只共享前 4 个实体。〔配置〕版本差异覆盖。
+V2_ENTITIES = V1_ENTITIES[:4]
 
 # 附录 3.1 名称（p78；⽟→玉 按 R1 归一）。〔附录〕
 SPEC_NAMES = {"V1": "动态调光开关", "V2": "星玉调光开关(可控硅)"}
@@ -99,12 +107,6 @@ TYPE_ON = 0x81  # 打开：type=0x81,val=1
 TYPE_OFF = 0x80  # 关闭：type=0x80,val=0
 TYPE_SET_ON = 207  # P1 打开并设置亮度：type=207,val=亮度值 [0,255]
 TYPE_SET_OFF = 206  # P1 关闭并设置亮度：type=206,val=亮度值 [0,255]
-TYPE_SET_INDICATOR = 223  # P2 设置指示灯亮度：type=223,val=[0,65535]
-TYPE_CURRENT = 0xCE  # 夹具里 P5/P6 的当前 type；EpSet 取该 IO 当前的 type 值
-
-# 夹具里 P5 的值：最大亮度 150、最小亮度 50。〔基线〕p15-16
-FACTORY_P5_VAL = (150 << 24) | (50 << 16)
-FACTORY_P6_VAL = 60  # 〔基线〕p16：bit0-7 动态锁定时间
 
 
 # ============================================================================
@@ -160,13 +162,6 @@ def _entity_id(
         entity_id is not None
     ), f"{device['devtype']}/{device['me']} 的 {domain}.{sub_key} 实体应已注册"
     return entity_id
-
-
-def _entity_object(hass: HomeAssistant, domain: str, entity_id: str) -> Any:
-    """取已加载的实体对象。"""
-    entity = hass.data["entity_components"][domain].get_entity(entity_id)
-    assert entity is not None, f"{entity_id} 实体对象应存在"
-    return entity
 
 
 def _state(hass: HomeAssistant, entity_id: str) -> State:
@@ -624,91 +619,6 @@ class TestIndicatorSwitchP2:
         _assert_single_command(mock_client, device, "P2", 0x80, 0)
 
 
-class TestIndicatorBrightnessNumberP2:
-    """P2 指示灯亮度：val 为 16 位，bit8-15 开灯指示亮度、bit0-7 关灯指示亮度。"""
-
-    async def test_n1_initial_value_and_attributes(
-        self,
-        hass: HomeAssistant,
-        setup_integration_switches_2_2_2_to_2_2_7: ConfigEntry,
-        mock_switch_devices_2_2_2_to_2_2_7: list,
-    ):
-        """N1 初始：工厂 val 12825（开 50、关 25，PDF p14 示例）；范围 0-65535、步长 1；
-        实体类别为 config。〔基线〕p14：val 可调范围 [0,65535]；类别〔配置〕。"""
-        device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, DEVTYPE)
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P2")
-        state = _state(hass, entity_id)
-
-        assert float(state.state) == 12825
-        assert (12825 >> 8, 12825 & 0xFF) == (50, 25)
-        assert state.attributes["min"] == 0
-        assert state.attributes["max"] == 65535
-        assert state.attributes["step"] == 1
-        assert _entity_category(hass, entity_id) is EntityCategory.CONFIG
-
-    async def test_n2_entity_update(
-        self,
-        hass: HomeAssistant,
-        setup_integration_switches_2_2_2_to_2_2_7: ConfigEntry,
-        mock_switch_devices_2_2_2_to_2_2_7: list,
-    ):
-        """N2 逐实体信号：状态取 val，与 type 奇偶无关。〔基线〕p14。"""
-        device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, DEVTYPE)
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P2")
-
-        await _push_entity_update(hass, device, "P2", {"type": 0x80, "val": 513})
-        assert _float_state(hass, entity_id) == 513
-
-        await _push_entity_update(hass, device, "P2", {"type": 0x81, "val": 65535})
-        assert _float_state(hass, entity_id) == 65535
-
-    async def test_n3_global_refresh_reads_replaced_hub_table(
-        self,
-        hass: HomeAssistant,
-        setup_integration_switches_2_2_2_to_2_2_7: ConfigEntry,
-        mock_switch_devices_2_2_2_to_2_2_7: list,
-    ):
-        """N3 全局刷新：hub 整表替换，P2 val → 1000，再 → 0；夹具对象不变（仍为 12825）。"""
-        device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, DEVTYPE)
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P2")
-        entry = setup_integration_switches_2_2_2_to_2_2_7
-
-        await _global_refresh_with_replaced_table(
-            hass,
-            entry,
-            mock_switch_devices_2_2_2_to_2_2_7,
-            _set_io("P2", {"type": 0x81, "val": 1000}),
-        )
-        assert _float_state(hass, entity_id) == 1000
-
-        loaded_devices = await _global_refresh_with_replaced_table(
-            hass,
-            entry,
-            mock_switch_devices_2_2_2_to_2_2_7,
-            _set_io("P2", {"type": 0x80, "val": 0}),
-        )
-        assert _float_state(hass, entity_id) == 0
-        assert _find_device(loaded_devices, DEVTYPE)["data"]["P2"]["val"] == 12825
-
-    async def test_n4_set_value_command(
-        self,
-        hass: HomeAssistant,
-        setup_integration_switches_2_2_2_to_2_2_7: ConfigEntry,
-        mock_switch_devices_2_2_2_to_2_2_7: list,
-        mock_client: AsyncMock,
-    ):
-        """N4 设置指示灯亮度：type=223；val=12825（开 50、关 25）。〔基线〕p14 示例。"""
-        device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, DEVTYPE)
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P2")
-        mock_client.async_send_single_command.reset_mock()
-
-        await _service_call(
-            hass, NUMBER_DOMAIN, SERVICE_SET_VALUE, entity_id, **{ATTR_VALUE: 12825}
-        )
-
-        _assert_single_command(mock_client, device, "P2", 223, 12825)
-
-
 # ============================================================================
 # === P3 移动检测、P4 环境光照 ===
 # ============================================================================
@@ -826,208 +736,6 @@ class TestMotionAndIlluminance:
 
 
 # ============================================================================
-# === P5 调光设置、P6 动态设置（number，配置类，EpSet 取当前 type 且掉电保存） ===
-# ============================================================================
-
-CONFIG_NUMBERS = [
-    ("P5", FACTORY_P5_VAL),
-    ("P6", FACTORY_P6_VAL),
-]
-CONFIG_NUMBER_IDS = [sub_key for sub_key, _ in CONFIG_NUMBERS]
-
-
-class TestDimmerConfigNumbers:
-    """P5/P6 为 32 位整数配置口。
-
-    〔基线〕p17 注意：执行 EpSet 命令修改 P5、P6 时，type 取该 IO 口当前的 type 值；
-    其 nonVolatile 属性需要等于 1，否则掉电之后配置将会丢失。
-    """
-
-    @pytest.mark.parametrize(
-        ("sub_key", "factory_val"), CONFIG_NUMBERS, ids=CONFIG_NUMBER_IDS
-    )
-    async def test_c1_initial_value_and_attributes(
-        self,
-        hass: HomeAssistant,
-        setup_integration_switches_2_2_2_to_2_2_7: ConfigEntry,
-        mock_switch_devices_2_2_2_to_2_2_7: list,
-        sub_key: str,
-        factory_val: int,
-    ):
-        """C1 初始：状态为 32 位原始整数；范围 0-4294967295、步长 1、输入框模式；
-        实体类别为 config。〔基线〕p15-16 为 32bit 整数；模式与类别〔配置〕。"""
-        device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, DEVTYPE)
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, sub_key)
-        state = _state(hass, entity_id)
-
-        assert float(state.state) == factory_val
-        assert state.attributes["min"] == 0
-        assert state.attributes["max"] == 4294967295
-        assert state.attributes["step"] == 1
-        assert state.attributes["mode"] == "box"
-        assert _entity_category(hass, entity_id) is EntityCategory.CONFIG
-
-    def test_c2_factory_values_match_spec_bit_fields(self):
-        """C2 夹具值按位域解读：P5 最大亮度 150（bit24-31）、最小亮度 50（bit16-23）；
-        P6 动态锁定时间 60（bit0-7）。〔基线〕p15-16。"""
-        assert FACTORY_P5_VAL >> 24 == 150
-        assert (FACTORY_P5_VAL >> 16) & 0xFF == 50
-        assert FACTORY_P6_VAL & 0xFF == 60
-
-    @pytest.mark.parametrize("sub_key", CONFIG_NUMBER_IDS)
-    async def test_c3_entity_update_and_global_refresh(
-        self,
-        hass: HomeAssistant,
-        setup_integration_switches_2_2_2_to_2_2_7: ConfigEntry,
-        mock_switch_devices_2_2_2_to_2_2_7: list,
-        sub_key: str,
-    ):
-        """C3 逐实体信号取 val；全局刷新 hub 整表替换取新 val，夹具对象不变。"""
-        device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, DEVTYPE)
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, sub_key)
-        entry = setup_integration_switches_2_2_2_to_2_2_7
-
-        await _push_entity_update(
-            hass, device, sub_key, {"type": TYPE_CURRENT, "val": 4294967295}
-        )
-        assert _float_state(hass, entity_id) == 4294967295
-
-        loaded_devices = await _global_refresh_with_replaced_table(
-            hass,
-            entry,
-            mock_switch_devices_2_2_2_to_2_2_7,
-            _set_io(sub_key, {"type": TYPE_CURRENT, "val": 4242}),
-        )
-        assert _float_state(hass, entity_id) == 4242
-        assert (
-            _find_device(loaded_devices, DEVTYPE)["data"][sub_key]["type"]
-            == TYPE_CURRENT
-        )
-
-    @pytest.mark.parametrize(
-        ("sub_key", "factory_val"), CONFIG_NUMBERS, ids=CONFIG_NUMBER_IDS
-    )
-    async def test_c4_set_value_uses_current_type_and_non_volatile(
-        self,
-        hass: HomeAssistant,
-        setup_integration_switches_2_2_2_to_2_2_7: ConfigEntry,
-        mock_switch_devices_2_2_2_to_2_2_7: list,
-        mock_client: AsyncMock,
-        sub_key: str,
-        factory_val: int,
-    ):
-        """C4 云端设置：type 取 IO 当前上报的 type（夹具为 0xCE），带 nonVolatile。
-
-        〔基线〕p17 注意；下发形态 (idx, type, val, non_volatile=True)〔配置〕。
-        """
-        device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, DEVTYPE)
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, sub_key)
-        mock_client.async_send_single_command.reset_mock()
-
-        await _service_call(
-            hass, NUMBER_DOMAIN, SERVICE_SET_VALUE, entity_id, **{ATTR_VALUE: 123456}
-        )
-
-        _assert_single_command(
-            mock_client, device, sub_key, TYPE_CURRENT, 123456, non_volatile=True
-        )
-
-    @pytest.mark.parametrize("sub_key", CONFIG_NUMBER_IDS)
-    async def test_c5_type_follows_pushed_type(
-        self,
-        hass: HomeAssistant,
-        setup_integration_switches_2_2_2_to_2_2_7: ConfigEntry,
-        mock_switch_devices_2_2_2_to_2_2_7: list,
-        mock_client: AsyncMock,
-        sub_key: str,
-    ):
-        """C5 动态 type：设备推送 {0x81, val} 后，下发的 type 随之变为 0x81。
-
-        〔基线〕p17：type 取该 IO 口当前的 type 值，而不是固定常量。
-        """
-        device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, DEVTYPE)
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, sub_key)
-        await _push_entity_update(hass, device, sub_key, {"type": 0x81, "val": 77})
-        mock_client.async_send_single_command.reset_mock()
-
-        await _service_call(
-            hass, NUMBER_DOMAIN, SERVICE_SET_VALUE, entity_id, **{ATTR_VALUE: 654321}
-        )
-
-        _assert_single_command(
-            mock_client, device, sub_key, 0x81, 654321, non_volatile=True
-        )
-
-    @pytest.mark.parametrize("sub_key", CONFIG_NUMBER_IDS)
-    async def test_c6_missing_reported_type_raises_without_sending(
-        self,
-        hass: HomeAssistant,
-        setup_integration_switches_2_2_2_to_2_2_7: ConfigEntry,
-        mock_switch_devices_2_2_2_to_2_2_7: list,
-        mock_client: AsyncMock,
-        sub_key: str,
-    ):
-        """C6 当前上报没有 type（推送 {val}）：无法取 type，抛 HomeAssistantError，不下发。
-
-        〔基线〕p17：type 取该 IO 口当前的 type 值，没有当前 type 则不可下发〔推论〕。
-        """
-        device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, DEVTYPE)
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, sub_key)
-        await _push_entity_update(hass, device, sub_key, {"val": 100})
-        mock_client.async_send_single_command.reset_mock()
-
-        with pytest.raises(HomeAssistantError):
-            await _service_call(
-                hass,
-                NUMBER_DOMAIN,
-                SERVICE_SET_VALUE,
-                entity_id,
-                **{ATTR_VALUE: 123456},
-            )
-
-        mock_client.async_send_single_command.assert_not_called()
-
-    @pytest.mark.parametrize("sub_key", CONFIG_NUMBER_IDS)
-    async def test_c7_local_tcp_client_rejects_non_volatile_without_packet(
-        self,
-        hass: HomeAssistant,
-        setup_integration_switches_2_2_2_to_2_2_7: ConfigEntry,
-        mock_switch_devices_2_2_2_to_2_2_7: list,
-        mock_client: AsyncMock,
-        sub_key: str,
-    ):
-        """C7 本地 TCP 客户端：没有掉电保存参数，抛 non_volatile_unsupported，
-        不构造也不发送任何数据包。
-
-        实体换成真实 LifeSmartTCPClient（_factory、_send_packet 为替身）。〔配置〕
-        """
-        device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, DEVTYPE)
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, sub_key)
-        entity = _entity_object(hass, NUMBER_DOMAIN, entity_id)
-        tcp_client = LifeSmartTCPClient("127.0.0.1", 8888, "user", "password")
-        tcp_client._factory = MagicMock(spec=LifeSmartPacketFactory)
-        tcp_client._send_packet = AsyncMock(return_value=0)
-        entity._client = tcp_client
-        mock_client.async_send_single_command.reset_mock()
-
-        with pytest.raises(HomeAssistantError) as exc_info:
-            await _service_call(
-                hass,
-                NUMBER_DOMAIN,
-                SERVICE_SET_VALUE,
-                entity_id,
-                **{ATTR_VALUE: 123456},
-            )
-
-        assert exc_info.value.translation_domain == DOMAIN
-        assert exc_info.value.translation_key == "non_volatile_unsupported"
-        tcp_client._factory.build_epset_packet.assert_not_called()
-        tcp_client._factory.build_multi_epset_packet.assert_not_called()
-        tcp_client._send_packet.assert_not_called()
-        mock_client.async_send_single_command.assert_not_called()
-
-
-# ============================================================================
 # === 缺设备与设备层 ===
 # ============================================================================
 
@@ -1041,7 +749,7 @@ class TestDimmerDeviceLevel:
         setup_integration_switches_2_2_2_to_2_2_7: ConfigEntry,
         mock_switch_devices_2_2_2_to_2_2_7: list,
     ):
-        """D1 缺设备：hub 整表替换去掉该设备 → 7 个实体均 unavailable；
+        """D1 缺设备：hub 整表替换去掉该设备 → 全部实体均 unavailable；
         表恢复后全局刷新 → 均恢复可用。〔配置〕设备缺失即不可用，刷新恢复。"""
         device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, DEVTYPE)
         entity_ids = [
@@ -1091,8 +799,7 @@ class TestDimmerDeviceLevel:
         setup_integration_switches_2_2_2_to_2_2_7: ConfigEntry,
         mock_switch_devices_2_2_2_to_2_2_7: list,
     ):
-        """D3 实体注册表恰为 7 个实体（light P1、switch P2、number P2、binary_sensor P3、
-        sensor P4、number P5、number P6）；model 为 SL_SW_DM1_V1；名称为附录 3.1 名称。
+        """D3 实体注册表恰为 V1_ENTITIES 的 18 个实体；model 为 SL_SW_DM1_V1；名称为附录 3.1 名称。
 
         〔基线〕IO idx 列；平台归属〔配置〕；model 随 fullCls〔推论〕；名称〔附录〕p78。
         """
@@ -1101,7 +808,7 @@ class TestDimmerDeviceLevel:
         assert _registry_entities(hass, device) == _expected_entities(
             device, V1_ENTITIES
         )
-        assert len(V1_ENTITIES) == 7
+        assert len(V1_ENTITIES) == 18
         assert _device_entry(hass, device).model == "SL_SW_DM1_V1"
         result = get_device_resolver().resolve_device_config(device)
         assert result.success, result.error_message
@@ -1120,13 +827,13 @@ class TestDimmerVersions:
     2026-12-22 对全部型号要求兜底，取代此前的严格报错）。
     """
 
-    async def test_v1_v1_registers_seven_entities(
+    async def test_v1_v1_registers_all_entities(
         self,
         hass: HomeAssistant,
         setup_integration_switches_2_2_2_to_2_2_7_versions: ConfigEntry,
         mock_switch_version_devices_2_2_2_to_2_2_7: list,
     ):
-        """V1 V1 变体注册 7 个实体，设备注册表 model 为 SL_SW_DM1_V1。〔基线〕p14。"""
+        """V1 V1 变体注册 18 个实体，设备注册表 model 为 SL_SW_DM1_V1。〔基线〕p14。"""
         device = _find_variant(mock_switch_version_devices_2_2_2_to_2_2_7, "V1")
 
         assert _registry_entities(hass, device) == _expected_entities(
@@ -1134,13 +841,13 @@ class TestDimmerVersions:
         )
         assert _device_entry(hass, device).model == "SL_SW_DM1_V1"
 
-    async def test_v2_v2_registers_three_shared_entities(
+    async def test_v2_v2_registers_shared_entities(
         self,
         hass: HomeAssistant,
         setup_integration_switches_2_2_2_to_2_2_7_versions: ConfigEntry,
         mock_switch_version_devices_2_2_2_to_2_2_7: list,
     ):
-        """V2 V2 变体只注册 3 个共享实体（light P1、switch P2、number P2），
+        """V2 V2 变体只注册 4 个共享实体（light P1、switch P2、指示灯两个亮度），
         没有 P3-P6 实体；设备注册表 model 为 SL_SW_DM1_V2。
 
         〔配置〕版本差异覆盖：V2 只保留根级共享平台；名称〔附录〕p78。
@@ -1150,7 +857,7 @@ class TestDimmerVersions:
         assert _registry_entities(hass, device) == _expected_entities(
             device, V2_ENTITIES
         )
-        assert len(V2_ENTITIES) == 3
+        assert len(V2_ENTITIES) == 4
         assert _device_entry(hass, device).model == "SL_SW_DM1_V2"
 
     @pytest.mark.parametrize("variant", ["V1", "V2"])

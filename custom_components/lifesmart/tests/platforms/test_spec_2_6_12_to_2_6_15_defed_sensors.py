@@ -37,6 +37,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
+from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN
+from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.siren import DOMAIN as SIREN_DOMAIN, SirenEntityFeature
 from homeassistant.config_entries import ConfigEntry
@@ -99,6 +101,9 @@ SPEC_ENTITIES: dict[str, tuple[tuple[str, str], ...]] = {
         (SENSOR_DOMAIN, "T"),
         (SENSOR_DOMAIN, "V"),
         (SIREN_DOMAIN, "P1"),
+        (NUMBER_DOMAIN, "P1_duration"),
+        (NUMBER_DOMAIN, "P1_volume"),
+        (SELECT_DOMAIN, "P1_tone"),
     ),
     "SL_DF_BB": (
         (BINARY_SENSOR_DOMAIN, "eB1"),
@@ -117,8 +122,14 @@ TYPE_OFF = 0x80
 TYPE_SET_RAW_ON = 0xFF
 TYPE_SET_RAW_OFF = 0xFE
 
-# siren 只开放开与关。〔配置〕
-SIREN_FEATURES = SirenEntityFeature.TURN_ON | SirenEntityFeature.TURN_OFF
+# 开、关，加上 p44 的时长、音量、音频三个参数。
+SIREN_FEATURES = (
+    SirenEntityFeature.TURN_ON
+    | SirenEntityFeature.TURN_OFF
+    | SirenEntityFeature.DURATION
+    | SirenEntityFeature.VOLUME_SET
+    | SirenEntityFeature.TONES
+)
 
 # type 奇偶的 binary_sensor (devtype, IO 键, 设备类)。〔基线〕p43-45 type%2==1 表示打开、
 # 侦测到移动、触发防拆、警铃播放、按键按下；设备类〔配置〕，遥控器按键没有设备类。

@@ -42,16 +42,17 @@ def _assert_io_fields_preserved(resolver) -> None:
     range_io = _resolved_io(resolver, "SL_SF_RC", "light", "dark")
     assert range_io["range"] == range_raw["range"]
 
-    min_max_raw = _raw_io("SL_SC_CN", "number", "P2")
-    min_max_io = _resolved_io(resolver, "SL_SC_CN", "number", "P2")
+    # p48：噪音校正值沿用 min/max 别名
+    min_max_raw = _raw_io("SL_SC_CN", "number", "P4")
+    min_max_io = _resolved_io(resolver, "SL_SC_CN", "number", "P4")
     assert min_max_io["min"] == min_max_raw["min"]
     assert min_max_io["max"] == min_max_raw["max"]
     assert min_max_io["step"] == min_max_raw["step"]
     assert min_max_io["mode"] == min_max_raw["mode"]
     assert min_max_io["processor_type"] == min_max_raw["processor_type"]
 
-    min_value_raw = _raw_io("SL_LI_IR", "number", "P3")
-    min_value_io = _resolved_io(resolver, "SL_LI_IR", "number", "P3")
+    min_value_raw = _raw_io("SL_P_RM", "number", "P2_lock_time")
+    min_value_io = _resolved_io(resolver, "SL_P_RM", "number", "P2_lock_time")
     assert min_value_io["min_value"] == min_value_raw["min_value"]
     assert min_value_io["max_value"] == min_value_raw["max_value"]
     assert min_value_io["step"] == min_value_raw["step"]

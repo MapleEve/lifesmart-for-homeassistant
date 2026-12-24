@@ -215,7 +215,7 @@ class TestSirenA34Contracts:
 
     @pytest.mark.asyncio
     async def test_naming_features_and_parallel_updates(self, hass: HomeAssistant):
-        """T1：PARALLEL_UPDATES 为 0；名称取 IO 名称或键；只支持开与关。"""
+        """T1：PARALLEL_UPDATES 为 0；名称取 IO 名称或键；支持开关与 p44 的三个参数。"""
         assert siren_module.PARALLEL_UPDATES == 0
         named = _a34_siren(name="Hall Alarm")
         unnamed = _a34_siren()
@@ -228,10 +228,14 @@ class TestSirenA34Contracts:
                 entry = registry.async_get(entity_id)
                 assert entry.has_entity_name is True
                 assert entry.original_name == expected_name
-                features = SirenEntityFeature.TURN_ON | SirenEntityFeature.TURN_OFF
+                features = (
+                    SirenEntityFeature.TURN_ON
+                    | SirenEntityFeature.TURN_OFF
+                    | SirenEntityFeature.DURATION
+                    | SirenEntityFeature.VOLUME_SET
+                    | SirenEntityFeature.TONES
+                )
                 assert entry.supported_features == features
-                assert not entry.supported_features & SirenEntityFeature.DURATION
-                assert not entry.supported_features & SirenEntityFeature.VOLUME_SET
                 entity = hass.data["entity_components"][SIREN_DOMAIN].get_entity(
                     entity_id
                 )

@@ -45,7 +45,6 @@ from custom_components.lifesmart.tests.utils.helpers import (
     create_mock_hub,
     get_loaded_entry_id,
     patched_hub_setup,
-    resolve_test_io_command,
 )
 from custom_components.lifesmart.tests.utils.typed_factories import (
     create_dimmer_motion_controller_v1,
@@ -183,11 +182,20 @@ async def test_number_setup_consumes_gen2_platform_io_configs(
     entities = async_add_entities.call_args[0][0]
     entities_by_key = {entity.entity_description.key: entity for entity in entities}
 
-    assert set(entities_by_key) == {"P2", "P4"}
+    assert set(entities_by_key) == {
+        "P2_threshold",
+        "P2_over_count",
+        "P2_sample_count",
+        "P2_alarm_duration",
+        "P3_duration",
+        "P3_volume",
+        "P4",
+    }
 
-    threshold = entities_by_key["P2"]
+    # p46：门限是 P2 的 bit0-7
+    threshold = entities_by_key["P2_threshold"]
     assert threshold.native_min_value == 0
-    assert threshold.native_max_value == 4294967295
+    assert threshold.native_max_value == 255
     assert threshold.native_step == 1
     assert threshold.mode == NumberMode.BOX
 
@@ -214,8 +222,9 @@ async def test_number_setup_creates_entities_for_ios_missing_from_device_data(
         entity.entity_description.key: entity
         for entity in async_add_entities.call_args[0][0]
     }
-    assert set(entities) == {"P2", "P4"}
-    assert entities["P2"].native_value == 100
+    assert {"P2_threshold", "P3_volume", "P4"} <= set(entities)
+    assert entities["P2_threshold"].native_value == 100
+    assert entities["P3_volume"].native_value is None
     assert entities["P4"].native_value is None
 
 
@@ -464,17 +473,20 @@ class TestBuildNumberDescription:
             )
 
     def test_dimmer_spec_p5_p6_build_type_from_state_commands(self):
-        """规格里 SL_SW_DM1 V1 的 P5/P6：类型取自当前 type，且要求掉电保存。"""
+        """规格里 SL_SW_DM1 V1 的 P5/P6 位段：类型取自当前 type，且要求掉电保存。"""
         device = create_dimmer_motion_controller_v1()
         resolver = get_device_resolver()
 
-        for io_key in ("P5", "P6"):
-            io_config = resolver.get_io_config(device, "number", io_key)
-            description = build_number_description(io_key, io_config)
-            command = description.ios[io_key].commands["set_config"]
+        for key, io_key, maximum in (
+            ("P5_min_brightness", "P5", 255),
+            ("P6_lock_time", "P6", 1022),
+        ):
+            io_config = resolver.get_io_config(device, "number", key)
+            description = build_number_description(key, io_config)
+            command = description.ios[io_key].commands["set_value"]
 
             assert description.entity_category is EntityCategory.CONFIG
-            assert description.native_max_value == 4294967295
+            assert description.native_max_value == maximum
             assert description.mode == NumberMode.BOX
             assert command.cmd_type is None
             assert command.type_from_state is True
@@ -492,30 +504,21 @@ class TestNumberA34Contracts:
     async def test_dimmer_indicator_brightness_uses_sole_val_less_command(
         self, hass: HomeAssistant
     ):
-        """SL_SW_DM1 V1 的 number.P2 只有一条无固定值的 set_brightness 命令。
-
-        on/off 已移到 switch.P2，number.P2 不再声明 on/off。
-        """
+        """SL_SW_DM1 V1 的开灯指示亮度是 P2 的 bit8-15（p14），下发 type=223。"""
         device = create_dimmer_motion_controller_v1()
         client = _a34_client()
 
         async with _a34_loaded_entry(hass, [device], client):
-            entity_id = _a34_entity_id(hass, device, "P2")
+            entity_id = _a34_entity_id(hass, device, "P2_on_brightness")
             assert entity_id is not None
             entity = _a34_entity(hass, entity_id)
-            assert entity.entity_description.set_command_name == "set_brightness"
+            assert entity.entity_description.set_command_name == "set_value"
 
-            await _a34_set_value(hass, entity_id, 5000)
+            await _a34_set_value(hass, entity_id, 60)
 
-            expected = resolve_test_io_command(
-                device, "number", "P2", "set_brightness", 5000
-            )
+            # 工厂 val 12825：开 50、关 25
             client.async_send_single_command.assert_called_once_with(
-                device["agt"],
-                device["me"],
-                expected.idx,
-                expected.command_type,
-                expected.val,
+                device["agt"], device["me"], "P2", 223, (60 << 8) | 25
             )
 
     @pytest.mark.parametrize(
@@ -724,23 +727,28 @@ class TestNumberA34Contracts:
         """p17：EpSet 改 P5/P6 时 type 取该 IO 当前 type，nonVolatile 需为 1。"""
         device = _dimmer_with_config_types(**{io_key: current_type})
         client = _a34_client()
+        key, value, expected = {
+            # p15-16：工厂 P5 为最大 150、最小 50；P6 锁定时间码 60
+            "P5": ("P5_min_brightness", 60, (150 << 24) | (60 << 16)),
+            "P6": ("P6_lock_time", 10, 2),
+        }[io_key]
 
         async with _a34_loaded_entry(hass, [device], client):
-            entity_id = _a34_entity_id(hass, device, io_key)
+            entity_id = _a34_entity_id(hass, device, key)
             assert entity_id is not None
             assert (
                 er.async_get(hass).async_get(entity_id).entity_category
                 is EntityCategory.CONFIG
             )
 
-            await _a34_set_value(hass, entity_id, 1234)
+            await _a34_set_value(hass, entity_id, value)
 
             client.async_send_single_command.assert_called_once_with(
                 device["agt"],
                 device["me"],
                 io_key,
                 current_type,
-                1234,
+                expected,
                 non_volatile=True,
             )
             assert type(client.async_send_single_command.call_args.args[4]) is int
@@ -759,11 +767,12 @@ class TestNumberA34Contracts:
         client = _a34_client()
 
         async with _a34_loaded_entry(hass, [device], client):
-            entity_id = _a34_entity_id(hass, device, "P5")
+            entity_id = _a34_entity_id(hass, device, "P5_min_brightness")
 
-            with pytest.raises(HomeAssistantError, match="no reported int type"):
-                await _a34_set_value(hass, entity_id, 1234)
+            with pytest.raises(HomeAssistantError) as exc_info:
+                await _a34_set_value(hass, entity_id, 60)
 
+            assert exc_info.value.translation_key == "io_state_unknown"
             client.async_send_single_command.assert_not_called()
 
     @pytest.mark.parametrize("raw_type", [0x1E, 0x1F, 0x9E, 0x9F, "0x1E"])
@@ -777,11 +786,13 @@ class TestNumberA34Contracts:
         client = _a34_client()
 
         async with _a34_loaded_entry(hass, [device], client):
-            entity_id = _a34_entity_id(hass, device, io_key)
+            key = "P5_min_brightness" if io_key == "P5" else "P6_lock_time"
+            entity_id = _a34_entity_id(hass, device, key)
 
-            with pytest.raises(HomeAssistantError, match="no reported int type"):
-                await _a34_set_value(hass, entity_id, 60)
+            with pytest.raises(HomeAssistantError) as exc_info:
+                await _a34_set_value(hass, entity_id, 62)
 
+            assert exc_info.value.translation_key == "io_state_unknown"
             client.async_send_single_command.assert_not_called()
 
     @pytest.mark.parametrize("raw_type", ["0x81", "129"], ids=["hex", "decimal"])
@@ -794,10 +805,11 @@ class TestNumberA34Contracts:
         client = _a34_client()
 
         async with _a34_loaded_entry(hass, [device], client):
-            await _a34_set_value(hass, _a34_entity_id(hass, device, "P5"), 1234)
+            entity_id = _a34_entity_id(hass, device, "P5_min_brightness")
+            await _a34_set_value(hass, entity_id, 60)
 
             args = client.async_send_single_command.call_args.args
-            assert args[2:] == ("P5", 129, 1234)
+            assert args[2:] == ("P5", 129, (150 << 24) | (60 << 16))
             assert type(args[3]) is int
 
     @pytest.mark.asyncio
@@ -812,11 +824,11 @@ class TestNumberA34Contracts:
         )
 
         async with _a34_loaded_entry(hass, [device], client) as (entry, _):
-            entity_id = _a34_entity_id(hass, device, "P6")
+            entity_id = _a34_entity_id(hass, device, "P6_lock_time")
             before = hass.states.get(entity_id).state
 
             with pytest.raises(HomeAssistantError) as exc_info:
-                await _a34_set_value(hass, entity_id, 60)
+                await _a34_set_value(hass, entity_id, 62)
 
             assert exc_info.value.translation_domain == DOMAIN
             assert exc_info.value.translation_key == "non_volatile_unsupported"

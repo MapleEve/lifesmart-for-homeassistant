@@ -46,12 +46,8 @@ from homeassistant.components.light import (
     ColorMode,
     LightEntityFeature,
 )
-from homeassistant.components.number import NumberMode
-from homeassistant.components.number.const import (
-    ATTR_VALUE,
-    DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
-)
+from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
+from homeassistant.components.number.const import DOMAIN as NUMBER_DOMAIN
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -107,7 +103,7 @@ SPEC_ENTITIES: dict[str, tuple[tuple[str, str], ...]] = {
     "MSL_IRCTL": ((LIGHT_DOMAIN, ""),),
     "OD_WE_IRCTL": ((LIGHT_DOMAIN, "RGB"),),
     "SL_SPOT": ((LIGHT_DOMAIN, "RGB"),),
-    "SL_LI_IR": ((LIGHT_DOMAIN, ""), (NUMBER_DOMAIN, "P3")),
+    "SL_LI_IR": ((LIGHT_DOMAIN, ""), (SELECT_DOMAIN, "P3")),
     "SL_P_IR": (),
 }
 ENTITY_DEVTYPES = [
@@ -156,9 +152,6 @@ SEA_WAVE = 0x8318CC80  # 附录 3.2「海浪」
 FACTORY_RGB = {"OD_WE_IRCTL": (255, 0, 0), "SL_SPOT": (0, 0, 255)}
 FACTORY_RGB_VAL = {"OD_WE_IRCTL": RED, "SL_SPOT": 0x000000FF}
 
-# 夜灯亮度共 5 档，val 取 0、63、127、195、255。〔基线〕p35
-NIGHT_LEVELS = [0, 63, 127, 195, 255]
-
 
 # ============================================================================
 # === 辅助函数 ===
@@ -202,11 +195,6 @@ def _state(hass: HomeAssistant, entity_id: str) -> State:
     state = hass.states.get(entity_id)
     assert state is not None, f"{entity_id} 应有状态"
     return state
-
-
-def _float_state(hass: HomeAssistant, entity_id: str) -> float:
-    """取 number 状态并转成 float（状态字符串可能为 127 或 127.0）。"""
-    return float(_state(hass, entity_id).state)
 
 
 async def _push_entity_update(
@@ -332,16 +320,6 @@ async def _light_call(
     )
 
 
-async def _number_set(hass: HomeAssistant, entity_id: str, value: float) -> None:
-    """调用 number.set_value 服务（阻塞到执行完成）。"""
-    await hass.services.async_call(
-        NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_VALUE: value},
-        blocking=True,
-    )
-
-
 def _device_entry(hass: HomeAssistant, device: dict[str, Any]) -> dr.DeviceEntry:
     """取设备注册表中 (lifesmart, agt, me) 对应的唯一设备条目。"""
     identifier = (DOMAIN, device["agt"], device["me"])
@@ -382,9 +360,9 @@ class TestSpotDeviceLevel:
         devtype: str,
     ):
         """G1 实体注册表集合恰为 SPEC_ENTITIES：MSL_IRCTL 为整机 light；OD_WE_IRCTL
-        与 SL_SPOT 为 light RGB；SL_LI_IR 为整机 light 加 number P3。
+        与 SL_SPOT 为 light RGB；SL_LI_IR 为整机 light 加 select P3。
 
-        〔基线〕IO idx 列；整机灯合并 RGBW+DYN 或 P1+P2，P3 为独立 number〔配置〕。
+        〔基线〕IO idx 列；整机灯合并 RGBW+DYN 或 P1+P2，P3 为独立 select〔配置〕。
         """
         device = _find_device(mock_light_spot_devices_2_4_to_2_5, devtype)
 
@@ -445,21 +423,22 @@ class TestSpotNames:
         assert result.device_config.name == SPEC_NAMES[devtype]
         assert result.device_config.model == devtype
 
-    def test_n2_remote_module_resolves_without_platforms(
+    def test_n2_remote_module_resolves_pairing_button_only(
         self, mock_light_spot_devices_2_4_to_2_5: list
     ):
-        """N2 SL_P_IR 解析成功，没有任何平台映射，类别为 remote。
+        """N2 SL_P_IR 解析成功，只映射配对按钮，类别为 remote。
 
-        〔基线〕p35 Note：红外模块没有灯光控制；类别 remote〔配置〕。
+        〔基线〕p35 Note：红外模块没有灯光控制；922 射频版本的 P2 为配对按钮状态；
+        类别 remote〔配置〕。
         """
         device = _find_device(mock_light_spot_devices_2_4_to_2_5, REMOTE_DEVTYPE)
 
         result = get_device_resolver().resolve_device_config(device)
 
         assert result.success, result.error_message
-        assert result.device_config.platforms == {}
+        assert set(result.device_config.platforms) == {"binary_sensor"}
+        assert set(result.device_config.platforms["binary_sensor"]) == {"P2"}
         assert DEVICE_SPECS_DATA[REMOTE_DEVTYPE]["category"] == "remote"
-        assert DEVICE_SPECS_DATA[REMOTE_DEVTYPE]["platforms"] == {}
 
 
 # ============================================================================
@@ -1551,165 +1530,6 @@ class TestInfraredCeilingLight:
 
 
 # ============================================================================
-# === SL_LI_IR P3：夜灯亮度（number，5 档） ===
-# ============================================================================
-
-
-@pytest.mark.usefixtures("setup_integration_lights_spots_2_4_to_2_5")
-class TestInfraredNightLight:
-    """P3：val 为夜灯亮度，共 5 档 0、63、127、195、255；0 为关闭，255 最亮。"""
-
-    @pytest.fixture
-    def device(self, mock_light_spot_devices_2_4_to_2_5: list) -> dict[str, Any]:
-        """装载的 SL_LI_IR 设备。"""
-        return _find_device(mock_light_spot_devices_2_4_to_2_5, IR_DEVTYPE)
-
-    async def test_n1_description_and_attributes(
-        self, hass: HomeAssistant, device: dict[str, Any]
-    ):
-        """N1 实体描述与属性：key P3；min 0、max 255、step 1、mode slider；无设备类
-        与单位；初始工厂 val 127 → 127。
-
-        〔基线〕p35 val 为 0~255 的 5 档；min/max/step/mode 为〔配置〕。
-        """
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P3")
-        entity = _entity_object(hass, NUMBER_DOMAIN, entity_id)
-        description = entity.entity_description
-        attributes = _state(hass, entity_id).attributes
-
-        assert description.key == "P3"
-        assert description.native_min_value == 0
-        assert description.native_max_value == 255
-        assert description.native_step == 1
-        assert description.mode == NumberMode.SLIDER
-        assert description.device_class is None
-        assert description.native_unit_of_measurement is None
-        assert attributes.get("min") == 0
-        assert attributes.get("max") == 255
-        assert attributes.get("step") == 1
-        assert attributes.get("mode") == "slider"
-        assert _float_state(hass, entity_id) == 127
-
-    @pytest.mark.parametrize("level", NIGHT_LEVELS, ids=[str(v) for v in NIGHT_LEVELS])
-    async def test_n2_entity_update_for_each_level(
-        self, hass: HomeAssistant, device: dict[str, Any], level: int
-    ):
-        """N2 逐实体信号 P3 {val}：5 档 0、63、127、195、255 逐一读出（0 为关闭档，
-        也是有效值）。〔基线〕p35。
-
-        PDF 另给出非档位值的归档规则（>=196 最亮、>=128 次亮、>=64 第三亮、>0 第四亮），
-        本集成不做归档，直接透传设备上报的数值〔推论〕；此处只断言规格列出的 5 档。
-        """
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P3")
-        if level == 127:
-            await _push_entity_update(hass, device, "P3", {"type": 0, "val": 63})
-
-        await _push_entity_update(hass, device, "P3", {"type": 0, "val": level})
-
-        assert _float_state(hass, entity_id) == level
-
-    @pytest.mark.parametrize(
-        "io_data",
-        [
-            {"type": 0, "val": "bad"},
-            {"type": 0, "val": True},
-            {"type": 0, "val": False},
-            {"type": 0},
-        ],
-        ids=["string", "bool-true", "bool-false", "no-val"],
-    )
-    async def test_n3_invalid_values_are_unknown(
-        self, hass: HomeAssistant, device: dict[str, Any], io_data: dict[str, Any]
-    ):
-        """N3 逐实体信号 P3 的 val 非数值（字符串、布尔）或缺失：状态为 unknown，实体
-        保持可用，不当作 0。〔推论〕布尔不是数值。"""
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P3")
-        await _push_entity_update(hass, device, "P3", {"type": 0, "val": 195})
-        assert _float_state(hass, entity_id) == 195
-
-        await _push_entity_update(hass, device, "P3", io_data)
-
-        assert _state(hass, entity_id).state == STATE_UNKNOWN
-
-    async def test_n4_global_refresh_reads_replaced_hub_table(
-        self,
-        hass: HomeAssistant,
-        setup_integration_lights_spots_2_4_to_2_5: ConfigEntry,
-        device: dict[str, Any],
-    ):
-        """N4 全局刷新：hub 整表替换，P3 改为 {val 195} → 195。装载时交给 hub 的
-        设备列表（夹具对象）不变（P3 仍为 127）。〔基线〕p35。"""
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P3")
-
-        await _global_refresh_with_replaced_table(
-            hass,
-            setup_integration_lights_spots_2_4_to_2_5,
-            _set_ios(IR_DEVTYPE, {"P3": {"type": 0, "val": 195}}),
-        )
-
-        assert _float_state(hass, entity_id) == 195
-        assert device["data"]["P3"]["val"] == 127
-
-    @pytest.mark.parametrize("level", NIGHT_LEVELS, ids=[str(v) for v in NIGHT_LEVELS])
-    async def test_n5_set_value_command_for_each_level(
-        self,
-        hass: HomeAssistant,
-        device: dict[str, Any],
-        mock_client: AsyncMock,
-        level: int,
-    ):
-        """N5 设置夜灯亮度：每档下发恰一条单命令 (P3, 0xcf, 档位值)，val 为 int。
-        〔基线〕p35 设置亮度 type=0xcf，亮度取值 0、63、127、195、255。"""
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P3")
-
-        await _number_set(hass, entity_id, level)
-
-        _assert_single_command(mock_client, device, "P3", TYPE_SET_VAL, level)
-
-    @pytest.mark.parametrize(
-        ("value", "expected_val"),
-        [(-5, 0), (300, 255)],
-        ids=["below-min", "above-max"],
-    )
-    async def test_n6_set_value_is_clamped(
-        self,
-        hass: HomeAssistant,
-        device: dict[str, Any],
-        mock_client: AsyncMock,
-        value: float,
-        expected_val: int,
-    ):
-        """N6 越界值夹取到 [0,255] 后下发：-5 → 0，300 → 255。
-
-        HA 的 number.set_value 服务层会拦截越界值，所以这里直接调实体的
-        async_set_native_value，覆盖生产代码的夹取。〔推论〕范围 [0,255]。
-        """
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P3")
-        entity = _entity_object(hass, NUMBER_DOMAIN, entity_id)
-
-        await entity.async_set_native_value(value)
-
-        _assert_single_command(mock_client, device, "P3", TYPE_SET_VAL, expected_val)
-
-    async def test_n7_command_failure_keeps_state(
-        self, hass: HomeAssistant, device: dict[str, Any], mock_client: AsyncMock
-    ):
-        """N7 下发返回非 0：抛 command_failed，状态与属性保持原值（不回滚也不伪造
-        乐观更新）。〔配置〕命令成功之后才更新本地状态。"""
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P3")
-        before = _state(hass, entity_id)
-        mock_client.async_send_single_command.return_value = 1
-
-        with pytest.raises(HomeAssistantError) as exc_info:
-            await _number_set(hass, entity_id, 255)
-
-        assert exc_info.value.translation_key == "command_failed"
-        after = _state(hass, entity_id)
-        assert after.state == before.state
-        assert dict(after.attributes) == dict(before.attributes)
-
-
-# ============================================================================
 # === 可用性 ===
 # ============================================================================
 
@@ -1720,16 +1540,16 @@ AVAILABILITY_CASES = [
     ("OD_WE_IRCTL", LIGHT_DOMAIN, "RGB", "RGB"),
     ("SL_SPOT", LIGHT_DOMAIN, "RGB", "RGB"),
     ("SL_LI_IR", LIGHT_DOMAIN, "", "P1"),
-    ("SL_LI_IR", NUMBER_DOMAIN, "P3", "P3"),
+    ("SL_LI_IR", SELECT_DOMAIN, "P3", "P3"),
 ]
 # 推送恢复用例：与 AVAILABILITY_CASES 同序的 (推送值, 期望状态)；灯推送关灯、
-# number 推送 255。
+# 夜灯选项推送 255。
 PUSH_EXPECTATIONS = [
     ({"type": 0x80, "val": RED}, STATE_OFF),
     ({"type": 0x80, "val": RED}, STATE_OFF),
     ({"type": 0x80, "val": RED}, STATE_OFF),
     ({"type": 0x80, "val": 30}, STATE_OFF),
-    ({"type": 0, "val": 255}, "255"),
+    ({"type": 0, "val": 255}, "level_4"),
 ]
 PUSH_CASES = [
     (*case, *expectation)
@@ -1740,7 +1560,7 @@ AVAILABILITY_IDS = [
     "od-we-irctl-light",
     "sl-spot-light",
     "sl-li-ir-light",
-    "sl-li-ir-number",
+    "sl-li-ir-select",
 ]
 
 

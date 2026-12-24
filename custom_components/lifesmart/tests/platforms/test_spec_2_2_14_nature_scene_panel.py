@@ -16,9 +16,8 @@
 - 状态解析覆盖三条路径：初始装载、逐实体推送信号 push_signal、全局刷新；
 - 全局刷新一律模拟 hub 整表替换：hub.get_devices 返回深拷贝后改目标 IO 的新列表，
   装载时交给 hub 的设备列表（夹具对象）保持不动；
-- 下发断言 mock_client.async_send_single_command 的 (agt, me, idx, type, val)，
-  P7 另带关键字实参 non_volatile=True；
-- P7 的 nonVolatile 另用真实 LifeSmartOpenAPIClient、LifeSmartTCPClient 验证。
+- 下发断言 mock_client.async_send_single_command 的 (agt, me, idx, type, val)；
+- P7 按键功能的读写与 nonVolatile 见 test_spec_writable_settings.py（p24）。
 """
 
 from __future__ import annotations
@@ -26,11 +25,9 @@ from __future__ import annotations
 import copy
 from collections.abc import Callable
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
-from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN, NumberMode
-from homeassistant.components.number.const import ATTR_VALUE, SERVICE_SET_VALUE
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -41,18 +38,11 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
-    EntityCategory,
 )
 from homeassistant.core import HomeAssistant, State
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from custom_components.lifesmart.core.client.local_tcp_client import LifeSmartTCPClient
-from custom_components.lifesmart.core.client.openapi_client import (
-    LifeSmartOpenAPIClient,
-)
-from custom_components.lifesmart.core.client.protocol import LifeSmartPacketFactory
 from custom_components.lifesmart.core.const import (
     DOMAIN,
 )
@@ -73,12 +63,8 @@ DEVTYPE = "SL_SW_NS6"
 
 # 开关 IO：P1~P6。〔基线〕p23 IO idx 列「P1~P6」。
 SWITCH_KEYS = ("P1", "P2", "P3", "P4", "P5", "P6")
-# 配置 IO：P7（面板上 P1~P6 开关功能设置）。〔基线〕p24
-NUMBER_KEY = "P7"
-# 全部 7 个 IO：(domain, sub_key)。
-ALL_IOS = [(SWITCH_DOMAIN, sub_key) for sub_key in SWITCH_KEYS] + [
-    (NUMBER_DOMAIN, NUMBER_KEY)
-]
+# 六个开关 IO：(domain, sub_key)。P7 的按键功能见 test_spec_writable_settings.py。
+ALL_IOS = [(SWITCH_DOMAIN, sub_key) for sub_key in SWITCH_KEYS]
 ALL_IO_IDS = [f"{domain}-{sub_key}" for domain, sub_key in ALL_IOS]
 
 # 附录 3.1 名称（p79；⽟→玉、⾯→面 按部首码位归一）。〔附录〕
@@ -88,37 +74,6 @@ SPEC_NAME = "星玉情景面板"
 # p24 下发配置 type=0xff,val=bit0~bit23 按对应 Px 配置值合并的一个数值。
 TYPE_ON = 0x81
 TYPE_OFF = 0x80
-TYPE_SET_CONFIG = 0xFF
-
-# P7 为 24 位配置值：bit0~bit23，每 4 位对应一个按键。〔基线〕p24
-MAX_VALUE = 0xFFFFFF
-# 工厂 P7：P1~P6 的 4 位配置依次为 0、1、2、3、4、15。〔推论〕
-FACTORY_P7_VAL = 0x00F43210
-FACTORY_PORT_MODES = [
-    ("self_reset", 5),
-    ("relay", 1),
-    ("relay", 2),
-    ("relay", 3),
-    ("delay_off", 20),
-    ("general", None),
-]
-
-# 单个 4 位配置值 X 的含义（以 P1 为例）。〔基线〕p24
-# 0 自复位开关（默认 5s 自动关）；1、2、3 绑定继电器 L1、L2、L3；
-# 4~14 自复位开关自定义延迟关，时间 (5+(X-3)*15) 秒；15 通用开关，不会自动关。
-NIBBLE_CASES = [
-    (0, ("self_reset", 5)),
-    (1, ("relay", 1)),
-    (2, ("relay", 2)),
-    (3, ("relay", 3)),
-    (4, ("delay_off", 20)),
-    (9, ("delay_off", 95)),
-    (14, ("delay_off", 170)),
-    (15, ("general", None)),
-]
-NIBBLE_IDS = [f"X-{nibble}" for nibble, _ in NIBBLE_CASES]
-PORTS = [0, 1, 2, 3, 4, 5]
-PORT_IDS = [f"P{port + 1}" for port in PORTS]
 
 
 # ============================================================================
@@ -151,32 +106,11 @@ def _entity_id(
     return entity_id
 
 
-def _entity_object(hass: HomeAssistant, domain: str, entity_id: str) -> Any:
-    """取已加载的实体对象。"""
-    entity = hass.data["entity_components"][domain].get_entity(entity_id)
-    assert entity is not None, f"{entity_id} 实体对象应存在"
-    return entity
-
-
 def _state(hass: HomeAssistant, entity_id: str) -> State:
     """取实体状态（必须存在）。"""
     state = hass.states.get(entity_id)
     assert state is not None, f"{entity_id} 应有状态"
     return state
-
-
-def _float_state(hass: HomeAssistant, entity_id: str) -> float:
-    """取实体状态并转为浮点数（不应为不可用）。"""
-    state = _state(hass, entity_id)
-    assert state.state != STATE_UNAVAILABLE, f"{entity_id} 不应为不可用"
-    return float(state.state)
-
-
-def _entity_category(hass: HomeAssistant, entity_id: str) -> EntityCategory | None:
-    """取实体注册表里登记的实体类别。"""
-    entry = er.async_get(hass).async_get(entity_id)
-    assert entry is not None, f"{entity_id} 应在实体注册表中"
-    return entry.entity_category
 
 
 async def _push_entity_update(
@@ -278,22 +212,6 @@ async def _service_call(
     )
 
 
-def _port_mode(val: int, port: int) -> tuple[str, int | None]:
-    """按规格 p24 解读 P7 中第 port 个按键（0 起算，对应 P1~P6）的 4 位配置。
-
-    返回 (模式, 参数)：自复位为 5 秒、绑定继电器为 L 序号、自定义延迟关为秒数、
-    通用开关没有参数。
-    """
-    nibble = (val >> (4 * port)) & 0xF
-    if nibble == 0:
-        return ("self_reset", 5)
-    if nibble <= 3:
-        return ("relay", nibble)
-    if nibble == 15:
-        return ("general", None)
-    return ("delay_off", 5 + (nibble - 3) * 15)
-
-
 def _factory_state(sub_key: str) -> str:
     """工厂初始状态：P2、P4、P6 的 type 为偶数（关），其余 type 为奇数（开）。"""
     return STATE_OFF if sub_key in ("P2", "P4", "P6") else STATE_ON
@@ -302,11 +220,9 @@ def _factory_state(sub_key: str) -> str:
 def _assert_factory_state(
     hass: HomeAssistant, domain: str, entity_id: str, sub_key: str
 ) -> None:
-    """断言实体回到工厂状态：开关按 type 奇偶，P7 为 FACTORY_P7_VAL。"""
-    if domain == SWITCH_DOMAIN:
-        assert _state(hass, entity_id).state == _factory_state(sub_key)
-    else:
-        assert _float_state(hass, entity_id) == FACTORY_P7_VAL
+    """断言开关回到工厂状态：按 type 奇偶。"""
+    assert domain == SWITCH_DOMAIN
+    assert _state(hass, entity_id).state == _factory_state(sub_key)
 
 
 def _device_entry(hass: HomeAssistant, device: dict[str, Any]) -> dr.DeviceEntry:
@@ -475,291 +391,6 @@ class TestScenePanelSwitchIO:
 
 
 # ============================================================================
-# === P7 面板上 P1~P6 开关功能设置（number，配置类） ===
-# ============================================================================
-
-
-@pytest.mark.usefixtures("setup_integration_switches_2_2_8_to_2_2_14")
-class TestScenePanelConfigNumberP7:
-    """P7：24 位配置值，每 4 位设置一个按键；下发 type=0xff，带 nonVolatile。"""
-
-    async def test_n1_initial_value_and_attributes(
-        self,
-        hass: HomeAssistant,
-        mock_switch_devices_2_2_8_to_2_2_14: list,
-    ):
-        """N1 初始：工厂 val 0x00F43210，P1~P6 的 4 位配置为 0、1、2、3、4、15；
-        范围 0~16777215、步长 1、输入框模式；实体类别为 config。
-
-        〔基线〕p24 bit0~bit23；范围、模式与类别〔配置〕。
-        """
-        device = _find_device(mock_switch_devices_2_2_8_to_2_2_14)
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, NUMBER_KEY)
-        state = _state(hass, entity_id)
-
-        assert float(state.state) == FACTORY_P7_VAL
-        assert [_port_mode(FACTORY_P7_VAL, port) for port in PORTS] == (
-            FACTORY_PORT_MODES
-        )
-        assert state.attributes["min"] == 0
-        assert state.attributes["max"] == MAX_VALUE == 16777215
-        assert state.attributes["step"] == 1
-        assert state.attributes["mode"] == NumberMode.BOX
-        assert _entity_category(hass, entity_id) is EntityCategory.CONFIG
-
-    @pytest.mark.parametrize(("nibble", "expected_mode"), NIBBLE_CASES, ids=NIBBLE_IDS)
-    @pytest.mark.parametrize("port", PORTS, ids=PORT_IDS)
-    async def test_n2_entity_update_covers_every_nibble_mode(
-        self,
-        hass: HomeAssistant,
-        mock_switch_devices_2_2_8_to_2_2_14: list,
-        port: int,
-        nibble: int,
-        expected_mode: tuple[str, int | None],
-    ):
-        """N2 逐实体信号：把 4 位配置值 X 放进第 port 个按键的位域，状态取整个 24 位
-        val，该位域按规格解读为 expected_mode。
-
-        〔基线〕p24：0 自复位 5s；1、2、3 绑定 L1~L3；4~14 延迟关 (5+(X-3)*15) 秒；
-        15 通用开关。位域位置 bit(4*port)~bit(4*port+3)。
-        """
-        device = _find_device(mock_switch_devices_2_2_8_to_2_2_14)
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, NUMBER_KEY)
-        val = nibble << (4 * port)
-
-        await _push_entity_update(
-            hass, device, NUMBER_KEY, {"type": TYPE_SET_CONFIG, "val": val}
-        )
-
-        assert _float_state(hass, entity_id) == val
-        assert _port_mode(int(_float_state(hass, entity_id)), port) == expected_mode
-
-    @pytest.mark.parametrize("val", [0, 1, MAX_VALUE], ids=["min", "one", "max-24bit"])
-    async def test_n3_entity_update_range_ends(
-        self,
-        hass: HomeAssistant,
-        mock_switch_devices_2_2_8_to_2_2_14: list,
-        val: int,
-    ):
-        """N3 逐实体信号：24 位值域两端（0、1、0xFFFFFF）原样读出，与 type 无关。
-
-        〔基线〕p24 bit0~bit23。
-        """
-        device = _find_device(mock_switch_devices_2_2_8_to_2_2_14)
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, NUMBER_KEY)
-
-        await _push_entity_update(
-            hass, device, NUMBER_KEY, {"type": TYPE_ON, "val": val}
-        )
-
-        assert _float_state(hass, entity_id) == val
-
-    async def test_n4_global_refresh_reads_replaced_hub_table(
-        self,
-        hass: HomeAssistant,
-        setup_integration_switches_2_2_8_to_2_2_14: ConfigEntry,
-        mock_switch_devices_2_2_8_to_2_2_14: list,
-    ):
-        """N4 全局刷新：hub 整表替换，P7 先 → 0x00123456，再 → 0；
-        夹具对象不变（仍为 0x00F43210）。"""
-        device = _find_device(mock_switch_devices_2_2_8_to_2_2_14)
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, NUMBER_KEY)
-        entry = setup_integration_switches_2_2_8_to_2_2_14
-
-        await _global_refresh_with_replaced_table(
-            hass, entry, _set_io(NUMBER_KEY, {"type": TYPE_SET_CONFIG, "val": 0x123456})
-        )
-        assert _float_state(hass, entity_id) == 0x123456
-
-        await _global_refresh_with_replaced_table(
-            hass, entry, _set_io(NUMBER_KEY, {"type": TYPE_SET_CONFIG, "val": 0})
-        )
-        assert _float_state(hass, entity_id) == 0
-        assert device["data"][NUMBER_KEY]["val"] == FACTORY_P7_VAL
-
-    @pytest.mark.parametrize(
-        "value",
-        [0, 1, FACTORY_P7_VAL, MAX_VALUE],
-        ids=["min", "one", "factory", "max-24bit"],
-    )
-    async def test_n5_set_value_command_is_non_volatile(
-        self,
-        hass: HomeAssistant,
-        mock_switch_devices_2_2_8_to_2_2_14: list,
-        mock_client: AsyncMock,
-        value: int,
-    ):
-        """N5 设置 P7：type=0xff；val=24 位整数；关键字实参 non_volatile=True。
-
-        〔基线〕p24「下发配置 type=0xff,val=bit0~bit23…合并的一个数值」，
-        建议 nonVolatile=1，否则设备断电后丢失配置。
-        """
-        device = _find_device(mock_switch_devices_2_2_8_to_2_2_14)
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, NUMBER_KEY)
-        mock_client.async_send_single_command.reset_mock()
-
-        await _service_call(
-            hass, NUMBER_DOMAIN, SERVICE_SET_VALUE, entity_id, **{ATTR_VALUE: value}
-        )
-
-        _assert_single_command(
-            mock_client,
-            device,
-            NUMBER_KEY,
-            TYPE_SET_CONFIG,
-            value,
-            non_volatile=True,
-        )
-
-    @pytest.mark.parametrize(
-        ("value", "expected_val"),
-        [
-            # 〔配置〕低于下限夹取到 0
-            (-5, 0),
-            (-1.5, 0),
-            # 〔配置〕高于上限夹取到 16777215
-            (MAX_VALUE + 1, MAX_VALUE),
-            (1e12, MAX_VALUE),
-        ],
-        ids=["below-min", "below-min-float", "above-max", "above-max-float"],
-    )
-    async def test_n6_set_value_is_clamped_to_range(
-        self,
-        hass: HomeAssistant,
-        mock_switch_devices_2_2_8_to_2_2_14: list,
-        mock_client: AsyncMock,
-        value: float,
-        expected_val: int,
-    ):
-        """N6 越界夹取：实体 async_set_native_value 先夹到 [0,16777215] 再下发。
-
-        HA 的 number.set_value 服务会先拦截越界值，所以直接调用实体方法。
-        """
-        device = _find_device(mock_switch_devices_2_2_8_to_2_2_14)
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, NUMBER_KEY)
-        entity = _entity_object(hass, NUMBER_DOMAIN, entity_id)
-        mock_client.async_send_single_command.reset_mock()
-
-        await entity.async_set_native_value(value)
-
-        _assert_single_command(
-            mock_client,
-            device,
-            NUMBER_KEY,
-            TYPE_SET_CONFIG,
-            expected_val,
-            non_volatile=True,
-        )
-
-    @pytest.mark.parametrize("value", [10.5, 0.1], ids=["x.5", "x.1"])
-    async def test_n7_non_integer_raises_without_sending(
-        self,
-        hass: HomeAssistant,
-        mock_switch_devices_2_2_8_to_2_2_14: list,
-        mock_client: AsyncMock,
-        value: float,
-    ):
-        """N7 非整数：设备要求整数，抛 HomeAssistantError，不下发。〔配置〕。"""
-        device = _find_device(mock_switch_devices_2_2_8_to_2_2_14)
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, NUMBER_KEY)
-        mock_client.async_send_single_command.reset_mock()
-
-        with pytest.raises(HomeAssistantError):
-            await _service_call(
-                hass,
-                NUMBER_DOMAIN,
-                SERVICE_SET_VALUE,
-                entity_id,
-                **{ATTR_VALUE: value},
-            )
-
-        mock_client.async_send_single_command.assert_not_called()
-
-    async def test_n8_openapi_client_sends_non_volatile_param(
-        self,
-        hass: HomeAssistant,
-        mock_switch_devices_2_2_8_to_2_2_14: list,
-        mock_client: AsyncMock,
-    ):
-        """N8 云端客户端：实体换成真实 LifeSmartOpenAPIClient（_async_call_api 为替身），
-        EpSet 参数含 nonVolatile=1，type=0xff，val 为设置值。
-
-        〔基线〕p24 建议 nonVolatile=1；参数名 nonVolatile 见 openapi_client.py。
-        """
-        device = _find_device(mock_switch_devices_2_2_8_to_2_2_14)
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, NUMBER_KEY)
-        entity = _entity_object(hass, NUMBER_DOMAIN, entity_id)
-        api_client = LifeSmartOpenAPIClient(
-            hass,
-            "cn2",
-            "test_appkey",
-            "test_apptoken",
-            "test_usertoken",
-            "test_userid",
-            "test_password",
-        )
-        api_client._async_call_api = AsyncMock(
-            return_value={"code": 0, "message": "success"}
-        )
-        entity._client = api_client
-        mock_client.async_send_single_command.reset_mock()
-
-        await _service_call(
-            hass, NUMBER_DOMAIN, SERVICE_SET_VALUE, entity_id, **{ATTR_VALUE: 1193046}
-        )
-
-        api_client._async_call_api.assert_awaited_once()
-        method, params = api_client._async_call_api.await_args.args
-        assert method == "EpSet"
-        assert params["nonVolatile"] == 1
-        assert params == {
-            "agt": device["agt"],
-            "me": device["me"],
-            "idx": NUMBER_KEY,
-            "type": TYPE_SET_CONFIG,
-            "val": 1193046,
-            "nonVolatile": 1,
-        }
-        mock_client.async_send_single_command.assert_not_called()
-
-    async def test_n9_local_tcp_client_rejects_non_volatile_without_packet(
-        self,
-        hass: HomeAssistant,
-        mock_switch_devices_2_2_8_to_2_2_14: list,
-        mock_client: AsyncMock,
-    ):
-        """N9 本地 TCP 客户端：没有掉电保存参数，抛 non_volatile_unsupported，
-        不构造也不发送任何数据包。
-
-        实体换成真实 LifeSmartTCPClient（_factory、_send_packet 为替身）。〔配置〕
-        """
-        device = _find_device(mock_switch_devices_2_2_8_to_2_2_14)
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, NUMBER_KEY)
-        entity = _entity_object(hass, NUMBER_DOMAIN, entity_id)
-        tcp_client = LifeSmartTCPClient("127.0.0.1", 8888, "user", "password")
-        tcp_client._factory = MagicMock(spec=LifeSmartPacketFactory)
-        tcp_client._send_packet = AsyncMock(return_value=0)
-        entity._client = tcp_client
-        mock_client.async_send_single_command.reset_mock()
-
-        with pytest.raises(HomeAssistantError) as exc_info:
-            await _service_call(
-                hass,
-                NUMBER_DOMAIN,
-                SERVICE_SET_VALUE,
-                entity_id,
-                **{ATTR_VALUE: 1193046},
-            )
-
-        assert exc_info.value.translation_domain == DOMAIN
-        assert exc_info.value.translation_key == "non_volatile_unsupported"
-        tcp_client._factory.build_epset_packet.assert_not_called()
-        tcp_client._factory.build_multi_epset_packet.assert_not_called()
-        tcp_client._send_packet.assert_not_called()
-        mock_client.async_send_single_command.assert_not_called()
-
-
-# ============================================================================
 # === 可用性（switch 与 number 全部 7 个 IO） ===
 # ============================================================================
 
@@ -768,14 +399,14 @@ class TestScenePanelConfigNumberP7:
 class TestScenePanelAvailability:
     """缺设备 → unavailable，刷新或推送恢复；缺 IO → unknown 但保持可用。"""
 
-    async def test_a1_missing_device_makes_all_seven_entities_unavailable(
+    async def test_a1_missing_device_makes_all_switches_unavailable(
         self,
         hass: HomeAssistant,
         setup_integration_switches_2_2_8_to_2_2_14: ConfigEntry,
         mock_switch_devices_2_2_8_to_2_2_14: list,
     ):
-        """A1 缺设备：hub 整表替换去掉该设备 → 7 个实体均 unavailable；
-        表恢复后全局刷新 → 7 个实体均回到工厂状态。〔配置〕设备缺失即不可用，刷新恢复。"""
+        """A1 缺设备：hub 整表替换去掉该设备 → 开关实体均 unavailable；
+        表恢复后全局刷新 → 均回到工厂状态。〔配置〕设备缺失即不可用，刷新恢复。"""
         device = _find_device(mock_switch_devices_2_2_8_to_2_2_14)
         entities = [
             (domain, sub_key, _entity_id(hass, domain, device, sub_key))
@@ -784,7 +415,7 @@ class TestScenePanelAvailability:
         entry = setup_integration_switches_2_2_8_to_2_2_14
 
         await _global_refresh_with_replaced_table(hass, entry, _drop_device)
-        assert len(entities) == 7
+        assert len(entities) == 6
         for _, _, entity_id in entities:
             assert _state(hass, entity_id).state == STATE_UNAVAILABLE, entity_id
 
@@ -813,14 +444,8 @@ class TestScenePanelAvailability:
         )
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
-        if domain == SWITCH_DOMAIN:
-            await _push_entity_update(hass, device, sub_key, {"type": 0x81, "val": 0})
-            assert _state(hass, entity_id).state == STATE_ON
-        else:
-            await _push_entity_update(
-                hass, device, sub_key, {"type": TYPE_SET_CONFIG, "val": 1193046}
-            )
-            assert _float_state(hass, entity_id) == 1193046
+        await _push_entity_update(hass, device, sub_key, {"type": 0x81, "val": 0})
+        assert _state(hass, entity_id).state == STATE_ON
 
     @pytest.mark.parametrize(("domain", "sub_key"), ALL_IOS, ids=ALL_IO_IDS)
     async def test_a3_missing_io_is_unknown_and_stays_available(
@@ -851,26 +476,26 @@ class TestScenePanelAvailability:
 
 @pytest.mark.usefixtures("setup_integration_switches_2_2_8_to_2_2_14")
 class TestScenePanelDeviceLevel:
-    """SL_SW_NS6 一台：6 个 switch 与 1 个 number，model 为 SL_SW_NS6。"""
+    """SL_SW_NS6 一台：6 个 switch 与 6 个 select，model 为 SL_SW_NS6。"""
 
     async def test_g1_entity_registry_set(
         self,
         hass: HomeAssistant,
         mock_switch_devices_2_2_8_to_2_2_14: list,
     ):
-        """G1 实体注册表集合恰为 {(switch, P1..P6)} ∪ {(number, P7)}，共 7 个实体。
+        """G1 实体注册表集合恰为 {(switch, P1..P6)} ∪ {(select, P7_key1..6)}，共 12 个实体。
 
         〔基线〕IO idx 列；平台归属〔配置〕；unique_id 取生产公式。
         """
         device = _find_device(mock_switch_devices_2_2_8_to_2_2_14)
         expected = {
             (domain, _unique_id(device, sub_key)) for domain, sub_key in ALL_IOS
-        }
+        } | {("select", _unique_id(device, f"P7_key{key}")) for key in range(1, 7)}
 
         actual = _registry_entities(hass, device)
 
         assert actual == expected
-        assert len(actual) == 7
+        assert len(actual) == 12
 
     async def test_g2_device_registry_model_is_devtype(
         self,
