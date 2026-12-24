@@ -547,6 +547,38 @@ class TestNumberA34Contracts:
             assert type(sent_val) is int
 
     @pytest.mark.asyncio
+    async def test_threshold_after_disable_keeps_value_and_uses_new_type(
+        self, hass: HomeAssistant
+    ):
+        """停用 P4 后、推送到达前：number、sensor 数值不变，改门限按停用态发 206。"""
+        device = _meter_plug({"type": 0x81, "val": 3000})
+        client = _a34_client()
+
+        async with _a34_loaded_entry(hass, [device], client):
+            registry = er.async_get(hass)
+            unique_id = generate_unique_id(
+                device["devtype"], device["agt"], device["me"], "P4"
+            )
+            number_id = _a34_entity_id(hass, device, "P4")
+            sensor_id = registry.async_get_entity_id("sensor", DOMAIN, unique_id)
+            switch_id = registry.async_get_entity_id("switch", DOMAIN, unique_id)
+
+            await hass.services.async_call(
+                "switch", "turn_off", {"entity_id": switch_id}, blocking=True
+            )
+            await hass.async_block_till_done()
+
+            assert float(hass.states.get(number_id).state) == 3000
+            assert float(hass.states.get(sensor_id).state) == 3000
+
+            client.async_send_single_command.reset_mock()
+            await _a34_set_value(hass, number_id, 1500)
+
+            client.async_send_single_command.assert_called_once_with(
+                device["agt"], device["me"], "P4", TYPE_DISABLE_AND_SET, 1500
+            )
+
+    @pytest.mark.asyncio
     async def test_threshold_without_reported_type_is_not_sent(
         self, hass: HomeAssistant
     ):

@@ -316,7 +316,37 @@ class TestSettingWrites:
 
         await _push(hass, device, io_key, io)
 
-        assert hass.states.get(entity_id) is not None
+        assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+    @pytest.mark.parametrize(
+        ("devtype", "domain", "key", "value"),
+        [
+            ("SL_SW_DM1", NUMBER_DOMAIN, "P2_on_brightness", 60),
+            ("SL_SW_NS6", SELECT_DOMAIN, "P7_key1", "relay_l2"),
+        ],
+        ids=["number", "select"],
+    )
+    async def test_failed_command_keeps_state(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+        devtype: str,
+        domain: str,
+        key: str,
+        value: Any,
+    ):
+        """下发返回非 0 时抛错，实体状态不变。"""
+        entity_id = _entity_id(hass, domain, _by_type(devices, devtype), key)
+        before = hass.states.get(entity_id).state
+        mock_client.async_send_single_command.reset_mock()
+        mock_client.async_send_single_command.return_value = -1
+
+        with pytest.raises(HomeAssistantError):
+            await _set(hass, domain, entity_id, value)
+
+        mock_client.async_send_single_command.assert_called_once()
+        assert hass.states.get(entity_id).state == before
 
     async def test_settings_are_config_entities(
         self, hass: HomeAssistant, devices: list[dict[str, Any]]
@@ -472,6 +502,52 @@ class TestSirenParameters:
             device["agt"], device["me"], "P1", 0xFF, val
         )
         assert hass.states.get(entity_id).state == STATE_ON
+
+    @pytest.mark.parametrize(
+        ("current", "data", "val"),
+        [
+            # 当前音量 135 听不到，只给时长时音量改用 255
+            (
+                (100 << 16) | (135 << 8) | 2,
+                {"duration": 5},
+                (50 << 16) | (255 << 8) | 2,
+            ),
+            # 音频 0 为无，只给音量时改用 1
+            ((100 << 16) | (200 << 8), {"volume_level": 1.0}, (100 << 16) | 0xFF01),
+            # 时长 0，只给音频时改用 0.1 秒
+            ((200 << 8) | 1, {"tone": "alarm"}, (1 << 16) | (200 << 8) | 2),
+            # 三项当前值都无声，只给一项时补齐另外两项
+            (0, {"duration": 5}, (50 << 16) | (255 << 8) | 1),
+            # 当前音量 136 可发声，沿用
+            (
+                (100 << 16) | (136 << 8) | 1,
+                {"duration": 5},
+                (50 << 16) | (136 << 8) | 1,
+            ),
+            # 超过位段上限的时长截到上限
+            (SIREN_VAL, {"duration": 7000}, (0xFFFF << 16) | (200 << 8) | 1),
+        ],
+        ids=["volume", "tone", "duration", "all-silent", "audible-kept", "clamped"],
+    )
+    async def test_omitted_parameters_stay_audible(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+        current: int,
+        data: dict[str, Any],
+        val: int,
+    ):
+        device = _by_type(devices, "SL_DF_SR")
+        entity_id = _entity_id(hass, SIREN_DOMAIN, device, "P1")
+        await _push(hass, device, "P1", {"type": 0x80, "val": current})
+        mock_client.async_send_single_command.reset_mock()
+
+        await _siren(hass, "turn_on", entity_id, **data)
+
+        mock_client.async_send_single_command.assert_called_once_with(
+            device["agt"], device["me"], "P1", 0xFF, val
+        )
 
     async def test_unknown_value_is_refused(
         self,
