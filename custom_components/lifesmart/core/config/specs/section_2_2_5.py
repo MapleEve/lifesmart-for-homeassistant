@@ -30,6 +30,7 @@ def _brightness(key: str, io: str, command: dict[str, Any], shift: int):
 def _flag(key: str, io: str, shift: int):
     return select_field(io, key, _KEEP_TYPE, _DISABLED_ENABLED, shift=shift, mask=1)
 
+
 DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SW_DM1": {
         "name": "动态调光开关",

@@ -40,6 +40,7 @@ def _threshold_byte(key: str, shift: int, unit: str | None = None):
         unit=unit,
     )
 
+
 DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SC_CN": {
         "name": "噪音感应器(Noise Sensor)",
