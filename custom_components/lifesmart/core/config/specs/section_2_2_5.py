@@ -64,7 +64,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                             },
                             "P5": {
                                 "description": "knob_enable",
-                                "data_type": "config_bitfield",
+                                "data_type": "config_bitmask",
                                 "processor_type": "direct_value",
                                 "bit_shift": 6,
                                 "bit_mask": 3,
