@@ -512,12 +512,12 @@ class TestSirenParameters:
                 {"duration": 5},
                 (50 << 16) | (255 << 8) | 2,
             ),
-            # 音频 0 为无，只给音量时改用 1
-            ((100 << 16) | (200 << 8), {"volume_level": 1.0}, (100 << 16) | 0xFF01),
-            # 时长 0，只给音频时改用 0.1 秒
-            ((200 << 8) | 1, {"tone": "alarm"}, (1 << 16) | (200 << 8) | 2),
+            # 音频 0 为无，只给音量时改用 2（告警）
+            ((100 << 16) | (200 << 8), {"volume_level": 1.0}, (100 << 16) | 0xFF02),
+            # 时长 0，只给音频时改用 60 秒
+            ((200 << 8) | 1, {"tone": "alarm"}, (600 << 16) | (200 << 8) | 2),
             # 三项当前值都无声，只给一项时补齐另外两项
-            (0, {"duration": 5}, (50 << 16) | (255 << 8) | 1),
+            (0, {"duration": 5}, (50 << 16) | (255 << 8) | 2),
             # 当前音量 136 可发声，沿用
             (
                 (100 << 16) | (136 << 8) | 1,
@@ -549,22 +549,67 @@ class TestSirenParameters:
             device["agt"], device["me"], "P1", 0xFF, val
         )
 
-    async def test_unknown_value_is_refused(
+    @pytest.mark.parametrize(
+        ("io", "data", "val"),
+        [
+            # 当前值 1：时长 0、音量 0、音频 1，只有音频可发声
+            ({"val": 1}, {"duration": 5}, (50 << 16) | (255 << 8) | 1),
+            ({"val": 1}, {"volume_level": 0.0}, (600 << 16) | (136 << 8) | 1),
+            ({"val": 1}, {"tone": "alarm"}, (600 << 16) | (255 << 8) | 2),
+            ({"val": 0}, {"duration": 5}, (50 << 16) | (255 << 8) | 2),
+            ({"val": 0}, {"volume_level": 0.0}, (600 << 16) | (136 << 8) | 2),
+            ({"val": 0}, {"tone": "info"}, (600 << 16) | (255 << 8) | 1),
+            # 当前 val 未知
+            ({}, {"duration": 5}, (50 << 16) | (255 << 8) | 2),
+            ({}, {"volume_level": 0.0}, (600 << 16) | (136 << 8) | 2),
+            ({}, {"tone": "info"}, (600 << 16) | (255 << 8) | 1),
+            # type 无效（p86）时不沿用带来的 val
+            (
+                {"type": 0x1E, "val": SIREN_VAL},
+                {"duration": 5},
+                (50 << 16) | (255 << 8) | 2,
+            ),
+            (
+                {"type": 0x1E, "val": SIREN_VAL},
+                {"volume_level": 0.0},
+                (600 << 16) | (136 << 8) | 2,
+            ),
+            (
+                {"type": 0x1E, "val": SIREN_VAL},
+                {"tone": "info"},
+                (600 << 16) | (255 << 8) | 1,
+            ),
+            # 当前值可发声，没给的两项沿用
+            ({"val": SIREN_VAL}, {"duration": 5}, (50 << 16) | (200 << 8) | 1),
+            ({"val": SIREN_VAL}, {"volume_level": 0.0}, (100 << 16) | (136 << 8) | 1),
+            ({"val": SIREN_VAL}, {"tone": "alarm"}, (100 << 16) | (200 << 8) | 2),
+        ],
+        ids=[
+            f"{start}-{param}"
+            for start in ("one", "zero", "unknown", "invalid", "audible")
+            for param in ("duration", "volume", "tone")
+        ],
+    )
+    async def test_single_parameter_from_each_starting_value(
         self,
         hass: HomeAssistant,
         devices: list[dict[str, Any]],
         mock_client: AsyncMock,
+        io: dict[str, Any],
+        data: dict[str, Any],
+        val: int,
     ):
         device = _by_type(devices, "SL_DF_SR")
         entity_id = _entity_id(hass, SIREN_DOMAIN, device, "P1")
-        await _push(hass, device, "P1", {"type": 0x80})
+        await _push(hass, device, "P1", {"type": 0x80, **io})
         mock_client.async_send_single_command.reset_mock()
 
-        with pytest.raises(ServiceValidationError) as exc_info:
-            await _siren(hass, "turn_on", entity_id, duration=5)
+        await _siren(hass, "turn_on", entity_id, **data)
 
-        assert exc_info.value.translation_key == "io_state_unknown"
-        mock_client.async_send_single_command.assert_not_called()
+        mock_client.async_send_single_command.assert_called_once_with(
+            device["agt"], device["me"], "P1", 0xFF, val
+        )
+        assert hass.states.get(entity_id).state == STATE_ON
 
     async def test_setting_after_stop_does_not_restart(
         self,
