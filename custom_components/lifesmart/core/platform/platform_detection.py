@@ -108,14 +108,6 @@ def get_device_platform_mapping(device: dict) -> dict[str, list[str]]:
             final_platforms["switch"].extend(final_platforms["switch_extra"])
             del final_platforms["switch_extra"]
 
-        # Root dynamic sensor P1 is preserved in resolver output as mode metadata,
-        # but SL_P/SL_JEMA should not be classified as HA sensor entities in
-        # switch/cover/free modes.  按规格码判断：devtype 可能带 _Vn 后缀。
-        if device_config.device_type in {"SL_P", "SL_JEMA"} and final_platforms.get(
-            "sensor"
-        ) == ["P1"]:
-            del final_platforms["sensor"]
-
         # 如果有结果，返回
         if final_platforms:
             return final_platforms

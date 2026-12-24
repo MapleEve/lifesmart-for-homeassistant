@@ -536,6 +536,9 @@
       }
     },
     "number": {
+      "controller_auto_off_delay": {
+        "name": "延迟关闭秒数"
+      },
       "voc_setpoint": {
         "name": "VOC 设定值"
       },
@@ -559,6 +562,24 @@
       }
     },
     "select": {
+      "controller_work_mode": {
+        "name": "工作模式",
+        "state": {
+          "free": "自由模式",
+          "two_wire_curtain": "二线窗帘",
+          "three_wire_curtain": "三线窗帘",
+          "dc_motor": "直流电机",
+          "three_switch": "三路开关",
+          "three_switch_momentary": "三路开关（自复位）"
+        }
+      },
+      "controller_switch_action": {
+        "name": "点动或保持",
+        "state": {
+          "latching": "保持",
+          "momentary": "点动"
+        }
+      },
       "exhaust_fan_speed": {
         "name": "排风机",
         "state": {
@@ -609,6 +630,15 @@
       }
     },
     "switch": {
+      "controller_auto_off_1": {
+        "name": "第 1 路延迟关闭"
+      },
+      "controller_auto_off_2": {
+        "name": "第 2 路延迟关闭"
+      },
+      "controller_auto_off_3": {
+        "name": "第 3 路延迟关闭"
+      },
       "anti_freeze": {
         "name": "防冻"
       },
@@ -627,6 +657,9 @@
     }
   },
   "exceptions": {
+    "setting_locked_by_device": {
+      "message": "设备只允许用拨码开关修改 {entity_id}，设置没有下发。"
+    },
     "command_not_supported": {
       "message": "实体 {entity_id} 不支持命令 {command}。"
     },

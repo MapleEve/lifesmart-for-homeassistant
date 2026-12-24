@@ -99,7 +99,16 @@ _COVER_FEATURE_KEYS = frozenset(
     }
 )
 _CONTROL_MODE_PLATFORMS = frozenset(
-    {"switch", "sensor", "binary_sensor", "light", "cover", "climate", "select"}
+    {
+        "switch",
+        "sensor",
+        "binary_sensor",
+        "light",
+        "cover",
+        "climate",
+        "select",
+        "number",
+    }
 )
 _LOCK_FEATURE_KEYS = frozenset({"virtual_entities"})
 _LOCK_VIRTUAL_ENTITY_KEYS = frozenset({"alm_bitmask", "evtlo_data"})

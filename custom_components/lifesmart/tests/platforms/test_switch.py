@@ -214,8 +214,9 @@ class TestSwitchSetup:
 
         # 4. 断言
         # 预期: 6 (two SL_SW_IF3) + 3 (SL_P switch mode) + 3 (SL_NATURE switch mode)
+        # + 3（PDF p62：SL_P 的 P1 bit16-18 延迟关闭使能）
         created_entities = async_add_entities.call_args[0][0]
-        assert len(created_entities) == 12
+        assert len(created_entities) == 15
 
         entity_ids = {entity.unique_id for entity in created_entities}
         assert not any("sw_ol" in eid for eid in entity_ids)

@@ -321,6 +321,7 @@ class DeviceSpecProcessor:
             "camera",
             "fan",
             "select",
+            "number",
         ]:
             if platform_type in mode_config:
                 platforms[platform_type] = dict(mode_config[platform_type])

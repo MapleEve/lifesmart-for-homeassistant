@@ -72,6 +72,7 @@ from .const import (
     MANUFACTURER,
     SUBDEVICE_INDEX_KEY,
 )
+from .data.conversion import is_invalid_io_type, normalize_io_type
 from .error_mapping import ERROR_CODE_MAPPING
 from .exceptions import (
     LifeSmartAPIError,
@@ -183,6 +184,22 @@ def _merge_pushes(
     return merged
 
 
+# P1 的工作模式决定建哪些实体的型号（规格 PDF p62-65）
+_CONTROLLER_TYPES = frozenset({"SL_P", "SL_JEMA"})
+
+
+def _work_mode(io: Any) -> int | None:
+    """P1 上报值里的工作模式 (val>>24)&0xE；val 缺失、非整数或是无效数据时为 None。"""
+    # 值来自设备推送，这里是外部数据边界
+    if not isinstance(io, dict):
+        return None
+    io_type = normalize_io_type(io.get("type"))
+    if io_type is not None and is_invalid_io_type(io_type):
+        return None
+    val = io.get("val")
+    return (val >> 24) & 0xE if type(val) is int else None
+
+
 def _parse_id_list(value: str) -> set[str]:
     """把选项中逗号分隔的 ID 串解析为集合，忽略空白项。"""
     return {item.strip() for item in value.split(",") if item.strip()}
@@ -238,6 +255,10 @@ class LifeSmartHub:
         self._connected = True
         # 本地条目加载时设备表里的设备，用来认出之后新增的设备
         self._loaded_devices: Optional[set[tuple[str, str, str]]] = None
+        # 建实体时各通用控制器的工作模式，用来认出之后的切换
+        self._work_modes: dict[tuple[str, str], int] = {}
+        # 本实例已安排过重载，之后的变化由重载后的新实例处理
+        self._reload_scheduled = False
 
         # 全量刷新：按发起顺序编号；未返回的请求各自记下期间收到的推送
         self._refresh_seq = 0
@@ -467,6 +488,7 @@ class LifeSmartHub:
             self._connected = True
             async_dispatcher_send(self.hass, refresh_signal(self.config_entry.entry_id))
             self._reload_for_added_devices()
+            self._reload_for_changed_modes()
         elif kind == "disconnected":
             self._connected = False
             async_dispatcher_send(self.hass, refresh_signal(self.config_entry.entry_id))
@@ -495,7 +517,43 @@ class LifeSmartHub:
         if added:
             self._loaded_devices |= added
             _LOGGER.info("网关新增了 %d 台设备，重载条目以建立实体。", len(added))
-            self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
+            self._schedule_reload()
+
+    @callback
+    def _schedule_reload(self) -> None:
+        """安排一次条目重载；本实例只安排一次。"""
+        if self._reload_scheduled:
+            return
+        self._reload_scheduled = True
+        self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
+
+    @callback
+    def _reload_if_mode_changed(self, agt: str, me: str, io: Any) -> None:
+        """通用控制器切换工作模式后重载条目，让开关、窗帘等实体更换。
+
+        条目正在加载或卸载时不触发，之后的推送或刷新会再比对。
+        """
+        loaded = self._work_modes.get((agt, me))
+        mode = _work_mode(io)
+        if loaded is None or mode is None or mode == loaded:
+            return
+        if self.config_entry.state is not ConfigEntryState.LOADED:
+            return
+        if not self._reload_scheduled:
+            _LOGGER.info("设备 %s 的工作模式已改变，重载条目以更换实体。", me)
+        self._schedule_reload()
+
+    @callback
+    def _reload_for_changed_modes(self) -> None:
+        """对照最新设备表检查各通用控制器的工作模式。"""
+        if not self._work_modes:
+            return
+        for device in self.get_devices():
+            self._reload_if_mode_changed(
+                device.get(HUB_ID_KEY),
+                device.get(DEVICE_ID_KEY),
+                (device.get(DEVICE_DATA_KEY) or {}).get("P1"),
+            )
 
     def _has_registered_devices(self) -> bool:
         """本条目以前是否建立过设备；网关自身（标识里没有设备号）不算。"""
@@ -734,6 +792,7 @@ class LifeSmartHub:
             self._applied_refresh_seq = seq
             self.devices = _merge_pushes(new_devices, pushes)
             async_dispatcher_send(self.hass, refresh_signal(self.config_entry.entry_id))
+            self._reload_for_changed_modes()
             _LOGGER.debug("全局设备数据刷新完成。")
             return True
         except LifeSmartAPIError as e:
@@ -788,6 +847,9 @@ class LifeSmartHub:
             self.hass, push_signal(self.config_entry.entry_id, unique_id), data
         )
         _LOGGER.debug("状态更新已派发 -> %s: %s", unique_id, data)
+
+        if sub_device_key == "P1":
+            self._reload_if_mode_changed(hub_id, device_id, data)
 
     def _should_filter_device(self, device_id: str, hub_id: str) -> bool:
         """检查设备是否应被过滤。
@@ -865,6 +927,15 @@ class LifeSmartHub:
                 error_message,
             )
         self._resolved_devices = resolved
+        # 解析时 P1 缺失按自由模式（0）建实体
+        self._work_modes = {
+            (device.get(HUB_ID_KEY), device.get(DEVICE_ID_KEY)): _work_mode(
+                device.get(DEVICE_DATA_KEY, {}).get("P1")
+            )
+            or 0
+            for device, config in resolved
+            if config.device_type in _CONTROLLER_TYPES
+        }
 
     def get_device(self, agt: str, me: str) -> dict[str, Any] | None:
         """按网关与设备 ID 在当前设备表中查找设备，不存在时返回 None。"""
