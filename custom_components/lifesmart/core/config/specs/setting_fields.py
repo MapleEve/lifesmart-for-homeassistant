@@ -24,7 +24,7 @@ def number_field(
     """位段数值：数值 = 位段码 * scale + offset。"""
     config: dict[str, Any] = {
         "description": translation_key,
-        "data_type": "config_bitfield",
+        "data_type": "config_bitmask",
         "processor_type": "direct_value",
         "io": io,
         "bit_shift": shift,
@@ -57,7 +57,7 @@ def select_field(
     """位段选择；mask 为 0 时选项对应整个 val。"""
     return {
         "description": translation_key,
-        "data_type": "config_bitfield",
+        "data_type": "config_bitmask",
         "processor_type": "direct_value",
         "io": io,
         "bit_shift": shift,
