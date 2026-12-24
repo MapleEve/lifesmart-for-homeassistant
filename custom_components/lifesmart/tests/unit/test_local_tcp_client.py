@@ -15,6 +15,7 @@ LifeSmart 本地TCP客户端测试套件。
 
 import asyncio
 import contextlib
+import gzip
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -95,6 +96,17 @@ def _push_frame(changes, **extra):
 def _response_frame(sn, body):
     """应答帧：头 {sn, dict:0} 的形状同真实抓包 F3、F5、F7。"""
     return LifeSmartProtocol().encode([{"sn": sn, "dict": 0}, body])
+
+
+def _truncated_frame(packet):
+    """长度已收全但内层残缺的帧：真实帧去掉末尾 5 字节，并把长度改成自洽。"""
+    packet = packet[:-5]
+    return packet[:6] + (len(packet) - 10).to_bytes(4, "big") + packet[10:]
+
+
+def _compressed_frame(packet):
+    """压缩帧：没有抓到过样本，按编码器的包头格式构造。"""
+    return b"ZZ00\x00\x00" + len(packet).to_bytes(4, "big") + gzip.compress(packet)
 
 
 def _table_frame(eps):
@@ -1603,6 +1615,20 @@ class TestRealFrameEndToEnd:
         assert await client.check_login() is True
 
     @pytest.mark.asyncio
+    async def test_check_login_skips_corrupt_frame(
+        self, mock_connection, local_protocol_frames
+    ):
+        """登录回包之前先到一个残缺帧：丢弃它，不当作登录失败，也不一直等。"""
+        reader, _writer, _mock_open = mock_connection
+        client = LifeSmartTCPClient("host", 1234, "user", "pass")
+        reader.feed_data(
+            _truncated_frame(local_protocol_frames.schg_push)
+            + local_protocol_frames.login_response
+        )
+
+        assert await asyncio.wait_for(client.check_login(), timeout=1.0) is True
+
+    @pytest.mark.asyncio
     async def test_login_load_and_push_with_real_frames(
         self, mock_connection, local_protocol_frames
     ):
@@ -2287,7 +2313,9 @@ class TestCommandResult:
         assert await asyncio.wait_for(task, timeout=1.0) == 0
 
     @pytest.mark.asyncio
-    async def test_push_of_commanded_io_ends_waiting(self, session, caplog):
+    async def test_push_of_commanded_io_ends_waiting(
+        self, session, local_protocol_frames, caplog
+    ):
         """没有应答但该 IO 的取值推送先到：命令立即返回；之后的拒绝仍能认出来。"""
         session.client.COMMAND_TIMEOUT = 60.0
         task, sn = await self._send(session, "BAT")
@@ -2295,9 +2323,10 @@ class TestCommandResult:
         session.reader.feed_data(
             _push_frame({f"{session.agt}/me/ep/61a9/m/P1": {"val": 5}})
         )
-        session.reader.feed_data(_push_frame({bat: {"ts": 1796268028870}}))
+        # 真实推送：BAT 只带毫秒时间戳（编码器写不出这么大的整数，不能合成）
+        session.reader.feed_data(local_protocol_frames.schg_push)
         await _until(
-            lambda: session.client.devices["61a9"]["data"]["BAT"]["ts"] == 1796268028870
+            lambda: session.client.devices["61a9"]["data"]["BAT"]["ts"] == 1796268028869
         )
         await asyncio.sleep(0.05)
         assert not task.done(), "别的 IO 与只带时间戳的推送不算"
@@ -2348,6 +2377,160 @@ class TestCommandResult:
             (old, new) for old, new in zip(expected, packet, strict=True) if old != new
         ]
         assert different == [(10 << 1, sn << 1)]
+
+    @pytest.mark.asyncio
+    async def test_unanswered_commands_share_one_wait(self, session):
+        """网关一直不应答：错开并行与连续下发的命令合计只等一个时限，每条都发出。"""
+        session.client.COMMAND_TIMEOUT = 0.5
+        loop = asyncio.get_running_loop()
+        begin = loop.time()
+        first, _sn = await self._send(session)
+        await asyncio.sleep(0.3)
+        second, _sn = await self._send(session)
+        assert await first == 0
+        assert loop.time() - begin >= 0.45, "第一条命令仍等满时限"
+        # 第二条晚发 0.3 秒，但与第一条同时结束
+        assert await asyncio.wait_for(second, timeout=0.2) == 0
+        for _ in range(5):
+            task, _sn = await self._send(session)
+            assert await task == 0
+        assert loop.time() - begin < 1.5, "每条各等一次会超过 3 秒"
+        assert session.writer.write.call_count == 7
+
+    @pytest.mark.asyncio
+    async def test_waits_ended_by_push_add_up(self, session):
+        """没有应答、只有状态推送的网关：逐条等推送的时间也合计在同一个时限内。"""
+        session.client.COMMAND_TIMEOUT = 0.3
+        loop = asyncio.get_running_loop()
+        begin = loop.time()
+        for count in range(10):
+            task, _sn = await self._send(session, "BAT")
+            await asyncio.wait({task}, timeout=0.1)
+            session.reader.feed_data(
+                _push_frame({f"{session.agt}/me/ep/61a9/m/BAT": {"val": count}})
+            )
+            assert await task == 0
+        assert loop.time() - begin < 0.8, "逐条等推送会超过 1 秒"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("accepted", [True, False])
+    async def test_prompt_answer_restores_waiting(self, session, caplog, accepted):
+        """只发送不等待期间，命令在时限内得到应答：之后恢复等待，被拒时照常报错。"""
+        session.client.COMMAND_TIMEOUT = 0.5
+        task, _sn = await self._send(session)
+        assert await task == 0
+        skipped, sn = await self._send(session)
+        assert await asyncio.wait_for(skipped, timeout=0.2) == 0
+
+        session.reader.feed_data(_response_frame(sn, {"ret": {1: accepted}}))
+        await _until(lambda: not session.client._commands.get(sn))
+        # 被接受时不取设备表；被拒时按迟到的拒绝处理
+        await asyncio.sleep(0.05)
+        assert session.writer.write.call_count == (2 if accepted else 3)
+        assert ("拒绝了命令" in caplog.text) is not accepted
+
+        waiting, sn = await self._send(session)
+        await asyncio.sleep(0.05)
+        assert not waiting.done()
+        session.reader.feed_data(_response_frame(sn, {"ret": {1: False}}))
+        with pytest.raises(HomeAssistantError):
+            await waiting
+
+    @pytest.mark.asyncio
+    async def test_late_answer_does_not_restore_waiting(self, session):
+        """应答总是超过时限才到的网关：只有第一条命令等待，迟到的应答不恢复等待。"""
+        session.client.COMMAND_TIMEOUT = 0.05
+        task, sn = await self._send(session)
+        assert await task == 0
+        await asyncio.sleep(0.05)
+        session.reader.feed_data(_response_frame(sn, {"ret": {1: True}}))
+        await _until(lambda: sn not in session.client._commands)
+
+        # 若恢复了等待，下一条命令会等满新的时限
+        session.client.COMMAND_TIMEOUT = 60.0
+        task, _sn = await self._send(session)
+        assert await asyncio.wait_for(task, timeout=1.0) == 0
+
+    @pytest.mark.asyncio
+    async def test_kind_without_answers_waits_once(self, session):
+        """开关有应答、场景没有应答，交替下发：场景只等一次，开关照常等应答。"""
+        session.client.COMMAND_TIMEOUT = 0.3
+        loop = asyncio.get_running_loop()
+        begin = loop.time()
+        for _ in range(5):
+            assert await session.client.async_set_scene("", "scene1") == 0
+            task, sn = await self._send(session)
+            session.reader.feed_data(_response_frame(sn, {"ret": {1: True}}))
+            await _until(lambda: sn not in session.client._commands)
+            assert await task == 0
+        assert 0.25 < loop.time() - begin < 0.9, "场景每次都等会超过 1.5 秒"
+
+        task, sn = await self._send(session)
+        session.reader.feed_data(_response_frame(sn, {"ret": {1: False}}))
+        with pytest.raises(HomeAssistantError):
+            await task
+
+
+class TestCorruptFrame:
+    """残缺或损坏的帧只丢弃这一帧，其后的数据照常处理。"""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("compressed", [False, True], ids=["plain", "compressed"])
+    @pytest.mark.parametrize("chunk", [None, 7], ids=["one_chunk", "fragments"])
+    async def test_following_frames_are_processed(
+        self, session, local_protocol_frames, caplog, compressed, chunk
+    ):
+        """残缺帧之后的推送照常送达；每个残缺帧只记一次警告，连接不断开。"""
+        corrupt = _truncated_frame(local_protocol_frames.schg_push)
+        if compressed:
+            corrupt = _compressed_frame(corrupt)
+        bat = f"{session.agt}/me/ep/61a9/m/BAT"
+        data = b"".join(
+            corrupt + _push_frame({bat: {"val": value}}) for value in (44, 43)
+        )
+        for at in range(0, len(data), chunk or len(data)):
+            session.reader.feed_data(data[at : at + (chunk or len(data))])
+            await asyncio.sleep(0)
+
+        await _until(lambda: session.callback.await_count == 2)
+        assert [
+            call.args[0]["msg"]["val"] for call in session.callback.await_args_list
+        ] == [44, 43]
+        assert caplog.text.count("内容损坏，已丢弃") == 2
+        assert not [r for r in caplog.records if r.levelname == "ERROR"]
+        assert session.client.is_connected
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("size", [15, 60, 200, 426, -3])
+    async def test_truncated_compressed_frame_does_not_swallow_push(
+        self, session, local_protocol_frames, caplog, size
+    ):
+        """压缩帧被截短后接真实推送：推送立即处理，只记一次警告，连接不断开。"""
+        corrupt = _compressed_frame(local_protocol_frames.get_config_response)[:size]
+        bat = f"{session.agt}/me/ep/61a9/m/BAT"
+        session.reader.feed_data(
+            corrupt + local_protocol_frames.schg_push + _push_frame({bat: {"val": 44}})
+        )
+
+        await _until(lambda: session.callback.await_count == 1)
+        message = session.callback.await_args.args[0]["msg"]
+        assert (message["val"], message["ts"]) == (44, 1796268028869)
+        assert caplog.text.count("内容损坏，已丢弃") == 1
+        assert session.client.is_connected
+
+    @pytest.mark.asyncio
+    async def test_corrupt_table_does_not_block_next_request(
+        self, session, local_protocol_frames
+    ):
+        """设备表回包残缺：保留原设备表，之后仍能再请求。"""
+        await session.client.async_request_devices()
+        session.reader.feed_data(
+            _truncated_frame(local_protocol_frames.get_config_response)
+        )
+        await asyncio.sleep(0.05)
+        assert len(session.client.devices) == 3
+        await session.client.async_request_devices()
+        assert session.writer.write.call_count == 2
 
 
 class TestDeviceSetChange:
@@ -2440,6 +2623,35 @@ class TestDeviceSetChange:
         assert session.writer.write.call_count == 2
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("key", ["_sadd", "_sdel"])
+    async def test_change_while_loading_fetches_table_again(
+        self, mock_connection, local_protocol_frames, key
+    ):
+        """设备表到达前收到增删：到的可能是旧表，加载后再取一次；中间的残缺帧不影响。"""
+        reader, writer, _mock_open = mock_connection
+        client = LifeSmartTCPClient("host", 1234, "user", "pass")
+        callback = AsyncMock()
+        connect_task = asyncio.create_task(client.async_connect(callback))
+        reader.feed_data(
+            local_protocol_frames.login_response
+            + _push_frame({}, **{key: {"x": {}}})
+            + _truncated_frame(local_protocol_frames.schg_push)
+        )
+        await _until(lambda: writer.write.call_count == 2)
+        reader.feed_data(local_protocol_frames.get_config_response)
+        await _until(lambda: writer.write.call_count == 3)
+        callback.assert_not_called()
+
+        plug = {"cls": "SL_OL_V1", "name": "Plug", "agtid": "all"}
+        reader.feed_data(_table_frame({"0001": plug}))
+        await _until(lambda: callback.await_count == 1)
+        assert callback.await_args.args[0]["type"] == "refresh"
+        assert set(client.devices) == {"0001"}
+        await asyncio.sleep(0.05)
+        assert writer.write.call_count == 3
+        await _stop(client, connect_task)
+
+    @pytest.mark.asyncio
     async def test_change_before_rejected_request_is_not_lost(self, session):
         """请求未回时又来增删，随后请求被拒：为那次增删再取一次。"""
         await session.client.async_request_devices()
@@ -2508,7 +2720,14 @@ class TestGatewayOwnership:
             _table_frame({"0003": {"cls": "SL_OL_V1", "agtid": self.OTHER}})
         )
         await _until(lambda: shared.callback.await_count == 1)
-        assert caplog.text.count("单独添加为本地连接") == 1
+        # 第一次提示出现在夹具准备阶段，caplog.text 只含用例执行阶段
+        hints = [
+            record
+            for when in ("setup", "call")
+            for record in caplog.get_records(when)
+            if "单独添加为本地连接" in record.getMessage()
+        ]
+        assert len(hints) == 1
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("path", ["{gw}/me/ep", "{gw}/ep", "node/{gw}/ep"])
@@ -2538,16 +2757,35 @@ class TestGatewayOwnership:
             1,
         )
 
-        shared.reader.feed_data(_push_frame({path: {"ts": 1796268028869}}))
+        # 编码器写不出毫秒时间戳，用秒代替
+        shared.reader.feed_data(_push_frame({path: {"ts": 1796268028}}))
         io = shared.client.devices["0001"]["data"]["O"]
-        await _until(lambda: io.get("ts") == 1796268028869)
+        await _until(lambda: io.get("ts") == 1796268028)
         assert shared.callback.await_count == 1
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "agt, me",
-        [(OTHER, "0001"), (f"{OTHER}/me", "0001"), (None, "0003")],
-        ids=["other_id", "other_node", "synced_device"],
+        [
+            (OTHER, "0001"),
+            (f"{OTHER}/me", "0001"),
+            (f"{OTHER}/", "0001"),
+            (f"{OTHER}/me/", "0001"),
+            (f" {OTHER} ", "0001"),
+            (None, "0003"),
+            ("all", "0003"),
+            ("old-hub", "0003"),
+        ],
+        ids=[
+            "other_id",
+            "other_node",
+            "other_id_slash",
+            "other_node_slash",
+            "other_id_spaces",
+            "synced_device",
+            "synced_device_all",
+            "synced_device_unknown_hub",
+        ],
     )
     async def test_command_to_other_gateway_is_refused(self, shared, agt, me):
         """目标是另一台网关或同步来的设备：不发包，直接报错。"""
@@ -2567,3 +2805,61 @@ class TestGatewayOwnership:
             await shared.client.async_ir_control("0001", {"agt": self.OTHER})
         assert exc_info.value.translation_key == "foreign_hub_device"
         assert shared.writer.write.call_count == before
+
+    @staticmethod
+    def _commands(client, agt):
+        """服务与实体用到的各条命令路径。"""
+        return (
+            client.async_send_single_command(agt, "0001", "O", CMD_TYPE_PRESS, 10),
+            client.async_send_multi_command(
+                agt, "0001", [{"idx": "O", "type": CMD_TYPE_ON, "val": 1}]
+            ),
+            client.async_send_ir_key(agt, "0001", "tv", "1", "POWER", "AI_1"),
+            client.async_ir_control("0001", {"agt": agt, "key": "power"}),
+            client.async_set_scene(agt, "scene1"),
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "written",
+        [
+            "",
+            "all",
+            "all/me",
+            "hub",
+            "hub/me",
+            "hub/me/",
+            "{own}",
+            "{own}/me",
+            " {own}/me/ ",
+        ],
+    )
+    async def test_local_spellings_are_accepted(self, shared, caplog, written):
+        """空、all、hub/me 与本网关标识都指当前网关：命令照常发出，不提示。"""
+        shared.client.COMMAND_TIMEOUT = 0.01
+        before = shared.writer.write.call_count
+        for command in self._commands(shared.client, written.format(own=shared.agt)):
+            assert await command == 0
+        assert shared.writer.write.call_count == before + 5
+        assert "建议在自动化" not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_unknown_gateway_is_sent_with_one_warning(self, shared, caplog):
+        """不认识的网关标识：早先的版本不看它，照旧发出，并提示一次正确写法。"""
+        shared.client.COMMAND_TIMEOUT = 0.01
+        before = shared.writer.write.call_count
+        for command in self._commands(shared.client, "old-hub"):
+            assert await command == 0
+        assert shared.writer.write.call_count == before + 5
+        assert caplog.text.count("建议在自动化") == 1
+        assert f"把 agt 改成 {shared.agt}/me" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_gateway_seen_in_earlier_table_is_still_refused(self, shared):
+        """另一台网关的设备从表里消失后，它的标识仍然认得出来。"""
+        plug = {"cls": "SL_OL_V1", "name": "All", "agtid": "all"}
+        shared.reader.feed_data(_table_frame({"0001": plug}))
+        await _until(lambda: shared.callback.await_count == 1)
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await shared.client.async_set_scene(self.OTHER, "scene1")
+        assert exc_info.value.translation_key == "foreign_hub_device"

@@ -20,6 +20,7 @@ from io import BytesIO
 import pytest
 
 from custom_components.lifesmart.core.client.protocol import (
+    CorruptFrameError,
     LifeSmartProtocol,
     LifeSmartPacketFactory,
     LSEncoder,
@@ -441,7 +442,7 @@ class TestProtocolPacketHandling:
     def test_complete_compressed_packet_with_truncated_content(
         self, protocol: LifeSmartProtocol, local_protocol_frames, fix_length: bool
     ):
-        """压缩帧已收全但内层残缺时抛 ValueError，不能让调用方一直等待。
+        """压缩帧已收全但内层残缺：抛 CorruptFrameError 并交出后续数据，不让调用方等待。
 
         内层由真实帧去掉末尾 5 字节得到：一种保留原长度，一种把长度改成自洽。
         """
@@ -452,10 +453,91 @@ class TestProtocolPacketHandling:
             b"ZZ00\x00\x00" + len(inner).to_bytes(4, "big") + gzip.compress(inner)
         )
 
-        with pytest.raises(ValueError, match="压缩帧内容残缺"):
-            protocol.decode(compressed)
-        with pytest.raises(ValueError, match="压缩帧内容残缺"):
-            protocol.decode(compressed + local_protocol_frames.schg_push)
+        push = local_protocol_frames.schg_push
+        for following in (b"", push, push[:20]):
+            with pytest.raises(CorruptFrameError, match="压缩帧内容残缺") as exc_info:
+                protocol.decode(compressed + following)
+            assert exc_info.value.remaining == following
+
+    @pytest.mark.parametrize(
+        "frame", ["login_response", "get_config_response", "schg_push"]
+    )
+    def test_complete_packet_with_truncated_content(
+        self, protocol: LifeSmartProtocol, local_protocol_frames, frame: str, caplog
+    ):
+        """长度已收全但内层残缺：抛 CorruptFrameError 并交出后续数据，不当作半包。
+
+        残缺帧由真实帧去掉末尾 5 字节并把长度改成自洽得到，没有抓到过实例。
+        """
+        packet = getattr(local_protocol_frames, frame)[:-5]
+        packet = packet[:6] + (len(packet) - 10).to_bytes(4, "big") + packet[10:]
+        push = local_protocol_frames.schg_push
+
+        for following in (b"", push, push[:20]):
+            with pytest.raises(CorruptFrameError, match="帧内容残缺") as exc_info:
+                protocol.decode(packet + following)
+            assert exc_info.value.remaining == following
+        assert not [
+            record for record in caplog.records if record.levelname != "DEBUG"
+        ], "解码层不记警告，由读取方每帧记一次"
+
+        with pytest.raises(EOFError):
+            protocol.decode(packet[:-1])
+
+    def test_every_partial_real_packet_waits_for_more(
+        self, protocol: LifeSmartProtocol, local_protocol_frames
+    ):
+        """真实帧在任何位置断开都是没收全，不能当作损坏。
+
+        压缩级别 0 用存储块，内层帧头原样出现在压缩流里，也不能当成下一帧。
+        """
+        table = local_protocol_frames.r4_device_table
+        compressed, stored = (
+            b"ZZ00\x00\x00"
+            + len(table).to_bytes(4, "big")
+            + gzip.compress(table, compresslevel=level)
+            for level in (9, 0)
+        )
+        assert table in stored
+        assert protocol.decode(stored) == protocol.decode(table)
+        for packet in (local_protocol_frames.schg_push, table, compressed, stored):
+            for size in range(len(packet)):
+                with pytest.raises(EOFError):
+                    protocol.decode(packet[:size])
+
+    def test_truncated_compressed_packet_ends_at_next_header(
+        self, protocol: LifeSmartProtocol, local_protocol_frames
+    ):
+        """压缩帧在任何位置被截短、后面接着别的帧：立即丢弃它，不等压缩流结束。"""
+        table = local_protocol_frames.get_config_response
+        packet = b"ZZ00\x00\x00" + len(table).to_bytes(4, "big") + gzip.compress(table)
+        for following in (local_protocol_frames.schg_push, packet):
+            for size in range(1, len(packet)):
+                with pytest.raises(CorruptFrameError) as exc_info:
+                    protocol.decode(packet[:size] + following)
+                assert exc_info.value.remaining == following, size
+
+    @pytest.mark.parametrize("kind", ["deflate", "checksum", "header"])
+    def test_resumes_at_next_header_when_end_is_unknown(
+        self, protocol: LifeSmartProtocol, local_protocol_frames, kind: str
+    ):
+        """压缩流损坏或包头不认识时没有可靠的帧尾：从下一个帧头继续。"""
+        table = local_protocol_frames.get_config_response
+        packet = bytearray(
+            b"ZZ00\x00\x00" + len(table).to_bytes(4, "big") + gzip.compress(table)
+        )
+        if kind == "deflate":
+            packet[20] = 0xFF  # gzip 头之后的第一个字节：保留的块类型
+        elif kind == "checksum":
+            packet[-8] ^= 0xFF
+        else:
+            packet = packet[1:]
+        push = local_protocol_frames.schg_push
+
+        for following in (b"", push, push[:20], push[:3]):
+            with pytest.raises(CorruptFrameError) as exc_info:
+                protocol.decode(bytes(packet) + following)
+            assert exc_info.value.remaining == following
 
     def test_partial_packet_handling(self, protocol: LifeSmartProtocol):
         """测试部分数据包的处理。"""
