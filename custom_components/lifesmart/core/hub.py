@@ -1,7 +1,7 @@
 """LifeSmart 集成的 hub：每个 config entry 一个实例。
 
-- 客户端生命周期：按 entry 的连接类型在一处建立客户端（云端 OpenAPI 或本地 8888
-  TCP），完成认证并在卸载时释放；不认识的类型直接报加载失败。
+- 客户端生命周期：按 entry 的连接类型在一处建立客户端（云端 OpenAPI、本地 8888
+  TCP 或本地 Web），完成认证并在卸载时释放；不认识的类型直接报加载失败。
 - 设备表：setup 时取全量设备并注册网关设备，之后每 10 分钟全量刷新一次。
 - 推送分发：把云端 WebSocket 与本地连接收到的设备状态推送按实体信号分发，
   按 entry 选项过滤设备与网关、识别 AI 事件；刷新与推送信号都带 entry_id，
@@ -51,7 +51,11 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 
-from .client import LifeSmartTCPClient, LifeSmartOpenAPIClient
+from .client import (
+    LifeSmartLocalWebClient,
+    LifeSmartOpenAPIClient,
+    LifeSmartTCPClient,
+)
 from .client.local_tcp_client import gateway_id
 from .client.openapi_client import authorized_server
 from .client_base import LifeSmartClientBase
@@ -72,6 +76,8 @@ from .const import (
     CONF_WS_HEARTBEAT_INTERVAL,
     CONF_WS_MAX_RECONNECT_ATTEMPTS,
     CONF_WS_NETWORK_MODE,
+    CONN_TYPE_LOCAL_WEB,
+    DEFAULT_LOCAL_WEB_PORT,
     DEVICE_DATA_KEY,
     DEVICE_ID_KEY,
     DEVICE_TYPE_KEY,
@@ -359,7 +365,7 @@ class LifeSmartHub:
     def _create_client(self) -> LifeSmartClientBase:
         """按连接类型创建客户端；新通道在这里登记。
 
-        没有类型键是云端，local_push 是 8888。不认识的类型不能按任何一种协议去连。
+        没有类型键是云端，local_push 是 8888，local_web 是本地 Web。不认识的类型不能按任何一种协议去连。
 
         Raises:
             ConfigEntryError: 不认识的连接类型
@@ -384,6 +390,14 @@ class LifeSmartHub:
                 data[CONF_USERNAME],
                 data[CONF_PASSWORD],
                 self.config_entry.entry_id,
+            )
+        if self.connection_type == CONN_TYPE_LOCAL_WEB:
+            return LifeSmartLocalWebClient(
+                self.hass,
+                data[CONF_HOST],
+                data.get(CONF_PORT, DEFAULT_LOCAL_WEB_PORT),
+                data[CONF_USERNAME],
+                data[CONF_PASSWORD],
             )
         raise ConfigEntryError(
             translation_domain=DOMAIN,
@@ -486,7 +500,7 @@ class LifeSmartHub:
         return data != self._loaded_data
 
     async def _setup_local_client(self) -> None:
-        """设置本地 TCP 客户端。
+        """设置本地客户端（8888 或本地 Web）。
 
         首次加载失败时立即结束并给出原因，退避重试由 HA 负责。
 
@@ -540,7 +554,7 @@ class LifeSmartHub:
         """本地连接的数据更新回调函数。
 
         Args:
-            data: 接收到的数据，种类见 LifeSmartTCPClient.async_connect
+            data: 接收到的数据，种类见各本地客户端的 async_connect
         """
         kind = data.get("type")
         if kind == "refresh" and isinstance(data.get("devices"), list):
@@ -552,6 +566,14 @@ class LifeSmartHub:
         elif kind == "disconnected":
             self._connected = False
             async_dispatcher_send(self.hass, refresh_signal(self.config_entry.entry_id))
+        elif kind == "resync":
+            # 推送中断期间可能漏掉增删与状态；取表放后台，不挡住推送读取
+            self._watch_additions = True
+            self.config_entry.async_create_background_task(
+                self.hass,
+                self._async_periodic_refresh(),
+                name=f"lifesmart_resync_{self.config_entry.entry_id}",
+            )
         elif kind == "login_rejected":
             self.config_entry.async_start_reauth(self.hass)
         elif data.get("reload"):
