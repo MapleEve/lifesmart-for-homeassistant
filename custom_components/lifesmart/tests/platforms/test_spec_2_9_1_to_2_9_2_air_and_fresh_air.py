@@ -1723,15 +1723,16 @@ class TestFreshClimateFan:
 
 
     @pytest.mark.parametrize("mode_bits", [0, 1, 3], ids=["undefined", "auto", "timer"])
-    async def test_p5_set_fan_mode_requires_manual_mode(
+    async def test_p5_set_fan_mode_outside_manual_mode_sends_without_update(
         self,
         hass: HomeAssistant,
         fresh_device: dict[str, Any],
         mock_client: AsyncMock,
+        caplog: pytest.LogCaptureFixture,
         mode_bits: int,
     ):
-        """P5 自动、定时或模式未知时设风速：抛 fan_mode_requires_manual，不下发，状态
-        不变。
+        """P5 自动、定时或模式未知时设风速：不抛错，照常下发 (P2, 当前 type, 3)，状态
+        不变，重复调用只记一次警告。
 
         〔基线〕p55 只有在模式处于手动模式下该参数设置才有效。
         """
@@ -1739,14 +1740,26 @@ class TestFreshClimateFan:
         await _push_entity_update(
             hass, fresh_device, "P1", {"type": TYPE_ON, "val": _p1(mode_bits)}
         )
+        await _push_entity_update(
+            hass, fresh_device, "P2", {"type": TYPE_P2, "val": 2}
+        )
         before = _state(hass, entity_id)
+        caplog.clear()
 
-        with pytest.raises(ServiceValidationError) as exc_info:
+        for _ in range(2):
             await _climate_call(hass, SERVICE_SET_FAN_MODE, entity_id, fan_mode="high")
 
-        assert exc_info.value.translation_key == "fan_mode_requires_manual"
-        mock_client.async_send_single_command.assert_not_called()
+        _assert_commands(
+            mock_client, fresh_device, [("P2", TYPE_P2, 3), ("P2", TYPE_P2, 3)]
+        )
         assert _state(hass, entity_id) == before
+        warnings = [
+            record
+            for record in caplog.records
+            if record.name == "custom_components.lifesmart.climate"
+            and record.levelname == "WARNING"
+        ]
+        assert len(warnings) == 1
 
 
 # ============================================================================

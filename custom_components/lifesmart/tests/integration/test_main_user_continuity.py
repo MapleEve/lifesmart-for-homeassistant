@@ -181,8 +181,8 @@ class KnownModeDifference:
     pdf: str
     # 用例名
     cases: tuple[str, ...]
-    # P6 的 (val>>6)&0x7 → 丢失的 hvac_mode（空格分隔）
-    lost: dict[int, str]
+    # P6 的 (val>>6)&0x7（模式不随 P6 变化的型号为 None）→ 丢失的 hvac_mode（空格分隔）
+    lost: dict[int | None, str]
 
 
 # main 的 SL_NATURE 温控版与 SL_FCU 按 P6 的 (val>>6)&0x7 列出的模式，取自 main 提交
@@ -212,6 +212,8 @@ MAIN_CLIMATE_CASES = (
     "cloud SL_NATURE p5_6",
     "cloud SL_FCU",
 )
+# main 的 SL_CP_AIR 可选模式固定，取自 main 提交 4e650ac 的 climate.py:377-383
+MAIN_CP_AIR_MODES = "cool heat fan_only auto"
 KNOWN_MODE_DIFFERENCES: tuple[KnownModeDifference, ...] = (
     KnownModeDifference(
         handling=(
@@ -221,6 +223,15 @@ KNOWN_MODE_DIFFERENCES: tuple[KnownModeDifference, ...] = (
         pdf="p73、p76",
         cases=MAIN_CLIMATE_CASES,
         lost={5: "heat_cool"},
+    ),
+    KnownModeDifference(
+        handling=(
+            "无法保留：SL_CP_AIR 的 main 列出 auto，PDF 模式只有制冷、制热、通风；"
+            "main 选 auto 只是开机，设备没有自动模式"
+        ),
+        pdf="p57",
+        cases=("cloud SL_CP_AIR",),
+        lost={None: "auto"},
     ),
 )
 
@@ -435,6 +446,29 @@ async def test_missing_main_climate_modes_equal_known_differences(
         for difference in KNOWN_MODE_DIFFERENCES
         if case_name in difference.cases
         for cfg, lost in difference.lost.items()
+    }
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_missing_main_cp_air_modes_equal_known_differences(
+    hass: HomeAssistant, mock_client: MagicMock
+):
+    """SL_CP_AIR：main 可选模式减本线可选模式严格等于差异清单。"""
+    case = MAIN_ENTITY_CASES_BY_NAME["cloud SL_CP_AIR"]
+    entry = _make_entry(hass, is_local=False)
+    await _setup_cloud(hass, entry, mock_client, [case])
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "climate", DOMAIN, case.main_unique_id(CLOUD_AGT, "")
+    )
+
+    modes = set(hass.states.get(entity_id).attributes["hvac_modes"])
+    assert set(MAIN_CP_AIR_MODES.split()) - modes == {
+        mode
+        for difference in KNOWN_MODE_DIFFERENCES
+        if case.name in difference.cases
+        for mode in difference.lost[None].split()
     }
 
     assert await hass.config_entries.async_unload(entry.entry_id)

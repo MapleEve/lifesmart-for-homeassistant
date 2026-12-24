@@ -1077,22 +1077,25 @@ class TestClimateCommands:
     @pytest.mark.asyncio
     async def test_acipm_mode_and_fan_commands(self):
         """规格书第 54-55 页：通风只发开机；工作模式改 P1 的位 13-14；风速只在手动模式
-        下设置有效。"""
+        下设置有效，其他模式下命令照发但不更新状态，警告只记一次。"""
         device = _acipm()
         climate, client = _unit_climate(device)
 
         await climate.async_set_hvac_mode(HVACMode.FAN_ONLY)
         await climate.async_set_fan_mode(FAN_HIGH)
         await climate.async_set_preset_mode("timer")
-        with pytest.raises(ServiceValidationError) as exc_info:
+        with patch("custom_components.lifesmart.climate._LOGGER.warning") as warning:
+            await climate.async_set_fan_mode(FAN_LOW)
             await climate.async_set_fan_mode(FAN_LOW)
 
-        assert exc_info.value.translation_key == "fan_mode_requires_manual"
+        warning.assert_called_once()
         assert climate.fan_mode == FAN_HIGH
         assert client.async_send_single_command.await_args_list == [
             _sent(device, "P1", CMD_TYPE_ON, 1),
             _sent(device, "P2", 0xA1, 3),
             _sent(device, "P1", CMD_TYPE_ON, 3 << 13),
+            _sent(device, "P2", 0xA1, 1),
+            _sent(device, "P2", 0xA1, 1),
         ]
         with pytest.raises(ServiceValidationError):
             await climate.async_set_hvac_mode(HVACMode.COOL)
@@ -1334,7 +1337,8 @@ class TestClimateCfgModeGating:
         assert climate.fan_modes == []
         assert not climate.supported_features & ClimateEntityFeature.FAN_MODE
         assert climate.hvac_mode == HVACMode.HEAT
-        assert climate.fan_mode is None
+        # 没有可选风速时属性随功能位隐藏，读到的仍是设备的目标风速
+        assert climate.fan_mode == FAN_MEDIUM
 
         climate._update_from_push("P6", {"val": 3 << 6})
         assert climate.hvac_modes == _GATING[3][0]
@@ -1370,20 +1374,25 @@ class TestClimateCfgModeGating:
             assert climate.hvac_modes == _GATING[cfg][0]
 
     @pytest.mark.parametrize("devtype", ["SL_NATURE", "SL_FCU"])
-    def test_target_fan_outside_the_allowed_speeds_is_unknown(self, devtype):
-        """P6 为 2 时没有风速可选；SL_NATURE 的 P6 为 6 时只有 Stop 与 Low。"""
+    def test_target_fan_outside_the_allowed_speeds_is_still_shown(self, devtype):
+        """P6 只限制可选风速（p74：P6 为 2 时没有可选项，SL_NATURE 的 P6 为 6 时只有
+        Stop 与 Low）；设备的目标风速按完整风速表显示。"""
         climate, _ = _unit_climate(_gated(devtype, 1))
 
         climate._update_from_push("P9", {"val": 45})
         assert climate.fan_mode == FAN_MEDIUM
         climate._update_from_push("P6", {"val": 2 << 6})
-        assert climate.fan_mode is None
+        assert climate.fan_modes == []
+        assert climate.fan_mode == FAN_MEDIUM
         climate._update_from_push("P6", {"val": 4 << 6})
         assert climate.fan_mode == FAN_MEDIUM
 
         if devtype == "SL_NATURE":
             climate._update_from_push("P6", {"val": 6 << 6})
-            assert climate.fan_mode is None
+            assert climate.fan_modes == [FAN_OFF, FAN_LOW]
+            for val, speed in ((45, FAN_MEDIUM), (75, FAN_HIGH), (101, FAN_AUTO)):
+                climate._update_from_push("P9", {"val": val})
+                assert climate.fan_mode == speed, val
             climate._update_from_push("P9", {"val": 0})
             assert climate.fan_mode == FAN_OFF
 
