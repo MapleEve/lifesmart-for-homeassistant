@@ -200,6 +200,14 @@ def _work_mode(io: Any) -> int | None:
     return (val >> 24) & 0xE if type(val) is int else None
 
 
+def _loaded_work_mode(io: Any) -> int:
+    """建实体时的工作模式，与解析器一样只看值、不看类型码；取不到时为自由模式 0。"""
+    if isinstance(io, dict):
+        val = io.get("val")
+        io = {"val": io.get("v") if val is None else val}
+    return _work_mode(io) or 0
+
+
 def _parse_id_list(value: str) -> set[str]:
     """把选项中逗号分隔的 ID 串解析为集合，忽略空白项。"""
     return {item.strip() for item in value.split(",") if item.strip()}
@@ -927,12 +935,10 @@ class LifeSmartHub:
                 error_message,
             )
         self._resolved_devices = resolved
-        # 解析时 P1 缺失按自由模式（0）建实体
         self._work_modes = {
-            (device.get(HUB_ID_KEY), device.get(DEVICE_ID_KEY)): _work_mode(
+            (device.get(HUB_ID_KEY), device.get(DEVICE_ID_KEY)): _loaded_work_mode(
                 device.get(DEVICE_DATA_KEY, {}).get("P1")
             )
-            or 0
             for device, config in resolved
             if config.device_type in _CONTROLLER_TYPES
         }

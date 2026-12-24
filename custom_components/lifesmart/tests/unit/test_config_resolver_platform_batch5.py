@@ -351,7 +351,10 @@ def test_platform_detection_edge_cases_and_bitmask_helpers(monkeypatch):
 
     slp_resolver = DummyResolver(platforms={"sensor": {"P1": {}}})
     monkeypatch.setattr(pd, "get_device_resolver", lambda: slp_resolver)
-    assert pd.get_device_platform_mapping({"devtype": "SL_P", "data": {"P1": {}}}) == {}
+    # 平台映射照搬解析结果，不再对 SL_P 的 sensor P1 单独过滤
+    assert pd.get_device_platform_mapping({"devtype": "SL_P", "data": {"P1": {}}}) == {
+        "sensor": ["P1"]
+    }
 
     no_source = DummyResolver(platforms={"cover": {"O": {}}}, source_mapping=None)
     monkeypatch.setattr(pd, "get_device_resolver", lambda: no_source)
