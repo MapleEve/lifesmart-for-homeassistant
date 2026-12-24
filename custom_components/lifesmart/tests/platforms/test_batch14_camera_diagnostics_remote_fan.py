@@ -18,6 +18,7 @@ from homeassistant.const import (
     CONF_TYPE,
     CONF_USERNAME,
 )
+from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lifesmart.core.client import (
@@ -452,12 +453,10 @@ class TestBatch14Remote:
 
         ac, ac_client = self._remote(hass, category="ac")
         ac_client.get_ir_remote_feature_async.return_value = {"ability": []}
-        await ac.async_send_command(
-            ["cool"], power=1, mode=2, temp=24, wind=3, swing=1, keyDetail="x"
-        )
-        ac_client.async_ir_control.assert_awaited_once()
-        assert ac_client.async_ir_control.await_args.args[0] == "ir1"
-        assert ac_client.async_ir_control.await_args.args[1]["keyDetail"] == "x"
+        with pytest.raises(HomeAssistantError) as refused:
+            await ac.async_send_command(["power"])
+        assert refused.value.translation_key == "ac_state_unknown"
+        ac_client.async_ir_control.assert_not_awaited()
 
         ac_keys = ac._parse_ac_features(
             {"code_mode": "keys", "keys": ["power", 1, "", None]}
@@ -472,7 +471,7 @@ class TestBatch14Remote:
                 ],
             }
         )
-        assert "temp_up" in full_keys
+        assert full_keys == []
         attrs = ac.extra_state_attributes
         assert attrs["temperature_range"] == {"min": 18, "max": 30, "unit": "℃"}
         assert attrs["supported_modes"] == [1]
@@ -520,11 +519,10 @@ class TestBatch14Remote:
         with pytest.raises(RuntimeError, match="parser boom"):
             await parser_failure.async_added_to_hass()
 
-        ac_client.async_ir_control.side_effect = RuntimeError("send failed")
+        # 上面最后一次解析成功的是按键型
+        ac_client.async_send_ir_key.side_effect = RuntimeError("send failed")
         with pytest.raises(RuntimeError, match="send failed"):
-            await ac.async_send_command(
-                ["power"], power=1, mode=1, temp=25, wind=0, swing=0
-            )
+            await ac.async_send_command(["power"])
 
     @pytest.mark.asyncio
     async def test_remote_advertised_keys_are_only_from_ir_feature_api(

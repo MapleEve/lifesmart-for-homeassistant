@@ -560,20 +560,12 @@ class TestBatch11RemoteSceneRuntime:
             "remote.batch11_ac",
         )
         await ac.async_added_to_hass()
-        assert "power" in ac.extra_state_attributes["available_keys"]
+        assert ac.extra_state_attributes["available_keys"] == []
         assert "feature_completeness" not in remote.extra_state_attributes
-        await ac.async_send_command(
-            ["power"],
-            power=1,
-            mode=2,
-            temp=26,
-            wind=0,
-            swing=0,
-            keyDetail={"raw": 1},
-        )
-        client.async_ir_control.assert_awaited_once()
-        assert client.async_ir_control.await_args.args[0] == "acdev"
-        assert client.async_ir_control.await_args.args[1]["temp"] == 26
+        with pytest.raises(HomeAssistantError) as refused:
+            await ac.async_send_command(["power"])
+        assert refused.value.translation_key == "ac_state_unknown"
+        client.async_ir_control.assert_not_awaited()
 
         config_entry = MockConfigEntry(
             domain=DOMAIN,
