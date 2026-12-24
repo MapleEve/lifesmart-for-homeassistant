@@ -70,6 +70,7 @@ EXCEPTION_KEYS = {
     "setting_locked_by_device": ("entity_id",),
     "capability_unsupported": ("capability",),
     "unknown_connection_type": ("type",),
+    "ac_state_unknown": ("name",),
 }
 TRANSLATIONS_DIR = Path(__file__).parents[2] / "translations"
 

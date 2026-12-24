@@ -38,7 +38,6 @@ _HUB = "hub_a"
 _UNREGISTERED_HUB = "hub_unregistered"
 _SERVICE_SEND_COMMAND = "send_command"
 _ATTR_COMMAND = "command"
-_STATE = {"power": 1, "mode": 4, "temp": 22, "wind": 2, "swing": 0}
 
 # 超级碗 PDF p44 与 p45 的能力数据范例
 _FULL_FEATURES = {
@@ -499,57 +498,22 @@ class TestRemoteSendCommand:
 
     @pytest.mark.parametrize("code_mode", ["full", "power_independent", "power_flip"])
     @pytest.mark.asyncio
-    async def test_state_ac_without_state_is_refused(
-        self, hass: HomeAssistant, code_mode
-    ):
-        """状态型空调缺任何一项状态都不下发，提示改用 send_ackeys。"""
+    async def test_state_ac_is_refused(self, hass: HomeAssistant, code_mode):
+        """状态型空调经实体不下发，提示改用 send_ackeys。"""
         client = _client({**_FULL_FEATURES, "code_mode": code_mode})
         entity = _direct_remote(hass, client, _config("ac"))
-        partial = {name: value for name, value in _STATE.items() if name != "swing"}
 
-        for command, state in (("power", {}), ("temp_up", partial)):
+        for command in ("power", "temp_up"):
             with pytest.raises(HomeAssistantError) as exc_info:
-                await entity.async_send_command([command], **state)
+                await entity.async_send_command([command])
             assert exc_info.value.translation_key == "ac_state_unknown"
 
         client.async_ir_control.assert_not_awaited()
         client.async_send_ir_key.assert_not_awaited()
 
-    @pytest.mark.parametrize(
-        ("command", "expected"),
-        [
-            ("mode", {"key": "mode"}),
-            ("temp_up", {"key": "temp", "keyDetail": "TEMP_UP"}),
-            ("temp_down", {"key": "temp", "keyDetail": "TEMP_DOWN"}),
-        ],
-    )
-    @pytest.mark.asyncio
-    async def test_state_ac_with_full_state(
-        self, hass: HomeAssistant, command, expected
-    ):
-        """状态给全时走 SendACKeys，带 idx；老名称换成 PDF 的 key 与 keyDetail。"""
-        client = _client(_FULL_FEATURES)
-        entity = _direct_remote(hass, client, _config("ac"))
-
-        await entity.async_send_command([command], **_STATE)
-
-        client.async_ir_control.assert_awaited_once_with(
-            "ir1",
-            {
-                "agt": _HUB,
-                "me": "ir1",
-                "category": "ac",
-                "brand": "sony",
-                "idx": "idx1",
-                **_STATE,
-                **expected,
-            },
-        )
-        client.async_send_ir_key.assert_not_awaited()
-
     @pytest.mark.asyncio
     async def test_keys_ac_uses_send_keys_and_old_names(self, hass: HomeAssistant):
-        """按键型空调走 SendKeys；遥控器键名原样用，老名称换成对应键名。"""
+        """按键型空调走 SendKeys；遥控器键名原样用，通用命令名换成对应键名。"""
         client = _client(_KEYS_FEATURES)
         entity = _direct_remote(hass, client, _config("ac"))
 
@@ -589,14 +553,18 @@ class TestRemoteSendCommand:
         ]
         entity = _direct_remote(hass, client, _config("ac"))
         await entity.async_added_to_hass()
+        entity.async_write_ha_state.reset_mock()
 
         await entity.async_send_command(["power"])
 
+        entity.async_write_ha_state.assert_called_once_with()
+        attrs = entity.extra_state_attributes
+        assert attrs["available_keys"] == _KEYS_FEATURES["keys"]
         assert client.async_send_ir_key.await_args.kwargs["keys"] == ["POWER"]
 
     @pytest.mark.asyncio
     async def test_ac_without_feature_api(self, hass: HomeAssistant):
-        """8888 查不到能力数据：状态不全时拒绝，给全时按原通道下发。"""
+        """8888 查不到能力数据：不知道空调类型，拒绝下发。"""
         client = SimpleNamespace(
             async_send_ir_key=AsyncMock(return_value=0),
             async_ir_control=AsyncMock(return_value=0),
@@ -607,21 +575,17 @@ class TestRemoteSendCommand:
             await entity.async_send_command(["power"])
         assert exc_info.value.translation_key == "ac_state_unknown"
         client.async_ir_control.assert_not_awaited()
-
-        await entity.async_send_command(["power"], **_STATE)
-        client.async_ir_control.assert_awaited_once()
+        client.async_send_ir_key.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_state_ac_attributes(self, hass: HomeAssistant):
-        """能力数据按 PDF 的 ability 结构汇总；main 的老命令名都在列表里。"""
+        """能力数据按 PDF 的 ability 结构汇总；状态型不列可用按键。"""
         entity = _direct_remote(hass, _client(_FULL_FEATURES), _config("ac"))
 
         await entity.async_added_to_hass()
 
         attrs = entity.extra_state_attributes
-        assert {"power", "mode", "temp_up", "temp_down", "wind", "swing"} <= set(
-            attrs["available_keys"]
-        )
+        assert attrs["available_keys"] == []
         assert attrs["temperature_range"] == {"min": 16, "max": 30, "unit": "℃"}
         assert attrs["supported_modes"] == [0, 1, 2]
         assert attrs["wind_levels"] == [0, 1, 2, 3]

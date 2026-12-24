@@ -29,11 +29,7 @@ PARALLEL_UPDATES = 0
 _AC_STATE = "state"
 _AC_KEYS = "keys"
 _AC_STATE_CODE_MODES = ("full", "power_independent", "power_flip")
-# SendACKeys 要求完整给出的空调状态（超级碗 PDF p24）
-_AC_STATE_FIELDS = ("power", "mode", "temp", "wind", "swing")
-# 状态型空调的命令名：main 的六个老名称加 PDF 的 temp
-_AC_STATE_COMMANDS = (*_AC_STATE_FIELDS, "temp_up", "temp_down")
-# main 的老名称在按键型空调上对应的键名（超级碗 PDF p45 范例），按顺序取第一个有的
+# 通用命令名在按键型空调上对应的键名（超级碗 PDF p45 范例），按顺序取第一个有的
 _AC_KEY_ALIASES = {
     "power": ("POWER",),
     "mode": ("MODE",),
@@ -215,7 +211,7 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
 
         Args:
             command: 要发送的命令列表
-            **kwargs: 额外参数（用于空调等特殊设备）
+            **kwargs: HA 服务附带的重复、延时等参数，不使用
         """
         commands = list(command)
         if not self._attr_is_on:
@@ -228,7 +224,7 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
 
         if self._category == "ac":
             # 空调设备使用特殊的控制方法
-            await self._send_ac_command(commands, **kwargs)
+            await self._send_ac_command(commands)
         else:
             # 普通设备发送红外按键
             await self._send_ir_keys(commands)
@@ -251,15 +247,17 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
             )
         )
 
-    async def _send_ac_command(self, commands: list[str], **kwargs: Any) -> None:
+    async def _send_ac_command(self, commands: list[str]) -> None:
         """发送空调控制命令。"""
-        await self._async_run(self._async_send_ac(commands, kwargs))
+        await self._async_run(self._async_send_ac(commands))
 
-    async def _async_send_ac(self, commands: list[str], kwargs: dict) -> int:
-        """按空调类型下发；取能力数据的错误与下发错误走同一套映射。"""
+    async def _async_send_ac(self, commands: list[str]) -> int:
+        """只下发按键型空调；取能力数据的错误与下发错误走同一套映射。"""
         # 启动时没取到能力数据的，下发前再取一次
         if self._ac_type is None and self._idx:
             await self._load_features()
+            if self._ac_type is not None:
+                self.async_write_ha_state()
 
         if self._ac_type == _AC_KEYS:
             return await self._client.async_send_ir_key(
@@ -272,35 +270,15 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
                 **({"idx": self._idx} if self._idx else {}),
             )
 
-        # SendACKeys 会把整套状态发给空调，缺任何一项都不能代填
-        if any(field not in kwargs for field in _AC_STATE_FIELDS):
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="ac_state_unknown",
-                translation_placeholders={"name": self._remote_name},
-            )
-
-        key = commands[0]
-        ac_options = {
-            "agt": self._hub_id,
-            "me": self._device_id,
-            "category": self._category,
-            "brand": self._brand,
-            "key": key,
-            **{field: kwargs[field] for field in _AC_STATE_FIELDS},
-        }
-        if self._idx:
-            ac_options["idx"] = self._idx
-        if key in ("temp_up", "temp_down"):
-            ac_options["key"] = "temp"
-            ac_options["keyDetail"] = key.upper()
-        if "keyDetail" in kwargs:
-            ac_options["keyDetail"] = kwargs["keyDetail"]
-
-        return await self._client.async_ir_control(self._device_id, ac_options)
+        # 状态型空调要整套状态才能下发，remote.send_command 传不进来
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="ac_state_unknown",
+            translation_placeholders={"name": self._remote_name},
+        )
 
     def _resolve_ac_key(self, command: str) -> str:
-        """按键型空调：遥控器自带的键名原样用，main 的老名称换成对应键名。"""
+        """按键型空调：遥控器自带的键名原样用，通用命令名换成对应键名。"""
         if command in self._available_keys:
             return command
         return next(
@@ -316,7 +294,7 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
         """解析空调能力数据（超级碗 PDF p44-46）。
 
         code_mode 为 keys 的是按键型，带 keys 列表；full、power_independent、
-        power_flip 是状态型，带 ability 列表。其他情况不声明可用按键。
+        power_flip 是状态型，带 ability 列表。只有按键型声明可用按键。
         """
         # API 响应边界：检查数据格式
         if not isinstance(features, dict):
@@ -337,7 +315,7 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
         ):
             self._ac_type = _AC_STATE
             self._parse_ac_ability(features)
-            return list(_AC_STATE_COMMANDS)
+            return []
 
         _LOGGER.debug(
             "遥控器 %s 收到未知格式的features，不声明可用按键: %s",
