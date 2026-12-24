@@ -15,11 +15,11 @@ P5 至 P10）、p65（P2 至 P4 的模式含义与 P8 至 P10 不受工作模式
 通用做法：
 - 设备取自 B11 命名工厂（经 setup_integration_controllers_2_10_to_2_12 装载 10 台设备，
   本文件取其中 6 台通用控制器：SL_P 与 SL_JEMA 的自由、窗帘、开关模式各一台，共 29
-  个实体）；
-- 〔配置〕动态模式由 P1 在装载时决定，装载后实体集合不再随 P1 变化；
+  个 IO 实体，另有每台 6 个 P1 配置实体）；
+- 〔基线〕p62-p65 P1 是 RW 的配置位段；工作模式位变化后重载条目、更换实体〔配置〕；
 - 〔基线〕p62、p63 的 P2、P3、P4 为 Ctrl1 至 Ctrl3，RW，没有工作模式限制（只有 P5 至 P7
   写明仅自由模式有效），自由模式也出这 3 个 switch；
-- 〔配置〕SL_P 与 SL_JEMA 的 P1 不出 sensor 实体（platform_detection.py:111-117）；
+- 〔配置〕SL_P 与 SL_JEMA 的 P1 不出 sensor 实体，拆成配置实体；
 - 〔基线〕SL_JEMA 的 P8、P9、P10 是独立的 HA 开关端口，不受 P1 工作模式影响（p65），
   自由、窗帘、开关三种模式都出这 3 个 switch；
 - 状态解析覆盖三条路径：初始装载、逐实体推送信号 push_signal、全局刷新；
@@ -33,12 +33,11 @@ from __future__ import annotations
 import copy
 from collections.abc import Callable
 from typing import Any
-from unittest.mock import AsyncMock, call
+from unittest.mock import AsyncMock, call, patch
 
 import pytest
 from homeassistant.components.binary_sensor import (
     DOMAIN as BINARY_SENSOR_DOMAIN,
-    BinarySensorDeviceClass,
 )
 from homeassistant.components.cover import (
     DOMAIN as COVER_DOMAIN,
@@ -65,9 +64,14 @@ from homeassistant.const import (
     STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant, State
-from homeassistant.exceptions import HomeAssistantError, ServiceNotSupported
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceNotSupported,
+    ServiceValidationError,
+)
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lifesmart.core.const import (
     DOMAIN,
@@ -82,7 +86,11 @@ from custom_components.lifesmart.core.platform.platform_detection import (
 )
 from custom_components.lifesmart.core.resolver import get_device_resolver
 
-from ..utils.helpers import get_attached_hub, get_loaded_entry_id
+from ..utils.helpers import (
+    get_attached_hub,
+    get_loaded_entry_id,
+    patched_hub_setup,
+)
 
 # ============================================================================
 # === 规格基线 2.10.1、2.10.2 参数表 ===
@@ -127,6 +135,8 @@ MODE_CASES = [
     (6 << 24, "cover_mode"),
     (8 << 24, "switch_mode"),
     (10 << 24, "switch_mode"),
+    (12 << 24, "reserved_mode"),
+    (14 << 24, "reserved_mode"),
 ]
 MODE_IDS = [
     "free-0",
@@ -139,13 +149,33 @@ MODE_IDS = [
     "dc-motor-mode-6",
     "three-way-switch",
     "three-way-switch-self-reset",
+    "undocumented-12",
+    "undocumented-14",
 ]
-# 〔基线〕p62 只定义工作模式 0、2、4、6、8、10；模式 12 没有定义，设备配置里没有对应
-# 模式，解析报错。
-UNMATCHED_DATA: list[dict[str, Any]] = [{"P1": {"val": 12 << 24}}]
-UNMATCHED_IDS = ["undocumented-mode-12"]
+# P1.val 不是数字时读不出工作模式，解析报错。〔配置〕
+UNMATCHED_DATA: list[dict[str, Any]] = [{"P1": {"val": "x"}}]
+UNMATCHED_IDS = ["non-numeric-p1"]
 
-# 每台控制器解析出的平台与 IO 集合（sensor P1 已在平台映射里剔除）。〔基线〕p62-p65 P2
+# P1 拆出的配置实体 (domain, 实体键)，每台控制器都有。〔基线〕p62 位段定义。
+CONFIG_ENTITIES: list[tuple[str, str]] = [
+    ("select", "P1_work_mode"),
+    ("select", "P1_switch_action"),
+    (SWITCH_DOMAIN, "P1_auto_off_1"),
+    (SWITCH_DOMAIN, "P1_auto_off_2"),
+    (SWITCH_DOMAIN, "P1_auto_off_3"),
+    ("number", "P1_auto_off_delay"),
+]
+
+
+def _with_config(mapping: dict[str, set[str]]) -> dict[str, set[str]]:
+    """IO 平台映射加上 P1 配置实体。"""
+    merged = {platform: set(ios) for platform, ios in mapping.items()}
+    for domain, key in CONFIG_ENTITIES:
+        merged.setdefault(domain, set()).add(key)
+    return merged
+
+
+# 每台控制器的 IO 平台与集合（不含 P1 配置实体）。〔基线〕p62-p65 P2
 # 至 P10 的含义；平台归属与缺口〔配置〕。
 EXPECTED_MAPPING: dict[str, dict[str, set[str]]] = {
     SP_FREE: {"binary_sensor": {"P5", "P6", "P7"}, "switch": {"P2", "P3", "P4"}},
@@ -453,9 +483,9 @@ class TestDynamicMode:
     def test_m2_unmatched_p1_is_resolver_error(
         self, devtype: str, data: dict[str, Any]
     ):
-        """M2 模式 12（PDF 未定义）没有匹配的动态模式 → 解析失败，没有设备配置。
+        """M2 P1.val 不是数字 → 没有匹配的动态模式，解析失败。
 
-        〔基线〕p62 只定义模式 0、2、4、6、8、10。
+        〔配置〕读不出工作模式时不猜。
         """
         device = {"devtype": devtype, "data": data}
 
@@ -489,14 +519,16 @@ class TestDynamicMode:
     ):
         """M3 每台控制器的平台映射恰为 EXPECTED_MAPPING：自由模式有 binary_sensor
         P5 至 P7 与 switch P2 至 P4，窗帘模式有 cover P2 至 P4，开关模式有 switch P2 至
-        P4（SL_JEMA 在三种模式都另有 switch P8 至 P10）；任何模式都没有 sensor P1。
+        P4（SL_JEMA 在三种模式都另有 switch P8 至 P10）；任何模式都有 P1 配置实体，
+        没有 sensor P1。
 
-        〔基线〕p62-p65，p65 P8 至 P10 不受工作模式影响；〔配置〕P1 不出 sensor 见
-        platform_detection.py:111-117。
+        〔基线〕p62-p65，p65 P8 至 P10 不受工作模式影响；〔配置〕P1 不出 sensor。
         """
         mapping = get_device_platform_mapping(_find_device(devices, me))
 
-        assert {platform: set(ios) for platform, ios in mapping.items()} == expected
+        assert {
+            platform: set(ios) for platform, ios in mapping.items()
+        } == _with_config(expected)
         assert SENSOR_DOMAIN not in mapping
 
 
@@ -523,7 +555,7 @@ class TestDeviceLevel:
             (domain, _unique_id(device, io_key))
             for owner, domain, io_key, _ in ENTITIES
             if owner == me
-        }
+        } | {(domain, _unique_id(device, key)) for domain, key in CONFIG_ENTITIES}
 
         assert _registry_entities(hass, device) == expected
         assert (
@@ -536,8 +568,8 @@ class TestDeviceLevel:
     async def test_g2_total_entity_count(
         self, hass: HomeAssistant, devices: list[dict[str, Any]]
     ):
-        """G2 6 台控制器共 29 个实体：SL_P 10 个（6 + 1 + 3），SL_JEMA 19 个（9 + 4 +
-        6）。
+        """G2 6 台控制器共 65 个实体：29 个 IO 实体，加每台 6 个 P1 配置实体。
+        SL_P 10 个 IO 实体（6 + 1 + 3），SL_JEMA 19 个（9 + 4 + 6）。
 
         〔基线〕p65 SL_JEMA 的 P8 至 P10 在三种模式都出 switch。
         """
@@ -546,7 +578,7 @@ class TestDeviceLevel:
             for me in CONTROLLERS
         )
 
-        assert total == 29
+        assert total == 65
         assert len(ENTITIES) == 29
 
     @pytest.mark.parametrize("me", CONTROLLERS, ids=CONTROLLER_IDS)
@@ -583,10 +615,11 @@ class TestFreeBinarySensors:
         io_key: str,
         initial: str,
     ):
-        """B1 实体描述：key 为 IO 键、device_class moving、处理器 type_bit_0_switch；
+        """B1 实体描述：key 为 IO 键、没有 device_class、处理器 type_bit_0_switch；
         初始为工厂 type 的奇偶（P6 触发 → on，P5、P7 → off）。
 
-        〔基线〕p62 type%2==1 表示有状态触发；设备类与处理器〔配置〕。
+        〔基线〕p62 type%2==1 表示有状态触发；p63 可接烟感、气感、红外栅栏、火焰等干
+        触点，含义由所接设备决定，不设 device_class；处理器〔配置〕。
         """
         device = _find_device(devices, me)
         entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, io_key)
@@ -596,10 +629,10 @@ class TestFreeBinarySensors:
         state = _state(hass, entity_id)
 
         assert description.key == io_key
-        assert description.device_class == BinarySensorDeviceClass.MOVING
+        assert description.device_class is None
         assert description.ios[io_key].processor_type == "type_bit_0_switch"
         assert state.state == initial
-        assert state.attributes.get("device_class") == BinarySensorDeviceClass.MOVING
+        assert "device_class" not in state.attributes
 
     @pytest.mark.parametrize(
         ("io_type", "val", "expected"), PARITY_CASES, ids=PARITY_IDS
@@ -1123,3 +1156,285 @@ class TestAvailability:
             elif owner == SJ_SWITCH:
                 entity_id = _entity_id(hass, domain, kept, io_key)
                 assert _state(hass, entity_id).state == initial
+
+
+# ============================================================================
+# === P1 配置位段（PDF p62-p65） ===
+# ============================================================================
+
+
+def _p1(device: dict[str, Any]) -> tuple[int, int]:
+    """工厂数据里 P1 的 (type, val)。"""
+    return device["data"]["P1"]["type"], device["data"]["P1"]["val"]
+
+
+@pytest.mark.usefixtures("setup_integration_controllers_2_10_to_2_12")
+class TestConfigBits:
+    """每次写入只改目标位段，type 取当前上报值（PDF 未写，待真机确认）。"""
+
+    async def test_p1_delay_keeps_mode_and_enable_bits(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+    ):
+        """改延迟秒数（bit0-15）时模式位、点动位、使能位与 bit31 不变。"""
+        device = _find_device(devices, SJ_SWITCH)
+        io_type, _ = _p1(device)
+        current = (1 << 31) | (8 << 24) | (1 << 24) | (0b101 << 16) | 30
+        await _push_entity_update(
+            hass, device, "P1", {"type": io_type, "val": current}
+        )
+        entity_id = _entity_id(hass, "number", device, "P1_auto_off_delay")
+        assert float(_state(hass, entity_id).state) == 30
+
+        await _service_call(hass, "number", "set_value", entity_id, value=600)
+
+        _assert_commands(
+            mock_client, device, [("P1", io_type, (current & ~0xFFFF) | 600)]
+        )
+
+    @pytest.mark.parametrize("channel", [1, 2, 3])
+    async def test_p2_auto_off_bit(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+        channel: int,
+    ):
+        """第 n 路延迟关闭使能是 bit15+n（p62 16、17、18bit）。"""
+        device = _find_device(devices, SP_SWITCH)
+        io_type, val = _p1(device)
+        entity_id = _entity_id(
+            hass, SWITCH_DOMAIN, device, f"P1_auto_off_{channel}"
+        )
+
+        await _service_call(hass, SWITCH_DOMAIN, SERVICE_TURN_ON, entity_id)
+
+        _assert_commands(
+            mock_client, device, [("P1", io_type, val | (1 << (15 + channel)))]
+        )
+        assert _state(hass, entity_id).state == STATE_ON
+
+    async def test_p3_switch_action_bit24(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+    ):
+        """点动或保持是 bit24（p62），SL_P 的 bit31 为 0 时也可改。"""
+        device = _find_device(devices, SP_SWITCH)
+        io_type, val = _p1(device)
+        entity_id = _entity_id(hass, "select", device, "P1_switch_action")
+
+        await _service_call(
+            hass, "select", "select_option", entity_id, option="momentary"
+        )
+
+        _assert_commands(mock_client, device, [("P1", io_type, val | (1 << 24))])
+
+    async def test_p4_work_mode_rejected_when_dip_only(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+    ):
+        """SL_P 的 bit31 为 0：工作模式只由拨码决定（p62），不下发。"""
+        entity_id = _entity_id(
+            hass, "select", _find_device(devices, SP_SWITCH), "P1_work_mode"
+        )
+
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await _service_call(
+                hass,
+                "select",
+                "select_option",
+                entity_id,
+                option="two_wire_curtain",
+            )
+
+        assert exc_info.value.translation_key == "setting_locked_by_device"
+        mock_client.async_send_single_command.assert_not_called()
+
+    async def test_p5_jema_work_mode_writes_bits_25_to_27(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+    ):
+        """SL_JEMA 的 bit31 一直为 1（p64）：工作模式写 bit25-27，最高位保留。"""
+        device = _find_device(devices, SJ_SWITCH)
+        io_type, _ = _p1(device)
+        entity_id = _entity_id(hass, "select", device, "P1_work_mode")
+
+        await _service_call(
+            hass, "select", "select_option", entity_id, option="two_wire_curtain"
+        )
+
+        _assert_commands(
+            mock_client, device, [("P1", io_type, (1 << 31) | (2 << 24))]
+        )
+
+    @pytest.mark.parametrize("mode", [12, 14])
+    async def test_p6_undocumented_mode_is_unknown(
+        self, hass: HomeAssistant, devices: list[dict[str, Any]], mode: int
+    ):
+        """工作模式 12、14 没有定义（p62）：显示未知，也不提供选项。"""
+        device = _find_device(devices, SJ_SWITCH)
+        io_type, _ = _p1(device)
+        entity_id = _entity_id(hass, "select", device, "P1_work_mode")
+
+        await _push_entity_update(
+            hass, device, "P1", {"type": io_type, "val": (1 << 31) | (mode << 24)}
+        )
+
+        state = _state(hass, entity_id)
+        assert state.state == STATE_UNKNOWN
+        assert len(state.attributes["options"]) == 6
+
+
+# ============================================================================
+# === 工作模式变化后的重载 ===
+# ============================================================================
+
+
+@pytest.fixture
+async def real_hub_entry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_client: AsyncMock,
+    devices: list[dict[str, Any]],
+):
+    """真实 hub 装载同一批设备；重载后的新 hub 仍读这张设备表。"""
+    mock_config_entry.add_to_hass(hass)
+    with patched_hub_setup(devices, mock_client):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+        yield mock_config_entry
+        await hass.config_entries.async_unload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+
+async def _push_p1(
+    hub: Any,
+    device: dict[str, Any],
+    **io: Any,
+) -> None:
+    """经 hub 的推送入口送一条 P1 推送。"""
+    await hub.data_update_handler(
+        {
+            "msg": {
+                "agt": device["agt"],
+                "me": device["me"],
+                "devtype": device["devtype"],
+                "idx": "P1",
+                **io,
+            }
+        }
+    )
+
+
+class TestModeChangeReload:
+    """工作模式位变化重载一次条目；其他位、无效数据、未加载完成时不重载。"""
+
+    async def test_r1_switch_to_curtain_reloads_once(
+        self,
+        hass: HomeAssistant,
+        real_hub_entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+    ):
+        """模式 8 → 2：只安排一次重载，三个开关换成一个窗帘。"""
+        entry = real_hub_entry
+        device = _find_device(devices, SP_SWITCH)
+        switches = [
+            _entity_id(hass, SWITCH_DOMAIN, device, io) for io in ("P2", "P3", "P4")
+        ]
+        io_type, _ = _p1(device)
+        # 重载后的 hub 从同一设备表读到新模式
+        device["data"]["P1"] = {"type": io_type, "val": 2 << 24}
+        # 同一次变化的两条推送都交给重载前的 hub
+        hub = get_attached_hub(entry)
+
+        with patch.object(
+            hass.config_entries,
+            "async_schedule_reload",
+            wraps=hass.config_entries.async_schedule_reload,
+        ) as schedule:
+            await _push_p1(hub, device, type=io_type, val=2 << 24)
+            await _push_p1(hub, device, type=io_type, val=2 << 24)
+            await hass.async_block_till_done()
+
+        schedule.assert_called_once_with(entry.entry_id)
+        _entity_id(hass, COVER_DOMAIN, device, "P2")
+        for entity_id in switches:
+            assert _state(hass, entity_id).state == STATE_UNAVAILABLE
+
+    @pytest.mark.parametrize(
+        "io",
+        [
+            {"type": 0x81, "val": (8 << 24) | 600},
+            {"type": 0x81, "val": "2"},
+            {"type": 0x1E, "val": 2 << 24},
+            {"v": 1},
+        ],
+        ids=["delay-only", "non-numeric", "invalid-type", "no-val"],
+    )
+    async def test_r2_no_reload(
+        self,
+        hass: HomeAssistant,
+        real_hub_entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+        io: dict[str, Any],
+    ):
+        """只改秒数、val 不是数字、无效数据或没有 val 时不重载。"""
+        entry = real_hub_entry
+        with patch.object(
+            hass.config_entries, "async_schedule_reload"
+        ) as schedule:
+            await _push_p1(
+                get_attached_hub(entry), _find_device(devices, SP_SWITCH), **io
+            )
+
+        schedule.assert_not_called()
+
+    async def test_r3_periodic_refresh_detects_change(
+        self,
+        hass: HomeAssistant,
+        real_hub_entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+        mock_client: AsyncMock,
+    ):
+        """定时刷新取到新模式时安排重载。"""
+        entry = real_hub_entry
+        _find_device(devices, SP_SWITCH)["data"]["P1"]["val"] = 2 << 24
+        hub = get_attached_hub(entry)
+        hub.client = mock_client
+        mock_client.async_get_all_devices.return_value = devices
+
+        with patch.object(
+            hass.config_entries, "async_schedule_reload"
+        ) as schedule:
+            await hub._async_periodic_refresh()
+
+        schedule.assert_called_once_with(entry.entry_id)
+
+    async def test_r4_no_reload_while_unloading(
+        self,
+        hass: HomeAssistant,
+        real_hub_entry: ConfigEntry,
+        devices: list[dict[str, Any]],
+    ):
+        """条目卸载后到达的推送不触发重载。"""
+        entry = real_hub_entry
+        device = _find_device(devices, SP_SWITCH)
+        hub = get_attached_hub(entry)
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+        with patch.object(
+            hass.config_entries, "async_schedule_reload"
+        ) as schedule:
+            await hub.data_update_handler(
+                {"msg": {**device, "idx": "P1", "val": 2 << 24}}
+            )
+
+        schedule.assert_not_called()

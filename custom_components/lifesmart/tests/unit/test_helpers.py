@@ -988,10 +988,14 @@ class TestDeviceTypeAdvancedScenarios:
             device = {"devtype": "SL_P", "data": {"P1": {"val": mode << 24}}}
             assert is_switch(device) is True, f"工作模式{mode}应该是开关"
 
-        # 非开关工作模式
+        # 窗帘模式下 P2~P4 不是开关，只剩 P1 bit16-18 的延迟关闭使能（PDF p.62）
         for mode in [2, 4, 6]:
             device = {"devtype": "SL_P", "data": {"P1": {"val": mode << 24}}}
-            assert is_switch(device) is False, f"工作模式{mode}不应该是开关"
+            assert get_switch_subdevices(device) == [
+                "P1_auto_off_1",
+                "P1_auto_off_2",
+                "P1_auto_off_3",
+            ], f"工作模式{mode}的 P2~P4 不应该是开关"
 
     def test_nature_panel_edge_cases(self):
         """测试超能面板的边界情况。"""

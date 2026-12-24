@@ -5,6 +5,7 @@
 - 当前选项由 IO 的 val 得到：options 把码映射为选项，value_ranges 按区间读取；没有
   定义的值为未知。
 - 写入时位段以外的位保留；命令成功之后才更新状态。
+- 声明了 write_enable_bit 的配置：当前 val 该位为 0 时设备不接受设置，不下发。
 
 作者: @MapleEve
 """
@@ -47,6 +48,7 @@ class LifeSmartSelectEntityDescription(
     set_command_name: str
     bit_shift: int = 0
     bit_mask: int = 0
+    write_enable_bit: int | None = None
     option_map: Mapping[int, str] = field(default_factory=dict)
     value_ranges: tuple[tuple[int, int | None, str], ...] = ()
 
@@ -85,6 +87,11 @@ def build_select_description(
     }
     if len(commands) != 1:
         raise ValueError(f"select {io_key} needs exactly one command: {list(commands)}")
+    write_enable_bit = io_config.get("write_enable_bit")
+    if write_enable_bit is not None and (
+        type(write_enable_bit) is not int or not 0 <= write_enable_bit < 32
+    ):
+        raise ValueError(f"write_enable_bit for {io_key} must be int in 0..31")
     declared_ec = io_config.get("entity_category")
     return LifeSmartSelectEntityDescription(
         key=io_key,
@@ -95,6 +102,7 @@ def build_select_description(
         set_command_name=next(iter(commands)),
         bit_shift=bit_shift,
         bit_mask=bit_mask,
+        write_enable_bit=write_enable_bit,
         option_map=dict(option_map),
         value_ranges=value_ranges,
         ios={
@@ -178,6 +186,20 @@ class LifeSmartSelect(LifeSmartDeviceEntity, SelectEntity):
     def _update_from_push(self, io_key: str, io: dict[str, Any]) -> None:
         self._apply_io(io)
 
+    def _check_write_enabled(self) -> None:
+        """设备报告该设置不可由软件修改时抛错；val 未知交给位段写入处理。"""
+        bit = self.entity_description.write_enable_bit
+        val = valid_io_val(self._io_data)
+        if bit is None or val is None or read_bits(val, bit, 1):
+            return
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="setting_locked_by_device",
+            translation_placeholders={
+                "entity_id": self.entity_id or self._attr_unique_id or "",
+            },
+        )
+
     async def async_select_option(self, option: str) -> None:
         """下发选项；多个码对应同一选项时，当前码已属于该选项就保持原码。"""
         desc = self.entity_description
@@ -193,6 +215,7 @@ class LifeSmartSelect(LifeSmartDeviceEntity, SelectEntity):
                 },
             )
         async with self._io_lock(desc.io):
+            self._check_write_enabled()
             current = self._current_code()
             code = current if current in codes else codes[0]
             cmd_type = self._runtime_type(desc.io, name, self._io_data)

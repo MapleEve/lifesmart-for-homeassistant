@@ -292,6 +292,9 @@
       }
     },
     "number": {
+      "controller_auto_off_delay": {
+        "name": "Auto-off delay"
+      },
       "voc_setpoint": {
         "name": "VOC setpoint"
       },
@@ -315,6 +318,24 @@
       }
     },
     "select": {
+      "controller_work_mode": {
+        "name": "Work mode",
+        "state": {
+          "free": "Free",
+          "two_wire_curtain": "Two-wire curtain",
+          "three_wire_curtain": "Three-wire curtain",
+          "dc_motor": "DC motor",
+          "three_switch": "Three switches",
+          "three_switch_momentary": "Three switches (self-reset)"
+        }
+      },
+      "controller_switch_action": {
+        "name": "Switch action",
+        "state": {
+          "latching": "Latching",
+          "momentary": "Momentary"
+        }
+      },
       "exhaust_fan_speed": {
         "name": "Exhaust fan",
         "state": {
@@ -365,6 +386,15 @@
       }
     },
     "switch": {
+      "controller_auto_off_1": {
+        "name": "Auto-off 1"
+      },
+      "controller_auto_off_2": {
+        "name": "Auto-off 2"
+      },
+      "controller_auto_off_3": {
+        "name": "Auto-off 3"
+      },
       "anti_freeze": {
         "name": "Anti-freeze"
       },
@@ -383,6 +413,9 @@
     }
   },
   "exceptions": {
+    "setting_locked_by_device": {
+      "message": "The device only allows {entity_id} to be changed with its DIP switches, so the setting was not sent."
+    },
     "command_not_supported": {
       "message": "Entity {entity_id} does not support command {command}."
     },
