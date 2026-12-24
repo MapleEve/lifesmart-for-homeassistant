@@ -395,7 +395,11 @@ class LifeSmartClientBase(ABC):
 
     @property
     def push_connected(self) -> bool | None:
-        """推送连接是否建立；客户端不掌握推送连接时为 None。"""
+        """推送连接是否建立；客户端不掌握推送连接时为 None。
+
+        云端目前返回 None：它的 WebSocket 仍由 hub 的状态管理器维护，这里查不到
+        推送状态。把它收进本接口留给 E1。
+        """
         return None
 
     def foreign_devices(self, gateway: str) -> dict[str, dict[str, Any]]:

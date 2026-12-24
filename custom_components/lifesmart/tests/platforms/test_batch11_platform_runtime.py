@@ -638,7 +638,8 @@ class TestBatch11RemoteSceneRuntime:
             "hubB": [{"cls": "scene", "id": 9, "name": "Away"}],
         }
         client = SimpleNamespace(
-            async_get_scene_list=AsyncMock(side_effect=lambda agt: scene_lists[agt])
+            async_get_scene_list=AsyncMock(side_effect=lambda agt: scene_lists[agt]),
+            supports=lambda capability: True,
         )
         hub = create_mock_hub(devices, client)
         hub.get_exclude_config.return_value = (set(), {"hubX"})

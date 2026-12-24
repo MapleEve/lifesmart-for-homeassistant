@@ -76,6 +76,7 @@ from ..utils.helpers import (
     group_devices_by_hub,
     get_all_hub_ids,
     patched_hub_setup,
+    use_tcp_client_capabilities,
 )
 
 
@@ -172,6 +173,7 @@ class TestIntegrationLifecycle:
     ):
         """测试本地模式的成功设置流程。"""
         mock_local_config_entry.add_to_hass(hass)
+        use_tcp_client_capabilities(mock_client)
         mock_devices = []
 
         with patched_hub_setup(mock_devices, mock_client) as (mock_hub_setup, _, _):
@@ -728,7 +730,7 @@ class TestSceneAndRemoteForwarding:
         mock_client: MagicMock,
     ):
         """本地 entry 有网关设备也不转发 scene，不取场景列表。"""
-        mock_client.supports.return_value = False  # 本地协议取不到场景列表
+        use_tcp_client_capabilities(mock_client)  # 本地协议取不到场景列表
         devices = create_gen2_devices(["SL_OL"])
         mock_local_config_entry.add_to_hass(hass)
 
@@ -1481,6 +1483,7 @@ class _OpenWebSocket:
 def _local_tcp_client(devices, connect_tasks):
     """8888 客户端替身：async_connect 记下当前任务后挂起，直到被取消。"""
     client = create_autospec(LifeSmartTCPClient, instance=True)
+    use_tcp_client_capabilities(client)
     client.async_get_all_devices.return_value = devices
 
     async def connect(_callback):
