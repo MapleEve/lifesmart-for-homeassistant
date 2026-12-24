@@ -255,6 +255,14 @@ TCP_CONNECT_TIMEOUT = 5  # TCP连接超时(秒)
 TCP_READ_TIMEOUT = 10  # TCP读取超时(秒)
 TCP_DEFAULT_TIMEOUT = 10  # TCP默认超时(秒)
 
+# 本地 Web 通道（《智慧中心本地 web 服务接口》PDF p4、p60）
+CONN_TYPE_LOCAL_WEB = "local_web"  # 条目的连接类型
+DEFAULT_LOCAL_WEB_PORT = 8008  # HTTP 端口
+LOCAL_WEB_PUSH_PORT = 8083  # TCP 明文推送端口
+LOCAL_WEB_HEARTBEAT_INTERVAL = 60  # 推送心跳间隔(秒)，文档要求不超过 5 分钟
+# 接在网关标识后，使本通道的实体、设备标识与云端、8888 分开
+LOCAL_WEB_GATEWAY_SUFFIX = "_web"
+
 # 平台实体相关超时
 BINARY_SENSOR_BUTTON_RESET_DELAY = 0.5  # 二进制传感器按钮重置延迟(秒)
 CONCURRENCY_QUEUE_TIMEOUT = 0.1  # 并发管理队列超时(秒)
