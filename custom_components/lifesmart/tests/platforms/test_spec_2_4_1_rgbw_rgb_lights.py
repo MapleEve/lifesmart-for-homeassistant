@@ -97,9 +97,7 @@ TYPE_SET_OFF = 0xFE  # 关灯并设置颜色或动态值：type=0xfe
 SPEC_DYN_EFFECTS: list[tuple[str, int]] = [
     ("青草", 0x8218CC80),  # 〔附录〕
     ("海浪", 0x8318CC80),  # 〔附录〕
-    # 〔附录〕PDF p83 为『深蓝山脉』，生产效果表现为『深蓝山脈』
-    # （effect_mappings.py），此处取生产字形，规格书字形另行修回。
-    ("深蓝山脈", 0x8418CC80),
+    ("深蓝山脉", 0x8418CC80),  # 〔附录〕p83，末字为简体「脉」
     ("紫色妖姬", 0x8518CC80),  # 〔附录〕
     ("树莓", 0x8618CC80),  # 〔附录〕
     ("橙光", 0x8718CC80),  # 〔附录〕
@@ -551,7 +549,7 @@ class TestRgbwLightState:
         """S3 附录 3.2 全表：逐实体信号 DYN {0x81, val} → effect 为对应名称，DYN 优先
         于 RGBW 颜色：rgbw_color 隐藏、亮度 255，RGBW 仍为开。
 
-        〔附录〕p83，21 项；第 3 项字形见 SPEC_DYN_EFFECTS 注释；优先级〔基线〕p28。
+        〔附录〕p83，21 项；优先级〔基线〕p28；color_mode 报 brightness〔推论〕。
         """
         device = _find_device(mock_light_spot_devices_2_4_to_2_5, devtype)
         entity_id = _entity_id(hass, device, "")
@@ -563,6 +561,7 @@ class TestRgbwLightState:
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
         assert state.attributes.get(ATTR_EFFECT) == effect_name
+        assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.BRIGHTNESS
         assert state.attributes.get(ATTR_RGBW_COLOR) is None
         assert state.attributes.get(ATTR_BRIGHTNESS) == 255
 
@@ -728,6 +727,7 @@ class TestRgbwLightCommands:
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
         assert state.attributes.get(ATTR_EFFECT) == effect_name
+        assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.BRIGHTNESS
         assert state.attributes.get(ATTR_RGBW_COLOR) is None
         assert state.attributes.get(ATTR_BRIGHTNESS) == 255
 
@@ -1246,8 +1246,8 @@ class TestScRgbState:
         effect_val: int,
     ):
         """R3 附录 3.2 全表：推送 RGB {0x81, val} → effect 为对应名称、rgb_color 隐藏、
-        亮度 255。〔附录〕p83，21 项（White 字节均 >=128）；第 3 项字形见
-        SPEC_DYN_EFFECTS 注释。"""
+        亮度 255、color_mode brightness。〔附录〕p83，21 项（White 字节均
+        >=128）；色彩模式〔推论〕。"""
         entity_id = _entity_id(hass, device, "RGB")
 
         await _push_entity_update(
@@ -1257,6 +1257,7 @@ class TestScRgbState:
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
         assert state.attributes.get(ATTR_EFFECT) == effect_name
+        assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.BRIGHTNESS
         assert state.attributes.get(ATTR_RGB_COLOR) is None
         assert state.attributes.get(ATTR_BRIGHTNESS) == 255
 

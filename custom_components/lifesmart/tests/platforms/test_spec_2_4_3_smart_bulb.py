@@ -235,13 +235,17 @@ def _assert_single_command(
 
 
 def _assert_multi_command(
-    mock_client: AsyncMock, device: dict[str, Any], brightness: int, temp: int
+    mock_client: AsyncMock,
+    device: dict[str, Any],
+    brightness: int | None,
+    temp: int | None,
 ) -> None:
     """断言恰好下发一次多命令 [(P1, 0xcf, 亮度), (P2, 0xcf, 色温)]，val 均为 int；
-    单命令接口未被调用。"""
+    值为 None 表示该 IO 不应出现在命令里；单命令接口未被调用。"""
     io_list = [
-        {"idx": "P1", "type": TYPE_SET_VAL, "val": brightness},
-        {"idx": "P2", "type": TYPE_SET_VAL, "val": temp},
+        {"idx": idx, "type": TYPE_SET_VAL, "val": val}
+        for idx, val in (("P1", brightness), ("P2", temp))
+        if val is not None
     ]
     mock_client.async_send_multi_command.assert_called_once_with(
         device["agt"], device["me"], io_list
@@ -668,7 +672,7 @@ class TestSmartBulbState:
 
 @pytest.mark.usefixtures("setup_integration_light_versions_2_4_3")
 class TestSmartBulbCommands:
-    """裸开与关灯发 P1 单命令；设亮度或色温发 P1+P2 多命令（type=0xcf）。"""
+    """裸开与关灯发 P1 单命令；设亮度只发 P1，设色温只发 P2（type=0xcf）。"""
 
     @pytest.mark.parametrize("variant", VARIANTS)
     async def test_c1_turn_on_and_off_single_commands(
@@ -700,20 +704,20 @@ class TestSmartBulbCommands:
         assert state.attributes.get(ATTR_COLOR_TEMP_KELVIN) == 4607
 
     @pytest.mark.parametrize(
-        ("kwargs", "expected_brightness", "expected_temp", "expected_kelvin"),
+        ("kwargs", "sent_brightness", "sent_temp", "expected_kelvin"),
         [
             # 亮度与色温都给：4000K → round(1300*255/3800)=87，回读 3996K〔推论〕
             ({"brightness": 200, "color_temp_kelvin": 4000}, 200, 87, 3996),
-            # 只给亮度：色温保持当前 4607K → 128〔推论〕
-            ({"brightness": 64}, 64, 128, 4607),
-            # 只给色温：亮度保持当前 128；端点 2700K→0、6500K→255〔基线〕p30
-            ({"color_temp_kelvin": 2700}, 128, 0, 2700),
-            ({"color_temp_kelvin": 6500}, 128, 255, 6500),
+            # 只给亮度：只发 P1，色温不变〔基线〕p30
+            ({"brightness": 64}, 64, None, 4607),
+            # 只给色温：只发 P2，亮度不变；端点 2700K→0、6500K→255〔基线〕p30
+            ({"color_temp_kelvin": 2700}, None, 0, 2700),
+            ({"color_temp_kelvin": 6500}, None, 255, 6500),
             # 超出范围夹取到 2700K~6500K〔推论〕
-            ({"color_temp_kelvin": 9999}, 128, 255, 6500),
-            ({"color_temp_kelvin": 1000}, 128, 0, 2700),
+            ({"color_temp_kelvin": 9999}, None, 255, 6500),
+            ({"color_temp_kelvin": 1000}, None, 0, 2700),
             # 亮度 0 是合法的 [0,255] 取值；HA 服务层会转关灯，所以直调实体
-            ({"brightness": 0}, 0, 128, 4607),
+            ({"brightness": 0}, 0, None, 4607),
         ],
         ids=[
             "both",
@@ -733,12 +737,12 @@ class TestSmartBulbCommands:
         mock_client: AsyncMock,
         variant: str,
         kwargs: dict[str, Any],
-        expected_brightness: int,
-        expected_temp: int,
+        sent_brightness: int | None,
+        sent_temp: int | None,
         expected_kelvin: int,
     ):
-        """C2 设亮度或色温：一次多命令 [(P1, 0xcf, 亮度), (P2, 0xcf, 色温)]（没给的
-        一项取当前值），无单命令；成功后亮度与色温按设备值回读。
+        """C2 灯开着时设亮度或色温：一次多命令，只含用户给出的项（P1、P2 均为
+        0xcf），无单命令；没给的一项保持原值。
 
         〔基线〕p30 设置亮度、设置色温均为 type=0xcf,val=[0,255]；换算与夹取〔推论〕。
         """
@@ -747,24 +751,26 @@ class TestSmartBulbCommands:
 
         await entity.async_turn_on(**kwargs)
 
-        _assert_multi_command(mock_client, device, expected_brightness, expected_temp)
+        _assert_multi_command(mock_client, device, sent_brightness, sent_temp)
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
-        assert state.attributes.get(ATTR_BRIGHTNESS) == expected_brightness
+        assert state.attributes.get(ATTR_BRIGHTNESS) == (
+            128 if sent_brightness is None else sent_brightness
+        )
         assert state.attributes.get(ATTR_COLOR_TEMP_KELVIN) == expected_kelvin
 
     @pytest.mark.parametrize(
-        ("kwargs", "expected_brightness", "expected_temp"),
+        ("kwargs", "sent_brightness", "sent_temp"),
         [
-            # 当前亮度未知：只给色温时亮度取 255；4000K → 87〔推论〕
-            ({"color_temp_kelvin": 4000}, 255, 87),
-            # 当前色温未知：只给亮度时色温取最暖 2700K → 0〔推论〕
-            ({"brightness": 100}, 100, 0),
+            # 当前亮度未知：只给色温时不发 P1；4000K → 87〔基线〕p30
+            ({"color_temp_kelvin": 4000}, None, 87),
+            # 当前色温未知：只给亮度时不发 P2〔基线〕p30
+            ({"brightness": 100}, 100, None),
         ],
         ids=["brightness-unknown", "color-temp-unknown"],
     )
     @pytest.mark.parametrize("variant", VARIANTS)
-    async def test_c3_unknown_current_values_use_defaults(
+    async def test_c3_unknown_current_values_are_not_sent(
         self,
         hass: HomeAssistant,
         setup_integration_light_versions_2_4_3: ConfigEntry,
@@ -772,13 +778,13 @@ class TestSmartBulbCommands:
         mock_client: AsyncMock,
         variant: str,
         kwargs: dict[str, Any],
-        expected_brightness: int,
-        expected_temp: int,
+        sent_brightness: int | None,
+        sent_temp: int | None,
     ):
-        """C3 当前亮度与色温未知（P1 无 val、没有 P2）时，没给的一项取默认值：亮度
-        255、色温 2700K；多命令仍为 [(P1, 0xcf, 亮度), (P2, 0xcf, 色温)]。
+        """C3 当前亮度与色温未知（P1 无 val、没有 P2）时，没给的一项不补默认值，也
+        不下发。
 
-        〔推论〕默认值；〔基线〕p30 命令格式。
+        〔基线〕p30 设置亮度只对 P1 下发，设置色温只对 P2 下发，两条命令互相独立。
         """
         device, entity_id = _locate(hass, mock_light_version_devices_2_4_3, variant)
         entity = _entity_object(hass, entity_id)
@@ -794,7 +800,7 @@ class TestSmartBulbCommands:
 
         await entity.async_turn_on(**kwargs)
 
-        _assert_multi_command(mock_client, device, expected_brightness, expected_temp)
+        _assert_multi_command(mock_client, device, sent_brightness, sent_temp)
 
     @pytest.mark.parametrize(
         "kwargs",

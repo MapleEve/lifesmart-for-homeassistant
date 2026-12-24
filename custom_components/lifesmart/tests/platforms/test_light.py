@@ -7,7 +7,7 @@
 - 通过逐 IO 推送与全局刷新接收状态，整机灯的每个组成 IO 都会订阅。
 - 命令成功之后才更新状态；命令失败时状态不变；错误按类型映射。
 - 设备缺失为 unavailable、IO 缺失为 unknown 且保持可用。
-规格依据：规格基线 PDF v2.32 p25~p34、p83。
+规格依据：规格基线 PDF v2.32 p22、p25~p34、p83、p84。
 """
 
 import copy
@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
+    ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_EFFECT,
     ATTR_EFFECT_LIST,
@@ -28,6 +29,7 @@ from homeassistant.components.light import (
     SERVICE_TURN_ON,
     ColorMode,
 )
+from homeassistant.components.light.reproduce_state import async_reproduce_states
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -36,7 +38,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -49,6 +51,7 @@ from custom_components.lifesmart.core.config.effect_mappings import (
     ALL_EFFECT_MAP,
     DYN_EFFECT_LIST,
     DYN_EFFECT_MAP,
+    QUANTUM_EFFECT_ALIASES,
 )
 from custom_components.lifesmart.core.const import (
     CMD_TYPE_OFF,
@@ -120,6 +123,23 @@ def test_normalize_and_scale_helpers():
     assert light_module._byte(255) == 255
     assert light_module._byte(256) is None
     assert light_module._byte(True) is None
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [(-5, 0), (0, 0), (1, 1), (3, 1), (128, 50), (300, 100)]
+)
+def test_to_device_range_keeps_nonzero_at_least_one(value, expected):
+    """0~255 换算到 0~100：非零值至少为 1（规格 p29、p32 的 0 表示不亮）。"""
+    assert light_module._to_device_range(value, 100) == expected
+
+
+def test_effect_tables_match_main_names_and_spec_values():
+    """效果名：21 个标准名与 main 完全相同；量子灯 12 个，main 的旧名只作别名。"""
+    assert len(DYN_EFFECT_MAP) == 21
+    assert DYN_EFFECT_MAP["深蓝山脉"] == 0x8418CC80
+    assert len(ALL_EFFECT_MAP) == 33
+    assert QUANTUM_EFFECT_ALIASES == {"听音变色(二代专属)": 0x07BD0990}
+    assert not set(QUANTUM_EFFECT_ALIASES) & set(ALL_EFFECT_LIST)
 
 
 # ==================== 测试套件 ====================
@@ -479,7 +499,7 @@ class TestLifeSmartDimmerLight:
         )
 
     @pytest.mark.asyncio
-    async def test_only_brightness_keeps_current_color_temp(
+    async def test_only_brightness_does_not_send_color_temp(
         self, hass: HomeAssistant, mock_client: MagicMock, setup_integration
     ):
         device = _device_for_entity(hass, self.ENTITY_ID)
@@ -487,15 +507,12 @@ class TestLifeSmartDimmerLight:
         await _call_light(
             hass, SERVICE_TURN_ON, self.ENTITY_ID, **{ATTR_BRIGHTNESS: 64}
         )
-        # 工厂 P2 val=27；只给亮度时色温值保持当前
+        # 规格 p30：设置亮度只对 P1 下发；色温保持当前
         _assert_last_light_multi_command(
-            mock_client,
-            device,
-            [
-                ("P1", ("set_brightness",), 64),
-                ("P2", ("set_color_temp",), round((current - 2700) * 255 / 3800)),
-            ],
+            mock_client, device, [("P1", ("set_brightness",), 64)]
         )
+        state = _state(hass, self.ENTITY_ID)
+        assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == current
 
     @pytest.mark.asyncio
     async def test_color_temp_state_follows_spec_direction(
@@ -593,7 +610,7 @@ class TestLifeSmartDimmerLight:
 
 
 class TestLifeSmartQuantumLight:
-    """Active Gen2 coverage for LifeSmartQuantumLight（OD_WE_QUAN，p29、p30、p83）。"""
+    """Active Gen2 coverage for LifeSmartQuantumLight（OD_WE_QUAN，p29、p30、p83、p84）。"""
 
     ENTITY_ID = "light.quantum_light"
 
@@ -603,10 +620,10 @@ class TestLifeSmartQuantumLight:
     ):
         state = _state(hass, self.ENTITY_ID)
         assert state.state == STATE_ON
-        assert state.attributes.get("color_mode") == ColorMode.RGBW
+        assert state.attributes.get("color_mode") == ColorMode.RGB
         # 规格 p29：P1 亮度 [0,100]，工厂 val=100 即最亮，换算为 HA 的 255
         assert state.attributes.get(ATTR_BRIGHTNESS) == 255
-        assert state.attributes.get(ATTR_RGBW_COLOR) == (255, 0, 0, 0)
+        assert state.attributes.get(ATTR_RGB_COLOR) == (255, 0, 0)
         assert state.attributes.get(ATTR_EFFECT) is None
         assert list(state.attributes.get(ATTR_EFFECT_LIST)) == ALL_EFFECT_LIST
 
@@ -647,22 +664,23 @@ class TestLifeSmartQuantumLight:
         _assert_last_light_single_command(mock_client, device, "P1", "on", 1)
 
         await _call_light(
-            hass, SERVICE_TURN_ON, self.ENTITY_ID, **{ATTR_RGBW_COLOR: (10, 20, 30, 40)}
+            hass, SERVICE_TURN_ON, self.ENTITY_ID, **{ATTR_RGB_COLOR: (10, 20, 30)}
         )
         state = _state(hass, self.ENTITY_ID)
-        assert state.attributes.get(ATTR_RGBW_COLOR) == (10, 20, 30, 40)
+        assert state.attributes.get(ATTR_RGB_COLOR) == (10, 20, 30)
         assert state.attributes.get(ATTR_EFFECT) is None
         _assert_last_light_multi_command(
             mock_client,
             device,
-            [("P2", ("set_color_on", "set_scene", "set_effect_on"), 0x280A141E)],
+            [("P2", ("set_color_on", "set_scene", "set_effect_on"), 0x000A141E)],
         )
 
     @pytest.mark.asyncio
     async def test_brightness_write_scales_to_p1_range(
         self, hass: HomeAssistant, mock_client: MagicMock, setup_integration
     ):
-        """规格 p29：P1 亮度 [0,100]；HA 128 → 50（type=0xcf），再下发 P1 开灯。"""
+        """规格 p29：P1 亮度 [0,100]；HA 128 → 50（type=0xcf）；灯已开，不再补发
+        P1 开灯。"""
         device = _device_for_entity(hass, self.ENTITY_ID)
         await _call_light(
             hass, SERVICE_TURN_ON, self.ENTITY_ID, **{ATTR_BRIGHTNESS: 128}
@@ -670,7 +688,7 @@ class TestLifeSmartQuantumLight:
         _assert_last_light_multi_command(
             mock_client, device, [("P1", ("set_brightness",), 50)]
         )
-        _assert_last_light_single_command(mock_client, device, "P1", "on", 1)
+        mock_client.async_send_single_command.assert_not_called()
         assert _state(hass, self.ENTITY_ID).attributes.get(ATTR_BRIGHTNESS) == 128
 
     @pytest.mark.asyncio
@@ -690,13 +708,13 @@ class TestLifeSmartQuantumLight:
         self, hass: HomeAssistant, setup_integration_light_only
     ):
         device = _device_for_entity(hass, self.ENTITY_ID)
-        # P1 val=50（规格 [0,100]）→ HA 亮度 128；P2 白光字节大于 0 为动态模式
+        # P1 val=50（规格 [0,100]）→ HA 亮度 128；P2 白光字节大于 0 为动态模式，不是颜色
         await _dispatch_io_update(hass, device, "P1", {"type": CMD_TYPE_ON, "val": 50})
         await _dispatch_io_update(hass, device, "P2", {"val": 0x100A141E})
         state = _state(hass, self.ENTITY_ID)
         assert state.state == STATE_ON
         assert state.attributes.get(ATTR_BRIGHTNESS) == 128
-        assert state.attributes.get(ATTR_RGBW_COLOR) == (10, 20, 30, 16)
+        assert state.attributes.get(ATTR_RGB_COLOR) is None
 
     @pytest.mark.asyncio
     async def test_out_of_range_p1_is_unknown_brightness(
@@ -725,8 +743,8 @@ class TestLifeSmartQuantumLight:
         final = _state(hass, self.ENTITY_ID)
         assert final.state == initial.state
         assert final.attributes.get(ATTR_EFFECT) == initial.attributes.get(ATTR_EFFECT)
-        assert final.attributes.get(ATTR_RGBW_COLOR) == initial.attributes.get(
-            ATTR_RGBW_COLOR
+        assert final.attributes.get(ATTR_RGB_COLOR) == initial.attributes.get(
+            ATTR_RGB_COLOR
         )
 
 
@@ -805,7 +823,8 @@ class TestLifeSmartSingleIORGBWLight:
         state = _state(hass, self.ENTITY_ID)
         assert state.state == STATE_ON
         assert state.attributes.get(ATTR_BRIGHTNESS) == 128
-        assert state.attributes.get(ATTR_RGBW_COLOR) == (10, 20, 30, 255)
+        # 最大通道是白光 50 → 128，各通道按它归一（规格 p32）
+        assert state.attributes.get(ATTR_RGBW_COLOR) == (20, 40, 60, 255)
 
     @pytest.mark.asyncio
     async def test_dynamic_threshold_is_128(
@@ -853,10 +872,11 @@ class TestLifeSmartSingleIORGBWLight:
         assert entity._encode_rgbw(10, 20, 30, 300) == 0x640A141E
 
     @pytest.mark.asyncio
-    async def test_non_white_single_io_dyn_hides_color_and_brightness_scales_white(
+    async def test_cn_if_dyn_hides_color_and_brightness_scales_white(
         self, hass: HomeAssistant, mock_hub_for_testing
     ):
-        """SL_CN_IF P4 动态态隐藏 rgbw_color，仅调亮度按白光缩放且 W=0。"""
+        """SL_CN_IF P4（规格 p26）是 RGB 灯：动态态没有颜色，仅调亮度按白色缩放且
+        W=0。"""
         device = {
             "agt": create_gen2_devices(["SL_LI_GD1"])[0]["agt"],
             "me": "cn_if_a37",
@@ -871,7 +891,9 @@ class TestLifeSmartSingleIORGBWLight:
             entity_id = _a37_entity_id(hass, device, "P4")
             state = _state(hass, entity_id)
             assert state.attributes.get(ATTR_EFFECT) == "青草"
-            assert state.attributes.get(ATTR_RGBW_COLOR) is None
+            assert state.attributes.get(ATTR_SUPPORTED_COLOR_MODES) == [ColorMode.RGB]
+            assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.BRIGHTNESS
+            assert state.attributes.get(ATTR_RGB_COLOR) is None
             assert state.attributes.get(ATTR_BRIGHTNESS) == 255
 
             await _call_light(
@@ -1268,7 +1290,7 @@ class TestLightErrorHandlingAndEdgeCases:
     """Current Gen2 error/edge assertions that do not depend on obsolete fixtures."""
 
     @pytest.mark.asyncio
-    async def test_quantum_light_unknown_effect_value_is_static_rgbw(
+    async def test_quantum_light_unlisted_dynamic_value_is_named_by_value(
         self, hass: HomeAssistant, setup_integration_light_only
     ):
         entity_id = "light.quantum_light"
@@ -1277,8 +1299,11 @@ class TestLightErrorHandlingAndEdgeCases:
         await _dispatch_io_update(hass, device, "P2", {"val": unknown_effect_val})
 
         state = _state(hass, entity_id)
-        assert state.attributes.get(ATTR_EFFECT) is None
-        assert state.attributes.get(ATTR_RGBW_COLOR) == (0x11, 0x22, 0x33, 0xFF)
+        # 附录没列出的动态值用带原值的名称表示，HA 场景才能存下并恢复
+        assert state.attributes.get(ATTR_EFFECT) == "自定义动态 0xFF112233"
+        # 规格 p30：White 大于 0 为动态模式，字节不是颜色
+        assert state.attributes.get(ATTR_RGB_COLOR) is None
+        assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.BRIGHTNESS
 
     @pytest.mark.asyncio
     async def test_dimmer_missing_values_are_unknown(
@@ -1853,7 +1878,7 @@ class TestLightIntegrationContracts:
             )
             state = hass.states.get(entity_id)
             assert state.state == STATE_ON
-            assert state.attributes.get(ATTR_RGBW_COLOR) == (255, 0, 0, 0)
+            assert state.attributes.get(ATTR_RGB_COLOR) == (255, 0, 0)
 
     @pytest.mark.parametrize(
         ("devtype", "val", "rgb", "effect"),
@@ -1917,3 +1942,237 @@ class TestLightIntegrationContracts:
                 hass, device, "P2", {"type": CMD_TYPE_OFF, "val": 0}
             )
             assert hass.states.get(entity_id).state == STATE_ON
+
+
+def _sent_ios(client: MagicMock) -> list[tuple[str, int, int]]:
+    """按 (idx, type, val) 汇总单命令与多命令下发的全部 IO。"""
+    sent = [tuple(c.args[2:]) for c in client.async_send_single_command.call_args_list]
+    for call in client.async_send_multi_command.call_args_list:
+        sent += [(io["idx"], io["type"], io["val"]) for io in call.args[2]]
+    return sent
+
+
+class TestLightSceneRestore:
+    """HA 场景：记下的状态经 light.reproduce_state 恢复后，下发原来的设备值。
+
+    走 HA 自己的恢复代码：色彩模式对应的颜色缺失时它会直接放弃这盏灯
+    （2026.8.0 components/light/reproduce_state.py 136-147）。
+    """
+
+    @pytest.fixture(autouse=True)
+    def _patch_unload(self, mock_hub_for_testing):
+        """teardown 卸载 entry 时不走真实 hub 卸载。"""
+
+    @staticmethod
+    def _device(devtype: str, data: dict) -> dict:
+        return {
+            **_a37_device("SL_LI_GD1", "scene_d17", "Scene D17", data),
+            "devtype": devtype,
+        }
+
+    @pytest.mark.parametrize(
+        ("devtype", "key", "data", "other", "expected"),
+        [
+            # 彩色与白光：颜色、亮度都在同一个值里，恢复后逐字节一致
+            ("SL_LI_UG1", "P1", {"P1": 0x00FF0000}, {"P1": 0x64000000}, None),
+            ("SL_LI_UG1", "P1", {"P1": 0x00800000}, {"P1": 0x64000000}, None),
+            ("SL_LI_UG1", "P1", {"P1": 0x32000000}, {"P1": 0x64000000}, None),
+            ("SL_LI_UG1", "P1", {"P1": 0x14123456}, {"P1": 0x64000000}, None),
+            ("SL_CN_IF", "P4", {"P4": 0x00402010}, {"P4": 0x000000FF}, None),
+            ("SL_SC_RGB", "RGB", {"RGB": 0x00402010}, {"RGB": 0x000000FF}, None),
+            ("SL_SPOT", "RGB", {"RGB": 0x00402010}, {"RGB": 0x000000FF}, None),
+            (
+                "OD_WE_QUAN",
+                "",
+                {"P1": 20, "P2": 0x00123456},
+                {"P1": 100, "P2": 0x000000FF},
+                [("P1", 0xCF, 20), ("P2", 0xFF, 0x00123456)],
+            ),
+            (
+                "SL_CT_RGBW",
+                "",
+                {"RGBW": 0x40102030},
+                {"RGBW": 0x000000FF},
+                None,
+            ),
+            # 动态效果
+            ("SL_LI_UG1", "P1", {"P1": 0x8318CC80}, {"P1": 0x64000000}, None),
+            ("SL_CN_IF", "P4", {"P4": 0x8318CC80}, {"P4": 0x000000FF}, None),
+            ("SL_SC_RGB", "RGB", {"RGB": 0x8318CC80}, {"RGB": 0x000000FF}, None),
+            ("SL_SPOT", "RGB", {"RGB": 0x8318CC80}, {"RGB": 0x000000FF}, None),
+            (
+                "OD_WE_QUAN",
+                "",
+                {"P1": 20, "P2": 0x04810130},
+                {"P1": 100, "P2": 0x000000FF},
+                [("P1", 0xCF, 20), ("P2", 0xFF, 0x04810130)],
+            ),
+            (
+                # 附录 3.2、3.3 都没列出的动态值，main 能原样恢复
+                "OD_WE_QUAN",
+                "",
+                {"P1": 20, "P2": 0x03810690},
+                {"P1": 100, "P2": 0x000000FF},
+                [("P1", 0xCF, 20), ("P2", 0xFF, 0x03810690)],
+            ),
+            (
+                "SL_CT_RGBW",
+                "",
+                {"RGBW": 0x00FF0000, "DYN": 0x8318CC80},
+                {"DYN": None},
+                [("RGBW", 0x81, 1), ("DYN", 0xFF, 0x8318CC80)],
+            ),
+        ],
+        ids=[
+            "ug1-red",
+            "ug1-half-red",
+            "ug1-half-white",
+            "ug1-mixed",
+            "cn-if-color",
+            "sc-rgb-color",
+            "spot-color",
+            "quantum-color",
+            "ct-rgbw-color",
+            "ug1-effect",
+            "cn-if-effect",
+            "sc-rgb-effect",
+            "spot-effect",
+            "quantum-effect",
+            "quantum-unlisted-effect",
+            "ct-rgbw-effect",
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_scene_restores_original_device_value(
+        self, hass: HomeAssistant, devtype, key, data, other, expected
+    ):
+        """记下状态 → 设备变成别的颜色 → 恢复：下发原值，状态与记下的一致。"""
+        device = self._device(
+            devtype,
+            {io: {"type": CMD_TYPE_ON, "val": val} for io, val in data.items()},
+        )
+        client = _a37_client()
+
+        async with _a37_loaded_entry(hass, [device], client):
+            entity_id = _a37_entity_id(hass, device, key)
+            saved = _state(hass, entity_id)
+            assert saved.state == STATE_ON
+            for io_key, val in other.items():
+                off = {"type": CMD_TYPE_OFF, "val": 0}
+                io = off if val is None else {"type": CMD_TYPE_ON, "val": val}
+                await _dispatch_io_update(hass, device, io_key, io)
+            assert _state(hass, entity_id).attributes != saved.attributes
+
+            await async_reproduce_states(hass, [saved])
+
+            sent = _sent_ios(client)
+            for command in expected or [(io, 0xFF, val) for io, val in data.items()]:
+                assert command in sent
+            restored = _state(hass, entity_id)
+            assert restored.state == STATE_ON
+            assert restored.attributes == saved.attributes
+
+    @pytest.mark.parametrize(
+        ("devtype", "key", "io_key", "color_attributes", "expected_val"),
+        [
+            # main 的场景亮度恒为 255，明暗只在颜色通道里（p28、p29、p32、p33）
+            (
+                "SL_CT_RGBW",
+                "",
+                "RGBW",
+                {ATTR_COLOR_MODE: "rgbw", "rgbw_color": (0, 0, 0, 128)},
+                0x80000000,
+            ),
+            (
+                "MSL_IRCTL",
+                "",
+                "RGBW",
+                {ATTR_COLOR_MODE: "rgbw", "rgbw_color": (16, 32, 48, 64)},
+                0x40102030,
+            ),
+            (
+                "SL_SPOT",
+                "RGB",
+                "RGB",
+                {ATTR_COLOR_MODE: "rgb", "rgb_color": (64, 32, 16)},
+                0x00402010,
+            ),
+            (
+                "SL_LI_UG1",
+                "P1",
+                "P1",
+                {ATTR_COLOR_MODE: "rgbw", "rgbw_color": (128, 0, 0, 0)},
+                0x00800000,
+            ),
+        ],
+        ids=["ct-rgbw-dim-white", "irctl-dim-mixed", "spot-dim", "ug1-dim-red"],
+    )
+    @pytest.mark.asyncio
+    async def test_dim_scene_saved_by_main_keeps_its_level(
+        self,
+        hass: HomeAssistant,
+        devtype,
+        key,
+        io_key,
+        color_attributes,
+        expected_val,
+    ):
+        """main 创建的暗色场景恢复后不会被放大到最亮。"""
+        ios = {io_key: {"type": CMD_TYPE_ON, "val": 0x000000FF}}
+        if devtype in ("SL_CT_RGBW", "MSL_IRCTL"):
+            ios["DYN"] = {"type": CMD_TYPE_OFF, "val": 0}
+        device = self._device(devtype, ios)
+        client = _a37_client()
+
+        async with _a37_loaded_entry(hass, [device], client):
+            entity_id = _a37_entity_id(hass, device, key)
+            saved = State(
+                entity_id,
+                STATE_ON,
+                {ATTR_BRIGHTNESS: 255, **color_attributes},
+            )
+
+            await async_reproduce_states(hass, [saved])
+
+            assert (io_key, 0xFF, expected_val) in _sent_ios(client)
+
+    @pytest.mark.parametrize(
+        ("attributes", "expected_val"),
+        [
+            # main 的场景记的是 rgbw：静态颜色换算成 rgb，White 字节为 0
+            ({"rgbw_color": (255, 0, 0, 0), "effect": None}, 0x00FF0000),
+            ({"rgbw_color": (0, 0, 0, 255), "effect": None}, 0x00FFFFFF),
+            # 效果优先于 main 记下的假颜色；旧效果名仍可用
+            ({"rgbw_color": (24, 204, 128, 132), "effect": "深蓝山脉"}, 0x8418CC80),
+            (
+                {"rgbw_color": (189, 9, 144, 7), "effect": "听音变色(二代专属)"},
+                0x07BD0990,
+            ),
+        ],
+        ids=["red", "white", "standard-effect", "main-effect-name"],
+    )
+    @pytest.mark.asyncio
+    async def test_quantum_scene_saved_by_main_still_restores(
+        self, hass: HomeAssistant, attributes, expected_val
+    ):
+        """main 创建的量子灯场景（color_mode 为 rgbw）仍能恢复。"""
+        device = self._device(
+            "OD_WE_QUAN",
+            {
+                "P1": {"type": CMD_TYPE_ON, "val": 100},
+                "P2": {"type": CMD_TYPE_ON, "val": 0x000000FF},
+            },
+        )
+        client = _a37_client()
+
+        async with _a37_loaded_entry(hass, [device], client):
+            entity_id = _a37_entity_id(hass, device, "")
+            saved = State(
+                entity_id,
+                STATE_ON,
+                {ATTR_COLOR_MODE: "rgbw", ATTR_BRIGHTNESS: 255, **attributes},
+            )
+
+            await async_reproduce_states(hass, [saved])
+
+            assert ("P2", 0xFF, expected_val) in _sent_ios(client)

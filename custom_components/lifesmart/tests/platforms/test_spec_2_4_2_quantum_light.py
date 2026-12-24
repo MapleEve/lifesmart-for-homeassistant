@@ -35,7 +35,7 @@ from homeassistant.components.light import (
     ATTR_COLOR_MODE,
     ATTR_EFFECT,
     ATTR_EFFECT_LIST,
-    ATTR_RGBW_COLOR,
+    ATTR_RGB_COLOR,
     ATTR_SUPPORTED_COLOR_MODES,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
@@ -87,9 +87,7 @@ TYPE_SET_ON = 0xFF  # 设置颜色或动态值：type=0xff
 SPEC_DYN_EFFECTS: list[tuple[str, int]] = [
     ("青草", 0x8218CC80),  # 〔附录〕
     ("海浪", 0x8318CC80),  # 〔附录〕
-    # 〔附录〕PDF p83 为『深蓝山脉』，生产效果表现为『深蓝山脈』
-    # （effect_mappings.py），此处取生产字形，规格书字形另行修回。
-    ("深蓝山脈", 0x8418CC80),
+    ("深蓝山脉", 0x8418CC80),  # 〔附录〕p83，末字为简体「脉」
     ("紫色妖姬", 0x8518CC80),  # 〔附录〕
     ("树莓", 0x8618CC80),  # 〔附录〕
     ("橙光", 0x8718CC80),  # 〔附录〕
@@ -123,8 +121,8 @@ SPEC_QUANTUM_EFFECTS: list[tuple[str, int]] = [
     ("光盘时代", 0x049A0000),  # 〔附录〕
     ("动感光波", 0x0213A400),  # 〔附录〕
     ("圣诞节", 0x068B0900),  # 〔附录〕
-    # 〔附录〕PDF p84 注明「第二代量子灯才支持」，本集成不区分代际
-    ("听音变色", 0x07BD0990),
+    # 〔附录〕p84 的名称自带适用说明，本集成不区分代际
+    ("听音变色(第二代量子灯才支持)", 0x07BD0990),
 ]
 ALL_EFFECTS = [*SPEC_DYN_EFFECTS, *SPEC_QUANTUM_EFFECTS]
 ALL_EFFECT_NAMES = [name for name, _ in ALL_EFFECTS]
@@ -132,6 +130,9 @@ EFFECT_IDS = [f"effect-{index:02d}" for index in range(1, len(ALL_EFFECTS) + 1)]
 
 # 工厂初始值：P1 开、亮度 80（换算为 HA 亮度 204）；P2 红色静态值。〔配置〕
 SEA_WAVE = 0x8318CC80  # 附录 3.2「海浪」
+# main 对「听音变色」用的名称（main const.py:583），老自动化与场景仍会这样写
+MAIN_SOUND_EFFECT = "听音变色(二代专属)"
+SOUND_EFFECT_VAL = 0x07BD0990
 
 
 # ============================================================================
@@ -428,22 +429,23 @@ class TestQuantumState:
     async def test_s1_initial_state_and_capabilities(
         self, hass: HomeAssistant, device: dict[str, Any]
     ):
-        """S1 初始：工厂 P1 {0x81, 80}、P2 {0x81, 红} → on、亮度 204、rgbw (255,0,0,0)、
-        无效果、color_mode rgbw；色模式只有 rgbw，支持 EFFECT，effect_list 为附录 3.2
+        """S1 初始：工厂 P1 {0x81, 80}、P2 {0x81, 红} → on、亮度 204、rgb (255,0,0)、
+        无效果、color_mode rgb；色模式只有 rgb，支持 EFFECT，effect_list 为附录 3.2
         的 21 个名称加附录 3.3 的 12 个名称共 33 项（按附录顺序）。
 
-        〔基线〕type%2、亮度 [0,100]、颜色位域；换算与列表〔推论〕；色模式〔配置〕。
+        〔基线〕type%2、亮度 [0,100]、颜色位域；换算与列表〔推论〕；色模式〔基线〕p30：
+        White>0 即动态模式，没有独立白光。
         """
         entity_id = _entity_id(hass, device)
         state = _state(hass, entity_id)
 
         assert state.state == STATE_ON
         attributes = state.attributes
-        assert attributes.get(ATTR_COLOR_MODE) == ColorMode.RGBW
+        assert attributes.get(ATTR_COLOR_MODE) == ColorMode.RGB
         assert attributes.get(ATTR_BRIGHTNESS) == 204
-        assert attributes.get(ATTR_RGBW_COLOR) == (255, 0, 0, 0)
+        assert attributes.get(ATTR_RGB_COLOR) == (255, 0, 0)
         assert attributes.get(ATTR_EFFECT) is None
-        assert set(attributes.get(ATTR_SUPPORTED_COLOR_MODES)) == {ColorMode.RGBW}
+        assert set(attributes.get(ATTR_SUPPORTED_COLOR_MODES)) == {ColorMode.RGB}
         assert attributes.get(ATTR_SUPPORTED_FEATURES) & LightEntityFeature.EFFECT
         assert list(attributes.get(ATTR_EFFECT_LIST)) == ALL_EFFECT_NAMES
         assert len(ALL_EFFECT_NAMES) == 33
@@ -482,14 +484,14 @@ class TestQuantumState:
         assert state.attributes.get(ATTR_BRIGHTNESS) == expected_brightness
 
     @pytest.mark.parametrize(
-        ("val", "expected_rgbw"),
+        ("val", "expected_rgb"),
         [
-            # 〔基线〕White=0 为静态颜色：rgbw_color 取原值（不归一）
-            (0x00FF0000, (255, 0, 0, 0)),
-            (0x00123456, (18, 52, 86, 0)),
-            (0x00000000, (0, 0, 0, 0)),
+            # 〔基线〕White=0 为静态颜色：rgb_color 取原值（不归一，亮度另由 P1 表示）
+            (0x00FF0000, (255, 0, 0)),
+            (0x00123456, (18, 52, 86)),
+            (0x00000000, (0, 0, 0)),
             # 边界：White=0 的最小非零颜色（Blue=1）仍是静态
-            (0x00000001, (0, 0, 1, 0)),
+            (0x00000001, (0, 0, 1)),
         ],
         ids=["red", "bit-order", "black", "static-blue-1"],
     )
@@ -498,9 +500,9 @@ class TestQuantumState:
         hass: HomeAssistant,
         device: dict[str, Any],
         val: int,
-        expected_rgbw: tuple[int, ...],
+        expected_rgb: tuple[int, ...],
     ):
-        """S3 逐实体信号 P2 {0x81, val}（White=0）：rgbw_color 为 (R,G,B,W) 原值、
+        """S3 逐实体信号 P2 {0x81, val}（White=0）：rgb_color 为 (R,G,B) 原值、
         无效果。〔基线〕p30 bit 位域；White>0 才是动态模式。"""
         entity_id = _entity_id(hass, device)
 
@@ -508,7 +510,7 @@ class TestQuantumState:
 
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
-        assert state.attributes.get(ATTR_RGBW_COLOR) == expected_rgbw
+        assert state.attributes.get(ATTR_RGB_COLOR) == expected_rgb
         assert state.attributes.get(ATTR_EFFECT) is None
 
     @pytest.mark.parametrize(
@@ -522,17 +524,13 @@ class TestQuantumState:
         effect_val: int,
     ):
         """S4 附录 3.2 与 3.3 全表共 33 项：推送 P2 {0x81, val}（White>0）→ effect 为
-        对应名称，rgbw_color 保持解码值。
+        对应名称；动态值不是颜色，rgb_color 为 None；color_mode 报 brightness，亮度
+        仍取 P1。
 
-        〔附录〕p83-84；第 3 项字形见 SPEC_DYN_EFFECTS 注释。
+        〔附录〕p83-84；〔基线〕p30 White>0 为动态模式；色彩模式〔推论〕，HA 只在
+        有效果时允许报 brightness（2026.8.0 light/__init__.py 1006-1015）。
         """
         entity_id = _entity_id(hass, device)
-        expected_rgbw = (
-            (effect_val >> 16) & 255,
-            (effect_val >> 8) & 255,
-            effect_val & 255,
-            effect_val >> 24,
-        )
 
         await _push_entity_update(
             hass, device, "P2", {"type": TYPE_ON, "val": effect_val}
@@ -541,14 +539,18 @@ class TestQuantumState:
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
         assert state.attributes.get(ATTR_EFFECT) == effect_name
-        assert state.attributes.get(ATTR_RGBW_COLOR) == expected_rgbw
-        assert expected_rgbw[3] > 0
+        assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.BRIGHTNESS
+        assert state.attributes.get(ATTR_RGB_COLOR) is None
+        assert state.attributes.get(ATTR_BRIGHTNESS) == 204
+        assert effect_val >> 24 > 0
 
-    async def test_s5_unlisted_dynamic_value_has_no_effect(
+    async def test_s5_unlisted_dynamic_value_is_named_by_value(
         self, hass: HomeAssistant, device: dict[str, Any]
     ):
-        """S5 White>0 但 val 未列入附录 → effect 为 None（仍按动态值处理，不当作
-        静态颜色的效果）。〔推论〕。"""
+        """S5 White>0 但 val 未列入附录 → effect 为带原值的名称、color_mode 为
+        brightness，不把动态值当成颜色显示；该名称不进入效果列表。
+
+        〔基线〕p30；名称〔配置〕：HA 场景要靠它存下并恢复这个动态值。"""
         entity_id = _entity_id(hass, device)
 
         await _push_entity_update(
@@ -556,8 +558,10 @@ class TestQuantumState:
         )
 
         state = _state(hass, entity_id)
-        assert state.attributes.get(ATTR_EFFECT) is None
-        assert state.attributes.get(ATTR_RGBW_COLOR) == (0, 0, 0, 1)
+        assert state.attributes.get(ATTR_EFFECT) == "自定义动态 0x01000000"
+        assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.BRIGHTNESS
+        assert state.attributes.get(ATTR_RGB_COLOR) is None
+        assert list(state.attributes.get(ATTR_EFFECT_LIST)) == ALL_EFFECT_NAMES
 
     @pytest.mark.parametrize(
         ("io_data", "expected_state"),
@@ -602,7 +606,7 @@ class TestQuantumState:
 
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
-        assert state.attributes.get(ATTR_RGBW_COLOR) == (0, 255, 0, 0)
+        assert state.attributes.get(ATTR_RGB_COLOR) == (0, 255, 0)
 
     async def test_s8_global_refresh_reads_replaced_hub_table(
         self,
@@ -611,7 +615,7 @@ class TestQuantumState:
         device: dict[str, Any],
     ):
         """S8 全局刷新：hub 整表替换，先 P1 {0x81, 20}、P2 {0x81, 绿} → on、亮度 51、
-        rgbw (0,255,0,0)；再 P1 {0x80, 20} → off。
+        rgb (0,255,0)；再 P1 {0x80, 20} → off。
 
         〔基线〕type%2、亮度范围；装载时交给 hub 的设备列表（夹具对象）不变（P1 仍为
         80）：新状态只可能来自 hub 当前表。
@@ -632,7 +636,7 @@ class TestQuantumState:
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
         assert state.attributes.get(ATTR_BRIGHTNESS) == 51
-        assert state.attributes.get(ATTR_RGBW_COLOR) == (0, 255, 0, 0)
+        assert state.attributes.get(ATTR_RGB_COLOR) == (0, 255, 0)
         assert device["data"]["P1"]["val"] == 80
 
         await _global_refresh_with_replaced_table(
@@ -648,7 +652,8 @@ class TestQuantumState:
 
 @pytest.mark.usefixtures("setup_integration_lights_spots_2_4_to_2_5")
 class TestQuantumCommands:
-    """裸开与关灯只发 P1 单命令；设亮度、颜色、效果先发多命令，再发 P1 单命令开灯。"""
+    """裸开与关灯只发 P1 单命令；设颜色、效果先发多命令，再发 P1 单命令开灯；灯开着
+    时只调亮度只发 P1 亮度。"""
 
     @pytest.fixture
     def device(self, mock_light_spot_devices_2_4_to_2_5: list) -> dict[str, Any]:
@@ -684,7 +689,7 @@ class TestQuantumCommands:
         _assert_single_command(mock_client, device, "P1", TYPE_OFF, 0)
         mock_client.async_send_multi_command.assert_not_called()
         assert _state(hass, entity_id).state == STATE_OFF
-        assert _entity_object(hass, entity_id).rgbw_color == (255, 0, 0, 0)
+        assert _entity_object(hass, entity_id).rgb_color == (255, 0, 0)
 
     @pytest.mark.parametrize(
         ("brightness", "scaled", "expected_brightness"),
@@ -693,12 +698,14 @@ class TestQuantumCommands:
             (255, 100, 255),
             (204, 80, 204),
             (51, 20, 51),
+            # 非零亮度至少为 1，不会被舍成 0；1 回读为 round(255/100)=3
+            (1, 1, 3),
             # 亮度 0 是合法的 [0,100] 取值；HA 服务层会转关灯，所以直调实体
             (0, 0, 0),
         ],
-        ids=["255", "204", "51", "zero"],
+        ids=["255", "204", "51", "minimum", "zero"],
     )
-    async def test_c3_turn_on_with_brightness_multi_then_single(
+    async def test_c3_brightness_while_on_sends_only_brightness(
         self,
         hass: HomeAssistant,
         device: dict[str, Any],
@@ -707,45 +714,98 @@ class TestQuantumCommands:
         scaled: int,
         expected_brightness: int,
     ):
-        """C3 设亮度：先多命令 [(P1, 0xcf, 亮度 0~100)]，再单命令 (P1, 0x81, 1)；
-        成功后亮度按设备值换算回 HA 值。
+        """C3 灯开着时只设亮度：只发多命令 [(P1, 0xcf, 亮度 0~100)]，不发 P2，也不
+        补发打开命令；颜色不变，亮度按设备值换算回 HA 值。
 
-        〔基线〕p29 设置亮度 type=0xcf,val=[0,100]；先后顺序〔配置〕。
+        〔基线〕p29 设置亮度 type=0xcf,val=[0,100]，只涉及 P1。
         """
         entity_id = _entity_id(hass, device)
         entity = _entity_object(hass, entity_id)
-        order = _record_order(mock_client)
 
         await entity.async_turn_on(brightness=brightness)
 
         _assert_multi_command(mock_client, device, [_multi("P1", TYPE_SET_VAL, scaled)])
-        _assert_single_command(mock_client, device, "P1", TYPE_ON, 1)
-        assert order == ["multi", "single"]
+        mock_client.async_send_single_command.assert_not_called()
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
         assert state.attributes.get(ATTR_BRIGHTNESS) == expected_brightness
+        assert state.attributes.get(ATTR_RGB_COLOR) == (255, 0, 0)
 
-    async def test_c4_turn_on_with_rgbw_color_multi_then_single(
+    async def test_c3b_brightness_while_off_also_turns_on(
         self, hass: HomeAssistant, device: dict[str, Any], mock_client: AsyncMock
     ):
-        """C4 设颜色 (10,20,30,0)：先多命令 [(P2, 0xff, 0x000a141e)]（不含 P1），再
-        单命令 (P1, 0x81, 1)；成功后 rgbw_color 为 (10,20,30,0)、无效果。
-
-        〔基线〕p30 设置颜色或动态值 type=0xff,val=颜色值。
-        """
+        """C3b 关灯态只设亮度：先多命令 [(P1, 0xcf, 50)]，再单命令 (P1, 0x81, 1)。
+        〔基线〕p29；先后顺序〔配置〕，与 main 一致。"""
         entity_id = _entity_id(hass, device)
-        entity = _entity_object(hass, entity_id)
+        await _push_entity_update(hass, device, "P1", {"type": TYPE_OFF, "val": 80})
         order = _record_order(mock_client)
 
-        await entity.async_turn_on(rgbw_color=(10, 20, 30, 0))
+        await _light_call(hass, SERVICE_TURN_ON, entity_id, brightness=128)
+
+        _assert_multi_command(mock_client, device, [_multi("P1", TYPE_SET_VAL, 50)])
+        _assert_single_command(mock_client, device, "P1", TYPE_ON, 1)
+        assert order == ["multi", "single"]
+        assert _state(hass, entity_id).state == STATE_ON
+
+    async def test_c3c_brightness_keeps_active_effect(
+        self, hass: HomeAssistant, device: dict[str, Any], mock_client: AsyncMock
+    ):
+        """C3c 动态效果下只设亮度：只发 P1 亮度，效果保持。〔基线〕p29-30 亮度与颜色
+        （动态值）是两个 IO。"""
+        entity_id = _entity_id(hass, device)
+        await _push_entity_update(
+            hass, device, "P2", {"type": TYPE_ON, "val": SEA_WAVE}
+        )
+
+        await _light_call(hass, SERVICE_TURN_ON, entity_id, brightness=128)
+
+        _assert_multi_command(mock_client, device, [_multi("P1", TYPE_SET_VAL, 50)])
+        mock_client.async_send_single_command.assert_not_called()
+        state = _state(hass, entity_id)
+        assert state.attributes.get(ATTR_EFFECT) == "海浪"
+        assert state.attributes.get(ATTR_BRIGHTNESS) == 128
+
+    @pytest.mark.parametrize(
+        ("color", "expected_val", "expected_rgb"),
+        [
+            ({"rgb_color": (10, 20, 30)}, 0x000A141E, (10, 20, 30)),
+            # 不饱和颜色由红绿蓝合成，White 字节为 0，不会变成动态模式
+            ({"rgb_color": (255, 255, 255)}, 0x00FFFFFF, (255, 255, 255)),
+            ({"rgb_color": (255, 128, 128)}, 0x00FF8080, (255, 128, 128)),
+            # 老自动化的 rgbw_color：HA 2026.8.0 light/__init__.py 432-436 先换算成
+            # rgb_color（util/color.py 426-433：白光加到三个通道，再缩回原最大值）
+            ({"rgbw_color": (255, 0, 0, 0)}, 0x00FF0000, (255, 0, 0)),
+            ({"rgbw_color": (0, 0, 0, 255)}, 0x00FFFFFF, (255, 255, 255)),
+            ({"rgbw_color": (10, 20, 30, 40)}, 0x001D2228, (29, 34, 40)),
+        ],
+        ids=["rgb", "white", "pink", "rgbw-red", "rgbw-white", "rgbw-mixed"],
+    )
+    async def test_c4_turn_on_with_color_multi_then_single(
+        self,
+        hass: HomeAssistant,
+        device: dict[str, Any],
+        mock_client: AsyncMock,
+        color: dict[str, tuple[int, ...]],
+        expected_val: int,
+        expected_rgb: tuple[int, ...],
+    ):
+        """C4 经 light.turn_on 设颜色：先多命令 [(P2, 0xff, 颜色值)]（不含 P1），再
+        单命令 (P1, 0x81, 1)；White 字节恒为 0；成功后 rgb_color 为所设颜色、无效果。
+
+        〔基线〕p30 设置颜色或动态值 type=0xff,val=颜色值；White>0 为动态模式。
+        """
+        entity_id = _entity_id(hass, device)
+        order = _record_order(mock_client)
+
+        await _light_call(hass, SERVICE_TURN_ON, entity_id, **color)
 
         _assert_multi_command(
-            mock_client, device, [_multi("P2", TYPE_SET_ON, 0x000A141E)]
+            mock_client, device, [_multi("P2", TYPE_SET_ON, expected_val)]
         )
         _assert_single_command(mock_client, device, "P1", TYPE_ON, 1)
         assert order == ["multi", "single"]
         state = _state(hass, entity_id)
-        assert state.attributes.get(ATTR_RGBW_COLOR) == (10, 20, 30, 0)
+        assert state.attributes.get(ATTR_RGB_COLOR) == expected_rgb
         assert state.attributes.get(ATTR_EFFECT) is None
 
     @pytest.mark.parametrize(
@@ -779,6 +839,38 @@ class TestQuantumCommands:
         assert state.attributes.get(ATTR_EFFECT) == effect_name
         assert state.attributes.get(ATTR_BRIGHTNESS) == 204
 
+    async def test_c5b_main_effect_name_is_still_accepted(
+        self, hass: HomeAssistant, device: dict[str, Any], mock_client: AsyncMock
+    ):
+        """C5b main 的「听音变色(二代专属)」仍可下发，效果列表与状态只用 p84 的名称。
+        〔PM〕保住老用户的自动化。"""
+        entity_id = _entity_id(hass, device)
+
+        await _light_call(hass, SERVICE_TURN_ON, entity_id, effect=MAIN_SOUND_EFFECT)
+
+        _assert_multi_command(
+            mock_client, device, [_multi("P2", TYPE_SET_ON, SOUND_EFFECT_VAL)]
+        )
+        attributes = _state(hass, entity_id).attributes
+        assert attributes.get(ATTR_EFFECT) == ALL_EFFECT_NAMES[-1]
+        assert MAIN_SOUND_EFFECT not in attributes.get(ATTR_EFFECT_LIST)
+
+    async def test_c5c_unlisted_dynamic_value_by_name(
+        self, hass: HomeAssistant, device: dict[str, Any], mock_client: AsyncMock
+    ):
+        """C5c 经 light.turn_on 给出带原值的效果名：P2 原样下发该动态值，状态为同一
+        名称。〔基线〕p30 设置动态值 type=0xff；名称〔配置〕。"""
+        entity_id = _entity_id(hass, device)
+        effect = "自定义动态 0x03810690"
+
+        await _light_call(hass, SERVICE_TURN_ON, entity_id, effect=effect)
+
+        _assert_multi_command(
+            mock_client, device, [_multi("P2", TYPE_SET_ON, 0x03810690)]
+        )
+        _assert_single_command(mock_client, device, "P1", TYPE_ON, 1)
+        assert _state(hass, entity_id).attributes.get(ATTR_EFFECT) == effect
+
     async def test_c6_brightness_and_color_share_one_multi_command(
         self, hass: HomeAssistant, device: dict[str, Any], mock_client: AsyncMock
     ):
@@ -788,7 +880,7 @@ class TestQuantumCommands:
         entity = _entity_object(hass, entity_id)
         order = _record_order(mock_client)
 
-        await entity.async_turn_on(brightness=204, rgbw_color=(0, 255, 0, 0))
+        await entity.async_turn_on(brightness=204, rgb_color=(0, 255, 0))
 
         _assert_multi_command(
             mock_client,
@@ -805,23 +897,39 @@ class TestQuantumCommands:
         entity_id = _entity_id(hass, device)
         entity = _entity_object(hass, entity_id)
 
-        await entity.async_turn_on(effect="海浪", rgbw_color=(0, 255, 0, 0))
+        await entity.async_turn_on(effect="海浪", rgb_color=(0, 255, 0))
 
         _assert_multi_command(
             mock_client, device, [_multi("P2", TYPE_SET_ON, SEA_WAVE)]
         )
 
+    @pytest.mark.parametrize(
+        "effect",
+        [
+            "不存在",
+            # White 为 0 是静态颜色，不是动态值〔基线〕p30
+            "自定义动态 0x00FF0000",
+            # 必须恰好 8 位十六进制
+            "自定义动态 0x381069",
+            "自定义动态 0x038106900",
+        ],
+        ids=["unknown-name", "static-color", "too-short", "too-long"],
+    )
     async def test_c8_unknown_effect_is_refused_before_any_command(
-        self, hass: HomeAssistant, device: dict[str, Any], mock_client: AsyncMock
+        self,
+        hass: HomeAssistant,
+        device: dict[str, Any],
+        mock_client: AsyncMock,
+        effect: str,
     ):
-        """C8 未列入附录的效果（即使同时给了亮度）：抛 ServiceValidationError，两个
-        下发接口都未调用，状态不变。〔配置〕直调实体绕开 HA 对 effect_list 的校验。"""
+        """C8 不认识的效果名（即使同时给了亮度）：抛 ServiceValidationError，两个
+        下发接口都未调用，状态不变。〔配置〕。"""
         entity_id = _entity_id(hass, device)
         entity = _entity_object(hass, entity_id)
         before = _state(hass, entity_id)
 
         with pytest.raises(ServiceValidationError):
-            await entity.async_turn_on(brightness=128, effect="不存在")
+            await entity.async_turn_on(brightness=128, effect=effect)
 
         mock_client.async_send_multi_command.assert_not_called()
         mock_client.async_send_single_command.assert_not_called()
@@ -866,7 +974,7 @@ class TestQuantumCommands:
         mock_client.async_send_single_command.return_value = 1
 
         with pytest.raises(HomeAssistantError) as exc_info:
-            await entity.async_turn_on(brightness=255)
+            await entity.async_turn_on(rgb_color=(0, 255, 0))
 
         assert exc_info.value.translation_key == "command_failed"
         mock_client.async_send_multi_command.assert_called_once()
@@ -945,7 +1053,7 @@ class TestQuantumAvailability:
         io_data: dict[str, Any],
     ):
         """A2 缺设备后 P1 或 P2 任一 IO 的逐实体推送都让整机灯恢复可用并按推送值更新：
-        P1 {0x80, 20} → off；P2 {0x81, 绿} → on、rgbw (0,255,0,0)。
+        P1 {0x80, 20} → off；P2 {0x81, 绿} → on、rgb (0,255,0)。
 
         〔配置〕entity.py 的 _handle_push 先置可用再更新。
         """
@@ -963,7 +1071,7 @@ class TestQuantumAvailability:
             assert state.state == STATE_OFF
         else:
             assert state.state == STATE_ON
-            assert state.attributes.get(ATTR_RGBW_COLOR) == (0, 255, 0, 0)
+            assert state.attributes.get(ATTR_RGB_COLOR) == (0, 255, 0)
 
     async def test_a3_missing_p1_is_unknown_and_stays_available(
         self,
@@ -1003,9 +1111,9 @@ class TestQuantumAvailability:
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
         assert state.attributes.get(ATTR_BRIGHTNESS) == 204
-        assert state.attributes.get(ATTR_RGBW_COLOR) is None
+        assert state.attributes.get(ATTR_RGB_COLOR) is None
         assert state.attributes.get(ATTR_EFFECT) is None
 
         await _refresh_with_table(hass, entry, mock_light_spot_devices_2_4_to_2_5)
-        restored = _state(hass, entity_id).attributes.get(ATTR_RGBW_COLOR)
-        assert restored == (255, 0, 0, 0)
+        restored = _state(hass, entity_id).attributes.get(ATTR_RGB_COLOR)
+        assert restored == (255, 0, 0)
