@@ -11,6 +11,11 @@ from .command_types import (
     CMD_TYPE_SET_RAW_OFF,
     CMD_TYPE_SET_RAW_ON,
 )
+from .setting_fields import number_field, select_field
+
+# PDF p.44：0xAABBCCDD，AABB 时长（0.1 秒）、CC 音量（136-255）、DD 音频
+_KEEP_TYPE: Final = {"type_from_state": True}
+_TONES: Final = {0: "none", 1: "info", 2: "alarm"}
 
 DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_DF_SR": {
@@ -60,6 +65,38 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     },
                 },
             },
+            "number": {
+                "io_configs": {
+                    "P1_duration": number_field(
+                        "P1",
+                        "siren_duration",
+                        _KEEP_TYPE,
+                        shift=16,
+                        mask=0xFFFF,
+                        scale=0.1,
+                        min_value=0,
+                        max_value=6553.5,
+                        step=0.1,
+                        unit="s",
+                    ),
+                    "P1_volume": number_field(
+                        "P1",
+                        "siren_volume",
+                        _KEEP_TYPE,
+                        shift=8,
+                        mask=0xFF,
+                        min_value=136,
+                        max_value=255,
+                    ),
+                },
+            },
+            "select": {
+                "io_configs": {
+                    "P1_tone": select_field(
+                        "P1", "siren_tone", _KEEP_TYPE, _TONES, shift=0, mask=0xFF
+                    ),
+                },
+            },
             "siren": {
                 "io_configs": {
                     "P1": {
@@ -67,6 +104,20 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "data_type": "alarm_playback",
                         "processor_type": "type_bit_0_switch",
                         "rw": "RW",
+                        # siren.turn_on 的参数在当前 val 上改对应位段后用 0xFF 下发
+                        "turn_on_params": {
+                            "duration": {"bit_shift": 16, "bit_mask": 0xFFFF},
+                            "volume_level": {
+                                "bit_shift": 8,
+                                "bit_mask": 0xFF,
+                                "range": (136, 255),
+                            },
+                            "tone": {
+                                "bit_shift": 0,
+                                "bit_mask": 0xFF,
+                                "options": _TONES,
+                            },
+                        },
                         "commands": {
                             "on": {"type": CMD_TYPE_ON, "val": 1},
                             "off": {"type": CMD_TYPE_OFF, "val": 0},

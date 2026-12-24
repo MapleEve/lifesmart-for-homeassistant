@@ -6,6 +6,7 @@
 from typing import Any, Final
 
 from .command_types import CMD_TYPE_OFF, CMD_TYPE_ON, CMD_TYPE_SET_VAL
+from .setting_fields import select_field
 
 DEVICES: Final[dict[str, dict[str, Any]]] = {
     "OD_MFRESH_M8088": {
@@ -25,18 +26,22 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     },
                 },
             },
-            "number": {
+            # PDF p.49：RM 六个模式；命令栏为空，沿用 0xCF
+            "select": {
                 "io_configs": {
-                    "RM": {
-                        "description": "run_mode",
-                        "data_type": "mode_config",
-                        "processor_type": "direct_value",
-                        "min": 0,
-                        "max": 5,
-                        "step": 1,
-                        "mode": "box",
-                        "commands": {"set_value": {"type": CMD_TYPE_SET_VAL}},
-                    },
+                    "RM": select_field(
+                        "RM",
+                        "purifier_mode",
+                        {"type": CMD_TYPE_SET_VAL},
+                        {
+                            0: "auto",
+                            1: "fan_1",
+                            2: "fan_2",
+                            3: "fan_3",
+                            4: "fan_max",
+                            5: "sleep",
+                        },
+                    ),
                 },
             },
             "sensor": {

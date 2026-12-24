@@ -519,6 +519,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "pairing_button": {
+        "name": "配对按钮"
+      }
+    },
     "climate": {
       "thermostat": {
         "state_attributes": {
@@ -536,6 +541,57 @@
       }
     },
     "number": {
+      "indicator_brightness_on": {
+        "name": "开灯时指示灯亮度"
+      },
+      "indicator_brightness_off": {
+        "name": "关灯时指示灯亮度"
+      },
+      "default_brightness": {
+        "name": "物理按键开灯默认亮度"
+      },
+      "min_brightness": {
+        "name": "调光最小亮度"
+      },
+      "max_brightness": {
+        "name": "调光最大亮度"
+      },
+      "motion_lock_time": {
+        "name": "动态锁定时间"
+      },
+      "motion_sensitivity": {
+        "name": "动态灵敏度（越小越灵敏）"
+      },
+      "siren_duration": {
+        "name": "鸣笛时长"
+      },
+      "siren_volume": {
+        "name": "鸣笛音量"
+      },
+      "noise_threshold": {
+        "name": "噪音告警门限"
+      },
+      "noise_over_count": {
+        "name": "告警所需超限次数"
+      },
+      "noise_sample_count": {
+        "name": "越限率采样次数"
+      },
+      "noise_alarm_duration": {
+        "name": "告警持续时间"
+      },
+      "alarm_duration_value": {
+        "name": "播放时长或次数"
+      },
+      "alarm_playback_volume": {
+        "name": "本次播放音量（0 为采用报警音量）"
+      },
+      "alarm_tone_number": {
+        "name": "音频序号"
+      },
+      "alarm_volume": {
+        "name": "报警音量"
+      },
       "controller_auto_off_delay": {
         "name": "延迟关闭秒数"
       },
@@ -562,6 +618,233 @@
       }
     },
     "select": {
+      "panel_key1_function": {
+        "name": "按键 1 功能",
+        "state": {
+          "auto_off_5s": "5 秒后自动关",
+          "relay_l1": "继电器 L1",
+          "relay_l2": "继电器 L2",
+          "relay_l3": "继电器 L3",
+          "auto_off_20s": "20 秒后自动关",
+          "auto_off_35s": "35 秒后自动关",
+          "auto_off_50s": "50 秒后自动关",
+          "auto_off_65s": "65 秒后自动关",
+          "auto_off_80s": "80 秒后自动关",
+          "auto_off_95s": "95 秒后自动关",
+          "auto_off_110s": "110 秒后自动关",
+          "auto_off_125s": "125 秒后自动关",
+          "auto_off_140s": "140 秒后自动关",
+          "auto_off_155s": "155 秒后自动关",
+          "auto_off_170s": "170 秒后自动关",
+          "no_auto_off": "通用开关（不自动关）"
+        }
+      },
+      "panel_key2_function": {
+        "name": "按键 2 功能",
+        "state": {
+          "auto_off_5s": "5 秒后自动关",
+          "relay_l1": "继电器 L1",
+          "relay_l2": "继电器 L2",
+          "relay_l3": "继电器 L3",
+          "auto_off_20s": "20 秒后自动关",
+          "auto_off_35s": "35 秒后自动关",
+          "auto_off_50s": "50 秒后自动关",
+          "auto_off_65s": "65 秒后自动关",
+          "auto_off_80s": "80 秒后自动关",
+          "auto_off_95s": "95 秒后自动关",
+          "auto_off_110s": "110 秒后自动关",
+          "auto_off_125s": "125 秒后自动关",
+          "auto_off_140s": "140 秒后自动关",
+          "auto_off_155s": "155 秒后自动关",
+          "auto_off_170s": "170 秒后自动关",
+          "no_auto_off": "通用开关（不自动关）"
+        }
+      },
+      "panel_key3_function": {
+        "name": "按键 3 功能",
+        "state": {
+          "auto_off_5s": "5 秒后自动关",
+          "relay_l1": "继电器 L1",
+          "relay_l2": "继电器 L2",
+          "relay_l3": "继电器 L3",
+          "auto_off_20s": "20 秒后自动关",
+          "auto_off_35s": "35 秒后自动关",
+          "auto_off_50s": "50 秒后自动关",
+          "auto_off_65s": "65 秒后自动关",
+          "auto_off_80s": "80 秒后自动关",
+          "auto_off_95s": "95 秒后自动关",
+          "auto_off_110s": "110 秒后自动关",
+          "auto_off_125s": "125 秒后自动关",
+          "auto_off_140s": "140 秒后自动关",
+          "auto_off_155s": "155 秒后自动关",
+          "auto_off_170s": "170 秒后自动关",
+          "no_auto_off": "通用开关（不自动关）"
+        }
+      },
+      "panel_key4_function": {
+        "name": "按键 4 功能",
+        "state": {
+          "auto_off_5s": "5 秒后自动关",
+          "relay_l1": "继电器 L1",
+          "relay_l2": "继电器 L2",
+          "relay_l3": "继电器 L3",
+          "auto_off_20s": "20 秒后自动关",
+          "auto_off_35s": "35 秒后自动关",
+          "auto_off_50s": "50 秒后自动关",
+          "auto_off_65s": "65 秒后自动关",
+          "auto_off_80s": "80 秒后自动关",
+          "auto_off_95s": "95 秒后自动关",
+          "auto_off_110s": "110 秒后自动关",
+          "auto_off_125s": "125 秒后自动关",
+          "auto_off_140s": "140 秒后自动关",
+          "auto_off_155s": "155 秒后自动关",
+          "auto_off_170s": "170 秒后自动关",
+          "no_auto_off": "通用开关（不自动关）"
+        }
+      },
+      "panel_key5_function": {
+        "name": "按键 5 功能",
+        "state": {
+          "auto_off_5s": "5 秒后自动关",
+          "relay_l1": "继电器 L1",
+          "relay_l2": "继电器 L2",
+          "relay_l3": "继电器 L3",
+          "auto_off_20s": "20 秒后自动关",
+          "auto_off_35s": "35 秒后自动关",
+          "auto_off_50s": "50 秒后自动关",
+          "auto_off_65s": "65 秒后自动关",
+          "auto_off_80s": "80 秒后自动关",
+          "auto_off_95s": "95 秒后自动关",
+          "auto_off_110s": "110 秒后自动关",
+          "auto_off_125s": "125 秒后自动关",
+          "auto_off_140s": "140 秒后自动关",
+          "auto_off_155s": "155 秒后自动关",
+          "auto_off_170s": "170 秒后自动关",
+          "no_auto_off": "通用开关（不自动关）"
+        }
+      },
+      "panel_key6_function": {
+        "name": "按键 6 功能",
+        "state": {
+          "auto_off_5s": "5 秒后自动关",
+          "relay_l1": "继电器 L1",
+          "relay_l2": "继电器 L2",
+          "relay_l3": "继电器 L3",
+          "auto_off_20s": "20 秒后自动关",
+          "auto_off_35s": "35 秒后自动关",
+          "auto_off_50s": "50 秒后自动关",
+          "auto_off_65s": "65 秒后自动关",
+          "auto_off_80s": "80 秒后自动关",
+          "auto_off_95s": "95 秒后自动关",
+          "auto_off_110s": "110 秒后自动关",
+          "auto_off_125s": "125 秒后自动关",
+          "auto_off_140s": "140 秒后自动关",
+          "auto_off_155s": "155 秒后自动关",
+          "auto_off_170s": "170 秒后自动关",
+          "no_auto_off": "通用开关（不自动关）"
+        }
+      },
+      "dimming_type": {
+        "name": "调光类型",
+        "state": {
+          "auto": "自动",
+          "hz_50": "50Hz",
+          "hz_60": "60Hz",
+          "binary": "禁用调光（仅开关）"
+        }
+      },
+      "dimming_speed": {
+        "name": "调光速度",
+        "state": {
+          "x8": "8 倍",
+          "x4": "4 倍",
+          "x2": "2 倍",
+          "x1": "1 倍"
+        }
+      },
+      "dimming_sensitivity": {
+        "name": "调光灵敏度",
+        "state": {
+          "high": "高",
+          "middle_high": "中高",
+          "middle_low": "中低",
+          "low": "低"
+        }
+      },
+      "keep_default_brightness": {
+        "name": "保持物理按键默认亮度",
+        "state": {
+          "disabled": "关闭",
+          "enabled": "启用"
+        }
+      },
+      "motion_turns_on": {
+        "name": "检测到动态时开灯",
+        "state": {
+          "disabled": "关闭",
+          "enabled": "启用"
+        }
+      },
+      "motion_end_turns_off": {
+        "name": "动态消失时关灯",
+        "state": {
+          "disabled": "关闭",
+          "enabled": "启用"
+        }
+      },
+      "motion_keeps_brightness": {
+        "name": "联动开灯时保持原亮度",
+        "state": {
+          "disabled": "关闭",
+          "enabled": "启用"
+        }
+      },
+      "nightlight_level": {
+        "name": "夜灯亮度",
+        "state": {
+          "off": "关闭",
+          "level_1": "1 档",
+          "level_2": "2 档",
+          "level_3": "3 档",
+          "level_4": "4 档"
+        }
+      },
+      "siren_tone": {
+        "name": "鸣笛音频",
+        "state": {
+          "none": "无",
+          "info": "信息",
+          "alarm": "告警"
+        }
+      },
+      "noise_tone_mode": {
+        "name": "报警音频模式",
+        "state": {
+          "none": "无声音",
+          "indicator": "指示音",
+          "alarm": "告警音",
+          "test": "测试音",
+          "custom": "自定义"
+        }
+      },
+      "alarm_duration_mode": {
+        "name": "播放限制方式",
+        "state": {
+          "time": "按时间（秒）",
+          "count": "按循环次数"
+        }
+      },
+      "purifier_mode": {
+        "name": "运行模式",
+        "state": {
+          "auto": "自动",
+          "fan_1": "风量 1",
+          "fan_2": "风量 2",
+          "fan_3": "风量 3",
+          "fan_max": "风量最大",
+          "sleep": "睡眠"
+        }
+      },
       "controller_work_mode": {
         "name": "工作模式",
         "state": {
@@ -618,6 +901,13 @@
       }
     },
     "sensor": {
+      "knob_enable": {
+        "name": "旋钮使能",
+        "state": {
+          "disabled": "关闭",
+          "enabled": "启用"
+        }
+      },
       "fan_speed": {
         "name": "当前风速",
         "state": {

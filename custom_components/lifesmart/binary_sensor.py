@@ -16,6 +16,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -55,6 +56,12 @@ def build_binary_sensor_description(
     return LifeSmartBinarySensorEntityDescription(
         key=io_key,
         device_class=device_class,
+        entity_category=(
+            EntityCategory(declared_ec)
+            if (declared_ec := io_config.get("entity_category"))
+            else None
+        ),
+        translation_key=io_config.get("translation_key"),
         attribute_generator=io_config.get("attribute_generator"),
         attribute_config=io_config.get("attribute_config"),
         ios={
@@ -79,6 +86,10 @@ async def async_setup_entry(
         if not bs_configs:
             continue
         for io_key in get_device_platform_mapping(device).get("binary_sensor", []):
+            if bs_configs[io_key].get("only_if_reported") and io_key not in device.get(
+                DEVICE_DATA_KEY, {}
+            ):
+                continue
             binary_sensors.append(
                 LifeSmartBinarySensor(
                     config_entry,
@@ -103,6 +114,8 @@ class LifeSmartBinarySensor(LifeSmartDeviceEntity, BinarySensorEntity):
         description: LifeSmartBinarySensorEntityDescription,
     ) -> None:
         super().__init__(entry, device, model, description)
+        if description.translation_key is not None:
+            return
         io = device.get(DEVICE_DATA_KEY, {}).get(description.key)
         sub_name = io.get(DEVICE_NAME_KEY) if io else None
         self._attr_name = (

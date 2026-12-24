@@ -6,6 +6,18 @@
 from typing import Any, Final
 
 from .command_types import CMD_TYPE_OFF, CMD_TYPE_ON, CMD_TYPE_SET_RAW_ON
+from .setting_fields import select_field
+
+# PDF p.24：每个按键占 4 bit；0 为 5 秒自复位，1-3 绑定继电器，
+# 4-14 延迟关闭 5+(X-3)*15 秒，15 为通用开关
+_KEY_FUNCTIONS: Final = {
+    0: "auto_off_5s",
+    1: "relay_l1",
+    2: "relay_l2",
+    3: "relay_l3",
+    **{code: f"auto_off_{5 + (code - 3) * 15}s" for code in range(4, 15)},
+    15: "no_auto_off",
+}
 
 DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SW_NS6": {
@@ -106,25 +118,17 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     },
                 },
             },
-            "number": {
+            "select": {
                 "io_configs": {
-                    "P7": {
-                        "description": "controller_config",
-                        "data_type": "config_bitmask",
-                        "processor_type": "direct_value",
-                        "min_value": 0,
-                        "max_value": 16777215,
-                        "step": 1,
-                        "mode": "box",
-                        "device_value_type": "int",
-                        "entity_category": "config",
-                        "commands": {
-                            "set_config": {
-                                "type": CMD_TYPE_SET_RAW_ON,
-                                "non_volatile": True,
-                            },
-                        },
-                    },
+                    f"P7_key{key}": select_field(
+                        "P7",
+                        f"panel_key{key}_function",
+                        {"type": CMD_TYPE_SET_RAW_ON, "non_volatile": True},
+                        _KEY_FUNCTIONS,
+                        shift=(key - 1) * 4,
+                        mask=0xF,
+                    )
+                    for key in range(1, 7)
                 },
             },
         },

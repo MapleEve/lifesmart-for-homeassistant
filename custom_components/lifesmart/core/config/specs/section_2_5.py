@@ -12,6 +12,7 @@ from .command_types import (
     CMD_TYPE_SET_RAW_ON,
     CMD_TYPE_SET_VAL,
 )
+from .setting_fields import select_field
 
 
 def _spot_rgb_io() -> dict[str, Any]:
@@ -136,20 +137,28 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     },
                 },
             },
-            "number": {
+            # PDF p.35：夜灯五档，其他读数按区间归档
+            "select": {
                 "io_configs": {
-                    "P3": {
-                        "description": "nightlight_brightness",
-                        "data_type": "generic",
-                        "processor_type": "direct_value",
-                        "min_value": 0,
-                        "max_value": 255,
-                        "step": 1,
-                        "mode": "slider",
-                        "commands": {
-                            "set_brightness": {"type": CMD_TYPE_SET_VAL},
+                    "P3": select_field(
+                        "P3",
+                        "nightlight_level",
+                        {"type": CMD_TYPE_SET_VAL},
+                        {
+                            0: "off",
+                            63: "level_1",
+                            127: "level_2",
+                            195: "level_3",
+                            255: "level_4",
                         },
-                    },
+                        value_ranges=(
+                            (0, 1, "off"),
+                            (1, 64, "level_1"),
+                            (64, 128, "level_2"),
+                            (128, 196, "level_3"),
+                            (196, None, "level_4"),
+                        ),
+                    ),
                 },
             },
         },
@@ -163,6 +172,22 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
         # 2. 922 射频版本的超级碗(Mini版)用 P2 指示配对按钮状态：
         #    P2.type%2==1 按下，P2.type%2==0 松开（PDF 原文 P2 前多印一个波浪号，
         #    为印刷笔误）；仅指示按钮是否按下，不指示当前是否处于配对状态。
-        "platforms": {},
+        # PDF p.80：fullCls 带 V2 的是超级碗（Mini版）
+        "version_required": False,
+        "version_modes": {"V2": {"name": "超级碗（Mini版）"}},
+        "platforms": {
+            "binary_sensor": {
+                "io_configs": {
+                    "P2": {
+                        "description": "pairing_button",
+                        "data_type": "button_state",
+                        "processor_type": "type_bit_0_switch",
+                        "entity_category": "diagnostic",
+                        "translation_key": "pairing_button",
+                        "only_if_reported": True,
+                    },
+                },
+            },
+        },
     },
 }

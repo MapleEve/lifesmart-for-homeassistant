@@ -399,6 +399,20 @@ class LifeSmartDeviceEntity(LifeSmartEntity):
             self.hass, push_signal(self._entry.entry_id, unique_id), dict(io)
         )
 
+    @callback
+    def _publish_switched_type(
+        self, io_key: str, io: Mapping[str, Any] | None, is_on: bool
+    ) -> None:
+        """开、关成功后把新的开关位发给同一 IO 的实体。
+
+        否则在推送到达前，同一 IO 上 type_from_state 的设置会带着旧 type 下发，
+        把刚停掉的播放又打开。type 未知或无效时不改。
+        """
+        io_type = io_type_of(io)
+        if io_type is None or is_invalid_io_type(io_type):
+            return
+        self._publish_io(io_key, {**io, "type": (io_type & ~1) | int(is_on)})
+
     async def _async_send(
         self,
         io_key: str,

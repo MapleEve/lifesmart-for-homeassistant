@@ -186,6 +186,7 @@ class LifeSmartSwitch(LifeSmartDeviceEntity, SwitchEntity):
                 await self._async_send(desc.io, name, cmd_type=cmd_type)
                 self._attr_is_on = is_on
                 self.async_write_ha_state()
+                self._publish_switched_type(desc.io, self._io_data, is_on)
                 return
             val = self._merged_val(desc.io, self._io_data, desc.bit, 1, int(is_on))
             await self._async_send(desc.io, name, val, cmd_type=cmd_type)
