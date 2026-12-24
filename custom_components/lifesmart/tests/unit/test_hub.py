@@ -1717,7 +1717,7 @@ class TestClientFactory:
     ):
         """不认识的类型：加载失败且不重试，原因带翻译键，两种客户端都不创建。"""
         entry = MockConfigEntry(
-            domain=DOMAIN, data={CONF_TYPE: "local_web"}, entry_id="unknown_type"
+            domain=DOMAIN, data={CONF_TYPE: "local_bogus"}, entry_id="unknown_type"
         )
         entry.add_to_hass(hass)
 
@@ -1731,7 +1731,7 @@ class TestClientFactory:
 
         assert entry.state is ConfigEntryState.SETUP_ERROR
         assert entry.error_reason_translation_key == "unknown_connection_type"
-        assert entry.error_reason_translation_placeholders == {"type": "local_web"}
+        assert entry.error_reason_translation_placeholders == {"type": "local_bogus"}
         tcp.assert_not_called()
         cloud.assert_not_called()
 
