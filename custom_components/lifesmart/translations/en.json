@@ -44,6 +44,24 @@
         "data": {
           "userpassword": "App account password"
         }
+      },
+      "local_web": {
+        "title": "Add a local Web gateway",
+        "description": "Only gateway versions from 2025 onwards support the local Web API, and it is off by default: enable it first by scanning the \"enable WebAPI\" QR code with the official app. Gateways found on the network are listed in the address field; you can also type an address. Use the gateway's local login and password.",
+        "data": {
+          "host": "Gateway LAN IP",
+          "port": "Port (default 8008)",
+          "username": "Local username",
+          "password": "Local password"
+        }
+      },
+      "local_web_reauth": {
+        "title": "Sign in to the local Web gateway again",
+        "description": "Enter the gateway's local username and password.",
+        "data": {
+          "username": "Local username",
+          "password": "Local password"
+        }
       }
     },
     "abort": {
@@ -105,6 +123,15 @@
         "data": {
           "userpassword": "App account password"
         }
+      },
+      "local_remote": {
+        "title": "Add a remote",
+        "description": "Choose a remote already created on the gateway and the SPOT that sends it.",
+        "data": {
+          "ai": "Remote",
+          "spot": "SPOT",
+          "remote_name": "Name (leave empty to keep the gateway name)"
+        }
       }
     },
     "error": {
@@ -113,6 +140,11 @@
       "unknown": "An unknown error occurred. Please check the logs.",
       "login_rejected": "LifeSmart rejected the login: {reason}",
       "invalid_response": "The API returned an invalid response. Please check your credentials and network."
+    },
+    "abort": {
+      "api_error": "Could not fetch data; check the gateway connection and account",
+      "no_spot": "This gateway has no SPOT device",
+      "no_remotes": "The gateway has no remotes yet; create one in the official app first"
     }
   },
   "services": {
@@ -237,7 +269,8 @@
     "connection_type": {
       "options": {
         "local_push": "Local connection",
-        "cloud_push": "Cloud connection"
+        "cloud_push": "Cloud connection",
+        "local_web": "Local Web connection"
       }
     },
     "auth_method": {
