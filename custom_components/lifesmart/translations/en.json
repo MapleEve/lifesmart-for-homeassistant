@@ -67,12 +67,14 @@
     "abort": {
       "already_in_progress": "A configuration flow is already in progress.",
       "reauth_successful": "Re-authentication was successful. Please reload the integration.",
+      "local_web_updated": "This gateway was already added. Its address and account have been updated.",
       "already_configured": "This device is already configured.",
       "reauth_entry_not_found": "Re-authentication failed: the config entry was not found.",
       "local_no_auth_params": "Local TCP mode does not support changing authentication parameters.",
       "unknown_error": "An unknown error occurred. Please check the logs."
     },
     "error": {
+      "local_web_no_devices": "No devices under this gateway yet. Add a device in the official app first, then try again.",
       "cannot_connect": "Connection failed. Please check your network and IP address.",
       "invalid_auth": "Authentication failed. Please check that your credentials are correct.",
       "unknown": "An unknown error occurred. Please check the logs.",

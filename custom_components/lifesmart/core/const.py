@@ -257,6 +257,8 @@ TCP_DEFAULT_TIMEOUT = 10  # TCP默认超时(秒)
 
 # 本地 Web 通道（《智慧中心本地 web 服务接口》PDF p4、p60）
 CONN_TYPE_LOCAL_WEB = "local_web"  # 条目的连接类型
+# 本地 Web 条目数据里记录的网关标识列表，用来认出同一批网关
+CONF_LOCAL_WEB_GATEWAYS = "gateways"
 DEFAULT_LOCAL_WEB_PORT = 8008  # HTTP 端口
 LOCAL_WEB_PUSH_PORT = 8083  # TCP 明文推送端口
 LOCAL_WEB_HEARTBEAT_INTERVAL = 60  # 推送心跳间隔(秒)，文档要求不超过 5 分钟

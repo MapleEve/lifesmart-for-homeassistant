@@ -6,10 +6,12 @@ from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_PASSWORD, CONF_TYPE, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 
 from .core.const import (
+    CONF_EXCLUDE_AGTS,
+    CONN_TYPE_LOCAL_WEB,
     DEVICE_ID_KEY,
     DEVICE_TYPE_KEY,
     DEVICE_NAME_KEY,
@@ -59,6 +61,10 @@ async def async_get_config_entry_diagnostics(
     # 统计Hub信息
     hubs = {device[HUB_ID_KEY] for device in devices if HUB_ID_KEY in device}
     exclude_devices, exclude_hubs = hub.get_exclude_config()
+    if config_entry.data.get(CONF_TYPE) == CONN_TYPE_LOCAL_WEB:
+        # hub 里的集合同时放带与不带后缀两种写法，个数按用户填写的算
+        filled = config_entry.options.get(CONF_EXCLUDE_AGTS, "").split(",")
+        exclude_hubs = {item.strip() for item in filled if item.strip()}
 
     diagnostics_data = {
         "config_entry": {
