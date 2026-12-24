@@ -11,6 +11,7 @@ from typing import Any
 
 from homeassistant.components.remote import RemoteEntity
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -23,6 +24,24 @@ from .entity import LifeSmartEntity
 _LOGGER = get_logger(__name__)
 
 PARALLEL_UPDATES = 0
+
+# 能力数据的两类空调：状态型用 SendACKeys，按键型用 SendKeys（超级碗 PDF p45-46）
+_AC_STATE = "state"
+_AC_KEYS = "keys"
+_AC_STATE_CODE_MODES = ("full", "power_independent", "power_flip")
+# SendACKeys 要求完整给出的空调状态（超级碗 PDF p24）
+_AC_STATE_FIELDS = ("power", "mode", "temp", "wind", "swing")
+# 状态型空调的命令名：main 的六个老名称加 PDF 的 temp
+_AC_STATE_COMMANDS = (*_AC_STATE_FIELDS, "temp_up", "temp_down")
+# main 的老名称在按键型空调上对应的键名（超级碗 PDF p45 范例），按顺序取第一个有的
+_AC_KEY_ALIASES = {
+    "power": ("POWER",),
+    "mode": ("MODE",),
+    "temp_up": ("TEMPUP",),
+    "temp_down": ("TEMPDOWN",),
+    "wind": ("WIND_SPEED",),
+    "swing": ("UD_WIND_MODE_SWING", "LR SWING"),
+}
 
 
 async def async_setup_entry(
@@ -91,6 +110,8 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
         # 可用按键列表（将在实体添加到HA时获取）
         self._available_keys: list[str] = []
         self._ac_features: dict[str, Any] = {}
+        # 空调类型；None 表示还没有从能力数据得知
+        self._ac_type: str | None = None
 
         # 默认为开启状态（遥控器实体通常是虚拟的，总是可用的）
         self._attr_is_on = True
@@ -99,19 +120,8 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
         """实体添加到 Home Assistant 时的初始化。"""
         await super().async_added_to_hass()
 
-        fetch = getattr(self._client, "get_ir_remote_feature_async", None)
-        if fetch is None:
-            # 本地客户端没有红外码库接口：不声明任何按键
-            self._available_keys = []
-            return
-
         try:
-            # 获取遥控器支持的按键列表
-            features = await fetch(
-                category=self._category,
-                brand=self._brand,
-                idx=self._idx,
-            )
+            await self._load_features()
         except (LifeSmartAPIError, OSError, ValueError) as err:
             _LOGGER.warning(
                 "无法获取遥控器 %s 的按键列表: %s",
@@ -121,11 +131,22 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
             # 当红外码库或 features API 无法证明按键存在时，不创建默认按键。
             # 用户仍可显式发送命令，但实体属性不能把猜测按键广告成能力。
             self._available_keys = []
+
+    async def _load_features(self) -> None:
+        """读取遥控器能力数据，得出可用按键与空调类型。"""
+        fetch = getattr(self._client, "get_ir_remote_feature_async", None)
+        if fetch is None:
+            # 本地客户端没有红外码库接口：不声明任何按键
             return
+
+        features = await fetch(
+            category=self._category,
+            brand=self._brand,
+            idx=self._idx,
+        )
 
         # 根据设备类别解析可用按键；解析器异常必须暴露，不能伪装成无按键。
         if self._category == "ac":
-            # 空调设备有特殊的功能结构
             self._available_keys = self._parse_ac_features(features)
         else:
             # 普通设备的按键列表
@@ -156,16 +177,16 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
             ac_features = self._ac_features
 
             # 温度范围信息
-            if "temp_range" in ac_features:
-                temp_range = ac_features["temp_range"]
+            if "temperatures" in ac_features:
+                temperatures = ac_features["temperatures"]
                 attrs["temperature_range"] = {
-                    "min": temp_range.get("min"),
-                    "max": temp_range.get("max"),
+                    "min": temperatures[0],
+                    "max": temperatures[-1],
                     "unit": "℃",
                 }
-                attrs["temperature_values"] = temp_range.get("values", [])
+                attrs["temperature_values"] = temperatures
 
-            # 支持的运行模式
+            # 支持的运行模式（PDF 的取值 0-4）
             if "supported_modes" in ac_features:
                 attrs["supported_modes"] = ac_features["supported_modes"]
 
@@ -173,28 +194,9 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
             if "wind_levels" in ac_features:
                 attrs["wind_levels"] = ac_features["wind_levels"]
 
-            # 摆风模式
-            if "swing_modes" in ac_features:
-                attrs["swing_modes"] = ac_features["swing_modes"]
-
-            # 电源选项
-            if "power_values" in ac_features:
-                attrs["power_options"] = ac_features["power_values"]
-
-            # 原始按键列表(针对keys模式)
+            # 原始按键列表(针对按键型)
             if "available_keys" in ac_features:
                 attrs["raw_keys"] = ac_features["available_keys"]
-
-            # 功能完整性标识
-            attrs["feature_completeness"] = {
-                "has_temperature_range": "temp_range" in ac_features,
-                "has_mode_list": "supported_modes" in ac_features,
-                "has_wind_levels": "wind_levels" in ac_features,
-                "has_swing_modes": "swing_modes" in ac_features,
-                "parsing_method": (
-                    "ability_array" if "temp_range" in ac_features else "keys_array"
-                ),
-            }
 
         return attrs
 
@@ -251,35 +253,70 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
 
     async def _send_ac_command(self, commands: list[str], **kwargs: Any) -> None:
         """发送空调控制命令。"""
-        # 从命令和参数中构建空调控制选项
+        await self._async_run(self._async_send_ac(commands, kwargs))
+
+    async def _async_send_ac(self, commands: list[str], kwargs: dict) -> int:
+        """按空调类型下发；取能力数据的错误与下发错误走同一套映射。"""
+        # 启动时没取到能力数据的，下发前再取一次
+        if self._ac_type is None and self._idx:
+            await self._load_features()
+
+        if self._ac_type == _AC_KEYS:
+            return await self._client.async_send_ir_key(
+                agt=self._hub_id,
+                me=self._device_id,
+                category=self._category,
+                brand=self._brand,
+                keys=[self._resolve_ac_key(command) for command in commands],
+                ai="",
+                **({"idx": self._idx} if self._idx else {}),
+            )
+
+        # SendACKeys 会把整套状态发给空调，缺任何一项都不能代填
+        if any(field not in kwargs for field in _AC_STATE_FIELDS):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="ac_state_unknown",
+                translation_placeholders={"name": self._remote_name},
+            )
+
+        key = commands[0]
         ac_options = {
             "agt": self._hub_id,
             "me": self._device_id,
             "category": self._category,
             "brand": self._brand,
-            "key": commands[0],
-            "power": kwargs.get("power", 1),
-            "mode": kwargs.get("mode", 1),
-            "temp": kwargs.get("temp", 25),
-            "wind": kwargs.get("wind", 0),
-            "swing": kwargs.get("swing", 0),
+            "key": key,
+            **{field: kwargs[field] for field in _AC_STATE_FIELDS},
         }
-
-        # 添加可选参数
+        if self._idx:
+            ac_options["idx"] = self._idx
+        if key in ("temp_up", "temp_down"):
+            ac_options["key"] = "temp"
+            ac_options["keyDetail"] = key.upper()
         if "keyDetail" in kwargs:
             ac_options["keyDetail"] = kwargs["keyDetail"]
 
-        await self._async_run(
-            self._client.async_ir_control(self._device_id, ac_options)
+        return await self._client.async_ir_control(self._device_id, ac_options)
+
+    def _resolve_ac_key(self, command: str) -> str:
+        """按键型空调：遥控器自带的键名原样用，main 的老名称换成对应键名。"""
+        if command in self._available_keys:
+            return command
+        return next(
+            (
+                key
+                for key in _AC_KEY_ALIASES.get(command, ())
+                if key in self._available_keys
+            ),
+            command,
         )
 
     def _parse_ac_features(self, features: dict[str, Any]) -> list[str]:
-        """解析空调设备的功能特性。
+        """解析空调能力数据（超级碗 PDF p44-46）。
 
-        根据API返回的数据结构解析空调遥控器支持的功能：
-        - code_mode="full": 解析ability数组，获取详细功能信息
-        - code_mode="keys": 直接使用keys列表
-        - 其他情况: 不声明可用按键
+        code_mode 为 keys 的是按键型，带 keys 列表；full、power_independent、
+        power_flip 是状态型，带 ability 列表。其他情况不声明可用按键。
         """
         # API 响应边界：检查数据格式
         if not isinstance(features, dict):
@@ -290,111 +327,60 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
             )
             return []
 
-        code_mode = features.get("code_mode", "unknown")
+        code_mode = features.get("code_mode")
 
-        if code_mode == "full":
-            # 解析完整模式的ability数组
-            return self._parse_full_mode_ac(features)
-        elif code_mode == "keys":
-            # 解析按键模式的keys数组
+        if code_mode == "keys" or (code_mode is None and "keys" in features):
+            self._ac_type = _AC_KEYS
             return self._parse_keys_mode_ac(features)
-        elif "keys" in features:
-            # 无code_mode但有keys字段，按普通设备处理
-            return self._parse_keys_mode_ac(features)
-        elif "ability" in features:
-            # 无code_mode但有ability字段，按完整模式处理
-            return self._parse_full_mode_ac(features)
-        else:
-            _LOGGER.debug(
-                "遥控器 %s 收到未知格式的features，不声明可用按键: %s",
-                self._remote_name,
-                features,
-            )
-            return []
+        if code_mode in _AC_STATE_CODE_MODES or (
+            code_mode is None and "ability" in features
+        ):
+            self._ac_type = _AC_STATE
+            self._parse_ac_ability(features)
+            return list(_AC_STATE_COMMANDS)
 
-    def _parse_full_mode_ac(self, features: dict[str, Any]) -> list[str]:
-        """解析完整模式的空调功能 (code_mode="full")。
+        _LOGGER.debug(
+            "遥控器 %s 收到未知格式的features，不声明可用按键: %s",
+            self._remote_name,
+            features,
+        )
+        return []
 
-        解析ability数组中的详细功能信息，生成对应的按键列表。
+    def _parse_ac_ability(self, features: dict[str, Any]) -> None:
+        """汇总状态型空调各模式支持的温度与风量。
+
+        ability 每项是一个模式：mode 为整数，temperature、wind 为逗号分隔的字符串。
         """
-        available_keys = []
-        abilities = features.get("ability", [])
+        abilities = features.get("ability")
+        if not isinstance(abilities, list):
+            return
 
-        for ability_info in abilities:
+        modes: set[int] = set()
+        temperatures: set[int] = set()
+        winds: set[int] = set()
+        for item in abilities:
             # API 响应边界：ability 项必须是字典
-            if not isinstance(ability_info, dict):
+            if not isinstance(item, dict):
                 continue
+            if isinstance(item.get("mode"), int):
+                modes.add(item["mode"])
+            for values, field in ((temperatures, "temperature"), (winds, "wind")):
+                values.update(
+                    int(value)
+                    for value in str(item.get(field, "")).split(",")
+                    if value.strip().isdigit()
+                )
 
-            ability_name = ability_info.get("ability")
-            ability_values = ability_info.get("values", [])
-
-            if ability_name == "power":
-                # 电源控制
-                available_keys.append("power")
-                self._ac_features["power_values"] = ability_values
-
-            elif ability_name == "mode":
-                # 模式控制
-                available_keys.append("mode")
-                self._ac_features["supported_modes"] = ability_values
-                # 为支持的模式添加对应按键
-                for mode in ability_values:
-                    if mode in ["auto", "cool", "heat", "dry", "fan"]:
-                        mode_key = f"mode_{mode}"
-                        if mode_key not in available_keys:
-                            available_keys.append(mode_key)
-
-            elif ability_name == "temp":
-                # 温度控制
-                available_keys.extend(["temp_up", "temp_down"])
-                # 计算温度范围
-                try:
-                    temp_values = [int(v) for v in ability_values if str(v).isdigit()]
-                    if temp_values:
-                        self._ac_features["temp_range"] = {
-                            "min": min(temp_values),
-                            "max": max(temp_values),
-                            "values": sorted(temp_values),
-                        }
-                except (ValueError, TypeError) as e:
-                    _LOGGER.debug(
-                        "遥控器 %s 解析温度范围时出错: %s",
-                        self._remote_name,
-                        e,
-                    )
-
-            elif ability_name == "wind":
-                # 风速控制
-                available_keys.append("wind")
-                self._ac_features["wind_levels"] = ability_values
-                # 为不同风速添加具体按键
-                for level in ability_values:
-                    if str(level).lower() != "auto":  # auto已经包含在wind中
-                        wind_key = f"wind_{level}"
-                        if wind_key not in available_keys:
-                            available_keys.append(wind_key)
-
-            elif ability_name == "swing":
-                # 摆风控制
-                available_keys.append("swing")
-                self._ac_features["swing_modes"] = ability_values
-
-        # 如果没有解析到任何功能，不声明可用按键。
-        if not available_keys:
-            _LOGGER.debug(
-                "遥控器 %s 未从完整模式中解析到功能，不声明可用按键",
-                self._remote_name,
-            )
-            return []
-
-        # 去重并排序
-        return sorted(list(set(available_keys)))
+        for name, values in (
+            ("supported_modes", modes),
+            ("temperatures", temperatures),
+            ("wind_levels", winds),
+        ):
+            if values:
+                self._ac_features[name] = sorted(values)
 
     def _parse_keys_mode_ac(self, features: dict[str, Any]) -> list[str]:
-        """解析按键模式的空调功能 (code_mode="keys")。
-
-        对于code_mode为"keys"的空调，直接使用keys列表作为按键。
-        """
+        """解析按键型空调的 keys 列表。"""
         keys = features.get("keys", [])
 
         # API 响应边界：keys 必须是列表

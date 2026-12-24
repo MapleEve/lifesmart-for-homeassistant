@@ -451,6 +451,7 @@ class TestBatch14Remote:
         )
 
         ac, ac_client = self._remote(hass, category="ac")
+        ac_client.get_ir_remote_feature_async.return_value = {"ability": []}
         await ac.async_send_command(
             ["cool"], power=1, mode=2, temp=24, wind=3, swing=1, keyDetail="x"
         )
@@ -466,20 +467,16 @@ class TestBatch14Remote:
             {
                 "code_mode": "full",
                 "ability": [
-                    {"ability": "power", "values": [0, 1]},
-                    {"ability": "mode", "values": ["auto", "cool", "heat", "eco"]},
-                    {"ability": "temp", "values": ["18", "19", "bad", "30"]},
-                    {"ability": "wind", "values": ["auto", "low", "high"]},
-                    {"ability": "swing", "values": ["off", "on"]},
+                    {"mode": 1, "temperature": "18,19,bad,30", "wind": "0,1"},
                     "bad-entry",
                 ],
             }
         )
-        assert "mode_cool" in full_keys
+        assert "temp_up" in full_keys
         attrs = ac.extra_state_attributes
         assert attrs["temperature_range"] == {"min": 18, "max": 30, "unit": "℃"}
-        assert attrs["feature_completeness"]["has_mode_list"] is True
-        assert ac._parse_ac_features({"ability": []}) == []
+        assert attrs["supported_modes"] == [1]
+        assert ac._parse_ac_features({}) == []
         assert ac._parse_ac_features({"keys": "bad"}) == []
         assert ac._parse_ac_features("bad") == []
         assert ac._parse_normal_features({"keys": 7}) == ["7"]
@@ -525,7 +522,9 @@ class TestBatch14Remote:
 
         ac_client.async_ir_control.side_effect = RuntimeError("send failed")
         with pytest.raises(RuntimeError, match="send failed"):
-            await ac.async_send_command(["power"])
+            await ac.async_send_command(
+                ["power"], power=1, mode=1, temp=25, wind=0, swing=0
+            )
 
     @pytest.mark.asyncio
     async def test_remote_advertised_keys_are_only_from_ir_feature_api(

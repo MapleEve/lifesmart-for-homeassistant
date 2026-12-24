@@ -497,7 +497,7 @@ class TestBatch11RemoteSceneRuntime:
             get_ir_remote_feature_async=AsyncMock(
                 side_effect=[
                     {"keys": "POWER,VOL_UP"},
-                    {"code_mode": "keys", "keys": ["power", "temp_up"]},
+                    {"code_mode": "full", "ability": [{"mode": 1, "temperature": "26"}]},
                 ]
             ),
             async_send_ir_key=AsyncMock(return_value=0),
@@ -562,7 +562,15 @@ class TestBatch11RemoteSceneRuntime:
         await ac.async_added_to_hass()
         assert "power" in ac.extra_state_attributes["available_keys"]
         assert "feature_completeness" not in remote.extra_state_attributes
-        await ac.async_send_command(["power"], temp=26, mode=2, keyDetail={"raw": 1})
+        await ac.async_send_command(
+            ["power"],
+            power=1,
+            mode=2,
+            temp=26,
+            wind=0,
+            swing=0,
+            keyDetail={"raw": 1},
+        )
         client.async_ir_control.assert_awaited_once()
         assert client.async_ir_control.await_args.args[0] == "acdev"
         assert client.async_ir_control.await_args.args[1]["temp"] == 26
