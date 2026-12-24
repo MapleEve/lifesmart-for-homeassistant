@@ -12,6 +12,17 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
         "name": "气体感应器(燃气)",
         "category": "sensor",
         "platforms": {
+            "binary_sensor": {
+                "io_configs": {
+                    # PDF p.39：P1 的 type%2==1 为燃气超过告警门限
+                    "P1": {
+                        "description": "gas_alarm",
+                        "data_type": "alarm_status",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "gas",
+                    },
+                },
+            },
             "sensor": {
                 "io_configs": {
                     "P1": {

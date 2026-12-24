@@ -24,8 +24,7 @@ p85（附录 3.4 IEEE754 例值 1024913643 → 0.03685085102915764）、p86-p88�
   （switch.py 与 sensor.py 的 async_setup_entry、platform_detection.py:360-393），不匹配无后缀
   的精确键（EP）与带字母后缀的 IO（EPF1）；精确键先于通配符建实体，每个 IO 只建一次，
   因此 switch 为 O 与 L1，sensor 为 26 个，没有字面量 L* 实体；
-- 〔配置〕sensor 的 PMx 含小写 x，sensor.py 经 expand_wildcard_ios 退回精确匹配
-  （platform_detection.py:380-381），设备数据没有 PMx 时不出实体；
+- 〔基线〕p66 属性以接口返回为准：全部口（含 PMx 与 O）只在设备数据里有时才建实体；
 - 〔基线〕p65-p67「v值可以直接使用，若不存在v值，则需要手动转换」：IEEE754 处理器（P1、
   EE、EE1、EP、EP1）先取 v，缺 v 时 type 是浮点或缺失就按 IEEE754 解码 val，type 是其他
   类型就按附录 3.5.1 换算（p84）；v 为布尔或非有限、解码为 NaN 或无穷，都为 unknown；
@@ -1144,48 +1143,22 @@ class TestAvailability:
 
 @pytest.mark.usefixtures("sparse_entry")
 class TestSparseData:
-    """设备数据只有 EE2、EP2 与 EV2：通配符只展开存在的 IO，PMx 不出实体，缺的精确键
-    为 unknown 且保持可用；数据里没有 Lx，switch 只有 O。"""
+    """设备数据只有 EE2、EP2 与 EV2：只为上报的 IO 建实体，没有上报的精确键与 O 都
+    不建。"""
 
-    async def test_x1_wildcards_expand_only_present_ios(
+    async def test_x1_only_reported_ios_get_entities(
         self, hass: HomeAssistant, sparse_device: dict[str, Any]
     ):
-        """X1 sensor 恰为 19 个精确键（不含 PMx）加展开的 EE2、EP2、EV2 共 22 个；
-        EE1、EP1、EPF1、EF1、EI1、EV1 与 PMx 都没有实体；switch 只有 O（没有 L*，数据
-        里没有 Lx 也没有 L1）。
+        """X1 实体恰为展开的 EE2、EP2、EV2 三个 sensor，没有 switch。
 
-        〔基线〕p66-p67 Lx、EEx、EPx、EVx 的 x 取值为数字；〔配置〕EE*、EP*、EV* 按数据
-        展开出 EE2、EP2、EV2，EPF*、EF*、EI* 没有数据则不展开；PMx 含小写 x，数据里
-        没有就不出实体（sensor.py 的 async_setup_entry）。
+        〔基线〕p66 属性集合与实际接入的设备有关，以接口返回为准；p66-p67 EEx、EPx、
+        EVx 的 x 取值为数字。
         """
-        registry = er.async_get(hass)
-        exact = [
-            io_key
-            for me, io_key, *_ in SENSOR_META
-            if me == RS485 and io_key not in EXPANDED_KEYS and io_key != "PMx"
-        ]
-        expected = {
+        assert _registry_entities(hass, sparse_device) == {
             (SENSOR_DOMAIN, _unique_id(sparse_device, io_key))
-            for io_key in [*exact, "EE2", "EP2", "EV2"]
-        } | {(SWITCH_DOMAIN, _unique_id(sparse_device, "O"))}
-
-        assert len(exact) == 19
-        assert _registry_entities(hass, sparse_device) == expected
-        assert _switch_keys(hass, sparse_device) == {"O"}
-        for io_key in [*EXPANDED_KEYS, "PMx"]:
-            assert (
-                registry.async_get_entity_id(
-                    SENSOR_DOMAIN, DOMAIN, _unique_id(sparse_device, io_key)
-                )
-                is None
-            )
-        for io_key in ("L1", "L*"):
-            assert (
-                registry.async_get_entity_id(
-                    SWITCH_DOMAIN, DOMAIN, _unique_id(sparse_device, io_key)
-                )
-                is None
-            )
+            for io_key in ("EE2", "EP2", "EV2")
+        }
+        assert _switch_keys(hass, sparse_device) == set()
 
     async def test_x2_expanded_sensors_read_their_data(
         self, hass: HomeAssistant, sparse_device: dict[str, Any]
@@ -1211,22 +1184,41 @@ class TestSparseData:
         assert _state(hass, ev2).attributes.get("device_class") == "voltage"
         assert _state(hass, ev2).attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "V"
 
-    async def test_x3_missing_exact_ios_are_unknown_and_available(
+    async def test_x3_names_use_pdf_io_names_with_index(
         self, hass: HomeAssistant, sparse_device: dict[str, Any]
     ):
-        """X3 数据里没有的精确键（19 个 sensor 与 switch O）都是 unknown，不是
-        unavailable。
-
-        〔配置〕设备在表中而 IO 缺失，状态为未知，实体保持可用。
-        """
-        exact = [
-            io_key
-            for me, io_key, *_ in SENSOR_META
-            if me == RS485 and io_key not in EXPANDED_KEYS and io_key != "PMx"
-        ]
-
-        for io_key in exact:
+        """X3 接口没有给 IO 名称时用 p66-p67 的 IO 名称加序号。〔配置〕英文译名。"""
+        for io_key, name in (
+            ("EE2", "Energy 2"),
+            ("EP2", "Power 2"),
+            ("EV2", "Voltage 2"),
+        ):
             entity_id = _entity_id(hass, SENSOR_DOMAIN, sparse_device, io_key)
-            assert _state(hass, entity_id).state == STATE_UNKNOWN
-        entity_id = _entity_id(hass, SWITCH_DOMAIN, sparse_device, "O")
-        assert _state(hass, entity_id).state == STATE_UNKNOWN
+            assert _state(hass, entity_id).name.endswith(name)
+
+
+@pytest.mark.usefixtures("sparse_entry")
+class TestPdfSampleData:
+    """p87 范例载荷：H2SPPM、PM、TVOC 三个口。"""
+
+    @pytest.fixture
+    def sparse_device(self) -> dict[str, Any]:
+        device = create_controller_v_485_p()
+        device["data"] = {
+            "H2SPPM": {"type": 10, "val": 5, "v": 0.05},
+            "PM": {"type": 94, "val": 26, "v": 26},
+            "TVOC": {"type": 10, "val": 23, "v": 0.23},
+        }
+        return device
+
+    async def test_y1_three_sensors_and_no_switch(
+        self, hass: HomeAssistant, sparse_device: dict[str, Any]
+    ):
+        """Y1 恰好 3 个 sensor、0 个 switch，状态取 v。〔基线〕p66、p87。"""
+        assert _registry_entities(hass, sparse_device) == {
+            (SENSOR_DOMAIN, _unique_id(sparse_device, io_key))
+            for io_key in ("H2SPPM", "PM", "TVOC")
+        }
+        for io_key, expected in (("H2SPPM", 0.05), ("PM", 26.0), ("TVOC", 0.23)):
+            entity_id = _entity_id(hass, SENSOR_DOMAIN, sparse_device, io_key)
+            _assert_state_matches(hass, entity_id, expected)

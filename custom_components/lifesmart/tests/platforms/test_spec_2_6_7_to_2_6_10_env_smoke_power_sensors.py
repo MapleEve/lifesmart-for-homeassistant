@@ -83,6 +83,8 @@ SPEC_ENTITIES: dict[str, tuple[tuple[str, str], ...]] = {
     "SL_P_A": (
         (BINARY_SENSOR_DOMAIN, "P1"),
         (SENSOR_DOMAIN, "P2"),
+        # 电池电压，默认停用但已注册
+        (SENSOR_DOMAIN, "P2_battery_voltage"),
     ),
     "SL_SC_CA": (
         (SENSOR_DOMAIN, "P1"),
@@ -140,9 +142,9 @@ BATTERY_KEY_CASES = [case[:2] for case in V_CASES if case[2] == "battery"]
 # 数值型直取 val 的 sensor (devtype, IO 键, 设备类, 单位, 工厂 val)。〔基线〕p40 P6 与
 # p42 P5 为 USB 供电电压原始值，p40 EPA 为平均功率；设备类、单位与状态类〔配置〕。
 N_CASES = [
-    ("SL_SC_CQ", "P6", "voltage", "V", 420),
+    ("SL_SC_CQ", "P6", None, None, 420),
     ("ELIQ_EM", "EPA", "power", "W", 350),
-    ("SL_SC_CA", "P5", "voltage", "V", 500),
+    ("SL_SC_CA", "P5", None, None, 500),
 ]
 N_KEY_CASES = [case[:2] for case in N_CASES]
 N_IDS = ["sl-sc-cq-p6", "eliq-em-epa", "sl-sc-ca-p5"]
@@ -238,6 +240,12 @@ async def _refresh_with_table(
     get_attached_hub(entry).get_devices.return_value = devices
     async_dispatcher_send(hass, refresh_signal(entry.entry_id))
     await hass.async_block_till_done()
+
+
+async def _unpower(hass: HomeAssistant, device: dict[str, Any]) -> None:
+    """SL_SC_CQ 工厂 P6=420 表示 USB 供电在工作，测 P5 电量前先推送未供电。"""
+    if device["devtype"] == "SL_SC_CQ":
+        await _push_entity_update(hass, device, "P6", {"val": 0})
 
 
 def _set_ios(devtype: str, io_map: dict[str, dict[str, Any]]):
@@ -374,6 +382,7 @@ class TestEnvSmokePowerVField:
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
+        await _unpower(hass, device)
         entity = _entity_object(hass, SENSOR_DOMAIN, entity_id)
         description = entity.entity_description
         attributes = _state(hass, entity_id).attributes
@@ -404,6 +413,7 @@ class TestEnvSmokePowerVField:
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
+        await _unpower(hass, device)
         await _push_entity_update(
             hass, device, io_key, {"type": 0, "val": 3900, "v": 50}
         )
@@ -515,6 +525,7 @@ class TestEnvSmokePowerVField:
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
+        await _unpower(hass, device)
 
         await _push_entity_update(hass, device, io_key, io_data)
 
@@ -615,6 +626,7 @@ class TestEnvSmokePowerVField:
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
+        await _unpower(hass, device)
         await _push_entity_update(hass, device, io_key, {"type": 0, "v": 50})
         assert _float_state(hass, entity_id) == 50
 
@@ -643,15 +655,17 @@ class TestEnvSmokePowerVField:
             case[2] for case in V_CASES if case[:2] == (devtype, io_key)
         )
 
+        powered_off = {"P6": {"val": 0}} if devtype == "SL_SC_CQ" else {}
+
         await _global_refresh_with_replaced_table(
             hass,
             entry,
-            _set_ios(devtype, {io_key: {"type": 0, "val": 3000, "v": 42}}),
+            _set_ios(devtype, powered_off | {io_key: {"type": 0, "val": 3000, "v": 42}}),
         )
         assert _float_state(hass, entity_id) == 42
 
         await _global_refresh_with_replaced_table(
-            hass, entry, _set_ios(devtype, {io_key: {"type": 0, "val": 3000}})
+            hass, entry, _set_ios(devtype, powered_off | {io_key: {"type": 0, "val": 3000}})
         )
         if device_class == "battery":
             assert _state(hass, entity_id).state == STATE_UNKNOWN
@@ -1103,6 +1117,8 @@ class TestEnvSmokePowerAvailability:
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, domain, device, io_key)
+        if io_key == "P5":
+            await _unpower(hass, device)
         await _global_refresh_with_replaced_table(hass, entry, _drop_device(devtype))
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
@@ -1142,3 +1158,59 @@ class TestEnvSmokePowerAvailability:
 
         await _refresh_with_table(hass, entry, devices)
         assert _state(hass, entity_id).state == initial
+
+
+# ============================================================================
+# === USB 供电与 SL_P_A 电池电压 ===
+# ============================================================================
+
+
+@pytest.mark.usefixtures("setup_integration_sensors_2_6_7_to_2_7")
+class TestCqUsbPower:
+    """SL_SC_CQ 的 P6：val 大于 430 已充满；USB 供电在工作时忽略电量 P5。"""
+
+    async def test_q1_usb_power_and_fully_charged(
+        self, hass: HomeAssistant, devices: list[dict[str, Any]]
+    ):
+        """Q1 P6 大于 0 时 P5 未知，为 0 时按 v 显示；大于 430 属性标明已充满。
+
+        〔基线〕p40；P6>0 的供电判定按 p42 同名口推断〔推论〕。
+        """
+        device = _find_device(devices, "SL_SC_CQ")
+        battery = _entity_id(hass, SENSOR_DOMAIN, device, "P5")
+        usb = _entity_id(hass, SENSOR_DOMAIN, device, "P6")
+        assert _state(hass, battery).state == STATE_UNKNOWN
+        assert _state(hass, usb).attributes["fully_charged"] is False
+
+        await _push_entity_update(hass, device, "P6", {"val": 431})
+        assert _float_state(hass, usb) == 431
+        assert ATTR_UNIT_OF_MEASUREMENT not in _state(hass, usb).attributes
+        assert _state(hass, usb).attributes["fully_charged"] is True
+        assert _state(hass, battery).state == STATE_UNKNOWN
+
+        await _push_entity_update(hass, device, "P6", {"val": 0})
+        assert _float_state(hass, battery) == 85
+
+
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default", "setup_integration_sensors_2_6_7_to_2_7"
+)
+class TestSmokeBatteryVoltage:
+    """SL_P_A 的 P2：9V 电池的实际电压是 (val/100)*3。"""
+
+    async def test_w1_voltage_from_val(
+        self, hass: HomeAssistant, devices: list[dict[str, Any]]
+    ):
+        """W1 按 val 换算伏特；val 不是整数或数据无效时未知。〔基线〕p41。"""
+        device = _find_device(devices, SMOKE_DEVTYPE)
+        entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P2_battery_voltage")
+
+        await _push_entity_update(hass, device, "P2", {"val": 319, "v": 100})
+        assert _float_state(hass, entity_id) == 9.57
+        attributes = _state(hass, entity_id).attributes
+        assert attributes["device_class"] == "voltage"
+        assert attributes[ATTR_UNIT_OF_MEASUREMENT] == "V"
+
+        for io_data in ({"val": "bad"}, {"type": 0x1E, "val": 319}, {}):
+            await _push_entity_update(hass, device, "P2", io_data)
+            assert _state(hass, entity_id).state == STATE_UNKNOWN

@@ -169,8 +169,21 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                 "P2": _switch_io(),
                 "P3": _switch_io(),
             },
+            # PDF p.74：P5 用 val&0xFF 表示设备种类；没有 P5 的面板不建实体
             "sensor": {
-                "P5": _device_type_io(),
+                "P5": {
+                    **_device_type_io(),
+                    "only_if_reported": True,
+                    "bit_mask": 0xFF,
+                    "device_class": "enum",
+                    "value_map": {
+                        1: "switch_panel",
+                        2: "poe_panel",
+                        3: "thermostat_panel",
+                        6: "thermostat_panel",
+                    },
+                    "translation_key": "panel_type",
+                },
             },
         },
         "climate_mode": {

@@ -383,6 +383,95 @@
           "high": "High",
           "auto": "Auto"
         }
+      },
+      "battery_voltage": {
+        "name": "Battery voltage (invalid on 12 V supply)"
+      },
+      "panel_type": {
+        "name": "Panel type",
+        "state": {
+          "switch_panel": "Switch panel",
+          "poe_panel": "PoE panel",
+          "thermostat_panel": "Thermostat panel"
+        }
+      },
+      "rs485_value": {
+        "name": "Value"
+      },
+      "rs485_energy": {
+        "name": "Energy"
+      },
+      "rs485_energy_indexed": {
+        "name": "Energy {index}"
+      },
+      "rs485_power": {
+        "name": "Power"
+      },
+      "rs485_power_indexed": {
+        "name": "Power {index}"
+      },
+      "rs485_power_factor": {
+        "name": "Power factor"
+      },
+      "rs485_power_factor_indexed": {
+        "name": "Power factor {index}"
+      },
+      "rs485_frequency": {
+        "name": "AC frequency"
+      },
+      "rs485_frequency_indexed": {
+        "name": "AC frequency {index}"
+      },
+      "rs485_current": {
+        "name": "Current"
+      },
+      "rs485_current_indexed": {
+        "name": "Current {index}"
+      },
+      "rs485_voltage": {
+        "name": "Voltage"
+      },
+      "rs485_voltage_indexed": {
+        "name": "Voltage {index}"
+      },
+      "rs485_temperature": {
+        "name": "Temperature"
+      },
+      "rs485_humidity": {
+        "name": "Humidity"
+      },
+      "rs485_pm25": {
+        "name": "PM2.5"
+      },
+      "rs485_pm10": {
+        "name": "PM10"
+      },
+      "rs485_co": {
+        "name": "Carbon monoxide"
+      },
+      "rs485_co2": {
+        "name": "Carbon dioxide"
+      },
+      "rs485_ch2o": {
+        "name": "Formaldehyde"
+      },
+      "rs485_o2": {
+        "name": "Oxygen"
+      },
+      "rs485_nh3": {
+        "name": "Ammonia"
+      },
+      "rs485_h2s": {
+        "name": "Hydrogen sulfide"
+      },
+      "rs485_tvoc": {
+        "name": "TVOC"
+      },
+      "rs485_noise": {
+        "name": "Noise"
+      },
+      "rs485_smoke": {
+        "name": "Smoke"
       }
     },
     "switch": {

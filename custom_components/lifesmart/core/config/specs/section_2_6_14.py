@@ -14,11 +14,18 @@ from .command_types import (
 
 DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_DF_SR": {
-        "name": "云防室内警铃",
+        "name": "云防室内警铃（DEFED Indoor Siren）",
         "category": "siren",
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
+                    # PDF p.44：V 的 type%2==1 为低电报警
+                    "V": {
+                        "description": "low_battery",
+                        "data_type": "alarm_status",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "battery",
+                    },
                     "SR": {
                         "description": "siren_playing",
                         "data_type": "alarm_status",

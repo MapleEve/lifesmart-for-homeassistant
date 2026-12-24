@@ -15,9 +15,20 @@ from .command_types import (
 
 DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_SC_CN": {
-        "name": "噪音感应器",
+        "name": "噪音感应器(Noise Sensor)",
         "category": "sensor",
         "platforms": {
+            "binary_sensor": {
+                "io_configs": {
+                    # PDF p.45：P1 的 type%2==1 为噪音超过告警门限
+                    "P1": {
+                        "description": "noise_alarm",
+                        "data_type": "alarm_status",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "problem",
+                    },
+                },
+            },
             "sensor": {
                 "io_configs": {
                     "P1": {

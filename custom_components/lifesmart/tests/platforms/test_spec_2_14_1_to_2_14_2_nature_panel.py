@@ -198,7 +198,7 @@ BINARY_INITIAL = {
     (CLIMATE_6, "P3"): STATE_ON,
 }
 SWITCH_INITIAL = {"P1": STATE_ON, "P2": STATE_OFF, "P3": STATE_ON}
-SWITCH_P5_INITIAL = "513"
+SWITCH_P5_INITIAL = "switch_panel"
 
 POWER_ON = {"type": TYPE_ON, "val": 1}
 
@@ -445,7 +445,7 @@ AVAIL_PUSH: dict[tuple[str, str, str | None], tuple[str, dict[str, Any], Any]] =
     (SWITCH_1, SWITCH_DOMAIN, "P1"): ("P1", {"type": TYPE_OFF, "val": 0}, STATE_OFF),
     (SWITCH_1, SWITCH_DOMAIN, "P2"): ("P2", POWER_ON, STATE_ON),
     (SWITCH_1, SWITCH_DOMAIN, "P3"): ("P3", {"type": TYPE_OFF, "val": 0}, STATE_OFF),
-    (SWITCH_1, SENSOR_DOMAIN, "P5"): ("P5", {"val": 3}, "3"),
+    (SWITCH_1, SENSOR_DOMAIN, "P5"): ("P5", {"val": 3}, "thermostat_panel"),
 }
 AVAIL_PUSH_CASES = [(*case, *AVAIL_PUSH[case]) for case in ENTITY_CASES]
 
@@ -490,7 +490,7 @@ REFRESHED_STATES: dict[tuple[str, str, str | None], Any] = {
     (SWITCH_1, SWITCH_DOMAIN, "P1"): STATE_OFF,
     (SWITCH_1, SWITCH_DOMAIN, "P2"): STATE_ON,
     (SWITCH_1, SWITCH_DOMAIN, "P3"): STATE_OFF,
-    (SWITCH_1, SENSOR_DOMAIN, "P5"): "769",
+    (SWITCH_1, SENSOR_DOMAIN, "P5"): "switch_panel",
 }
 
 
@@ -1021,10 +1021,10 @@ class TestDeviceLevel:
     async def test_g7_p5_sensor_description_and_initial_state(
         self, hass: HomeAssistant, devices: list[dict[str, Any]]
     ):
-        """G7 sensor P5（设备种类）：key P5、处理器 direct_value，没有设备类、单位与
-        状态类；初始 val 为 0x0201 → 原样显示 "513"。
+        """G7 sensor P5（设备种类）：key P5、枚举设备类，没有单位与状态类；初始 val 为
+        0x0201，取低 8 位 1 → 开关面板。
 
-        〔基线〕p72 P5 设备种类的 val 为原始值；设备类、单位与状态类为空〔配置〕。
+        〔基线〕p74 val&0xFF 指示设备种类；选项名〔配置〕。
         """
         device = _find_device(devices, SWITCH_1)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P5")
@@ -1032,7 +1032,7 @@ class TestDeviceLevel:
 
         assert description.key == "P5"
         assert description.ios["P5"].processor_type == "direct_value"
-        assert description.device_class is None
+        assert description.device_class == "enum"
         assert description.native_unit_of_measurement is None
         assert description.state_class is None
         assert _state(hass, entity_id).state == SWITCH_P5_INITIAL
@@ -2570,8 +2570,14 @@ class TestSwitchMode:
 
     @pytest.mark.parametrize(
         ("val", "expected"),
-        [(1, "1"), (3, "3"), (0, "0"), (0x0301, "769")],
-        ids=["val-1", "val-3", "val-0", "val-0x0301"],
+        [
+            (1, "switch_panel"),
+            (2, "poe_panel"),
+            (6, "thermostat_panel"),
+            (0, STATE_UNKNOWN),
+            (0x0301, "switch_panel"),
+        ],
+        ids=["val-1", "val-2", "val-6", "val-0", "val-0x0301"],
     )
     async def test_w5_p5_entity_update_shows_raw_value(
         self,
@@ -2599,7 +2605,7 @@ class TestSwitchMode:
     async def test_w6_p5_global_refresh_and_missing_io(
         self, hass: HomeAssistant, entry: ConfigEntry, devices: list[dict[str, Any]]
     ):
-        """W6 全局刷新：P5 改为 val 0x0301 → "769"；去掉 P5 → unknown（不是
+        """W6 全局刷新：P5 改为 val 0x0301 → 开关面板；去掉 P5 → unknown（不是
         unavailable）；换回原表 → 回到 "513"。装载时交给 hub 的设备列表不变。
 
         〔基线〕p72 P5；缺 IO 为未知〔配置〕。
@@ -2610,7 +2616,7 @@ class TestSwitchMode:
         await _global_refresh_with_replaced_table(
             hass, entry, _set_ios(SWITCH_1, {"P5": {"val": 0x0301}})
         )
-        assert _state(hass, entity_id).state == "769"
+        assert _state(hass, entity_id).state == "switch_panel"
         await _global_refresh_with_replaced_table(
             hass, entry, _drop_ios(SWITCH_1, ("P5",))
         )

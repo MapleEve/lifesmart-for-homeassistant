@@ -58,14 +58,21 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
             },
             "sensor": {
                 "io_configs": {
-                    "P3": _battery_io(),
+                    # PDF p.37：USB 供电在工作时忽略 P3。判定条件 P4>0 是按
+                    # p.42 同名口推断的，本表没有给阈值
+                    "P3": {**_battery_io(), "unknown_when_powered": "P4"},
+                    # PDF p.37：val 是原始电压值，倍数没有给出，不标单位；
+                    # 大于 430 为已充满
                     "P4": {
                         "description": "electric",
                         "data_type": "voltage",
                         "processor_type": "direct_value",
-                        "device_class": "voltage",
-                        "unit_of_measurement": "V",
                         "state_class": "measurement",
+                        "attribute_generator": "val_above_attributes",
+                        "attribute_config": {
+                            "attribute": "fully_charged",
+                            "threshold": 430,
+                        },
                     },
                 },
             },

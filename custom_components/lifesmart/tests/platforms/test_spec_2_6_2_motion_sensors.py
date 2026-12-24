@@ -194,6 +194,12 @@ async def _refresh_with_table(
     await hass.async_block_till_done()
 
 
+async def _unpower(hass: HomeAssistant, device: dict[str, Any]) -> None:
+    """SL_SC_CM 工厂 P4=420 表示 USB 供电在工作，测 P3 电量前先推送未供电。"""
+    if device["devtype"] == CM_DEVTYPE:
+        await _push_entity_update(hass, device, "P4", {"val": 0})
+
+
 def _set_ios(devtype: str, io_map: dict[str, dict[str, Any]]):
     """返回 mutate 函数：把新表中目标设备的若干 IO 整个替换为 io_map 给的值。"""
 
@@ -461,6 +467,7 @@ class TestMotionBattery:
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
+        await _unpower(hass, device)
         entity = _entity_object(hass, SENSOR_DOMAIN, entity_id)
         description = entity.entity_description
         attributes = _state(hass, entity_id).attributes
@@ -491,6 +498,7 @@ class TestMotionBattery:
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
+        await _unpower(hass, device)
         await _push_entity_update(
             hass, device, io_key, {"type": 0, "val": 3900, "v": 50}
         )
@@ -529,6 +537,7 @@ class TestMotionBattery:
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
+        await _unpower(hass, device)
 
         await _push_entity_update(hass, device, io_key, io_data)
 
@@ -552,6 +561,7 @@ class TestMotionBattery:
         unknown。〔附录〕3.5.1：type=0x1E 为无效数据，用来表示异常。"""
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
+        await _unpower(hass, device)
 
         await _push_entity_update(hass, device, io_key, io_data)
 
@@ -575,15 +585,17 @@ class TestMotionBattery:
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
         factory_v = device["data"][io_key]["v"]
 
+        powered_off = {"P4": {"val": 0}} if devtype == CM_DEVTYPE else {}
+
         await _global_refresh_with_replaced_table(
             hass,
             entry,
-            _set_ios(devtype, {io_key: {"type": 0, "val": 3000, "v": 42}}),
+            _set_ios(devtype, powered_off | {io_key: {"type": 0, "val": 3000, "v": 42}}),
         )
         assert _float_state(hass, entity_id) == 42
 
         await _global_refresh_with_replaced_table(
-            hass, entry, _set_ios(devtype, {io_key: {"type": 0, "val": 3000}})
+            hass, entry, _set_ios(devtype, powered_off | {io_key: {"type": 0, "val": 3000}})
         )
         assert _state(hass, entity_id).state == STATE_UNKNOWN
         assert device["data"][io_key]["v"] == factory_v
@@ -601,10 +613,10 @@ class TestCmUsbVoltage:
     async def test_u1_description_and_initial_value(
         self, hass: HomeAssistant, devices: list[dict[str, Any]]
     ):
-        """U1 实体描述：key P4、device_class voltage、单位 V、state_class
-        measurement、处理器 direct_value；初始：工厂 val 420 → 420。
+        """U1 实体描述：key P4、无设备类与单位、state_class measurement、处理器
+        direct_value；初始：工厂 val 420 → 420，未充满。
 
-        〔基线〕p37 val 表示原始电压值；设备类、单位与状态类〔配置〕。
+        〔基线〕p37 val 表示原始电压值（倍数没有给出），大于 430 表明已充满。
         """
         device = _find_device(devices, CM_DEVTYPE)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P4")
@@ -613,20 +625,23 @@ class TestCmUsbVoltage:
         attributes = _state(hass, entity_id).attributes
 
         assert description.key == "P4"
-        assert description.device_class == "voltage"
-        assert description.native_unit_of_measurement == "V"
+        assert description.device_class is None
+        assert description.native_unit_of_measurement is None
         assert description.state_class == "measurement"
         assert description.ios["P4"].processor_type == "direct_value"
         assert _float_state(hass, entity_id) == 420
-        assert attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "V"
-        assert attributes.get("device_class") == "voltage"
+        assert ATTR_UNIT_OF_MEASUREMENT not in attributes
+        assert "device_class" not in attributes
+        assert attributes["fully_charged"] is False
         assert attributes.get("state_class") == "measurement"
 
-    @pytest.mark.parametrize("val", [420, 431, 0], ids=["val-420", "val-431", "val-0"])
+    @pytest.mark.parametrize(
+        "val", [420, 430, 431, 0], ids=["val-420", "val-430", "val-431", "val-0"]
+    )
     async def test_u2_entity_update(
         self, hass: HomeAssistant, devices: list[dict[str, Any]], val: int
     ):
-        """U2 逐实体信号 P4 {val}：状态等于 val（420、431 与 0 都是有效读数）。
+        """U2 逐实体信号 P4 {val}：状态等于 val，val 大于 430 时属性标明已充满。
 
         先推送 100 使状态不同于期望。〔基线〕p37 val 为原始电压值，大于 430 表明电已
         经充满；本集成不换算，直接透传〔推论〕。
@@ -639,6 +654,7 @@ class TestCmUsbVoltage:
         await _push_entity_update(hass, device, "P4", {"val": val})
 
         assert _float_state(hass, entity_id) == val
+        assert _state(hass, entity_id).attributes["fully_charged"] is (val > 430)
 
     @pytest.mark.parametrize(
         "io_data",
@@ -664,6 +680,7 @@ class TestCmUsbVoltage:
         await _push_entity_update(hass, device, "P4", io_data)
 
         assert _state(hass, entity_id).state == STATE_UNKNOWN
+        assert "fully_charged" not in _state(hass, entity_id).attributes
 
     async def test_u4_global_refresh_reads_replaced_hub_table(
         self, hass: HomeAssistant, entry: ConfigEntry, devices: list[dict[str, Any]]
@@ -679,6 +696,27 @@ class TestCmUsbVoltage:
 
         assert _float_state(hass, entity_id) == 431
         assert device["data"]["P4"]["val"] == 420
+
+    async def test_u5_usb_power_makes_battery_unknown(
+        self, hass: HomeAssistant, devices: list[dict[str, Any]]
+    ):
+        """U5 P4 大于 0（USB 供电在工作）时 P3 电量未知；P4 为 0 或无效数据时按 P3
+        的 v 显示。
+
+        〔基线〕p37 供电在工作时忽略 P3；P4>0 的判定条件按 p42 同名口推断〔推论〕。
+        """
+        device = _find_device(devices, CM_DEVTYPE)
+        battery = _entity_id(hass, SENSOR_DOMAIN, device, "P3")
+        assert _state(hass, battery).state == STATE_UNKNOWN
+
+        await _push_entity_update(hass, device, "P4", {"val": 0})
+        assert _float_state(hass, battery) == 75
+
+        await _push_entity_update(hass, device, "P4", {"val": 1})
+        assert _state(hass, battery).state == STATE_UNKNOWN
+
+        await _push_entity_update(hass, device, "P4", {"type": 0x1E, "val": 431})
+        assert _float_state(hass, battery) == 75
 
 
 # ============================================================================
@@ -893,6 +931,8 @@ class TestMotionAvailability:
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, domain, device, io_key)
+        if io_key == "P3":
+            await _unpower(hass, device)
         await _global_refresh_with_replaced_table(hass, entry, _drop_device(devtype))
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 

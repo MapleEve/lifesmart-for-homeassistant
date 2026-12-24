@@ -16,6 +16,17 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
         "name": "气体感应器(甲醛)",
         "category": "sensor",
         "platforms": {
+            "binary_sensor": {
+                "io_configs": {
+                    # PDF p.38：P1 的 type%2==1 为甲醛超过告警门限
+                    "P1": {
+                        "description": "formaldehyde_alarm",
+                        "data_type": "alarm_status",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "problem",
+                    },
+                },
+            },
             "sensor": {
                 "io_configs": {
                     "P1": {

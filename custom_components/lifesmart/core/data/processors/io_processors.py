@@ -27,6 +27,7 @@ from ...const import (
     UNLOCK_METHOD,
 )
 from ...log_redaction import get_logger
+from ..conversion import is_invalid_io_type, normalize_io_type
 
 _LOGGER = get_logger(__name__)
 
@@ -77,6 +78,26 @@ class RawValueAttributeGenerator(AttributeGenerator):
 
     def get_generator_type(self) -> str:
         return "raw_value_attributes"
+
+
+class ValAboveAttributeGenerator(AttributeGenerator):
+    """val 超过阈值的布尔属性；val 不是整数或数据无效时不给属性。"""
+
+    def generate_attributes(
+        self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
+    ) -> dict[str, Any]:
+        """按 attribute_config 的 attribute 与 threshold 生成属性。"""
+        attr_config = io_config["attribute_config"]
+        val = raw_data.get("val")
+        io_type = normalize_io_type(raw_data.get("type"))
+        if type(val) is not int or (
+            io_type is not None and is_invalid_io_type(io_type)
+        ):
+            return {}
+        return {attr_config["attribute"]: val > attr_config["threshold"]}
+
+    def get_generator_type(self) -> str:
+        return "val_above_attributes"
 
 
 class DoorLockAttributeGenerator(AttributeGenerator):
@@ -211,6 +232,7 @@ class AttributeGeneratorRegistry:
         generators = [
             DefaultAttributeGenerator(),
             RawValueAttributeGenerator(),
+            ValAboveAttributeGenerator(),
             DoorLockAttributeGenerator(),
             DoorLockAlarmAttributeGenerator(),
             WaterSensorAttributeGenerator(),
