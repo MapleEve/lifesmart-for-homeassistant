@@ -125,6 +125,8 @@ async def async_setup_entry(
                 if expanded_io in seen_ios:
                     continue
                 seen_ios.add(expanded_io)
+                if io_config.get("only_if_reported") and expanded_io not in device_data:
+                    continue
                 switches.append(
                     LifeSmartSwitch(
                         config_entry,

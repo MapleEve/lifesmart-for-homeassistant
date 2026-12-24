@@ -313,8 +313,10 @@ def test_production_platform_io_processor_type_migration_ledger_is_exact():
     # V_IND_S 增加开关 L*，+1，以上合计 730
     # PDF p62-65 通用控制器 +55：P1 传感器换成 6 个配置实体（工作模式、点动或保持、
     # 3 个延迟关闭使能、延迟秒数），根级与每个模式各一份，另加模式 12、14 的保留模式：
-    # SL_P 25 → 51、SL_JEMA 37 → 66
-    assert scanned == 785
+    # SL_P 25 → 51、SL_JEMA 37 → 66，合计 785
+    # 告警二元传感器 +7：p38-39、p45 的超限 P1（SL_SC_CH、SL_SC_CP、SL_SC_CN），
+    # p43-45 的低电 V（SL_DF_GG、SL_DF_MM、SL_DF_SR、SL_DF_BB）
+    assert scanned == 792
     assert missing == EXPECTED_PLATFORM_IO_PROCESSOR_TYPE_MISSING
     assert pending_registry_types == PENDING_PROCESSOR_REGISTRY_TYPES
 

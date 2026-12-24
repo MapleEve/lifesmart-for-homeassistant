@@ -7,11 +7,18 @@ from typing import Any, Final
 
 DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_DF_MM": {
-        "name": "云防动态感应器",
+        "name": "云防动态感应器（DEFED Motion）",
         "category": "sensor",
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
+                    # PDF p.43：V 的 type%2==1 为低电报警
+                    "V": {
+                        "description": "low_battery",
+                        "data_type": "alarm_status",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "battery",
+                    },
                     "M": {
                         "description": "motion",
                         "data_type": "motion_status",

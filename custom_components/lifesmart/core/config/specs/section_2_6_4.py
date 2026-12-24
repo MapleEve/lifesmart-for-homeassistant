@@ -28,7 +28,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "description": "electric",
                         "data_type": "generic_value",
                         "processor_type": "direct_value",
-                        "unit_of_measurement": "μS/cm",
                         "state_class": "measurement",
                     },
                     "V": {

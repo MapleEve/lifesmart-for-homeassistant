@@ -12,6 +12,13 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
+                    # PDF p.43：V 的 type%2==1 为低电报警
+                    "V": {
+                        "description": "low_battery",
+                        "data_type": "alarm_status",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "battery",
+                    },
                     "A": {
                         "description": "current_state",
                         "data_type": "binary_sensor",

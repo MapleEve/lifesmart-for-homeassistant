@@ -44,7 +44,10 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "unit_of_measurement": "mg/m³",
                         "state_class": "measurement",
                     },
+                    # PDF p.40：USB 供电在工作时忽略电量（原文写成 P3，本表电量是
+                    # P5）。判定条件 P6>0 是按 p.42 同名口推断的
                     "P5": {
+                        "unknown_when_powered": "P6",
                         "description": "energy",
                         "data_type": "battery",
                         "processor_type": "battery_percentage",
@@ -52,13 +55,18 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
                     },
+                    # PDF p.40：val 是原始电压值，倍数没有给出，不标单位；
+                    # 大于 430 为已充满
                     "P6": {
                         "description": "usb_voltage",
                         "data_type": "voltage",
                         "processor_type": "direct_value",
-                        "device_class": "voltage",
-                        "unit_of_measurement": "V",
                         "state_class": "measurement",
+                        "attribute_generator": "val_above_attributes",
+                        "attribute_config": {
+                            "attribute": "fully_charged",
+                            "threshold": 430,
+                        },
                     },
                 },
             },

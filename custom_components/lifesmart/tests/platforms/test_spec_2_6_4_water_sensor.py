@@ -18,7 +18,7 @@
   装载时交给 hub 的设备列表（夹具对象）保持不动；
 - WA 同时映射为 binary_sensor（有水无水）与 sensor（导电率），两个实体的 unique_id
   相同、域不同，逐实体信号会同时刷新两者；
-- 导电率单位用希腊字母 μ（U+03BC）写作转义，避免与微符号 U+00B5 混淆。
+- 导电率 PDF p38 没有给单位与换算，实体不带单位。
 """
 
 from __future__ import annotations
@@ -66,9 +66,6 @@ SPEC_ENTITIES: tuple[tuple[str, str], ...] = (
     (SENSOR_DOMAIN, "WA"),
     (SENSOR_DOMAIN, "V"),
 )
-
-# 导电率单位 μS/cm，μ 为希腊字母 U+03BC。〔配置〕B7-1 R2 修正的 HA 标准字符。
-CONDUCTIVITY_UNIT = "\u03bcS/cm"
 
 
 # ============================================================================
@@ -421,7 +418,7 @@ class TestWaterConductivity:
     async def test_c1_description_and_initial_value(
         self, hass: HomeAssistant, device: dict[str, Any]
     ):
-        """C1 实体描述：key WA、无设备类、单位 μS/cm（μ 为希腊字母 U+03BC）、
+        """C1 实体描述：key WA、无设备类、无单位（PDF p38 没有给出）、
         state_class measurement、处理器 direct_value；初始：工厂 val 0 → 0。
 
         〔基线〕p38 WA 为导电率；单位、状态类与处理器〔配置〕，字符取 B7-1 R2 修正的
@@ -434,12 +431,11 @@ class TestWaterConductivity:
 
         assert description.key == "WA"
         assert description.device_class is None
-        assert description.native_unit_of_measurement == CONDUCTIVITY_UNIT
-        assert ord(CONDUCTIVITY_UNIT[0]) == 0x3BC
+        assert description.native_unit_of_measurement is None
         assert description.state_class == "measurement"
         assert description.ios["WA"].processor_type == "direct_value"
         assert _float_state(hass, entity_id) == 0
-        assert attributes.get(ATTR_UNIT_OF_MEASUREMENT) == CONDUCTIVITY_UNIT
+        assert ATTR_UNIT_OF_MEASUREMENT not in attributes
         assert "device_class" not in attributes
         assert attributes.get("state_class") == "measurement"
 

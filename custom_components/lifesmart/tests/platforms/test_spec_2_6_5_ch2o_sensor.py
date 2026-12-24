@@ -30,6 +30,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from homeassistant.components.number import NumberMode
 from homeassistant.components.number.const import (
     ATTR_VALUE,
@@ -74,6 +75,7 @@ DEVTYPE = "SL_SC_CH"
 # 实体 (domain, IO 键)。〔基线〕IO idx 列；平台归属与设备类〔配置〕。
 SPEC_ENTITIES: tuple[tuple[str, str], ...] = (
     (SENSOR_DOMAIN, "P1"),
+    (BINARY_SENSOR_DOMAIN, "P1"),
     (NUMBER_DOMAIN, "P2"),
     (SWITCH_DOMAIN, "P3"),
 )
@@ -304,7 +306,7 @@ class TestCh2oDeviceLevel:
     async def test_g1_entity_registry_set(
         self, hass: HomeAssistant, device: dict[str, Any]
     ):
-        """G1 实体注册表集合恰为 SPEC_ENTITIES：sensor P1、number P2、switch P3，
+        """G1 实体注册表集合恰为 SPEC_ENTITIES：sensor 与 binary_sensor P1、number P2、switch P3，
         不多不少。
 
         〔基线〕p38-39 IO idx 列；平台归属〔配置〕。
@@ -869,3 +871,36 @@ class TestCh2oAvailability:
 
         await _refresh_with_table(hass, entry, devices)
         assert _state(hass, entity_id).state == initial
+
+
+# ============================================================================
+# === binary_sensor P1：甲醛超标 ===
+# ============================================================================
+
+
+@pytest.mark.usefixtures("setup_integration_sensors_2_6_1_to_2_6_6")
+class TestFormaldehydeAlarm:
+    """P1 的 type%2==1 表示超过告警门限；数值传感器不受影响。"""
+
+    async def test_b1_type_parity_drives_alarm(
+        self, hass: HomeAssistant, device: dict[str, Any]
+    ):
+        """B1 type 奇数 → on、偶数 → off；type 缺失或为无效数据 → unknown；val 不是
+        数字时照样按 type 判定。
+
+        〔基线〕p38 type%2==1；p86 无效数据；设备类〔配置〕。
+        """
+        alarm = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "P1")
+        value = _entity_id(hass, SENSOR_DOMAIN, device, "P1")
+        assert _state(hass, alarm).attributes["device_class"] == "problem"
+
+        await _push_entity_update(hass, device, "P1", {"type": 0x81, "val": 100})
+        assert _state(hass, alarm).state == STATE_ON
+        assert _state(hass, value).state not in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+
+        await _push_entity_update(hass, device, "P1", {"type": 0x80, "val": "x"})
+        assert _state(hass, alarm).state == STATE_OFF
+
+        for io_data in ({"val": 100}, {"type": 0x1F, "val": 100}, {"type": "x"}):
+            await _push_entity_update(hass, device, "P1", io_data)
+            assert _state(hass, alarm).state == STATE_UNKNOWN

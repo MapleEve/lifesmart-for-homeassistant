@@ -20,7 +20,7 @@ SL_DF_MM 的 TR 与 SL_DF_SR 在 p44，SL_DF_BB 在 p45）、附录 3.1（p81 �
 - binary_sensor 按 type 奇偶取状态（type%2==1 为 on，val 忽略）；电量 V 与温度 T 有 v
   取 v（0 也算存在）；没有 v 时 T 的 val 除以 10（设备表写明，不看 type），V 为
   unknown（val 是原始电压）；
-- 〔推论〕PDF 的「V 电量 type%2==1 表示低电报警状态」本集成不映射，电量 sensor 只取
+- 〔基线〕V 电量的 type%2==1 表示低电报警，由 binary_sensor V 给出；电量 sensor 只取
   实际值；
 - siren 的下发走 siren.turn_on 与 siren.turn_off，只开放开与关两种能力，
   PDF p44 的「设置值并播放 type=0xff」「设置值并停止 type=0xfe」虽写在命令表里，
@@ -81,18 +81,21 @@ SPEC_ENTITIES: dict[str, tuple[tuple[str, str], ...]] = {
         (BINARY_SENSOR_DOMAIN, "A"),
         (BINARY_SENSOR_DOMAIN, "A2"),
         (BINARY_SENSOR_DOMAIN, "TR"),
+        (BINARY_SENSOR_DOMAIN, "V"),
         (SENSOR_DOMAIN, "T"),
         (SENSOR_DOMAIN, "V"),
     ),
     "SL_DF_MM": (
         (BINARY_SENSOR_DOMAIN, "M"),
         (BINARY_SENSOR_DOMAIN, "TR"),
+        (BINARY_SENSOR_DOMAIN, "V"),
         (SENSOR_DOMAIN, "T"),
         (SENSOR_DOMAIN, "V"),
     ),
     "SL_DF_SR": (
         (BINARY_SENSOR_DOMAIN, "SR"),
         (BINARY_SENSOR_DOMAIN, "TR"),
+        (BINARY_SENSOR_DOMAIN, "V"),
         (SENSOR_DOMAIN, "T"),
         (SENSOR_DOMAIN, "V"),
         (SIREN_DOMAIN, "P1"),
@@ -102,6 +105,7 @@ SPEC_ENTITIES: dict[str, tuple[tuple[str, str], ...]] = {
         (BINARY_SENSOR_DOMAIN, "eB2"),
         (BINARY_SENSOR_DOMAIN, "eB3"),
         (BINARY_SENSOR_DOMAIN, "eB4"),
+        (BINARY_SENSOR_DOMAIN, "V"),
         (SENSOR_DOMAIN, "V"),
     ),
 }
@@ -1068,3 +1072,36 @@ class TestDefedAvailability:
 
         await _refresh_with_table(hass, entry, devices)
         assert _state(hass, entity_id).state == initial
+
+
+# ============================================================================
+# === binary_sensor V：低电报警 ===
+# ============================================================================
+
+
+@pytest.mark.usefixtures("setup_integration_sensors_2_6_7_to_2_7")
+class TestDefedLowBattery:
+    """四款云防设备 V 的 type%2==1 表示低电报警。"""
+
+    @pytest.mark.parametrize("devtype", ["SL_DF_GG", "SL_DF_MM", "SL_DF_SR", "SL_DF_BB"])
+    async def test_l1_type_parity_drives_low_battery(
+        self, hass: HomeAssistant, devices: list[dict[str, Any]], devtype: str
+    ):
+        """L1 type 奇数 → 低电、偶数 → 正常，电量数值照常取 v；type 缺失 → unknown。
+
+        〔基线〕p43-45 type%2==1 表示低电报警状态。
+        """
+        device = _find_device(devices, devtype)
+        low = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "V")
+        battery = _entity_id(hass, SENSOR_DOMAIN, device, "V")
+        assert _state(hass, low).attributes["device_class"] == "battery"
+
+        await _push_entity_update(hass, device, "V", {"type": 1, "val": 250, "v": 8})
+        assert _state(hass, low).state == STATE_ON
+        assert _float_state(hass, battery) == 8
+
+        await _push_entity_update(hass, device, "V", {"type": 0, "v": 80})
+        assert _state(hass, low).state == STATE_OFF
+
+        await _push_entity_update(hass, device, "V", {"val": "x"})
+        assert _state(hass, low).state == STATE_UNKNOWN

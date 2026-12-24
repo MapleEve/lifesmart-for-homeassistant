@@ -627,6 +627,95 @@
           "high": "高档",
           "auto": "自动"
         }
+      },
+      "battery_voltage": {
+        "name": "电池电压（外接 12V 时无效）"
+      },
+      "panel_type": {
+        "name": "设备种类",
+        "state": {
+          "switch_panel": "开关面板",
+          "poe_panel": "POE 面板",
+          "thermostat_panel": "温控面板"
+        }
+      },
+      "rs485_value": {
+        "name": "值"
+      },
+      "rs485_energy": {
+        "name": "用电量"
+      },
+      "rs485_energy_indexed": {
+        "name": "用电量 {index}"
+      },
+      "rs485_power": {
+        "name": "功率"
+      },
+      "rs485_power_indexed": {
+        "name": "功率 {index}"
+      },
+      "rs485_power_factor": {
+        "name": "功率因数"
+      },
+      "rs485_power_factor_indexed": {
+        "name": "功率因数 {index}"
+      },
+      "rs485_frequency": {
+        "name": "交流电频率"
+      },
+      "rs485_frequency_indexed": {
+        "name": "交流电频率 {index}"
+      },
+      "rs485_current": {
+        "name": "电流"
+      },
+      "rs485_current_indexed": {
+        "name": "电流 {index}"
+      },
+      "rs485_voltage": {
+        "name": "电压"
+      },
+      "rs485_voltage_indexed": {
+        "name": "电压 {index}"
+      },
+      "rs485_temperature": {
+        "name": "温度"
+      },
+      "rs485_humidity": {
+        "name": "湿度"
+      },
+      "rs485_pm25": {
+        "name": "PM2.5"
+      },
+      "rs485_pm10": {
+        "name": "PM10"
+      },
+      "rs485_co": {
+        "name": "一氧化碳"
+      },
+      "rs485_co2": {
+        "name": "二氧化碳"
+      },
+      "rs485_ch2o": {
+        "name": "甲醛"
+      },
+      "rs485_o2": {
+        "name": "氧气"
+      },
+      "rs485_nh3": {
+        "name": "氨气"
+      },
+      "rs485_h2s": {
+        "name": "硫化氢"
+      },
+      "rs485_tvoc": {
+        "name": "TVOC"
+      },
+      "rs485_noise": {
+        "name": "噪音"
+      },
+      "rs485_smoke": {
+        "name": "烟雾"
       }
     },
     "switch": {

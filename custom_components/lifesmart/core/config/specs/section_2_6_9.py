@@ -29,6 +29,22 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
+                        # PDF p.41：9V 电池的实际电压是 (val/100)*3；外接 12V
+                        # 供电时该值无效，PDF 没有给出判断办法，所以默认停用
+                        "extra_sensors": {
+                            "battery_voltage": {
+                                "description": "battery_voltage",
+                                "data_type": "voltage",
+                                "processor_type": "direct_value",
+                                "scale": 0.03,
+                                "device_class": "voltage",
+                                "unit_of_measurement": "V",
+                                "state_class": "measurement",
+                                "entity_category": "diagnostic",
+                                "entity_registry_enabled_default": False,
+                                "translation_key": "battery_voltage",
+                            },
+                        },
                     },
                 },
             },

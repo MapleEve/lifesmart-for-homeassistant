@@ -44,12 +44,11 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
                     },
+                    # PDF p.42：val 是原始电压值，倍数没有给出，不标单位
                     "P5": {
                         "description": "usb_voltage",
                         "data_type": "voltage",
                         "processor_type": "direct_value",
-                        "device_class": "voltage",
-                        "unit_of_measurement": "V",
                         "state_class": "measurement",
                     },
                 },

@@ -57,7 +57,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "description": "button",
                         "data_type": "button",
                         "processor_type": "motion_sensor",
-                        "device_class": "moving",
                     },
                     "AXS": {
                         "description": "vibration_status",
@@ -92,6 +91,9 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "data_type": "binary_sensor",
                         "processor_type": "type_bit_0_switch",
                         "device_class": "vibration",
+                        # PDF p.36：val 为震动强度
+                        "attribute_generator": "raw_value_attributes",
+                        "attribute_config": {"raw_fields": ["val"]},
                     },
                 },
             },
