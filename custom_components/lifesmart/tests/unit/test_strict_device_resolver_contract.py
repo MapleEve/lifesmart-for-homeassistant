@@ -309,8 +309,9 @@ def test_production_platform_io_processor_type_migration_ledger_is_exact():
     # V_FRESH_P +2（climate O/MODE/F1、select F2/MODE_function、sensor T，原 4 项）、
     # SL_DN +2（P2 由 climate 改为数值 2、选项 1）、SL_NATURE 温控版 +1 与
     # SL_FCU +1（选项 P6）；键盘 PDF p5：SL_DF_KP 去掉 KY，增加低电二元传感器 V、
-    # 传感器 EVT 与 V_DC，+2（V_IND_S 的传感器 P1 换成开关 P*，数量不变）= 729
-    assert scanned == 729
+    # 传感器 EVT 与 V_DC，+2（V_IND_S 的传感器 P1 换成开关 P*，数量不变）= 729；
+    # V_IND_S 增加开关 L*，+1 = 730
+    assert scanned == 730
     assert missing == EXPECTED_PLATFORM_IO_PROCESSOR_TYPE_MISSING
     assert pending_registry_types == PENDING_PROCESSOR_REGISTRY_TYPES
 

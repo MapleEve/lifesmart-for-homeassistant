@@ -13,6 +13,7 @@ from .specs import SECTION_DEVICES
 from .specs.command_types import (
     CMD_TYPE_OFF,
     CMD_TYPE_ON,
+    CMD_TYPE_PRESS,
 )
 
 # 总设备数量
@@ -205,8 +206,10 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
             },
         },
     },
-    # 规格 PDF（v2.32）没有这个型号，依据是 main 的行为和 issue #43、#8 的实机样本：
-    # 按设备实际上报的 P 口建开关，状态看 type 奇偶，命令与 main 一致。
+    # 规格 PDF（v2.32）没有这个型号，以下没有规格依据，依据是 main 的行为；
+    # issue #137 的设备清单里有这个型号，但没有 IO 数据。
+    # 按设备实际上报的 L 口与 P 口建开关，状态看 type 奇偶，开、关、点动命令与 main 一致，
+    # 点动的 val 在运行时按时长覆盖。
     "V_IND_S": {
         "name": "工业传感器",
         "official_name": "工业传感器",
@@ -214,6 +217,16 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "platforms": {
             "switch": {
                 "io_configs": {
+                    "L*": {
+                        "description": "switch",
+                        "data_type": "binary_switch",
+                        "processor_type": "type_bit_0_switch",
+                        "commands": {
+                            "on": {"type": CMD_TYPE_ON, "val": 1},
+                            "off": {"type": CMD_TYPE_OFF, "val": 0},
+                            "press": {"type": CMD_TYPE_PRESS, "val": 2},
+                        },
+                    },
                     "P*": {
                         "description": "switch",
                         "data_type": "binary_switch",
@@ -221,6 +234,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                         "commands": {
                             "on": {"type": CMD_TYPE_ON, "val": 1},
                             "off": {"type": CMD_TYPE_OFF, "val": 0},
+                            "press": {"type": CMD_TYPE_PRESS, "val": 2},
                         },
                     },
                 },

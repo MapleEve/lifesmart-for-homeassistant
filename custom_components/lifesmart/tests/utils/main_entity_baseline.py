@@ -11,7 +11,7 @@ v2026.05.4 相同）。生成方法：
 
 entities 全部是 main 代码的输出，不由本线规格推导，本线改规格时不得随之修改。ios 只是设备
 上报的 IO 键，取自本线规格与测试工厂数据（依规格 PDF v2.32）；PDF 没有的 V_IND_S 取 main
-会建实体的 P1。IO 数据除 vals 注明的以外一律为 type 0、val 0。
+会建实体的 L1~L3 与 P1。IO 数据除 vals 注明的以外一律为 type 0、val 0。
 
 已知差异（main 有而本线没有）见 tests/integration/test_main_user_continuity.py。
 """
@@ -1276,8 +1276,8 @@ MAIN_ENTITY_CASES: tuple[MainEntityCase, ...] = (
         "cloud V_IND_S",
         {"devtype": "V_IND_S"},
         "V_IND_S",
-        "P1",
-        "switch:P1",
+        "L1 L2 L3 P1",
+        "switch:L1 switch:L2 switch:L3 switch:P1",
     ),
     MainEntityCase(
         "cloud V_SZJSXR_P",
