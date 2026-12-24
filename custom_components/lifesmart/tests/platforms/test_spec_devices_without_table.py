@@ -1,0 +1,191 @@
+"""
+规格 PDF v2.32 没有 IO 表的型号（D1-9）。
+
+依据：
+- SL_DF_KP：DEFED Keypad 键盘 PDF 第 5 页 2.1.1 的 IO 表；
+- V_IND_S：main 的行为（P 口开关，命令 0x81/1、0x80/0）与 issue #43、#8 的实机样本
+  （type 以字符串到达）；
+- LSSSMINIV1、SL_SC_B1、SL_P_B：规格 PDF 没有 IO 表，只核对已声明的口取 v。
+"""
+
+from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNKNOWN,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.lifesmart.core.const import DOMAIN
+from custom_components.lifesmart.core.helpers import generate_unique_id, push_signal
+
+from ..utils.helpers import patched_hub_setup
+from ..utils.typed_factories import create_mock_config_data
+
+AGT = "AGT_D19"
+
+
+def _device(devtype: str, data: dict) -> dict:
+    return {
+        "agt": AGT,
+        "me": devtype.lower(),
+        "devtype": devtype,
+        "name": devtype,
+        "data": data,
+    }
+
+
+def _unique_id(device: dict, io_key: str) -> str:
+    return generate_unique_id(device["devtype"], device["agt"], device["me"], io_key)
+
+
+def _entity_id(hass: HomeAssistant, platform: str, device: dict, io_key: str):
+    return er.async_get(hass).async_get_entity_id(
+        platform, DOMAIN, _unique_id(device, io_key)
+    )
+
+
+def _state(hass: HomeAssistant, platform: str, device: dict, io_key: str) -> str:
+    return hass.states.get(_entity_id(hass, platform, device, io_key)).state
+
+
+@asynccontextmanager
+async def _loaded(hass: HomeAssistant, devices: list[dict]):
+    """经真实 async_setup_entry 装载，期间客户端补丁一直有效。"""
+    client = MagicMock()
+    client.async_send_single_command = AsyncMock(return_value=0)
+    entry = MockConfigEntry(domain=DOMAIN, data=create_mock_config_data())
+    entry.add_to_hass(hass)
+    with patched_hub_setup(devices, client):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        yield entry.entry_id, client
+
+
+async def _push(
+    hass: HomeAssistant, entry_id: str, device: dict, io_key: str, io: dict
+) -> None:
+    async_dispatcher_send(hass, push_signal(entry_id, _unique_id(device, io_key)), io)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("mock_hub_for_testing")
+class TestDefedKeypad:
+    """键盘 PDF 第 5 页：EVT、T、V、TR、V_DC。"""
+
+    @staticmethod
+    def _keypad() -> dict:
+        return _device(
+            "SL_DF_KP",
+            {
+                "EVT": {"type": 0, "val": 7},
+                "T": {"type": 0, "val": 253},
+                "V": {"type": 1, "val": 300, "v": 12},
+                "TR": {"type": 0, "val": 0},
+                "V_DC": {"type": 0, "val": 1},
+                "KY": {"type": 1, "val": 1},
+            },
+        )
+
+    async def test_states(self, hass: HomeAssistant):
+        device = self._keypad()
+        async with _loaded(hass, [device]):
+            assert _state(hass, SENSOR_DOMAIN, device, "EVT") == "7"
+            # val 是实际温度的 10 倍
+            assert _state(hass, SENSOR_DOMAIN, device, "T") == "25.3"
+            # 电量取 v；type%2==1 为低电
+            assert float(_state(hass, SENSOR_DOMAIN, device, "V")) == 12
+            assert _state(hass, BINARY_SENSOR_DOMAIN, device, "V") == STATE_ON
+            assert _state(hass, BINARY_SENSOR_DOMAIN, device, "TR") == STATE_OFF
+            # PDF 没有 KY
+            assert _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "KY") is None
+            entry = er.async_get(hass).async_get(
+                _entity_id(hass, SENSOR_DOMAIN, device, "V_DC")
+            )
+            assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+    async def test_push_without_v_or_type(self, hass: HomeAssistant):
+        device = self._keypad()
+        async with _loaded(hass, [device]) as (entry_id, _):
+            await _push(hass, entry_id, device, "V", {"type": 0, "val": 300})
+            # val 是原始电压，没有 v 时电量未知
+            assert _state(hass, SENSOR_DOMAIN, device, "V") == STATE_UNKNOWN
+            assert _state(hass, BINARY_SENSOR_DOMAIN, device, "V") == STATE_OFF
+
+            await _push(hass, entry_id, device, "T", {"val": "abc"})
+            assert _state(hass, SENSOR_DOMAIN, device, "T") == STATE_UNKNOWN
+            await _push(hass, entry_id, device, "TR", {"type": "abc", "val": "x"})
+            assert _state(hass, BINARY_SENSOR_DOMAIN, device, "TR") == STATE_UNKNOWN
+
+
+@pytest.mark.usefixtures("mock_hub_for_testing")
+class TestIndustrialSwitches:
+    """V_IND_S：按上报的 P 口建开关。"""
+
+    @staticmethod
+    def _ind() -> dict:
+        data = {f"P{i}": {"type": "0x80", "val": 0} for i in range(1, 9)}
+        data["P2"] = {"type": "0x81", "val": 1}
+        return _device("V_IND_S", data)
+
+    async def test_reported_ports_become_switches(self, hass: HomeAssistant):
+        device = self._ind()
+        async with _loaded(hass, [device]):
+            for index in range(1, 9):
+                expected = STATE_ON if index == 2 else STATE_OFF
+                assert _state(hass, SWITCH_DOMAIN, device, f"P{index}") == expected
+            assert _entity_id(hass, SWITCH_DOMAIN, device, "P9") is None
+            assert _entity_id(hass, SENSOR_DOMAIN, device, "P1") is None
+
+    async def test_commands_and_push(self, hass: HomeAssistant):
+        device = self._ind()
+        async with _loaded(hass, [device]) as (entry_id, client):
+            entity_id = _entity_id(hass, SWITCH_DOMAIN, device, "P4")
+
+            for service, command in (
+                (SERVICE_TURN_ON, (0x81, 1)),
+                (SERVICE_TURN_OFF, (0x80, 0)),
+            ):
+                await hass.services.async_call(
+                    SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True
+                )
+                client.async_send_single_command.assert_called_with(
+                    AGT, device["me"], "P4", *command
+                )
+
+            await _push(hass, entry_id, device, "P4", {"type": "0x81", "val": "x"})
+            assert hass.states.get(entity_id).state == STATE_ON
+            await _push(hass, entry_id, device, "P4", {"val": 1})
+            assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+
+@pytest.mark.usefixtures("mock_hub_for_testing")
+async def test_devices_without_table_take_v(hass: HomeAssistant):
+    """声明取 v 的口以 v 为准；电量没有 v 时未知。"""
+    alarm = _device(
+        "LSSSMINIV1",
+        {"P3": {"type": 0, "val": 1, "v": 120}, "P4": {"type": 0, "val": 3000}},
+    )
+    env = _device(
+        "SL_SC_B1",
+        {"CO2": {"type": 0, "val": 1, "v": 800}, "V": {"val": 95, "v": 80}},
+    )
+    button = _device("SL_P_B", {"V": {"val": 3000, "v": 60}})
+    async with _loaded(hass, [alarm, env, button]):
+        assert float(_state(hass, SENSOR_DOMAIN, alarm, "P3")) == 120
+        assert _state(hass, SENSOR_DOMAIN, alarm, "P4") == STATE_UNKNOWN
+        assert float(_state(hass, SENSOR_DOMAIN, env, "CO2")) == 800
+        assert float(_state(hass, SENSOR_DOMAIN, env, "V")) == 80
+        assert float(_state(hass, SENSOR_DOMAIN, button, "V")) == 60

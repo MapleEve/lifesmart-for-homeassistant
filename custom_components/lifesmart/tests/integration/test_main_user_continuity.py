@@ -88,12 +88,6 @@ KNOWN_DIFFERENCES: tuple[KnownDifference, ...] = (
         },
     ),
     KnownDifference(
-        handling="V_IND_S 有 P1 时的开关，本线为传感器 P1",
-        pdf="PDF 没有 V_IND_S 的表",
-        batch="D1",
-        lost={"cloud V_IND_S": "switch:P1"},
-    ),
-    KnownDifference(
         handling="无法保留：恒星/辰星一键的 P2、二键的 P3 是只读电量",
         pdf="p12",
         batch="说明",
