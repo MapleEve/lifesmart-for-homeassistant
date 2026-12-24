@@ -69,7 +69,12 @@ from custom_components.lifesmart.core.helpers import (
 )
 from custom_components.lifesmart.core.resolver import get_device_resolver
 
-from ..utils.helpers import get_attached_hub, get_loaded_entry_id
+from ..utils.helpers import (
+    async_return_to_table,
+    current_table,
+    get_attached_hub,
+    get_loaded_entry_id,
+)
 
 # ============================================================================
 # === 规格基线 2.4.1 参数表 ===
@@ -1062,7 +1067,7 @@ class TestRgbwLightCommands:
 
 @pytest.mark.usefixtures("setup_integration_lights_spots_2_4_to_2_5")
 class TestRgbwLightAvailability:
-    """缺设备 → unavailable，刷新或推送恢复；缺 IO → unknown 但保持可用。"""
+    """缺设备 → unavailable，只有刷新恢复，推送不恢复；缺 IO → unknown 但保持可用。"""
 
     @pytest.mark.parametrize("devtype", RGBW_DEVTYPES)
     async def test_a1_missing_device_unavailable_and_refresh_recovery(
@@ -1092,7 +1097,7 @@ class TestRgbwLightAvailability:
         ids=["rgbw-signal", "dyn-signal"],
     )
     @pytest.mark.parametrize("devtype", RGBW_DEVTYPES)
-    async def test_a2_missing_device_push_recovery(
+    async def test_a2_missing_device_push_while_missing(
         self,
         hass: HomeAssistant,
         setup_integration_lights_spots_2_4_to_2_5: ConfigEntry,
@@ -1101,20 +1106,23 @@ class TestRgbwLightAvailability:
         io_key: str,
         io_data: dict[str, Any],
     ):
-        """A2 缺设备后 RGBW 或 DYN 任一 IO 的逐实体推送都让整机灯恢复可用：RGBW 推送
+        """A2 缺设备后 RGBW 或 DYN 任一 IO 的逐实体推送不让整机灯恢复可用；回到设备表后整机灯可用：RGBW 推送
         {0x81, 绿} → on、rgbw (0,255,0,0)；DYN 推送 {0x81, 0x00ff0000} → 恢复可用
         （DYN 开启、val 未列入附录 → 效果为 None，状态为 RGBW 缓存值）。
 
-        〔配置〕entity.py 的 _handle_push 先置可用再更新。
+        〔配置〕缺设备期间的推送只更新值，设备回到表里才可用。
         """
         device = _find_device(mock_light_spot_devices_2_4_to_2_5, devtype)
         entity_id = _entity_id(hass, device, "")
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(
             hass, setup_integration_lights_spots_2_4_to_2_5, _drop_device(devtype)
         )
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, io_key, io_data)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
 
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
@@ -1531,7 +1539,7 @@ class TestScRgbCommands:
 
 @pytest.mark.usefixtures("setup_integration_lights_spots_2_4_to_2_5")
 class TestScRgbAvailability:
-    """缺设备 → unavailable，刷新或推送恢复；缺 IO → unknown 但保持可用。"""
+    """缺设备 → unavailable，只有刷新恢复，推送不恢复；缺 IO → unknown 但保持可用。"""
 
     async def test_a5_missing_device_unavailable_and_refresh_recovery(
         self,
@@ -1555,18 +1563,19 @@ class TestScRgbAvailability:
         assert state.state == STATE_ON
         assert state.attributes.get(ATTR_RGB_COLOR) == (0, 255, 0)
 
-    async def test_a6_missing_device_push_recovery(
+    async def test_a6_missing_device_push_while_missing(
         self,
         hass: HomeAssistant,
         setup_integration_lights_spots_2_4_to_2_5: ConfigEntry,
         mock_light_spot_devices_2_4_to_2_5: list,
     ):
-        """A6 缺设备后 RGB 的逐实体推送让它恢复可用并按推送值更新（红色 on）。
+        """A6 缺设备后 RGB 的逐实体推送不让它恢复可用；回到设备表后它可用并按推送值更新（红色 on）。
 
-        〔配置〕entity.py 的 _handle_push 先置可用再更新。
+        〔配置〕缺设备期间的推送只更新值，设备回到表里才可用。
         """
         device = _find_device(mock_light_spot_devices_2_4_to_2_5, RGB_DEVTYPE)
         entity_id = _entity_id(hass, device, "RGB")
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(
             hass,
             setup_integration_lights_spots_2_4_to_2_5,
@@ -1575,6 +1584,8 @@ class TestScRgbAvailability:
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, "RGB", RGBW_RED)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
 
         state = _state(hass, entity_id)
         assert state.state == STATE_ON

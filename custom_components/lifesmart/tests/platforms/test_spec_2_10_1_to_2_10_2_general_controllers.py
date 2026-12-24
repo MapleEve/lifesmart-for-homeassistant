@@ -88,6 +88,8 @@ from custom_components.lifesmart.core.platform.platform_detection import (
 from custom_components.lifesmart.core.resolver import get_device_resolver
 
 from ..utils.helpers import (
+    async_return_to_table,
+    current_table,
     get_attached_hub,
     get_loaded_entry_id,
     patched_hub_setup,
@@ -264,7 +266,7 @@ PARITY_CASES = [
 ]
 PARITY_IDS = ["type-0x81", "type-0x80", "odd-val-0", "even-val-1"]
 
-# 缺设备后用来恢复可用的推送数据与期望状态。〔配置〕entity.py 的 _handle_push 先置可用
+# 缺设备期间发送的推送数据与期望状态。〔配置〕entity.py 的 _handle_push 先置可用
 # 再更新；cover 的 P2 运行即 opening。
 PUSH_ON = {"type": TYPE_ON, "val": 1}
 AVAIL_PUSH_STATE = {
@@ -1076,13 +1078,13 @@ class TestSwitchMode:
 
 
 # ============================================================================
-# === 可用性：缺设备 → unavailable，刷新或推送恢复 ===
+# === 可用性：缺设备 → unavailable，只有刷新恢复，推送不恢复 ===
 # ============================================================================
 
 
 @pytest.mark.usefixtures("setup_integration_controllers_2_10_to_2_12")
 class TestAvailability:
-    """缺设备 → 该设备的实体 unavailable，刷新或推送恢复；其他控制器不受影响。"""
+    """缺设备 → 该设备的实体 unavailable，只有刷新恢复，推送不恢复；其他控制器不受影响。"""
 
     @pytest.mark.parametrize(
         ("me", "domain", "io_key", "initial"), ENTITIES, ids=ENTITY_IDS
@@ -1111,7 +1113,7 @@ class TestAvailability:
         assert _state(hass, entity_id).state == initial
 
     @pytest.mark.parametrize(("me", "domain", "io_key"), ENTITY_KEYS, ids=ENTITY_IDS)
-    async def test_a2_missing_device_push_recovery(
+    async def test_a2_missing_device_push_while_missing(
         self,
         hass: HomeAssistant,
         entry: ConfigEntry,
@@ -1120,17 +1122,20 @@ class TestAvailability:
         domain: str,
         io_key: str,
     ):
-        """A2 缺设备后该 IO 的逐实体推送让实体恢复可用并按推送值更新：binary_sensor
+        """A2 缺设备后该 IO 的逐实体推送不让实体恢复可用；回到设备表后实体可用并按推送值更新：binary_sensor
         与 switch 为 on，cover 的 P2 运行为 opening。
 
-        〔配置〕entity.py 的 _handle_push 先置可用再更新。
+        〔配置〕缺设备期间的推送只更新值，设备回到表里才可用。
         """
         device = _find_device(devices, me)
         entity_id = _entity_id(hass, domain, device, io_key)
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(hass, entry, _drop_device(me))
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, io_key, PUSH_ON)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
 
         assert _state(hass, entity_id).state == AVAIL_PUSH_STATE[domain]
 

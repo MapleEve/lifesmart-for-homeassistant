@@ -21,6 +21,7 @@ from unittest.mock import (
 )
 
 from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH, ConfigEntryState
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity_registry import async_get as async_get_entity_registry
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -28,6 +29,7 @@ from custom_components.lifesmart.core.client import LifeSmartTCPClient
 from custom_components.lifesmart.core.command_dispatch import resolve_command_type
 from custom_components.lifesmart.core.const import DEVICE_ID_KEY, DOMAIN
 import custom_components.lifesmart.core.resolver as core_resolver
+from custom_components.lifesmart.core.helpers import refresh_signal
 from custom_components.lifesmart.core.hub import LifeSmartHub, resolve_device_table
 from .constants import (
     TEST_CONFIG_ENTRY,
@@ -514,6 +516,11 @@ def create_mock_hub(devices_list, mock_client):
         ),
         None,
     )
+    # 可用性用 hub 的真实计算
+    mock_hub._offline_hubs = set()
+    mock_hub.device_available.side_effect = partial(
+        LifeSmartHub.device_available, mock_hub
+    )
     mock_hub.gateway_device_id.return_value = None
     mock_hub.get_client.return_value = mock_client
     mock_hub.get_exclude_config.return_value = (set(), set())
@@ -570,6 +577,22 @@ def attach_hub(hass, hub, entry=None, *, entry_id=TEST_CONFIG_ENTRY["mock_entry_
 def get_attached_hub(entry):
     """返回挂在 config entry 上的 hub。"""
     return entry.runtime_data
+
+
+def current_table(hass) -> list:
+    """当前唯一已加载 entry 的 hub 设备表。"""
+    entry_id = get_loaded_entry_id(hass)
+    hub = hass.config_entries.async_get_entry(entry_id).runtime_data
+    return hub.get_devices.return_value
+
+
+async def async_return_to_table(hass, table: list) -> None:
+    """设备回到表里但不回读：实体带着缺席期间收到的推送值恢复可用。"""
+    entry_id = get_loaded_entry_id(hass)
+    hub = hass.config_entries.async_get_entry(entry_id).runtime_data
+    hub.get_devices.return_value = table
+    async_dispatcher_send(hass, refresh_signal(entry_id), False)
+    await hass.async_block_till_done()
 
 
 def get_loaded_entry_id(hass) -> str:

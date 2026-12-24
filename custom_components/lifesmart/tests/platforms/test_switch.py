@@ -68,17 +68,19 @@ from ..utils.typed_factories import (
     create_nature_switch_panel,
 )
 from ..utils.helpers import (
-    attach_hub,
-    get_entity_unique_id,
-    create_mock_hub,
     assert_platform_entity_count_matches_devices,
-    verify_platform_entity_count,
+    async_return_to_table,
+    attach_hub,
+    create_mock_hub,
+    current_table,
     find_device_by_friendly_name,
+    get_entity_unique_id,
     get_hub_id,
+    get_loaded_entry_id,
     patched_hub_setup,
     resolve_test_io_command,
     validate_device_data,
-    get_loaded_entry_id,
+    verify_platform_entity_count,
 )
 
 
@@ -658,14 +660,15 @@ class TestSwitchA32Contracts:
             assert hass.states.get(entity_id).state == STATE_ON
 
     @pytest.mark.asyncio
-    async def test_push_restores_availability_after_missing_device(
+    async def test_push_while_missing_keeps_unavailable(
         self, hass: HomeAssistant
     ):
-        """N16b：设备缺失致不可用后，该 IO 的推送让实体恢复可用并带上新状态。"""
+        """N16b：设备缺失致不可用后，该 IO 的推送不让实体恢复可用；回到设备表后实体可用并带上新状态。"""
         device = _a32_outlet(on=False)
 
         async with _a32_loaded_entry(hass, [device]) as (_, get_devices):
             entity_id = _a32_entity_id(hass, device, "O")
+            table = current_table(hass)
             get_devices.return_value = []
             await _a32_refresh(hass)
             assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
@@ -677,6 +680,8 @@ class TestSwitchA32Contracts:
                 {"type": 0x81, "val": 1},
             )
             await hass.async_block_till_done()
+            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+            await async_return_to_table(hass, table)
             assert hass.states.get(entity_id).state == STATE_ON
 
     @pytest.mark.asyncio

@@ -63,7 +63,12 @@ from custom_components.lifesmart.core.helpers import (
 )
 from custom_components.lifesmart.core.resolver import get_device_resolver
 
-from ..utils.helpers import get_attached_hub, get_loaded_entry_id
+from ..utils.helpers import (
+    async_return_to_table,
+    current_table,
+    get_attached_hub,
+    get_loaded_entry_id,
+)
 
 # ============================================================================
 # === 规格基线 2.3.3 参数表 ===
@@ -553,7 +558,7 @@ class TestCurtainControllerBattery:
 
 @pytest.mark.usefixtures("setup_integration_curtains_2_3")
 class TestCurtainControllerAvailability:
-    """缺设备 → unavailable，刷新或推送恢复；缺 IO → unknown 但保持可用。"""
+    """缺设备 → unavailable，只有刷新恢复，推送不恢复；缺 IO → unknown 但保持可用。"""
 
     async def test_a1_missing_device_unavailable_and_refresh_recovery(
         self,
@@ -577,40 +582,44 @@ class TestCurtainControllerAvailability:
         assert _state(hass, cover_id).state == STATE_UNKNOWN
         assert _float_state(hass, sensor_id) == FACTORY_BATTERY
 
-    async def test_a2_missing_device_push_recovery_of_cover(
+    async def test_a2_missing_device_push_while_missing_of_cover(
         self,
         hass: HomeAssistant,
         setup_integration_curtains_2_3: ConfigEntry,
         mock_curtain_devices_2_3: list,
     ):
-        """A2 缺设备后 cover 的逐实体推送（P2 运行）让它恢复可用并按推送值更新。
+        """A2 缺设备后 cover 的逐实体推送（P2 运行）不让它恢复可用；回到设备表后它可用并按推送值更新。
 
-        〔配置〕entity.py 的 _handle_push 先置可用再更新。
+        〔配置〕缺设备期间的推送只更新值，设备回到表里才可用。
         """
         device = _find_device(mock_curtain_devices_2_3)
         entity_id = _entity_id(hass, COVER_DOMAIN, device, OPEN_IO)
 
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(
             hass, setup_integration_curtains_2_3, _drop_device
         )
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, OPEN_IO, RUNNING)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
         assert _state(hass, entity_id).state == CoverState.OPENING
 
-    async def test_a2_missing_device_push_recovery_of_sensor(
+    async def test_a2_missing_device_push_while_missing_of_sensor(
         self,
         hass: HomeAssistant,
         setup_integration_curtains_2_3: ConfigEntry,
         mock_curtain_devices_2_3: list,
     ):
-        """A2 缺设备后 sensor 的逐实体推送（P8 {v 33}）让它恢复可用并按推送值更新。
+        """A2 缺设备后 sensor 的逐实体推送（P8 {v 33}）不让它恢复可用；回到设备表后它可用并按推送值更新。
 
-        〔配置〕entity.py 的 _handle_push 先置可用再更新。
+        〔配置〕缺设备期间的推送只更新值，设备回到表里才可用。
         """
         device = _find_device(mock_curtain_devices_2_3)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, BATTERY_IO)
 
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(
             hass, setup_integration_curtains_2_3, _drop_device
         )
@@ -619,6 +628,8 @@ class TestCurtainControllerAvailability:
         await _push_entity_update(
             hass, device, BATTERY_IO, {"type": 0, "val": 3000, "v": 33}
         )
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
         assert _float_state(hass, entity_id) == 33
 
     async def test_a3_missing_cover_ios_is_unknown_and_stays_available(

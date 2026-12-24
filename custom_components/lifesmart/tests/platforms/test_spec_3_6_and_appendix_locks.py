@@ -79,7 +79,12 @@ from custom_components.lifesmart.core.helpers import (
 )
 from custom_components.lifesmart.core.resolver import get_device_resolver
 
-from ..utils.helpers import get_attached_hub, get_loaded_entry_id
+from ..utils.helpers import (
+    async_return_to_table,
+    current_table,
+    get_attached_hub,
+    get_loaded_entry_id,
+)
 
 # ============================================================================
 # === 附录 3.1 门锁参数表 ===
@@ -1147,7 +1152,7 @@ class TestAppendixLockBitfields:
 
 @pytest.mark.usefixtures("setup_integration_appendix_c3")
 class TestAppendixLockAvailability:
-    """缺设备 → unavailable，刷新或推送恢复；缺 IO → unknown 但保持可用。"""
+    """缺设备 → unavailable，只有刷新恢复，推送不恢复；缺 IO → unknown 但保持可用。"""
 
     @pytest.mark.parametrize(
         ("devtype", "io_key"), LOCK_ENTITY_CASES, ids=LOCK_ENTITY_IDS
@@ -1178,7 +1183,7 @@ class TestAppendixLockAvailability:
         LOCK_PUSH_CASES,
         ids=LOCK_ENTITY_IDS,
     )
-    async def test_v2_missing_device_push_recovery(
+    async def test_v2_missing_device_push_while_missing(
         self,
         hass: HomeAssistant,
         entry: ConfigEntry,
@@ -1188,17 +1193,20 @@ class TestAppendixLockAvailability:
         io_data: dict[str, Any],
         expected_state: str,
     ):
-        """V2 缺设备后该实体 IO 的逐实体推送让它恢复可用并按推送值更新（BAT 取推送
+        """V2 缺设备后该实体 IO 的逐实体推送不让它恢复可用；回到设备表后它可用并按推送值更新（BAT 取推送
         的数值，其余 sensor 取推送的 val 字符串）。
 
-        〔配置〕_handle_push 先置可用再更新。
+        〔配置〕缺设备期间的推送只更新值，设备回到表里才可用。
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(hass, entry, _drop_device(devtype))
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, io_key, io_data)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
 
         actual = _state(hass, entity_id).state
         if io_key == "BAT":
@@ -2019,7 +2027,7 @@ class TestThermostatTemperature:
 
 @pytest.mark.usefixtures("setup_integration_appendix_c3")
 class TestThermostatAvailability:
-    """缺设备 → climate unavailable，推送或刷新恢复；缺 IO 或 data 为空 → unknown。"""
+    """缺设备 → climate unavailable，只有刷新恢复，推送不恢复；缺 IO 或 data 为空 → unknown。"""
 
     async def test_a1_missing_device_makes_climate_unavailable(
         self, hass: HomeAssistant, entry: ConfigEntry, thermo
@@ -2044,7 +2052,7 @@ class TestThermostatAvailability:
         ],
         ids=["power-off", "mode-dry"],
     )
-    async def test_a2_push_restores_climate(
+    async def test_a2_push_while_missing_climate(
         self,
         hass: HomeAssistant,
         entry: ConfigEntry,
@@ -2053,17 +2061,20 @@ class TestThermostatAvailability:
         io_data: dict[str, Any],
         expected_state: str,
     ):
-        """A2 缺设备后任一 IO 的逐实体推送让 climate 恢复可用并按推送值更新（O 为
+        """A2 缺设备后任一 IO 的逐实体推送不让 climate 恢复可用；回到设备表后 climate 可用并按推送值更新（O 为
         type 0x80 → off，MODE 为 5 → dry）。
 
-        〔配置〕_handle_push 先置可用再更新；climate 订阅设备全部 IO 的信号。
+        〔配置〕缺设备期间的推送只更新值，设备回到表里才可用；climate 订阅设备全部 IO 的信号。
         """
         devtype, device = thermo
         entity_id = _climate_id(hass, device)
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(hass, entry, _drop_device(devtype))
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, push_io, io_data)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
 
         assert _state(hass, entity_id).state == expected_state
 

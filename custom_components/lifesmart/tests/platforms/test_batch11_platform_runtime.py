@@ -83,7 +83,7 @@ class TestBatch11SensorRuntime:
         assert sensor.native_value == 21.5
         assert sensor.extra_state_attributes is None
 
-        # 推送载荷是扁平的 IO 字典：有效值更新并恢复可用，无效值与嵌套 msg 变为未知。
+        # 推送载荷是扁平的 IO 字典：有效值更新（设备在表里即可用），无效值与嵌套 msg 变为未知。
         sensor._attr_available = False
         sensor.async_write_ha_state.reset_mock()
         sensor._handle_push("P1", {"val": 223})
@@ -316,7 +316,7 @@ class TestBatch11ButtonFanLockRuntime:
             await lock.async_unlock()
         client.async_send_single_command.assert_not_awaited()
 
-        # 推送载荷是扁平的 IO 字典：type%2==0 为关闭（locked），并恢复可用。
+        # 推送载荷是扁平的 IO 字典：type%2==0 为关闭（locked）。
         lock._attr_available = False
         lock.async_write_ha_state.reset_mock()
         lock._handle_push("EVTLO", {"type": 0, "val": 0})

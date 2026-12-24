@@ -65,7 +65,12 @@ from custom_components.lifesmart.core.helpers import (
 )
 from custom_components.lifesmart.core.resolver import get_device_resolver
 
-from ..utils.helpers import get_attached_hub, get_loaded_entry_id
+from ..utils.helpers import (
+    async_return_to_table,
+    current_table,
+    get_attached_hub,
+    get_loaded_entry_id,
+)
 
 # ============================================================================
 # === 规格基线 2.2.12 参数表 ===
@@ -831,7 +836,7 @@ class TestDimmerSwitchCommands:
 
 @pytest.mark.usefixtures("setup_integration_switches_2_2_8_to_2_2_14")
 class TestDimmerSwitchAvailability:
-    """缺设备 → unavailable，刷新或推送恢复；缺 P1 → unknown 但保持可用。"""
+    """缺设备 → unavailable，只有刷新恢复，推送不恢复；缺 P1 → unknown 但保持可用。"""
 
     async def test_a1_missing_device_unavailable_and_refresh_recovery(
         self,
@@ -864,7 +869,7 @@ class TestDimmerSwitchAvailability:
         ],
         ids=["push-P1", "push-P2"],
     )
-    async def test_a2_missing_device_push_recovery(
+    async def test_a2_missing_device_push_while_missing(
         self,
         hass: HomeAssistant,
         setup_integration_switches_2_2_8_to_2_2_14: ConfigEntry,
@@ -874,19 +879,22 @@ class TestDimmerSwitchAvailability:
         expected_attribute: str,
         expected_value: int,
     ):
-        """A2 缺设备后 P1 或 P2 的逐实体推送让实体恢复可用并按推送值更新。
+        """A2 缺设备后 P1 或 P2 的逐实体推送不让实体恢复可用；回到设备表后实体可用并按推送值更新。
 
-        〔配置〕entity.py 的 _handle_push 先置可用再更新；整机实体订阅 P1 与 P2。
+        〔配置〕缺设备期间的推送只更新值，设备回到表里才可用；整机实体订阅 P1 与 P2。
         """
         device = _find_device(mock_switch_devices_2_2_8_to_2_2_14)
         entity_id = _entity_id(hass, device)
 
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(
             hass, setup_integration_switches_2_2_8_to_2_2_14, _drop_device
         )
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, sub_key, io_data)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
         assert state.attributes.get(expected_attribute) == expected_value

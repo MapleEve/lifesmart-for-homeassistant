@@ -52,7 +52,13 @@ from custom_components.lifesmart.core.resolver import (
     validate_device_support,
 )
 from ..utils.typed_factories import create_gen2_devices, create_mock_config_data
-from ..utils.helpers import create_mock_hub, get_loaded_entry_id, patched_hub_setup
+from ..utils.helpers import (
+    async_return_to_table,
+    create_mock_hub,
+    current_table,
+    get_loaded_entry_id,
+    patched_hub_setup,
+)
 
 
 # ==================== 内联 Fixture ====================
@@ -530,7 +536,7 @@ class TestLockA35Contracts:
             assert hass.states.get(entity_id).state == expected_state
 
     @pytest.mark.asyncio
-    async def test_push_updates_state_and_restores_availability(
+    async def test_push_updates_state_but_missing_device_stays_unavailable(
         self, hass: HomeAssistant
     ):
         """T3：单实体推送更新状态；设备缺失致不可用后推送恢复可用。"""
@@ -543,11 +549,14 @@ class TestLockA35Contracts:
             await _a35_push(hass, device, {"type": 0, "val": 0})
             assert hass.states.get(entity_id).state == LockState.LOCKED
 
+            table = current_table(hass)
             get_devices.return_value = []
             await _a35_refresh(hass)
             assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
             await _a35_push(hass, device, {"type": 1, "val": 0})
+            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+            await async_return_to_table(hass, table)
             assert hass.states.get(entity_id).state == LockState.UNLOCKED
 
     @pytest.mark.asyncio

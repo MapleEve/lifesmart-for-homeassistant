@@ -47,7 +47,12 @@ from custom_components.lifesmart.core.helpers import (
 )
 from custom_components.lifesmart.core.resolver import get_device_resolver
 
-from ..utils.helpers import get_attached_hub, get_loaded_entry_id
+from ..utils.helpers import (
+    async_return_to_table,
+    current_table,
+    get_attached_hub,
+    get_loaded_entry_id,
+)
 
 DEVTYPE = "SL_SC_BB"
 SPEC_NAME = "随心开关"  # 〔附录〕3.1 p77
@@ -329,14 +334,14 @@ class TestCubeClickerButtonEvent:
         )
         assert _state(hass, entity_id).state == fired_at
 
-    async def test_b6_missing_device_unavailable_and_push_restores_and_fires(
+    async def test_b6_missing_device_unavailable_and_push_while_missing_and_fires(
         self,
         hass: HomeAssistant,
         setup_integration_switches_2_2_2_to_2_2_7: ConfigEntry,
         mock_switch_devices_2_2_2_to_2_2_7: list,
     ):
         """B6 缺设备 → unavailable；表恢复后全局刷新 → 回到 unknown 且不触发；
-        再缺设备后 val=1 推送 → 恢复可用并触发 button_press。〔配置〕。"""
+        再缺设备后 val=1 推送 → 仍不可用，回到表里后可见已触发 button_press。〔配置〕。"""
         device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, DEVTYPE)
         entity_id = _entity_id(hass, EVENT_DOMAIN, device, "B")
         entry = setup_integration_switches_2_2_2_to_2_2_7
@@ -349,12 +354,15 @@ class TestCubeClickerButtonEvent:
         await _refresh_with_table(hass, entry, mock_switch_devices_2_2_2_to_2_2_7)
         assert _state(hass, entity_id).state == STATE_UNKNOWN
 
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(
             hass, entry, mock_switch_devices_2_2_2_to_2_2_7, _drop_device(DEVTYPE)
         )
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, "B", {"type": 1, "val": 1})
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
         state = _state(hass, entity_id)
         assert state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
         assert state.attributes["event_type"] == "button_press"
@@ -476,9 +484,9 @@ class TestCubeClickerBatterySensor:
         setup_integration_switches_2_2_2_to_2_2_7: ConfigEntry,
         mock_switch_devices_2_2_2_to_2_2_7: list,
     ):
-        """V4 缺设备 → unavailable；表恢复后全局刷新 → 80；再缺设备后推送 → 恢复。
+        """V4 缺设备 → unavailable；表恢复后全局刷新 → 80；再缺设备后推送 → 仍不可用，回到表里后带着推送值。
 
-        〔配置〕设备缺失即不可用，刷新与逐实体推送均可恢复。
+        〔配置〕设备缺失即不可用，推送不恢复，回到设备表后恢复。
         """
         device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, DEVTYPE)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "V")
@@ -492,12 +500,15 @@ class TestCubeClickerBatterySensor:
         await _refresh_with_table(hass, entry, mock_switch_devices_2_2_2_to_2_2_7)
         assert _float_state(hass, entity_id) == 80
 
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(
             hass, entry, mock_switch_devices_2_2_2_to_2_2_7, _drop_device(DEVTYPE)
         )
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, "V", {"val": 3000, "v": 33})
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
         assert _float_state(hass, entity_id) == 33
 
 

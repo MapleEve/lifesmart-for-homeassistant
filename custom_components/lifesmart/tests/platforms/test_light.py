@@ -85,6 +85,8 @@ from custom_components.lifesmart.light import (
 )
 
 from ..utils.helpers import (
+    async_return_to_table,
+    current_table,
     get_entity_unique_id,
     get_loaded_entry_id,
     patched_hub_setup,
@@ -1816,16 +1818,17 @@ class TestLightIntegrationContracts:
         ],
     )
     @pytest.mark.asyncio
-    async def test_missing_device_is_unavailable_and_any_io_push_restores(
+    async def test_missing_device_stays_unavailable_after_any_io_push(
         self, hass: HomeAssistant, devtype, push_io
     ):
-        """T3：设备缺失致不可用；任一组成 IO 的推送都让实体恢复可用。"""
+        """T3：设备缺失致不可用；任一组成 IO 的推送不让实体恢复可用；回到设备表后实体可用。"""
         device = _a37_device(devtype, "avail_a37", "Avail A37")
         key = _a37_key(devtype)
 
         async with _a37_loaded_entry(hass, [device]) as (_, get_devices):
             entity_id = _a37_entity_id(hass, device, key)
             assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+            table = current_table(hass)
             get_devices.return_value = []
             await _a37_refresh(hass)
             assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
@@ -1833,6 +1836,8 @@ class TestLightIntegrationContracts:
             await _dispatch_io_update(
                 hass, device, push_io, {"type": CMD_TYPE_ON, "val": 1}
             )
+            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+            await async_return_to_table(hass, table)
             assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
 
     @pytest.mark.parametrize("devtype", ["SL_LI_GD1", "OD_WE_QUAN", "SL_CT_RGBW"])

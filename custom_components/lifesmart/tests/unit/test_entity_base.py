@@ -164,10 +164,10 @@ async def test_subscribes_every_io_and_refresh_and_unsubscribes_on_remove(
 
 
 @pytest.mark.asyncio
-async def test_push_restores_availability_after_refresh_marks_unavailable(
+async def test_push_does_not_restore_availability_of_missing_device(
     hass: HomeAssistant, entry
 ):
-    """N8：刷新置不可用后，收到 key IO 的推送恢复可用，并以该 io_key 调用钩子、写状态。"""
+    """N8：刷新置不可用后，推送照常以该 io_key 调用钩子，但不恢复可用。"""
     entity = _TestEntity(entry, _device(), _description("P2", ("P2",)))
     await _add(hass, entry, entity)
     entry.runtime_data.get_devices.return_value = []
@@ -178,9 +178,25 @@ async def test_push_restores_availability_after_refresh_marks_unavailable(
     io = {"idx": "P2", "val": 1}
     await _send(hass, _push_signal(entry, "P2"), io)
 
-    assert entity.available is True
+    assert entity.available is False
     assert entity.pushes == [("P2", io)]
+    assert hass.states.get(entity.entity_id).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.asyncio
+async def test_availability_change_keeps_pushed_values(hass: HomeAssistant, entry):
+    """只改可用性的信号（参数 False）不回读设备表。"""
+    entity = _TestEntity(entry, _device(), _description("P2", ("P2",)))
+    await _add(hass, entry, entity)
+
+    entry.runtime_data._offline_hubs.add(HUB)
+    await _send(hass, refresh_signal(entry.entry_id), False)
+    assert hass.states.get(entity.entity_id).state == STATE_UNAVAILABLE
+
+    entry.runtime_data._offline_hubs.clear()
+    await _send(hass, refresh_signal(entry.entry_id), False)
     assert hass.states.get(entity.entity_id).state != STATE_UNAVAILABLE
+    assert len(entity.updates) == 1
 
 
 @pytest.mark.asyncio

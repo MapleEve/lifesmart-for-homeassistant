@@ -65,7 +65,12 @@ from custom_components.lifesmart.core.helpers import (
     refresh_signal,
 )
 
-from ..utils.helpers import get_attached_hub, get_loaded_entry_id
+from ..utils.helpers import (
+    async_return_to_table,
+    current_table,
+    get_attached_hub,
+    get_loaded_entry_id,
+)
 
 # ============================================================================
 # === 规格基线 2.6.6 参数表 ===
@@ -724,7 +729,7 @@ class TestGasAlarmSound:
 # ============================================================================
 
 
-# 推送恢复用例：(domain, IO 键, 推送值, 期望状态)。P1 推送 val 200，P2 推送 150，P3
+# 缺设备推送用例：(domain, IO 键, 推送值, 期望状态)。P1 推送 val 200，P2 推送 150，P3
 # 推送 type 0x81。
 PUSH_CASES = [
     (SENSOR_DOMAIN, "P1", {"val": 200}, "200"),
@@ -737,7 +742,7 @@ AVAILABILITY_IDS = ["sensor-p1", "number-p2", "switch-p3"]
 
 @pytest.mark.usefixtures("setup_integration_sensors_2_6_1_to_2_6_6")
 class TestGasAvailability:
-    """缺设备 → unavailable，刷新或推送恢复；缺 IO → unknown 但保持可用。"""
+    """缺设备 → unavailable，只有刷新恢复，推送不恢复；缺 IO → unknown 但保持可用。"""
 
     @pytest.mark.parametrize(
         ("domain", "io_key"), AVAILABILITY_CASES, ids=AVAILABILITY_IDS
@@ -768,7 +773,7 @@ class TestGasAvailability:
         PUSH_CASES,
         ids=AVAILABILITY_IDS,
     )
-    async def test_a2_missing_device_push_recovery(
+    async def test_a2_missing_device_push_while_missing(
         self,
         hass: HomeAssistant,
         entry: ConfigEntry,
@@ -778,16 +783,19 @@ class TestGasAvailability:
         io_data: dict[str, Any],
         expected_state: str,
     ):
-        """A2 缺设备后该实体 IO 的逐实体推送让它恢复可用并按推送值更新（sensor P1
+        """A2 缺设备后该实体 IO 的逐实体推送不让它恢复可用；回到设备表后它可用并按推送值更新（sensor P1
         为 200，number P2 为 150，switch P3 为 on）。
 
-        〔配置〕_handle_push 先置可用再更新。
+        〔配置〕缺设备期间的推送只更新值，设备回到表里才可用。
         """
         entity_id = _entity_id(hass, domain, device, io_key)
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(hass, entry, _drop_device(DEVTYPE))
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, io_key, io_data)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
 
         actual = _state(hass, entity_id).state
         if domain == SWITCH_DOMAIN:

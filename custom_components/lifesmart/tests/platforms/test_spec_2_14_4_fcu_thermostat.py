@@ -105,7 +105,12 @@ from custom_components.lifesmart.core.helpers import (
     refresh_signal,
 )
 
-from ..utils.helpers import get_attached_hub, get_loaded_entry_id
+from ..utils.helpers import (
+    async_return_to_table,
+    current_table,
+    get_attached_hub,
+    get_loaded_entry_id,
+)
 
 # ============================================================================
 # === 规格基线 2.14.4 参数表 ===
@@ -378,7 +383,7 @@ P6_COOL_STATE = {
     5: HVACMode.COOL,
 }
 
-# 缺设备后用来恢复可用的推送 (推送 IO 键, 推送值, 期望状态)。浮点期望按数值比较。
+# 缺设备期间发送的推送 (推送 IO 键, 推送值, 期望状态)。浮点期望按数值比较。
 AVAIL_PUSH: dict[tuple[str, str | None], tuple[str, dict[str, Any], Any]] = {
     (CLIMATE_DOMAIN, None): ("P1", POWER_OFF, HVACMode.OFF),
     (SENSOR_DOMAIN, "P4"): ("P4", {"type": 0x08, "val": 186}, 18.6),
@@ -2134,7 +2139,7 @@ class TestClimateCommands:
 
 @pytest.mark.usefixtures("setup_integration_nature_panels_2_14")
 class TestAvailability:
-    """缺设备 → 6 个实体全部 unavailable，推送或刷新恢复；设备 data 为空 → unknown。"""
+    """缺设备 → 6 个实体全部 unavailable，只有刷新恢复，推送不恢复；设备 data 为空 → unknown。"""
 
     async def test_a1_missing_device_makes_all_entities_unavailable(
         self,
@@ -2168,7 +2173,7 @@ class TestAvailability:
         AVAIL_PUSH_CASES,
         ids=ENTITY_IDS,
     )
-    async def test_a2_push_restores_only_the_pushed_entity(
+    async def test_a2_push_while_missing_only_the_pushed_entity(
         self,
         hass: HomeAssistant,
         entry: ConfigEntry,
@@ -2179,11 +2184,11 @@ class TestAvailability:
         io_data: dict[str, Any],
         expected: Any,
     ):
-        """A2 缺设备后该实体 IO 的逐实体推送让它恢复可用并按推送值更新；对共用 IO
+        """A2 缺设备后该实体 IO 的逐实体推送不让它恢复可用；回到设备表后它可用并按推送值更新；对共用 IO
         （P4、P6）的实体，一次推送恢复该实体与 climate 两个实体，其余实体仍为
         unavailable。
 
-        〔配置〕_handle_push 先置可用再更新；climate 订阅其全部 IO 的信号。
+        〔配置〕缺设备期间的推送只更新值，设备回到表里才可用；climate 订阅其全部 IO 的信号。
         """
         entity_id = _entity_id(hass, domain, device, io_key)
         restored = {entity_id}
@@ -2194,16 +2199,22 @@ class TestAvailability:
             for other_domain, other_key in SPEC_ENTITIES
         ]
         others = [other for other in others if other not in restored]
+        before = {
+            other: hass.states.get(other).state for other in others
+        }
+        table = current_table(hass)
         await _global_refresh_with_replaced_table(hass, entry, _drop_device())
         assert _state(hass, entity_id).state == STATE_UNAVAILABLE
 
         await _push_entity_update(hass, device, push_io, io_data)
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await async_return_to_table(hass, table)
 
         _assert_state_matches(hass, entity_id, expected)
         for restored_id in restored:
             assert _state(hass, restored_id).state != STATE_UNAVAILABLE
         for other_id in others:
-            assert _state(hass, other_id).state == STATE_UNAVAILABLE
+            assert _state(hass, other_id).state == before[other_id]
 
     async def test_a3_device_back_refresh_restores_all_entities(
         self,
