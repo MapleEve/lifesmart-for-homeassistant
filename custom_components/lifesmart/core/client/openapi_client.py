@@ -614,7 +614,10 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         if isinstance(message, list):
             return message
 
-        # 空列表只表示账号下没有设备；应答里没有设备表按取数失败处理
+        # 官方文档没给出账号下没有设备时的格式，缺省与空值都按没有设备处理
+        if message is None or message == "" or message == {}:
+            return []
+        # 有内容却不是设备列表按取数失败处理
         _LOGGER.warning("EpGetAll 未返回预期的设备列表: %s", message)
         raise LifeSmartAPIError("EpGetAll 未返回设备列表")
 

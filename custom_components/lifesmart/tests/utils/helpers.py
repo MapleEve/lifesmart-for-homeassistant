@@ -9,6 +9,7 @@
 """
 
 from contextlib import contextmanager
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import (
@@ -23,6 +24,7 @@ from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH, ConfigEntryState
 from homeassistant.helpers.entity_registry import async_get as async_get_entity_registry
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.lifesmart.core.client import LifeSmartTCPClient
 from custom_components.lifesmart.core.command_dispatch import resolve_command_type
 from custom_components.lifesmart.core.const import DEVICE_ID_KEY, DOMAIN
 import custom_components.lifesmart.core.resolver as core_resolver
@@ -586,6 +588,12 @@ def get_loaded_entry_id(hass) -> str:
 def set_hub_devices(entry, devices):
     """把 hub 当前设备表替换为 devices。"""
     get_attached_hub(entry).get_devices.return_value = devices
+
+
+def use_tcp_client_capabilities(client):
+    """让 8888 客户端替身的 supports() 按真实 LifeSmartTCPClient 的实现应答。"""
+    real = object.__new__(LifeSmartTCPClient)  # 只看类上的实现，不需要连接参数
+    client.supports = MagicMock(side_effect=partial(LifeSmartTCPClient.supports, real))
 
 
 def _ensure_scene_list_default(client):

@@ -74,6 +74,7 @@ from ..utils.constants import (
     HUB_BUSINESS_LOGIC_TEST_VALUES,
     HUB_BUSINESS_LOGIC_EXTENDED,
 )
+from ..utils.helpers import use_tcp_client_capabilities
 from ..utils.typed_factories import create_gen2_devices, create_mock_oapi_client
 
 
@@ -1663,6 +1664,7 @@ def _make_state_manager(
 def _hanging_tcp_client(devices):
     """8888 客户端替身：async_connect 挂起直到被取消，disconnect 为同步方法。"""
     client = create_autospec(LifeSmartTCPClient, instance=True)
+    use_tcp_client_capabilities(client)
     client.async_get_all_devices.return_value = devices
 
     async def connect(_callback):

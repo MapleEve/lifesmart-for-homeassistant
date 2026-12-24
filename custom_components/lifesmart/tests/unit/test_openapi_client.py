@@ -1685,6 +1685,37 @@ class TestBatch3OpenAPIHighYieldBranches:
         }
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "response",
+        [
+            {"code": 0},
+            {"code": 0, "message": None},
+            {"code": 0, "message": ""},
+            {"code": 0, "message": {}},
+        ],
+        ids=["missing", "null", "empty_string", "empty_object"],
+    )
+    async def test_get_all_devices_blank_message_means_no_devices(
+        self, client, response
+    ):
+        """EpGetAll 的 message 缺失或为空值：按账号下没有设备处理。"""
+        with patch.object(client, "_async_call_api", return_value=response):
+            assert await client._async_get_all_devices() == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "message",
+        ["not-list", {"devices": []}],
+        ids=["string", "object"],
+    )
+    async def test_get_all_devices_non_list_content_fails(self, client, message):
+        """EpGetAll 的 message 有内容却不是列表：取数失败。"""
+        response = {"code": 0, "message": message}
+        with patch.object(client, "_async_call_api", return_value=response):
+            with pytest.raises(LifeSmartAPIError):
+                await client._async_get_all_devices()
+
+    @pytest.mark.asyncio
     async def test_openapi_wrapper_and_optional_ir_branches(self, client):
         """Exercise wrapper branches with real params and a mocked API edge."""
         with patch.object(client, "_async_call_api") as mock_api:
