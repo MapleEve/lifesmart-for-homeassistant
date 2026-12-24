@@ -1,5 +1,6 @@
 """Batch3 high-yield platform/runtime behavior tests without real network/HA live."""
 
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -40,6 +41,7 @@ from custom_components.lifesmart.core.config.effect_mappings import (
     DYN_EFFECT_LIST,
     DYN_EFFECT_MAP,
 )
+from custom_components.lifesmart.core.hub import LifeSmartHub
 from custom_components.lifesmart.core.resolver import get_device_resolver
 from custom_components.lifesmart.light import (
     LifeSmartBrightnessLight,
@@ -180,7 +182,10 @@ def _unit_climate(device, description, client=None, holder=None):
         gateway_device_id=lambda agt: None,
         get_device=lambda agt, me: holder[0],
         available=True,
+        _offline_hubs=set(),
     )
+    # 可用性用 hub 的真实计算
+    hub.device_available = partial(LifeSmartHub.device_available, hub)
     climate = LifeSmartClimate(
         SimpleNamespace(runtime_data=hub), device, device[DEVICE_TYPE_KEY], description
     )
