@@ -1142,6 +1142,8 @@ class TestAvailability:
             assert _state(hass, entity_id).state == STATE_ON
         else:
             await _push_entity_update(hass, device, io_key, PUSH_VALUE)
+            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+            await async_return_to_table(hass, table)
             _assert_state_matches(hass, entity_id, 9.5)
 
 

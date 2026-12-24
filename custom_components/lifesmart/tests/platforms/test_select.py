@@ -46,7 +46,7 @@ from custom_components.lifesmart.select import build_select_description
 from custom_components.lifesmart.sensor import build_sensor_description
 from custom_components.lifesmart.switch import build_switch_description
 
-from ..utils.helpers import patched_hub_setup
+from ..utils.helpers import async_return_to_table, patched_hub_setup
 from ..utils.typed_factories import create_mock_config_data
 
 _ENTRY_ID = "select_entry"
@@ -254,7 +254,7 @@ class TestSelectEntities:
         )
 
     async def test_push_refresh_and_availability(self, hass: HomeAssistant):
-        """初始、推送（只有 val 与同时带 v）、刷新、缺 IO、缺设备与推送恢复。"""
+        """初始、推送（只有 val 与同时带 v）、刷新、缺 IO、缺设备时推送与回到设备表。"""
         device = _fresh()
         async with _loaded(hass, [device], _client()) as get_devices:
             entity_id = _entity_id(hass, SELECT_DOMAIN, device, "F2")
@@ -283,6 +283,8 @@ class TestSelectEntities:
                 assert hass.states.get(entity_id).state == expected
 
             await _push(hass, device, "F2", {"type": _TYPE, "val": 1})
+            assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+            await async_return_to_table(hass, [missing_io])
             assert hass.states.get(entity_id).state == "low"
 
     async def test_unknown_option_is_rejected(self, hass: HomeAssistant):

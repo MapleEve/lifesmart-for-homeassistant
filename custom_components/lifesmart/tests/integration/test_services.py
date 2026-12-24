@@ -1235,6 +1235,8 @@ class TestPressSwitch:
                 entry.add_to_hass(hass)
                 assert await hass.config_entries.async_setup(entry.entry_id)
                 await hass.async_block_till_done()
+            # 设备留在表里：按键时 hub 据此判断实体可用
+            entry.runtime_data.get_devices = MagicMock(return_value=[press_devices[i]])
             entries.append(entry)
         return entries
 
@@ -1368,6 +1370,7 @@ class TestPressSwitch:
             entry.add_to_hass(hass)
             assert await hass.config_entries.async_setup(entry.entry_id)
             await hass.async_block_till_done()
+        entry.runtime_data.get_devices = MagicMock(return_value=[outlet])
         entity_id = _switch_entity_id(hass, outlet, "O")
 
         with pytest.raises(ServiceValidationError) as exc_info:
