@@ -817,7 +817,7 @@ class TestRgbwLightCommands:
         )
 
     @pytest.mark.parametrize("devtype", RGBW_DEVTYPES)
-    async def test_c5_brightness_keeps_known_color_and_effect_falls_to_white(
+    async def test_c5_brightness_keeps_stored_color_during_effect(
         self,
         hass: HomeAssistant,
         mock_light_spot_devices_2_4_to_2_5: list,
@@ -825,10 +825,10 @@ class TestRgbwLightCommands:
         devtype: str,
     ):
         """C5 只给亮度 128：当前 0x00123456（归一 (53,154,255,0)）→ 缩放为
-        (27,77,128,0) 即 0x001b4d80；当前为动态效果（没有可用颜色）时按全白
-        (255,255,255,255) 缩放为 0x80808080。
+        (27,77,128,0) 即 0x001b4d80；动态效果中沿用 RGBW 口存的颜色，同样得
+        0x001b4d80；RGBW 口为 0 时按全白缩放为 0x80808080。
 
-        〔推论〕颜色缩放；动态态没有颜色时取全白默认值。
+        〔基线〕p28 动态只覆盖颜色显示；〔推论〕颜色缩放与全白默认值。
         """
         device = _find_device(mock_light_spot_devices_2_4_to_2_5, devtype)
         entity_id = _entity_id(hass, device, "")
@@ -849,6 +849,19 @@ class TestRgbwLightCommands:
             hass, device, "DYN", {"type": TYPE_ON, "val": SEA_WAVE}
         )
         assert _state(hass, entity_id).attributes.get(ATTR_RGBW_COLOR) is None
+
+        await entity.async_turn_on(brightness=128)
+
+        _assert_multi_command(
+            mock_client,
+            device,
+            [_multi("RGBW", TYPE_SET_ON, 0x001B4D80), _multi("DYN", TYPE_OFF, 0)],
+        )
+        mock_client.async_send_multi_command.reset_mock()
+        await _push_entity_update(hass, device, "RGBW", {"type": TYPE_ON, "val": 0})
+        await _push_entity_update(
+            hass, device, "DYN", {"type": TYPE_ON, "val": SEA_WAVE}
+        )
 
         await entity.async_turn_on(brightness=128)
 

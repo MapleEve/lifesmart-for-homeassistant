@@ -42,7 +42,6 @@ from .core.config.effect_mappings import (
     ALL_EFFECT_MAP,
     DYN_EFFECT_LIST,
     DYN_EFFECT_MAP,
-    QUANTUM_EFFECT_ALIASES,
 )
 from .core.const import DEVICE_DATA_KEY, DEVICE_NAME_KEY, DOMAIN
 from .core.hub import LifeSmartConfigEntry
@@ -621,12 +620,12 @@ class LifeSmartQuantumLight(LifeSmartBaseLight):
         self._update_color_mode(ColorMode.RGB)
 
     def _quantum_effect_value(self, effect: Any) -> int:
-        """效果名、main 的旧效果名或带原值的名称 → 动态值；White 为 0 的不是动态值。"""
+        """效果名或带原值的名称 → 动态值；White 为 0 的不是动态值。"""
         if match := _CUSTOM_EFFECT_PATTERN.fullmatch(str(effect)):
             value = int(match[1], 16)
             if value >> 24 >= self.entity_description.dyn_white_threshold:
                 return value
-        return self._effect_value({**ALL_EFFECT_MAP, **QUANTUM_EFFECT_ALIASES}, effect)
+        return self._effect_value(ALL_EFFECT_MAP, effect)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         desc = self.entity_description
@@ -701,7 +700,8 @@ class LifeSmartSingleIORGBWLight(LifeSmartBaseLight):
         """turn_on 要下发的颜色或动态值；裸开灯为 None。"""
         if ATTR_EFFECT in kwargs:
             return self._effect_value(DYN_EFFECT_MAP, kwargs[ATTR_EFFECT])
-        if ATTR_BRIGHTNESS in kwargs:
+        if ATTR_RGBW_COLOR in kwargs or ATTR_BRIGHTNESS in kwargs:
+            # 只给颜色时保持当前亮度，没有当前亮度则 255；
             # 没有当前颜色（未知、全黑或动态）时只调亮度，按白光处理
             return self._encode_rgbw(
                 *self._scaled_color(
@@ -712,9 +712,6 @@ class LifeSmartSingleIORGBWLight(LifeSmartBaseLight):
                     (0, 0, 0, 255),
                 )
             )
-        if ATTR_RGBW_COLOR in kwargs:
-            # 只给颜色时按给出的字节原样下发，与 main 一致，老自动化的明暗不变
-            return self._encode_rgbw(*kwargs[ATTR_RGBW_COLOR])
         return None
 
     async def async_turn_on(self, **kwargs: Any) -> None:
@@ -843,11 +840,16 @@ class LifeSmartDualIORGBWLight(LifeSmartBaseLight):
             self._apply_io(io_key, self._cmd_type(io_key, "on"))
             self._apply_io(dyn_io, self._cmd_type(dyn_io, dyn_name), value)
         elif ATTR_RGBW_COLOR in kwargs or ATTR_BRIGHTNESS in kwargs:
+            current = self._attr_rgbw_color
+            if current is None:
+                # 动态效果中实体不报颜色，但 RGBW 口仍存着（p28、p33），与 main 一样沿用
+                stored = _decode_color(self._val(io_key))
+                current = None if stored is None else _normalize(stored)
             value = _encode_color(
                 *self._scaled_color(
                     kwargs,
                     ATTR_RGBW_COLOR,
-                    self._attr_rgbw_color,
+                    current,
                     self._attr_brightness,
                     (255, 255, 255, 255),
                 )

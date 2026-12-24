@@ -122,7 +122,8 @@ SPEC_QUANTUM_EFFECTS: list[tuple[str, int]] = [
     ("动感光波", 0x0213A400),  # 〔附录〕
     ("圣诞节", 0x068B0900),  # 〔附录〕
     # 〔附录〕p84 的名称自带适用说明，本集成不区分代际
-    ("听音变色(第二代量子灯才支持)", 0x07BD0990),
+    # p84 写作“听音变色(第二代量子灯才支持)”，名称沿用 main
+    ("听音变色(二代专属)", 0x07BD0990),
 ]
 ALL_EFFECTS = [*SPEC_DYN_EFFECTS, *SPEC_QUANTUM_EFFECTS]
 ALL_EFFECT_NAMES = [name for name, _ in ALL_EFFECTS]
@@ -130,7 +131,7 @@ EFFECT_IDS = [f"effect-{index:02d}" for index in range(1, len(ALL_EFFECTS) + 1)]
 
 # 工厂初始值：P1 开、亮度 80（换算为 HA 亮度 204）；P2 红色静态值。〔配置〕
 SEA_WAVE = 0x8318CC80  # 附录 3.2「海浪」
-# main 对「听音变色」用的名称（main const.py:583），老自动化与场景仍会这样写
+# main 对「听音变色」用的名称（main const.py:583），老自动化与场景按它下发和判断
 MAIN_SOUND_EFFECT = "听音变色(二代专属)"
 SOUND_EFFECT_VAL = 0x07BD0990
 
@@ -839,10 +840,10 @@ class TestQuantumCommands:
         assert state.attributes.get(ATTR_EFFECT) == effect_name
         assert state.attributes.get(ATTR_BRIGHTNESS) == 204
 
-    async def test_c5b_main_effect_name_is_still_accepted(
+    async def test_c5b_main_effect_name_is_kept(
         self, hass: HomeAssistant, device: dict[str, Any], mock_client: AsyncMock
     ):
-        """C5b main 的「听音变色(二代专属)」仍可下发，效果列表与状态只用 p84 的名称。
+        """C5b main 的「听音变色(二代专属)」可下发，效果列表与状态也用这个名称。
         〔PM〕保住老用户的自动化。"""
         entity_id = _entity_id(hass, device)
 
@@ -852,8 +853,8 @@ class TestQuantumCommands:
             mock_client, device, [_multi("P2", TYPE_SET_ON, SOUND_EFFECT_VAL)]
         )
         attributes = _state(hass, entity_id).attributes
-        assert attributes.get(ATTR_EFFECT) == ALL_EFFECT_NAMES[-1]
-        assert MAIN_SOUND_EFFECT not in attributes.get(ATTR_EFFECT_LIST)
+        assert attributes.get(ATTR_EFFECT) == MAIN_SOUND_EFFECT
+        assert MAIN_SOUND_EFFECT in attributes.get(ATTR_EFFECT_LIST)
 
     async def test_c5c_unlisted_dynamic_value_by_name(
         self, hass: HomeAssistant, device: dict[str, Any], mock_client: AsyncMock
