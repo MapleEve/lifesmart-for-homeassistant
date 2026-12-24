@@ -169,7 +169,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                 "io_configs": {
                     "P4": {
                         "description": "open_panel_indicator_color",
-                        "data_type": "single_io_rgbw_light",
+                        "data_type": "indicator_light",
                         "processor_type": "direct_value",
                         "has_brightness": True,
                         "has_color": True,
@@ -196,7 +196,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     },
                     "P5": {
                         "description": "stop_indicator_color",
-                        "data_type": "single_io_rgbw_light",
+                        "data_type": "indicator_light",
                         "processor_type": "direct_value",
                         "has_brightness": True,
                         "has_color": True,
@@ -223,7 +223,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     },
                     "P6": {
                         "description": "close_panel_indicator_color",
-                        "data_type": "single_io_rgbw_light",
+                        "data_type": "indicator_light",
                         "processor_type": "direct_value",
                         "has_brightness": True,
                         "has_color": True,

@@ -126,9 +126,7 @@ TYPE_SET_OFF = 0xFE  # 关灯并设置颜色或动态值：type=0xfe
 SPEC_DYN_EFFECTS: list[tuple[str, int]] = [
     ("青草", 0x8218CC80),  # 〔附录〕
     ("海浪", 0x8318CC80),  # 〔附录〕
-    # 〔附录〕PDF p83 为『深蓝山脉』，生产效果表现为『深蓝山脈』
-    # （effect_mappings.py），此处取生产字形，规格书字形另行修回。
-    ("深蓝山脈", 0x8418CC80),
+    ("深蓝山脉", 0x8418CC80),  # 〔附录〕p83，末字为简体「脉」
     ("紫色妖姬", 0x8518CC80),  # 〔附录〕
     ("树莓", 0x8618CC80),  # 〔附录〕
     ("橙光", 0x8718CC80),  # 〔附录〕
@@ -554,7 +552,7 @@ class TestBasicSpotRgbw:
     ):
         """W3 附录 3.2 全表：逐实体信号 DYN {0x81, val} → effect 为对应名称，DYN 优先
         于 RGBW 颜色：rgbw_color 隐藏、亮度 255。〔附录〕p83，21 项；优先级〔基线〕
-        p33；第 3 项字形见 SPEC_DYN_EFFECTS 注释。"""
+        p33；color_mode 报 brightness〔推论〕。"""
         entity_id = _entity_id(hass, LIGHT_DOMAIN, device, "")
 
         await _push_entity_update(
@@ -564,6 +562,7 @@ class TestBasicSpotRgbw:
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
         assert state.attributes.get(ATTR_EFFECT) == effect_name
+        assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.BRIGHTNESS
         assert state.attributes.get(ATTR_RGBW_COLOR) is None
         assert state.attributes.get(ATTR_BRIGHTNESS) == 255
 
@@ -694,6 +693,7 @@ class TestBasicSpotRgbw:
         )
         state = _state(hass, entity_id)
         assert state.attributes.get(ATTR_EFFECT) == effect_name
+        assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.BRIGHTNESS
         assert state.attributes.get(ATTR_RGBW_COLOR) is None
 
     @pytest.mark.parametrize(
@@ -975,7 +975,7 @@ class TestSpotRgb:
         effect_val: int,
     ):
         """R5 附录 3.2 全表：推送 RGB {0x81, val} → effect 为对应名称、rgb_color
-        隐藏、亮度 255。〔附录〕p83，21 项；第 3 项字形见 SPEC_DYN_EFFECTS 注释。"""
+        隐藏、亮度 255、color_mode brightness〔推论〕。〔附录〕p83，21 项。"""
         device = _find_device(mock_light_spot_devices_2_4_to_2_5, devtype)
         entity_id = _entity_id(hass, LIGHT_DOMAIN, device, "RGB")
 
@@ -985,6 +985,7 @@ class TestSpotRgb:
 
         state = _state(hass, entity_id)
         assert state.attributes.get(ATTR_EFFECT) == effect_name
+        assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.BRIGHTNESS
         assert state.attributes.get(ATTR_RGB_COLOR) is None
         assert state.attributes.get(ATTR_BRIGHTNESS) == 255
 
@@ -1082,8 +1083,17 @@ class TestSpotRgb:
             (0x8218CC80, {"brightness": 128}, 0x00808080),
             # 亮度 0 合法：颜色全 0
             (GREEN, {"brightness": 0}, 0x00000000),
+            # 暗色加极低亮度会全部舍成 0：最大通道保底为 1，不下发全黑〔推论〕
+            (GREEN, {"rgb_color": (40, 0, 0), "brightness": 3}, 0x00010000),
         ],
-        ids=["rgb-red", "rgb-keep-brightness", "brightness", "dynamic", "zero"],
+        ids=[
+            "rgb-red",
+            "rgb-keep-brightness",
+            "brightness",
+            "dynamic",
+            "zero",
+            "dim-floor",
+        ],
     )
     @pytest.mark.parametrize("devtype", RGB_DEVTYPES)
     async def test_r9_turn_on_with_color_or_brightness_command(
@@ -1438,18 +1448,18 @@ class TestInfraredCeilingLight:
         assert state.attributes.get(ATTR_COLOR_TEMP_KELVIN) == 4190
 
     @pytest.mark.parametrize(
-        ("kwargs", "expected_brightness", "expected_temp", "expected_kelvin"),
+        ("kwargs", "sent_brightness", "sent_temp", "expected_kelvin"),
         [
             # 亮度与色温都给：5000K → round(2300*255/3800)=154，回读 4995K〔推论〕
             ({"brightness": 100, "color_temp_kelvin": 5000}, 100, 154, 4995),
-            # 只给亮度：色温保持当前 4190K → 100〔推论〕
-            ({"brightness": 64}, 64, 100, 4190),
-            # 只给色温：亮度保持当前 200；端点 6500K → 255〔基线〕p34
-            ({"color_temp_kelvin": 6500}, 200, 255, 6500),
+            # 只给亮度：不发 P2〔基线〕p34 设置亮度只对 P1 下发
+            ({"brightness": 64}, 64, None, 4190),
+            # 只给色温：不发 P1〔基线〕p34 设置色温只对 P2 下发；端点 6500K → 255
+            ({"color_temp_kelvin": 6500}, None, 255, 6500),
             # 超出范围夹取到 2700K~6500K〔推论〕
-            ({"color_temp_kelvin": 1000}, 200, 0, 2700),
+            ({"color_temp_kelvin": 1000}, None, 0, 2700),
             # 亮度 0 合法；HA 服务层会转关灯，所以直调实体
-            ({"brightness": 0}, 0, 100, 4190),
+            ({"brightness": 0}, 0, None, 4190),
         ],
         ids=["both", "brightness-only", "coldest", "below-min", "brightness-zero"],
     )
@@ -1459,12 +1469,12 @@ class TestInfraredCeilingLight:
         device: dict[str, Any],
         mock_client: AsyncMock,
         kwargs: dict[str, Any],
-        expected_brightness: int,
-        expected_temp: int,
+        sent_brightness: int | None,
+        sent_temp: int | None,
         expected_kelvin: int,
     ):
-        """L6 设亮度或色温：一次多命令 [(P1, 0xcf, 亮度), (P2, 0xcf, 色温)]（没给的
-        一项取当前值），无单命令；成功后亮度与色温按设备值回读。
+        """L6 灯开着时设亮度或色温：一次多命令，只含用户给出的项（P1、P2 均为
+        0xcf），无单命令；没给的一项保持原值。
 
         〔基线〕p34 设置亮度、设置色温均为 type=0xcf,val=[0,255]；换算与夹取〔推论〕。
         """
@@ -1477,12 +1487,15 @@ class TestInfraredCeilingLight:
             mock_client,
             device,
             [
-                _multi("P1", TYPE_SET_VAL, expected_brightness),
-                _multi("P2", TYPE_SET_VAL, expected_temp),
+                _multi(io_key, TYPE_SET_VAL, val)
+                for io_key, val in (("P1", sent_brightness), ("P2", sent_temp))
+                if val is not None
             ],
         )
         state = _state(hass, entity_id)
-        assert state.attributes.get(ATTR_BRIGHTNESS) == expected_brightness
+        assert state.attributes.get(ATTR_BRIGHTNESS) == (
+            200 if sent_brightness is None else sent_brightness
+        )
         assert state.attributes.get(ATTR_COLOR_TEMP_KELVIN) == expected_kelvin
 
     @pytest.mark.parametrize(

@@ -9,10 +9,13 @@
 - 命令成功之后才更新本地状态；命令失败时抛出，状态不变。
 - 颜色值 4 字节（规格书 p28~p34）：bit0~7 Blue、bit8~15 Green、bit16~23 Red、
   bit24~31 White；RGB 灯 White 大于等于阈值为动态模式，动态值见附录 3.2、3.3。
+- 动态效果没有颜色：此时不给颜色，色彩模式报 BRIGHTNESS。HA 只在效果有名称时允许
+  这样报；若仍报 RGB、RGBW 却没有颜色，HA 恢复场景时会直接放弃这盏灯。
 
 作者: @MapleEve
 """
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -39,6 +42,7 @@ from .core.config.effect_mappings import (
     ALL_EFFECT_MAP,
     DYN_EFFECT_LIST,
     DYN_EFFECT_MAP,
+    QUANTUM_EFFECT_ALIASES,
 )
 from .core.const import DEVICE_DATA_KEY, DEVICE_NAME_KEY, DOMAIN
 from .core.hub import LifeSmartConfigEntry
@@ -65,6 +69,8 @@ _BRIGHTNESS_SET = ("set_brightness_on", "set_brightness", "set_value")
 _COLOR_SET = ("set_color_on", "set_scene", "set_effect_on")
 _EFFECT_SET = ("set_effect_on", "set_color_on")
 _EFFECT_OFF = ("set_effect_off", "set_color_off")
+# 量子灯附录 3.2、3.3 没列出的动态值用这种名称表示，名称里带原值，可原样发回
+_CUSTOM_EFFECT_PATTERN = re.compile(r"自定义动态 0x([0-9A-Fa-f]{8})")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -203,6 +209,13 @@ def _normalize(channels: tuple[int, ...]) -> tuple[int, ...] | None:
 
 def _scale(channels: tuple[int, ...], brightness: int) -> tuple[int, ...]:
     return tuple(round(channel * brightness / 255) for channel in channels)
+
+
+def _to_device_range(value: int, high: int) -> int:
+    """HA 的 0~255 换算到设备的 0~high；非零值至少为 1，不会被舍成熄灭。"""
+    if value <= 0:
+        return 0
+    return max(1, min(round(value * high / 255), high))
 
 
 def _effect_name(effect_map: Mapping[str, int], value: Any) -> str | None:
@@ -361,6 +374,12 @@ class LifeSmartBaseLight(LifeSmartDeviceEntity, LightEntity):
             raise self._not_supported(str(effect))
         return value
 
+    def _update_color_mode(self, static_mode: ColorMode) -> None:
+        """有动态效果时报 BRIGHTNESS，否则为静态色模式。"""
+        self._attr_color_mode = (
+            ColorMode.BRIGHTNESS if self._attr_effect else static_mode
+        )
+
     def _scaled_color(
         self,
         kwargs: dict[str, Any],
@@ -371,19 +390,26 @@ class LifeSmartBaseLight(LifeSmartDeviceEntity, LightEntity):
     ) -> tuple[int, ...]:
         """按 HA 参数与当前状态算出下发的颜色通道（已按亮度缩放）。
 
-        只给颜色时保留当前亮度（没有当前颜色则 255）；只给亮度时保留当前颜色
-        （没有则取 default）。
+        颜色和亮度都给出时按给出的通道直接缩放：main 保存的场景亮度恒为 255，
+        明暗只在颜色通道里，先归一会丢掉。只给颜色时保留当前亮度（没有当前颜色
+        则 255）；只给亮度时保留当前颜色（没有则取 default）。缩放结果全部舍成 0
+        而颜色与亮度都非零时，最大通道取 1，灯不会显示打开却全黑。
         """
         given = kwargs.get(color_key)
         if given is not None:
-            color = _normalize(tuple(given)) or default
-            brightness = kwargs.get(
-                ATTR_BRIGHTNESS, 255 if current is None else current_brightness
-            )
+            color = tuple(given) if any(given) else default
+            brightness = kwargs.get(ATTR_BRIGHTNESS)
+            if brightness is None:
+                color = _normalize(color)
+                brightness = 255 if current is None else current_brightness
         else:
             color = current or default
             brightness = kwargs[ATTR_BRIGHTNESS]
-        return _scale(color, brightness)
+        scaled = _scale(color, brightness)
+        peak = max(color)
+        if brightness > 0 and peak > 0 and not any(scaled):
+            return tuple(int(channel == peak) for channel in color)
+        return scaled
 
     def _decode_rgb_mode(
         self,
@@ -478,7 +504,7 @@ class LifeSmartBrightnessLight(LifeSmartBaseLight):
 
 
 class LifeSmartDimmerLight(LifeSmartBaseLight):
-    """色温灯（规格书 p30、p34）：P1 亮度 [0,255]，P2 色温 [0,255]（0 暖 255 冷）。"""
+    """色温灯（规格书 p22、p30、p34）：P1 亮度 [0,255]，P2 色温 [0,255]（0 暖 255 冷）。"""
 
     _attr_color_mode = ColorMode.COLOR_TEMP
     _attr_supported_color_modes = {ColorMode.COLOR_TEMP}
@@ -496,36 +522,42 @@ class LifeSmartDimmerLight(LifeSmartBaseLight):
         )
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        if ATTR_BRIGHTNESS not in kwargs and ATTR_COLOR_TEMP_KELVIN not in kwargs:
+        """只下发用户给出的那一项：P1 与 P2 的命令互相独立，不补另一项的值。
+
+        P2 的命令不会开灯，灯不在打开状态时只调色温要先给 P1 发打开命令。
+        灯不在打开状态时调亮度，亮度命令之后照 main 的做法补发打开命令。
+        """
+        desc = self.entity_description
+        io_key, temp_io = desc.primary_io, desc.secondary_io
+        items: list[tuple[str, str, int | None]] = []
+        if ATTR_BRIGHTNESS in kwargs:
+            bright_name = self._pick(io_key, _BRIGHTNESS_SET)
+            items.append((io_key, bright_name, kwargs[ATTR_BRIGHTNESS]))
+        elif ATTR_COLOR_TEMP_KELVIN not in kwargs:
             await self._async_power("on")
             return
-        desc = self.entity_description
-        if desc.secondary_io is None:
-            raise self._not_supported("set_color_temp")
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
-        if brightness is None:
-            brightness = 255 if self._attr_brightness is None else self._attr_brightness
-        kelvin = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
-        if kelvin is None:
-            kelvin = self._attr_color_temp_kelvin or DEFAULT_MIN_KELVIN
-        kelvin = max(DEFAULT_MIN_KELVIN, min(kelvin, DEFAULT_MAX_KELVIN))
-        # 规格 P2：0 为暖光（最小色温），255 为冷光（最大色温）
-        span = DEFAULT_MAX_KELVIN - DEFAULT_MIN_KELVIN
-        temp = round((kelvin - DEFAULT_MIN_KELVIN) * 255 / span)
-        bright_name = self._pick(desc.primary_io, _BRIGHTNESS_SET)
-        temp_name = self._pick(desc.secondary_io, ("set_color_temp",))
-        await self._async_send_multi(
-            [
-                (desc.primary_io, bright_name, brightness),
-                (desc.secondary_io, temp_name, temp),
-            ]
-        )
-        self._apply_io(
-            desc.primary_io, self._cmd_type(desc.primary_io, bright_name), brightness
-        )
-        self._apply_io(
-            desc.secondary_io, self._cmd_type(desc.secondary_io, temp_name), temp
-        )
+        elif not self._attr_is_on:
+            items.append((io_key, "on", None))
+        if ATTR_COLOR_TEMP_KELVIN in kwargs:
+            if temp_io is None:
+                raise self._not_supported("set_color_temp")
+            kelvin = max(
+                DEFAULT_MIN_KELVIN,
+                min(kwargs[ATTR_COLOR_TEMP_KELVIN], DEFAULT_MAX_KELVIN),
+            )
+            # 规格 P2：0 为暖光（最小色温），255 为冷光（最大色温）
+            span = DEFAULT_MAX_KELVIN - DEFAULT_MIN_KELVIN
+            temp = round((kelvin - DEFAULT_MIN_KELVIN) * 255 / span)
+            items.append((temp_io, self._pick(temp_io, ("set_color_temp",)), temp))
+        await self._async_send_multi(items)
+        if ATTR_BRIGHTNESS in kwargs and not self._attr_is_on:
+            await self._async_send(io_key, "on")
+            items.append((io_key, "on", None))
+        for target, name, value in items:
+            self._apply_io(target, self._cmd_type(target, name), value)
+        if items[0][1] == "on" and self._val(io_key) == 0:
+            # 关灯时上报的 0 不是打开后的亮度，等设备推送
+            self._io_data[io_key].pop("val")
         self._commit()
 
 
@@ -542,6 +574,7 @@ class LifeSmartSPOTRGBLight(LifeSmartBaseLight):
         self._attr_rgb_color, self._attr_brightness, self._attr_effect = (
             self._decode_rgb_mode()
         )
+        self._update_color_mode(ColorMode.RGB)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self._async_color_turn_on(self._rgb_set_value(kwargs))
@@ -551,10 +584,16 @@ class LifeSmartSPOTRGBLight(LifeSmartBaseLight):
 
 
 class LifeSmartQuantumLight(LifeSmartBaseLight):
-    """量子灯（OD_WE_QUAN，规格书 p29、p30、p83）：P1 亮度，P2 颜色或动态值。"""
+    """量子灯（OD_WE_QUAN，规格书 p29、p30、p83、p84）：P1 亮度，P2 颜色或动态值。
 
-    _attr_color_mode = ColorMode.RGBW
-    _attr_supported_color_modes = {ColorMode.RGBW}
+    P2 的 White 大于 0 即动态模式，没有独立白光，所以是 RGB 灯，静态颜色的 White
+    恒为 0。老自动化里的 rgbw_color 由 HA 在调用实体之前换算成 rgb_color。
+    附录没列出的动态值显示为带原值的效果名（如“自定义动态 0x03810690”），下发时同样
+    接受，HA 场景才能存下并恢复它；这类名称不进入效果列表。
+    """
+
+    _attr_color_mode = ColorMode.RGB
+    _attr_supported_color_modes = {ColorMode.RGB}
     _attr_supported_features = LightEntityFeature.EFFECT
     _attr_effect_list = ALL_EFFECT_LIST
 
@@ -566,45 +605,55 @@ class LifeSmartQuantumLight(LifeSmartBaseLight):
         self._attr_brightness = (
             round(raw * 255 / desc.brightness_max) if in_range else None
         )
-        color = _decode_color(self._val(desc.secondary_io))
-        if color is None:
-            self._attr_rgbw_color = None
-            self._attr_effect = None
-            return
-        self._attr_rgbw_color = color
-        # White 大于 0 为动态模式
-        self._attr_effect = (
-            _effect_name(ALL_EFFECT_MAP, self._val(desc.secondary_io))
-            if color[3] > 0
-            else None
-        )
+        color_value = self._val(desc.secondary_io)
+        color = _decode_color(color_value)
+        self._attr_rgb_color = None
+        self._attr_effect = None
+        if color is not None:
+            red, green, blue, white = color
+            if white >= desc.dyn_white_threshold:
+                self._attr_effect = (
+                    _effect_name(ALL_EFFECT_MAP, color_value)
+                    or f"自定义动态 0x{color_value:08X}"
+                )
+            else:
+                self._attr_rgb_color = (red, green, blue)
+        self._update_color_mode(ColorMode.RGB)
+
+    def _quantum_effect_value(self, effect: Any) -> int:
+        """效果名、main 的旧效果名或带原值的名称 → 动态值；White 为 0 的不是动态值。"""
+        if match := _CUSTOM_EFFECT_PATTERN.fullmatch(str(effect)):
+            value = int(match[1], 16)
+            if value >> 24 >= self.entity_description.dyn_white_threshold:
+                return value
+        return self._effect_value({**ALL_EFFECT_MAP, **QUANTUM_EFFECT_ALIASES}, effect)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         desc = self.entity_description
         io_key, color_io = desc.primary_io, desc.secondary_io
         items: list[tuple[str, str, int | None]] = []
-        scaled: int | None = None
         color_value: int | None = None
         if ATTR_BRIGHTNESS in kwargs:
-            scaled = min(
-                desc.brightness_max,
-                max(0, round(kwargs[ATTR_BRIGHTNESS] * desc.brightness_max / 255)),
-            )
+            scaled = _to_device_range(kwargs[ATTR_BRIGHTNESS], desc.brightness_max)
             items.append((io_key, self._pick(io_key, _BRIGHTNESS_SET), scaled))
         if ATTR_EFFECT in kwargs:
-            color_value = self._effect_value(ALL_EFFECT_MAP, kwargs[ATTR_EFFECT])
-        elif ATTR_RGBW_COLOR in kwargs:
-            color_value = _encode_color(*kwargs[ATTR_RGBW_COLOR])
+            color_value = self._quantum_effect_value(kwargs[ATTR_EFFECT])
+        elif ATTR_RGB_COLOR in kwargs:
+            color_value = _encode_color(*kwargs[ATTR_RGB_COLOR])
         if color_value is not None:
             if color_io is None:
                 raise self._not_supported("set_color_on")
             items.append((color_io, self._pick(color_io, _COLOR_SET), color_value))
         if items:
             await self._async_send_multi(items)
-        await self._async_send(io_key, "on")
+        # 灯已打开时只调亮度，P1 的亮度命令已经够用，不再补发打开命令
+        send_on = not items or color_value is not None or not self._attr_is_on
+        if send_on:
+            await self._async_send(io_key, "on")
         for target, name, value in items:
             self._apply_io(target, self._cmd_type(target, name), value)
-        self._apply_io(io_key, self._cmd_type(io_key, "on"))
+        if send_on:
+            self._apply_io(io_key, self._cmd_type(io_key, "on"))
         self._commit()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
@@ -613,10 +662,10 @@ class LifeSmartQuantumLight(LifeSmartBaseLight):
 
 
 class LifeSmartSingleIORGBWLight(LifeSmartBaseLight):
-    """单 IO RGBW 灯（SL_LI_UG1 p32、SL_CN_IF P4~P6 p26）：一个 IO 同时表示开关与颜色。
+    """单 IO RGBW 灯（SL_LI_UG1，规格书 p32）：一个 IO 同时表示开关、颜色与明暗。
 
-    SL_LI_UG1：White 0~100 为白光亮度，大于等于 128 为动态模式；其余设备 White
-    大于 0 即为动态模式，静态颜色的 White 恒为 0。
+    White 0~100 为白光，大于等于 128 为动态模式。没有单独的亮度口，亮度取红、绿、
+    蓝与白光（换算到 0~255）中最大的一个，颜色按它归一。
     """
 
     _attr_color_mode = ColorMode.RGBW
@@ -624,71 +673,59 @@ class LifeSmartSingleIORGBWLight(LifeSmartBaseLight):
     _attr_supported_features = LightEntityFeature.EFFECT
     _attr_effect_list = DYN_EFFECT_LIST
 
-    @property
-    def _has_white(self) -> bool:
-        """是否有独立的白光通道（White 值域与动态阈值之间有空隙）。"""
-        return self.entity_description.dyn_white_threshold > 1
-
     def _recompute_state(self) -> None:
         super()._recompute_state()
         desc = self.entity_description
+        value = self._val(desc.primary_io)
+        color = _decode_color(value)
         self._attr_effect = None
         self._attr_brightness = None
         self._attr_rgbw_color = None
-        color = _decode_color(self._val(desc.primary_io))
-        if color is None:
-            return
-        red, green, blue, white = color
-        if white >= desc.dyn_white_threshold:
-            self._attr_effect = _effect_name(DYN_EFFECT_MAP, self._val(desc.primary_io))
-            self._attr_brightness = 255
-            self._attr_rgbw_color = None
-        elif self._has_white:
-            if white <= desc.white_scale:
-                self._attr_brightness = round(white * 255 / desc.white_scale)
-                self._attr_rgbw_color = (red, green, blue, 255 if white > 0 else 0)
-        else:
-            normalized = _normalize((red, green, blue))
-            self._attr_brightness = max(red, green, blue)
-            self._attr_rgbw_color = None if normalized is None else (*normalized, 0)
+        if color is not None:
+            red, green, blue, white = color
+            if white >= desc.dyn_white_threshold:
+                self._attr_effect = _effect_name(DYN_EFFECT_MAP, value)
+                self._attr_brightness = 255
+            elif white <= desc.white_scale:
+                channels = (red, green, blue, round(white * 255 / desc.white_scale))
+                self._attr_brightness = max(channels)
+                self._attr_rgbw_color = _normalize(channels)
+        self._update_color_mode(ColorMode.RGBW)
 
     def _encode_rgbw(self, red: int, green: int, blue: int, white: int) -> int:
-        """HA 的白光 0~255 换算到设备白光范围；静态颜色的 White 不得进入动态区间。"""
-        desc = self.entity_description
-        white = max(
-            0,
-            min(
-                round(white * desc.white_scale / 255),
-                desc.white_scale,
-                desc.dyn_white_threshold - 1,
-            ),
-        )
-        return _encode_color(red, green, blue, white)
+        """HA 的白光 0~255 换算到设备白光范围，静态颜色不会进入动态区间。"""
+        scale = self.entity_description.white_scale
+        return _encode_color(red, green, blue, _to_device_range(white, scale))
 
-    def _brightness_value(self, brightness: int) -> int:
-        if self._has_white:
-            # 只调亮度即白光亮度
-            return self._encode_rgbw(0, 0, 0, brightness)
-        current = self._attr_rgbw_color
-        rgb = (255, 255, 255) if current is None else current[:3]
-        return _encode_color(*_scale(rgb, brightness))
+    def _color_value(self, kwargs: dict[str, Any]) -> int | None:
+        """turn_on 要下发的颜色或动态值；裸开灯为 None。"""
+        if ATTR_EFFECT in kwargs:
+            return self._effect_value(DYN_EFFECT_MAP, kwargs[ATTR_EFFECT])
+        if ATTR_BRIGHTNESS in kwargs:
+            # 没有当前颜色（未知、全黑或动态）时只调亮度，按白光处理
+            return self._encode_rgbw(
+                *self._scaled_color(
+                    kwargs,
+                    ATTR_RGBW_COLOR,
+                    self._attr_rgbw_color,
+                    self._attr_brightness,
+                    (0, 0, 0, 255),
+                )
+            )
+        if ATTR_RGBW_COLOR in kwargs:
+            # 只给颜色时按给出的字节原样下发，与 main 一致，老自动化的明暗不变
+            return self._encode_rgbw(*kwargs[ATTR_RGBW_COLOR])
+        return None
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        value: int | None = None
-        if ATTR_EFFECT in kwargs:
-            value = self._effect_value(DYN_EFFECT_MAP, kwargs[ATTR_EFFECT])
-        elif ATTR_RGBW_COLOR in kwargs:
-            value = self._encode_rgbw(*kwargs[ATTR_RGBW_COLOR])
-        elif ATTR_BRIGHTNESS in kwargs:
-            value = self._brightness_value(kwargs[ATTR_BRIGHTNESS])
-        await self._async_color_turn_on(value)
+        await self._async_color_turn_on(self._color_value(kwargs))
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self._async_color_turn_off()
 
 
 class LifeSmartIndicatorLight(LifeSmartBaseLight):
-    """开关面板指示灯（规格书 2.2.1 的 dark、bright 口，p25、p26）。
+    """面板指示灯（规格书 2.2.1 的 dark、bright 口，p25；SL_CN_IF 的 P4~P6，p26）。
 
     - 亮度模式：val 为指示灯亮度，取配置里的 range，与 HA 亮度 0~255 线性换算；
       区间外或非整数时亮度未知，不夹取。
@@ -704,7 +741,7 @@ class LifeSmartIndicatorLight(LifeSmartBaseLight):
     ) -> None:
         super().__init__(entry, device, model, description)
         if description.has_color:
-            self._attr_color_mode = ColorMode.RGB
+            # 色彩模式随当前颜色或动态值而定，上面装载数据时已由 _recompute_state 算好
             self._attr_supported_color_modes = {ColorMode.RGB}
             self._attr_supported_features = LightEntityFeature.EFFECT
             self._attr_effect_list = DYN_EFFECT_LIST
@@ -728,6 +765,7 @@ class LifeSmartIndicatorLight(LifeSmartBaseLight):
             self._attr_rgb_color, self._attr_brightness, self._attr_effect = (
                 self._decode_rgb_mode()
             )
+            self._update_color_mode(ColorMode.RGB)
             return
         low, high = self._range
         raw = self._brightness_raw()
@@ -789,6 +827,7 @@ class LifeSmartDualIORGBWLight(LifeSmartBaseLight):
             self._attr_effect = _effect_name(DYN_EFFECT_MAP, dyn.get("val"))
             self._attr_rgbw_color = None
             self._attr_brightness = 255
+        self._update_color_mode(ColorMode.RGBW)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         desc = self.entity_description

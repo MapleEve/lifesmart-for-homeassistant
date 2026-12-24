@@ -382,7 +382,7 @@ class TestBatch3LightRuntime:
         assert light.color_temp_kelvin == 6500
 
         # 规格基线 2.4.3 SL_LI_WW P2（raw:1886-1887）：0 表示暖光，255 表示冷光；
-        # 下限 2700K（暖）下发 type=0xcf,val=0。
+        # 下限 2700K（暖）下发 type=0xcf,val=0。灯开着时只调色温，不发 P1（PDF p30）。
         client.async_send_multi_command.reset_mock()
         await light.async_turn_on(**{ATTR_COLOR_TEMP_KELVIN: 2700})
         client.async_send_multi_command.assert_awaited_once_with(
@@ -390,11 +390,11 @@ class TestBatch3LightRuntime:
             device[DEVICE_ID_KEY],
             _expected_light_multi_commands(
                 device,
-                [("P1", "set_brightness", 128), ("P2", "set_color_temp", 0)],
+                [("P2", "set_color_temp", 0)],
             ),
         )
         io_list = client.async_send_multi_command.await_args.args[2]
-        assert io_list[1] == {"idx": "P2", "type": 0xCF, "val": 0}
+        assert io_list == [{"idx": "P2", "type": 0xCF, "val": 0}]
 
     @pytest.mark.asyncio
     async def test_spot_rgb未知效果在下发前报错且状态不变(self, hass):

@@ -234,14 +234,15 @@ def _assert_single_command(
 def _assert_multi_command(
     mock_client: AsyncMock,
     device: dict[str, Any],
-    brightness_val: int,
-    color_temp_val: int,
+    brightness_val: int | None,
+    color_temp_val: int | None,
 ) -> None:
     """断言恰好下发一条多 IO 命令 [P1 (0xcf, 亮度), P2 (0xcf, 色温)]，val 均为 int，
-    且没有单 IO 命令。"""
+    且没有单 IO 命令；值为 None 表示该 IO 不应出现在命令里。"""
     expected = [
-        {"idx": "P1", "type": TYPE_SET_VAL, "val": brightness_val},
-        {"idx": "P2", "type": TYPE_SET_VAL, "val": color_temp_val},
+        {"idx": idx, "type": TYPE_SET_VAL, "val": val}
+        for idx, val in (("P1", brightness_val), ("P2", color_temp_val))
+        if val is not None
     ]
     mock_client.async_send_multi_command.assert_called_once_with(
         device["agt"], device["me"], expected
@@ -546,7 +547,7 @@ class TestDimmerSwitchP2:
 
 @pytest.mark.usefixtures("setup_integration_switches_2_2_8_to_2_2_14")
 class TestDimmerSwitchCommands:
-    """P1 开关与亮度、P2 色温的下发：开关为单 IO，亮度与色温合并为多 IO。"""
+    """P1 开关与亮度、P2 色温的下发：只发用户给出的那一项，两项都给时合并。"""
 
     async def test_m1_turn_on_command(
         self,
@@ -607,10 +608,9 @@ class TestDimmerSwitchCommands:
         mock_switch_devices_2_2_8_to_2_2_14: list,
         mock_client: AsyncMock,
     ):
-        """M4 设置亮度：多 IO [P1 (0xcf, 200), P2 (0xcf, 当前色温 128)]。
+        """M4 只设亮度：只下发 P1 (0xcf, 200)，不发 P2，色温不变。
 
-        〔基线〕p22「设置亮度，则下发 type=0xcf,val=亮度值」；
-        亮度与色温合并下发、色温取当前值〔推论〕。
+        〔基线〕p22「设置亮度，则下发 type=0xcf,val=亮度值」，只涉及 P1。
         """
         device = _find_device(mock_switch_devices_2_2_8_to_2_2_14)
         entity_id = _entity_id(hass, device)
@@ -618,11 +618,40 @@ class TestDimmerSwitchCommands:
 
         await _service_call(hass, SERVICE_TURN_ON, entity_id, brightness=200)
 
-        _assert_multi_command(mock_client, device, 200, FACTORY_P2_VAL)
+        _assert_multi_command(mock_client, device, 200, None)
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
         assert state.attributes.get(ATTR_BRIGHTNESS) == 200
         assert state.attributes.get(ATTR_COLOR_TEMP_KELVIN) == FACTORY_KELVIN
+
+    async def test_m4b_brightness_while_off_also_turns_on(
+        self,
+        hass: HomeAssistant,
+        mock_switch_devices_2_2_8_to_2_2_14: list,
+        mock_client: AsyncMock,
+    ):
+        """M4b 关灯态设亮度：P1 (0xcf, 200) 之后补发 P1 (0x81, 1)。
+
+        〔基线〕p22 打开为 P1 type=0x81,val=1；main 同样总是补发打开命令。
+        """
+        device = _find_device(mock_switch_devices_2_2_8_to_2_2_14)
+        entity_id = _entity_id(hass, device)
+        await _push_entity_update(hass, device, "P1", {"type": 0x80, "val": 0})
+        mock_client.async_send_single_command.reset_mock()
+
+        await _service_call(hass, SERVICE_TURN_ON, entity_id, brightness=200)
+
+        mock_client.async_send_multi_command.assert_called_once_with(
+            device["agt"],
+            device["me"],
+            [{"idx": "P1", "type": TYPE_SET_VAL, "val": 200}],
+        )
+        mock_client.async_send_single_command.assert_called_once_with(
+            device["agt"], device["me"], "P1", 0x81, 1
+        )
+        state = _state(hass, entity_id)
+        assert state.state == STATE_ON
+        assert state.attributes.get(ATTR_BRIGHTNESS) == 200
 
     async def test_m5_turn_on_with_color_temp_command(
         self,
@@ -630,10 +659,9 @@ class TestDimmerSwitchCommands:
         mock_switch_devices_2_2_8_to_2_2_14: list,
         mock_client: AsyncMock,
     ):
-        """M5 设置色温 2700K：多 IO [P1 (0xcf, 当前亮度 128), P2 (0xcf, 0)]。
+        """M5 灯开着时只设色温 2700K：只下发 P2 (0xcf, 0)，不发 P1，亮度不变。
 
-        〔基线〕p22「设置色温，则下发 type=0xcf,val=色温值」，0 表示暖光；
-        亮度取当前值〔推论〕。
+        〔基线〕p22「设置色温，则下发 type=0xcf,val=色温值」，0 表示暖光，只涉及 P2。
         """
         device = _find_device(mock_switch_devices_2_2_8_to_2_2_14)
         entity_id = _entity_id(hass, device)
@@ -643,10 +671,87 @@ class TestDimmerSwitchCommands:
             hass, SERVICE_TURN_ON, entity_id, color_temp_kelvin=MIN_KELVIN
         )
 
-        _assert_multi_command(mock_client, device, FACTORY_BRIGHTNESS, 0)
+        _assert_multi_command(mock_client, device, None, 0)
         state = _state(hass, entity_id)
         assert state.attributes.get(ATTR_BRIGHTNESS) == FACTORY_BRIGHTNESS
         assert state.attributes.get(ATTR_COLOR_TEMP_KELVIN) == MIN_KELVIN
+
+    @pytest.mark.parametrize(
+        ("raw_brightness", "expected_brightness"),
+        [(0, None), (90, 90)],
+        ids=["reported-0", "kept-90"],
+    )
+    async def test_m5b_color_temp_while_off_turns_on_first(
+        self,
+        hass: HomeAssistant,
+        mock_switch_devices_2_2_8_to_2_2_14: list,
+        mock_client: AsyncMock,
+        raw_brightness: int,
+        expected_brightness: int | None,
+    ):
+        """M5b 关灯态只设色温：[P1 (0x81, 1), P2 (0xcf, 255)]，不下发亮度。
+
+        〔基线〕p22 打开为 P1 type=0x81,val=1；P2 的命令不会开灯，所以先发打开命令。
+        关灯后上报的亮度为 0 时也不会把 0 当成亮度发回去，打开后的亮度在设备推送前
+        为未知，不显示成 0〔推论〕。
+        """
+        device = _find_device(mock_switch_devices_2_2_8_to_2_2_14)
+        entity_id = _entity_id(hass, device)
+        await _push_entity_update(
+            hass, device, "P1", {"type": 0x80, "val": raw_brightness}
+        )
+        assert _state(hass, entity_id).state == STATE_OFF
+
+        await _service_call(
+            hass, SERVICE_TURN_ON, entity_id, color_temp_kelvin=MAX_KELVIN
+        )
+
+        mock_client.async_send_multi_command.assert_called_once_with(
+            device["agt"],
+            device["me"],
+            [
+                {"idx": "P1", "type": 0x81, "val": 1},
+                {"idx": "P2", "type": TYPE_SET_VAL, "val": 255},
+            ],
+        )
+        mock_client.async_send_single_command.assert_not_called()
+        state = _state(hass, entity_id)
+        assert state.state == STATE_ON
+        assert state.attributes.get(ATTR_BRIGHTNESS) == expected_brightness
+        assert state.attributes.get(ATTR_COLOR_TEMP_KELVIN) == MAX_KELVIN
+
+    @pytest.mark.parametrize(
+        ("sub_key", "service_data", "sent_brightness", "sent_temp"),
+        [
+            ("P2", {"brightness": 200}, 200, None),
+            ("P1", {"color_temp_kelvin": 6500}, None, 255),
+        ],
+        ids=["color-temp-unknown", "brightness-unknown"],
+    )
+    async def test_m5c_unknown_other_value_is_not_sent(
+        self,
+        hass: HomeAssistant,
+        setup_integration_switches_2_2_8_to_2_2_14: ConfigEntry,
+        mock_switch_devices_2_2_8_to_2_2_14: list,
+        mock_client: AsyncMock,
+        sub_key: str,
+        service_data: dict,
+        sent_brightness: int | None,
+        sent_temp: int | None,
+    ):
+        """M5c 另一项的当前值未知时不补默认值：只下发用户给出的那一项。
+        〔基线〕p22 两项的命令互相独立。"""
+        device = _find_device(mock_switch_devices_2_2_8_to_2_2_14)
+        entity_id = _entity_id(hass, device)
+        await _global_refresh_with_replaced_table(
+            hass,
+            setup_integration_switches_2_2_8_to_2_2_14,
+            _set_io(sub_key, {"type": 0x81}),
+        )
+
+        await _service_call(hass, SERVICE_TURN_ON, entity_id, **service_data)
+
+        _assert_multi_command(mock_client, device, sent_brightness, sent_temp)
 
     async def test_m6_turn_on_with_brightness_and_color_temp_command(
         self,

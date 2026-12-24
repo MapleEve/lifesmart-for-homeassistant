@@ -132,9 +132,7 @@ FACTORY_COLOR_BRIGHT_RGB = (0, 255, 0)  # 开状态指示灯 0x0000FF00：静态
 SPEC_DYN_EFFECTS: list[tuple[str, int]] = [
     ("青草", 0x8218CC80),  # 〔附录〕p83
     ("海浪", 0x8318CC80),  # 〔附录〕
-    # 〔附录〕p83 为「深蓝山脉」；生产效果表现为「脈」，沿用生产字形，
-    # 待效果表修回后同步改此项。
-    ("深蓝山脈", 0x8418CC80),
+    ("深蓝山脉", 0x8418CC80),  # 〔附录〕p83，末字为简体「脉」
     ("紫色妖姬", 0x8518CC80),  # 〔附录〕
     ("树莓", 0x8618CC80),  # 〔附录〕
     ("橙光", 0x8718CC80),  # 〔附录〕
@@ -669,7 +667,11 @@ class TestNatureIndicatorIO:
 
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
-        assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.RGB
+        # 有动态效果时没有颜色，色彩模式报 brightness（HA 2026.8.0 light/__init__.py
+        # 1006-1015 允许），场景才能恢复；未列值没有效果名，HA 只允许报 rgb
+        assert state.attributes.get(ATTR_COLOR_MODE) == (
+            ColorMode.BRIGHTNESS if expected.get(ATTR_EFFECT) else ColorMode.RGB
+        )
         for attribute, expected_value in expected.items():
             assert (
                 state.attributes.get(attribute) == expected_value
@@ -702,6 +704,7 @@ class TestNatureIndicatorIO:
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
         assert state.attributes.get(ATTR_EFFECT) == effect_name
+        assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.BRIGHTNESS
         assert state.attributes.get(ATTR_RGB_COLOR) is None
         assert state.attributes.get(ATTR_BRIGHTNESS) == 255
 

@@ -42,7 +42,7 @@ from homeassistant.components.light import (
     ATTR_COLOR_MODE,
     ATTR_EFFECT,
     ATTR_EFFECT_LIST,
-    ATTR_RGBW_COLOR,
+    ATTR_RGB_COLOR,
     ATTR_SUPPORTED_COLOR_MODES,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
@@ -143,9 +143,7 @@ COVER_ACTION_IDS = ["open", "close", "stop"]
 SPEC_DYN_EFFECTS: list[tuple[str, int]] = [
     ("青草", 0x8218CC80),  # 〔附录〕
     ("海浪", 0x8318CC80),  # 〔附录〕
-    # 〔附录〕PDF p83 为『深蓝山脉』，生产效果表现为『深蓝山脈』
-    # （effect_mappings.py），此处取生产字形，规格书字形另行修回。
-    ("深蓝山脈", 0x8418CC80),
+    ("深蓝山脉", 0x8418CC80),  # 〔附录〕p83，末字为简体「脉」
     ("紫色妖姬", 0x8518CC80),  # 〔附录〕
     ("树莓", 0x8618CC80),  # 〔附录〕
     ("橙光", 0x8718CC80),  # 〔附录〕
@@ -850,14 +848,15 @@ class TestWinIndicatorLight:
 
 
 # ============================================================================
-# === SL_CN_IF P4 / P5 / P6 指示灯（RGBW 模式，单 IO 颜色值） ===
+# === SL_CN_IF P4 / P5 / P6 指示灯（RGB 模式，单 IO 颜色值） ===
 # ============================================================================
 
 
 @pytest.mark.usefixtures("setup_integration_curtains_2_3")
 class TestCnIfIndicatorLight:
     """P4/P5/P6：type%2 判开关；val 为 4 字节颜色（bit0~7 Blue、bit8~15 Green、
-    bit16~23 Red、bit24~31 White），White>0 表示动态模式（附录 3.2）。"""
+    bit16~23 Red、bit24~31 White），White>0 表示动态模式（附录 3.2），没有独立白光，
+    所以是 RGB 灯。"""
 
     @pytest.fixture
     def device(self, mock_curtain_devices_2_3: list) -> dict[str, Any]:
@@ -865,12 +864,12 @@ class TestCnIfIndicatorLight:
         return _find_device(mock_curtain_devices_2_3, "SL_CN_IF")
 
     @pytest.mark.parametrize(
-        ("sub_key", "expected_state", "expected_rgbw"),
+        ("sub_key", "expected_state", "expected_rgb"),
         [
             # 工厂 P4 {0x81, 红}、P5 {0x80, 绿}、P6 {0x81, 蓝}；静态 White=0
-            ("P4", STATE_ON, (255, 0, 0, 0)),
+            ("P4", STATE_ON, (255, 0, 0)),
             ("P5", STATE_OFF, None),
-            ("P6", STATE_ON, (0, 0, 255, 0)),
+            ("P6", STATE_ON, (0, 0, 255)),
         ],
         ids=list(CN_IF_LIGHT_IOS),
     )
@@ -880,17 +879,17 @@ class TestCnIfIndicatorLight:
         device: dict[str, Any],
         sub_key: str,
         expected_state: str,
-        expected_rgbw: tuple[int, ...] | None,
+        expected_rgb: tuple[int, ...] | None,
     ):
-        """R1 初始：按工厂值开关取 type%2；开灯态 rgbw_color 为归一后的静态颜色、
+        """R1 初始：按工厂值开关取 type%2；开灯态 rgb_color 为归一后的静态颜色、
         亮度 255、无效果。〔基线〕type%2、位域；归一与亮度〔推论〕。"""
         entity_id = _entity_id(hass, LIGHT_DOMAIN, device, sub_key)
         state = _state(hass, entity_id)
 
         assert state.state == expected_state
         if expected_state == STATE_ON:
-            assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.RGBW
-            assert state.attributes.get(ATTR_RGBW_COLOR) == expected_rgbw
+            assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.RGB
+            assert state.attributes.get(ATTR_RGB_COLOR) == expected_rgb
             assert state.attributes.get(ATTR_BRIGHTNESS) == 255
             assert state.attributes.get(ATTR_EFFECT) is None
 
@@ -898,21 +897,22 @@ class TestCnIfIndicatorLight:
     async def test_r2_capability_attributes(
         self, hass: HomeAssistant, device: dict[str, Any], sub_key: str
     ):
-        """R2 属性：supported_color_modes {rgbw}、支持 EFFECT，effect_list 等于附录
-        3.2 的 21 个名称（按附录顺序）。〔附录〕p83；色模式〔配置〕。"""
+        """R2 属性：supported_color_modes {rgb}、支持 EFFECT，effect_list 等于附录
+        3.2 的 21 个名称（按附录顺序）。〔附录〕p83；色模式〔基线〕p26：White>0 即
+        动态模式，没有独立白光。"""
         entity_id = _entity_id(hass, LIGHT_DOMAIN, device, sub_key)
         attributes = _state(hass, entity_id).attributes
 
-        assert set(attributes.get(ATTR_SUPPORTED_COLOR_MODES)) == {ColorMode.RGBW}
+        assert set(attributes.get(ATTR_SUPPORTED_COLOR_MODES)) == {ColorMode.RGB}
         assert attributes.get(ATTR_SUPPORTED_FEATURES) & LightEntityFeature.EFFECT
         assert list(attributes.get(ATTR_EFFECT_LIST)) == SPEC_DYN_EFFECT_NAMES
 
     @pytest.mark.parametrize(
-        ("val", "expected_rgbw", "expected_brightness"),
+        ("val", "expected_rgb", "expected_brightness"),
         [
             # 位序〔基线〕；各通道归一到最大通道 255、亮度取最大通道〔推论〕
-            (0x00123456, (53, 154, 255, 0), 86),
-            (0x00FF8000, (255, 128, 0, 0), 255),
+            (0x00123456, (53, 154, 255), 86),
+            (0x00FF8000, (255, 128, 0), 255),
             # 静态全黑：没有颜色、亮度 0〔推论〕
             (0x00000000, None, 0),
         ],
@@ -925,10 +925,10 @@ class TestCnIfIndicatorLight:
         device: dict[str, Any],
         sub_key: str,
         val: int,
-        expected_rgbw: tuple[int, ...] | None,
+        expected_rgb: tuple[int, ...] | None,
         expected_brightness: int,
     ):
-        """R3 逐实体信号 {0x81, val}（White=0）：静态 rgbw_color（W 恒为 0）、
+        """R3 逐实体信号 {0x81, val}（White=0）：静态 rgb_color、
         亮度为最大通道、无效果。"""
         entity_id = _entity_id(hass, LIGHT_DOMAIN, device, sub_key)
 
@@ -936,8 +936,8 @@ class TestCnIfIndicatorLight:
 
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
-        assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.RGBW
-        assert state.attributes.get(ATTR_RGBW_COLOR) == expected_rgbw
+        assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.RGB
+        assert state.attributes.get(ATTR_RGB_COLOR) == expected_rgb
         assert state.attributes.get(ATTR_BRIGHTNESS) == expected_brightness
         assert state.attributes.get(ATTR_EFFECT) is None
 
@@ -959,7 +959,8 @@ class TestCnIfIndicatorLight:
         val: int,
         expected_effect: str | None,
     ):
-        """R4 逐实体信号 {0x81, val}（White>0）：动态模式隐藏 rgbw_color，亮度 255。"""
+        """R4 逐实体信号 {0x81, val}（White>0）：动态模式隐藏 rgb_color，亮度 255；有
+        效果名时 color_mode 报 brightness，HA 场景才能恢复。"""
         entity_id = _entity_id(hass, LIGHT_DOMAIN, device, sub_key)
 
         await _push_entity_update(hass, device, sub_key, {"type": 0x81, "val": val})
@@ -967,7 +968,10 @@ class TestCnIfIndicatorLight:
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
         assert state.attributes.get(ATTR_EFFECT) == expected_effect
-        assert state.attributes.get(ATTR_RGBW_COLOR) is None
+        assert state.attributes.get(ATTR_COLOR_MODE) == (
+            ColorMode.BRIGHTNESS if expected_effect else ColorMode.RGB
+        )
+        assert state.attributes.get(ATTR_RGB_COLOR) is None
         assert state.attributes.get(ATTR_BRIGHTNESS) == 255
 
     @pytest.mark.parametrize(
@@ -983,7 +987,7 @@ class TestCnIfIndicatorLight:
         effect_val: int,
     ):
         """R5 附录 3.2 全表（代表 IO P5）：推送 {0x81, val} → effect 为对应名称。
-        〔附录〕p83，21 项；第 3 项字形见 SPEC_DYN_EFFECTS 注释。"""
+        〔附录〕p83，21 项。"""
         entity_id = _entity_id(hass, LIGHT_DOMAIN, device, "P5")
 
         await _push_entity_update(hass, device, "P5", {"type": 0x81, "val": effect_val})
@@ -991,7 +995,8 @@ class TestCnIfIndicatorLight:
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
         assert state.attributes.get(ATTR_EFFECT) == effect_name
-        assert state.attributes.get(ATTR_RGBW_COLOR) is None
+        assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.BRIGHTNESS
+        assert state.attributes.get(ATTR_RGB_COLOR) is None
 
     @pytest.mark.parametrize(
         ("io_data", "expected_state"),
@@ -1033,7 +1038,7 @@ class TestCnIfIndicatorLight:
         device: dict[str, Any],
         sub_key: str,
     ):
-        """R7 全局刷新：hub 整表替换，先 {0x81, 0x00FF0000} → on、rgbw (255,0,0,0)；
+        """R7 全局刷新：hub 整表替换，先 {0x81, 0x00FF0000} → on、rgb (255,0,0)；
         再 {0x80, 0x00FF0000} → off。"""
         entity_id = _entity_id(hass, LIGHT_DOMAIN, device, sub_key)
         entry = setup_integration_curtains_2_3
@@ -1045,7 +1050,7 @@ class TestCnIfIndicatorLight:
         )
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
-        assert state.attributes.get(ATTR_RGBW_COLOR) == (255, 0, 0, 0)
+        assert state.attributes.get(ATTR_RGB_COLOR) == (255, 0, 0)
 
         await _global_refresh_with_replaced_table(
             hass,
@@ -1071,29 +1076,35 @@ class TestCnIfIndicatorLight:
         _assert_single_command(mock_client, device, sub_key, TYPE_ON, 1)
 
     @pytest.mark.parametrize(
-        ("rgbw_color", "expected_val"),
+        ("color", "expected_val"),
         [
-            # 静态颜色的 White 恒为 0：W=40 被钳制为 0〔基线〕White>0 即动态；钳制〔推论〕
-            ((10, 20, 30, 40), 0x000A141E),
-            ((255, 255, 255, 255), 0x00FFFFFF),
+            # 白色由红绿蓝合成，不再变黑；粉色不再变成纯红
+            ({"rgb_color": (255, 255, 255)}, 0x00FFFFFF),
+            ({"rgb_color": (255, 128, 128)}, 0x00FF8080),
+            # rgbw_color 由 HA 2026.8.0 换算（light/__init__.py 432-436、
+            # util/color.py 426-433）：白光加到三个通道，再缩回原来的最大值
+            ({"rgbw_color": (0, 0, 0, 255)}, 0x00FFFFFF),
+            # (50,60,70)*40/70 → (29,34,40)，归一后按当前亮度 255 下发
+            ({"rgbw_color": (10, 20, 30, 40)}, 0x00B9D9FF),
         ],
-        ids=["white-clamped", "white-max-clamped"],
+        ids=["white", "pink", "rgbw-white", "rgbw-mixed"],
     )
     @pytest.mark.parametrize("sub_key", CN_IF_LIGHT_IOS)
-    async def test_r9_turn_on_with_rgbw_color_command(
+    async def test_r9_turn_on_with_color_command(
         self,
         hass: HomeAssistant,
         device: dict[str, Any],
         mock_client: AsyncMock,
         sub_key: str,
-        rgbw_color: tuple[int, ...],
+        color: dict[str, tuple[int, ...]],
         expected_val: int,
     ):
-        """R9 开灯并设置颜色：type=0xff；val=颜色值，W 字节恒为 0。〔基线〕p26。"""
+        """R9 经 light.turn_on 设置颜色：type=0xff；val=颜色值，W 字节恒为 0。
+        〔基线〕p26：White>0 表示动态模式。"""
         entity_id = _entity_id(hass, LIGHT_DOMAIN, device, sub_key)
         mock_client.async_send_single_command.reset_mock()
 
-        await _light_call(hass, SERVICE_TURN_ON, entity_id, rgbw_color=rgbw_color)
+        await _light_call(hass, SERVICE_TURN_ON, entity_id, **color)
 
         _assert_single_command(mock_client, device, sub_key, TYPE_SET_ON, expected_val)
         assert mock_client.async_send_single_command.call_args.args[4] >> 24 == 0
@@ -1237,7 +1248,7 @@ class TestCnIfIndicatorLight:
         assert exc_info.value.translation_key == "command_failed"
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
-        assert state.attributes.get(ATTR_RGBW_COLOR) == (255, 0, 0, 0)
+        assert state.attributes.get(ATTR_RGB_COLOR) == (255, 0, 0)
 
 
 # ============================================================================

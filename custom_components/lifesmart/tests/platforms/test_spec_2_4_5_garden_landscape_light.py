@@ -104,9 +104,7 @@ TYPE_SET_OFF = 0xFE  # 关灯并设置颜色值：type=0xfe
 SPEC_DYN_EFFECTS: list[tuple[str, int]] = [
     ("青草", 0x8218CC80),  # 〔附录〕
     ("海浪", 0x8318CC80),  # 〔附录〕
-    # 〔附录〕PDF p83 为『深蓝山脉』，生产效果表现为『深蓝山脈』
-    # （effect_mappings.py），此处取生产字形，规格书字形另行修回。
-    ("深蓝山脈", 0x8418CC80),
+    ("深蓝山脉", 0x8418CC80),  # 〔附录〕p83，末字为简体「脉」
     ("紫色妖姬", 0x8518CC80),  # 〔附录〕
     ("树莓", 0x8618CC80),  # 〔附录〕
     ("橙光", 0x8718CC80),  # 〔附录〕
@@ -449,14 +447,18 @@ class TestGardenLightColor:
     @pytest.mark.parametrize(
         ("val", "expected_brightness", "expected_rgbw"),
         [
-            # 〔基线〕White=0 表示不显示白光；亮度 0、白光通道 0
-            (0x00FF0000, 0, (255, 0, 0, 0)),
-            # White 1~100 为白光：亮度 round(White*255/100)，白光通道 255〔推论〕
+            # 〔基线〕0x00FF0000 是红色；White=0 只表示不显示白光，灯仍以红色亮着
+            (0x00FF0000, 255, (255, 0, 0, 0)),
+            (0x00800000, 128, (255, 0, 0, 0)),
+            # White 1~100 为白光：换算为 round(White*255/100)〔推论〕
             (0x01000000, 3, (0, 0, 0, 255)),
-            (0x14123456, 51, (18, 52, 86, 255)),
+            # 彩色与白光同时存在：白光 20 → 51，最大通道是蓝 86，各通道按它归一
+            (0x14123456, 86, (53, 154, 255, 151)),
             (0x64000000, 255, (0, 0, 0, 255)),
+            # 全 0：没有颜色、亮度 0〔推论〕，与其余颜色灯一致
+            (0x00000000, 0, None),
         ],
-        ids=["white-0", "white-1", "white-20", "white-100"],
+        ids=["red", "red-half", "white-1", "white-20", "white-100", "black"],
     )
     async def test_p2_white_range_decoding(
         self,
@@ -464,13 +466,13 @@ class TestGardenLightColor:
         device: dict[str, Any],
         val: int,
         expected_brightness: int,
-        expected_rgbw: tuple[int, ...],
+        expected_rgbw: tuple[int, ...] | None,
     ):
-        """P2 逐实体信号 P1 {0x81, val}（White 0~100）：亮度由 White 线性换算，
-        rgbw_color 为 (R,G,B) 加白光通道（White>0 为 255），无效果。
+        """P2 逐实体信号 P1 {0x81, val}（White 0~100）：亮度取红、绿、蓝与换算后白光
+        中最大的一个，rgbw_color 按它归一，无效果。
 
         〔基线〕p32「当其值在 [0~100] 表示设置的是白光，0 表示不显示白光，100 表示白光
-        最亮」。
+        最亮」，「红色：0x00FF0000」；没有单独的亮度口，明暗由各颜色字节决定。
         """
         entity_id = _entity_id(hass, LIGHT_DOMAIN, device, LIGHT_IO)
 
@@ -520,8 +522,8 @@ class TestGardenLightColor:
         effect_val: int,
     ):
         """P4 附录 3.2 全表：推送 P1 {0x81, val}（White>=128）→ effect 为对应名称、
-        rgbw_color 隐藏、亮度 255。〔附录〕p83，21 项；第 3 项字形见 SPEC_DYN_EFFECTS
-        注释；〔基线〕p32 White>=128 为动态模式。"""
+        rgbw_color 隐藏、亮度 255、color_mode brightness〔推论〕。〔附录〕p83，21 项；
+        〔基线〕p32 White>=128 为动态模式。"""
         entity_id = _entity_id(hass, LIGHT_DOMAIN, device, LIGHT_IO)
 
         await _push_entity_update(
@@ -531,6 +533,7 @@ class TestGardenLightColor:
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
         assert state.attributes.get(ATTR_EFFECT) == effect_name
+        assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.BRIGHTNESS
         assert state.attributes.get(ATTR_RGBW_COLOR) is None
         assert state.attributes.get(ATTR_BRIGHTNESS) == 255
         assert effect_val >> 24 >= 128
@@ -645,11 +648,21 @@ class TestGardenLightCommands:
             ((10, 20, 30, 255), 0x640A141E),
             ((10, 20, 30, 128), 0x320A141E),
             ((255, 255, 255, 255), 0x64FFFFFF),
+            # 非零白光至少为 1〔基线〕0 表示不显示白光
+            ((0, 0, 0, 1), 0x01000000),
             # 白光夹取到 [0,100]：超上限与负数都不会越界，更不会进入 >=128 动态区
             ((0, 0, 0, 300), 0x64000000),
             ((1, 2, 3, -10), 0x00010203),
         ],
-        ids=["no-white", "white-full", "white-half", "all-full", "above", "below"],
+        ids=[
+            "no-white",
+            "white-full",
+            "white-half",
+            "all-full",
+            "white-minimum",
+            "above",
+            "below",
+        ],
     )
     async def test_k2_turn_on_with_rgbw_color_command(
         self,
@@ -691,14 +704,16 @@ class TestGardenLightCommands:
     @pytest.mark.parametrize(
         ("brightness", "expected_val"),
         [
-            # 只调亮度即调白光：round(b*100/255) 放进 White，RGB 清零〔推论〕
+            # 工厂当前为纯白光：round(b*100/255) 放进 White〔推论〕
             (204, 0x50000000),
             (255, 0x64000000),
             (128, 0x32000000),
+            # 非零亮度至少为 1〔基线〕White=0 表示不显示白光
+            (1, 0x01000000),
             # 亮度 0 合法：White=0；HA 服务层会转关灯，所以直调实体
             (0, 0x00000000),
         ],
-        ids=["204", "255", "128", "zero"],
+        ids=["204", "255", "128", "minimum", "zero"],
     )
     async def test_k4_turn_on_with_brightness_command(
         self,
@@ -708,7 +723,8 @@ class TestGardenLightCommands:
         brightness: int,
         expected_val: int,
     ):
-        """K4 开灯并设置亮度：type=0xff；val=White 字节为白光亮度 [0,100]、RGB 为 0。
+        """K4 当前为白光时设置亮度：type=0xff；val=White 字节为白光亮度 [0,100]、RGB
+        保持 0。
 
         〔基线〕p32 White 0~100 为白光亮度；换算〔推论〕。
         """
@@ -716,6 +732,73 @@ class TestGardenLightCommands:
         entity = _entity_object(hass, entity_id)
 
         await entity.async_turn_on(brightness=brightness)
+
+        _assert_single_command(mock_client, device, TYPE_SET_ON, expected_val)
+
+    @pytest.mark.parametrize(
+        ("current_val", "expected_val", "expected_rgbw"),
+        [
+            # 红色调到一半仍是红色
+            (0x00FF0000, 0x00800000, (255, 0, 0, 0)),
+            # 彩色加白光：各字节等比缩放，白光 100 → 50
+            (0x64FF8000, 0x32804000, (255, 128, 0, 255)),
+            # 动态、全黑、未定义的 White：没有当前颜色，按白光处理〔推论〕
+            (SEA_WAVE, 0x32000000, (0, 0, 0, 255)),
+            (0x00000000, 0x32000000, (0, 0, 0, 255)),
+            (0x65FF0000, 0x32000000, (0, 0, 0, 255)),
+        ],
+        ids=["red", "color-and-white", "dynamic", "black", "white-gap"],
+    )
+    async def test_k4b_brightness_scales_current_color(
+        self,
+        hass: HomeAssistant,
+        device: dict[str, Any],
+        mock_client: AsyncMock,
+        current_val: int,
+        expected_val: int,
+        expected_rgbw: tuple[int, ...],
+    ):
+        """K4b 只调亮度（128）：按当前颜色等比缩放，一条命令，颜色不变。
+
+        〔基线〕p32 val 同时含红绿蓝与白光字节，没有说调亮度等于只设白光。
+        """
+        entity_id = _entity_id(hass, LIGHT_DOMAIN, device, LIGHT_IO)
+        await _push_entity_update(
+            hass, device, LIGHT_IO, {"type": TYPE_ON, "val": current_val}
+        )
+
+        await _light_call(hass, SERVICE_TURN_ON, entity_id, brightness=128)
+
+        _assert_single_command(mock_client, device, TYPE_SET_ON, expected_val)
+        state = _state(hass, entity_id)
+        assert state.attributes.get(ATTR_BRIGHTNESS) == 128
+        assert state.attributes.get(ATTR_RGBW_COLOR) == expected_rgbw
+
+    @pytest.mark.parametrize(
+        ("color", "expected_val"),
+        [
+            ({"rgbw_color": (255, 0, 0, 0)}, 0x00800000),
+            ({"rgbw_color": (0, 0, 0, 255)}, 0x32000000),
+            # HA 2026.8.0 把 rgb 白色换算成 (0,0,0,255)（light/__init__.py 397-398）
+            ({"rgb_color": (255, 255, 255)}, 0x32000000),
+        ],
+        ids=["red", "white", "rgb-white"],
+    )
+    async def test_k4c_color_and_brightness_both_apply(
+        self,
+        hass: HomeAssistant,
+        device: dict[str, Any],
+        mock_client: AsyncMock,
+        color: dict[str, tuple[int, ...]],
+        expected_val: int,
+    ):
+        """K4c 同时给颜色与亮度（128）：两者都体现在同一个颜色值里。
+
+        〔基线〕p32 没有单独的亮度口，明暗由各颜色字节决定。
+        """
+        entity_id = _entity_id(hass, LIGHT_DOMAIN, device, LIGHT_IO)
+
+        await _light_call(hass, SERVICE_TURN_ON, entity_id, brightness=128, **color)
 
         _assert_single_command(mock_client, device, TYPE_SET_ON, expected_val)
 

@@ -8,8 +8,7 @@
 - 〔基线〕规格基线字面值；
 - 〔推论〕编排层或计划节点推论（PM 可否决）；
 - 〔配置〕配置设计值，非规格来源；
-- 〔PM〕PM 原话；
-- 〔md 现状〕仓库规格 md 现行字形（只用于附录 3.2 第 3 个效果名，见 SPEC_DYN_EFFECTS）。
+- 〔PM〕PM 原话。
 
 通用做法：
 - 设备取自测试工厂（经 setup_integration_switches_2_2_1 装载 17 个型号各一台；
@@ -162,9 +161,7 @@ FACTORY_COLOR_BRIGHT = {"type": TYPE_ON, "val": 0x8218CC80}  # Cb：附录 3.2�
 SPEC_DYN_EFFECTS: list[tuple[str, int]] = [
     ("青草", 0x8218CC80),  # 〔基线〕raw:4693，⻘ U+2ED8 → 青
     ("海浪", 0x8318CC80),  # 〔基线〕raw:4694
-    # 〔md 现状〕基线 raw:4695 为『深蓝山脉』，md:1157 与 effect_mappings.py:17
-    # 现为『脈』；B10 修回附录时同步改此项（I7）。
-    ("深蓝山脈", 0x8418CC80),
+    ("深蓝山脉", 0x8418CC80),  # 〔基线〕raw:4695，PDF p83 末字为简体「脉」
     ("紫色妖姬", 0x8518CC80),  # 〔基线〕⾊ U+2F8A → 色
     ("树莓", 0x8618CC80),  # 〔基线〕
     ("橙光", 0x8718CC80),  # 〔基线〕
@@ -1024,7 +1021,11 @@ class TestRGBIndicatorIO:
 
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
-        assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.RGB
+        # 有动态效果时没有颜色，色彩模式报 brightness（HA 2026.8.0 light/__init__.py
+        # 1006-1015 允许），场景才能恢复；未列值没有效果名，HA 只允许报 rgb
+        assert state.attributes.get(ATTR_COLOR_MODE) == (
+            ColorMode.BRIGHTNESS if expected.get(ATTR_EFFECT) else ColorMode.RGB
+        )
         for attribute, expected_value in expected.items():
             assert (
                 state.attributes.get(attribute) == expected_value
@@ -1052,7 +1053,7 @@ class TestRGBIndicatorIO:
     ):
         """F5b 附录 3.2 全表：推送 {0x81, val} → effect 为对应名称。
 
-        20 项〔基线〕raw:4693–4713；第 3 项〔md 现状〕（I7）。
+        21 项〔基线〕raw:4693–4713（PDF p83）。
         """
         device = _find_device(mock_switch_devices_2_2_1, devtype)
         entity_id = _entity_id(hass, LIGHT_DOMAIN, device, sub_key)
@@ -1064,6 +1065,7 @@ class TestRGBIndicatorIO:
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
         assert state.attributes.get(ATTR_EFFECT) == effect_name
+        assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.BRIGHTNESS
         assert state.attributes.get(ATTR_RGB_COLOR) is None
 
     @pytest.mark.parametrize(
@@ -1221,7 +1223,7 @@ class TestRGBIndicatorIO:
     ):
         """F13 设动态效果「高原」→ type=0xff；val=0x8020cc80。
 
-        〔基线〕raw:4701（避开 I7 所涉名称）。
+        〔基线〕raw:4701。
         """
         device = _find_device(mock_switch_devices_2_2_1, devtype)
         entity_id = _entity_id(hass, LIGHT_DOMAIN, device, sub_key)
@@ -1336,7 +1338,7 @@ class TestRGBIndicatorIO:
         """F17 属性：supported_color_modes {rgb}；effect_list 等于附录 3.2 的
         21 个名称（按附录顺序）。
 
-        效果表 20 项〔基线〕、第 3 项〔md 现状〕；色模式〔推论〕I3。
+        效果表 21 项〔基线〕；色模式〔推论〕I3。
         """
         device = _find_device(mock_switch_devices_2_2_1, devtype)
         entity_id = _entity_id(hass, LIGHT_DOMAIN, device, sub_key)
