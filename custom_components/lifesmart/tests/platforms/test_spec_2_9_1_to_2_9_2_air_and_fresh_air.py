@@ -2254,6 +2254,7 @@ class TestAvailability:
         assert [_state(hass, entity_id).state for entity_id in entity_ids] == initial
 
 
+@pytest.mark.usefixtures("setup_integration_thermostats_2_9")
 class TestAirIOType:
     """V_AIR_P 的字符串 type 与无效数据（规格书 p86）。"""
 
