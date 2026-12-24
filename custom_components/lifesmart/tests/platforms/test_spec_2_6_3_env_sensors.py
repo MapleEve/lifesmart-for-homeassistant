@@ -330,21 +330,27 @@ class TestEnvTemperature:
     @pytest.mark.parametrize("devtype", ENV_DEVTYPES, ids=ENV_IDS)
     @pytest.mark.parametrize(
         "io_data",
-        [{"val": "bad"}, {"val": None}, {"v": 12.3}, {"type": 0}],
-        ids=["string", "none", "only-v", "no-val"],
+        [
+            {"val": "bad"},
+            {"val": None},
+            {"val": True},
+            {"type": 0},
+            {"type": 0x1E, "val": 100},
+        ],
+        ids=["string", "none", "bool", "no-val", "invalid-type"],
     )
-    async def test_t3_invalid_or_missing_val_is_unknown(
+    async def test_t3_without_v_and_usable_val_is_unknown(
         self,
         hass: HomeAssistant,
         devices: list[dict[str, Any]],
         devtype: str,
         io_data: dict[str, Any],
     ):
-        """T3 逐实体信号 T 的 val 非数值（字符串、None）、只有 v 没有 val、或 val
-        缺失：状态为 unknown，不当作 0。
+        """T3 逐实体信号 T 没有 v，且 val 非数值、缺失或 type 是无效数据：状态为
+        unknown，不当作 0。
 
-        〔推论〕本集成按 val 除以 10 取值，v 不参与，缺值不伪造为 0；先推送 val 235
-        使状态为 23.5。
+        〔推论〕缺值不伪造为 0；〔附录〕p86 type 0x1E 是无效数据。先推送 val 235 使
+        状态为 23.5。
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "T")
@@ -354,6 +360,39 @@ class TestEnvTemperature:
         await _push_entity_update(hass, device, "T", io_data)
 
         assert _state(hass, entity_id).state == STATE_UNKNOWN
+
+    @pytest.mark.parametrize("devtype", ENV_DEVTYPES, ids=ENV_IDS)
+    @pytest.mark.parametrize(
+        ("io_data", "expected"),
+        [
+            # 实机样本（SL_SC_THL，type 95）；附录算法对 95 不缩放，按设备表除以 10
+            ({"type": 95, "val": 197, "v": 19.7}, 19.7),
+            ({"type": 95, "val": 197}, 19.7),
+            # 〔附录〕p88：val 大于 0x7FFF 先减 0x10000，零下 5 度不能显示成 6548.6
+            ({"type": 95, "val": 65486}, -5.0),
+            ({"type": 95, "val": 999, "v": 12.3}, 12.3),
+            ({"v": 12.3}, 12.3),
+        ],
+        ids=["live-with-v", "live-without-v", "signed-16-bit", "prefers-v", "only-v"],
+    )
+    async def test_t5_prefers_v_then_table_scale(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        devtype: str,
+        io_data: dict[str, Any],
+        expected: float,
+    ):
+        """T5 逐实体信号 T：有 v 取 v；没有 v 时 val 除以 10，与 type 无关。
+
+        〔基线〕p37 val 为实际值乘 10，v 为实际值；〔附录〕p87 有 v 不需要转换。
+        """
+        device = _find_device(devices, devtype)
+        entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "T")
+
+        await _push_entity_update(hass, device, "T", io_data)
+
+        assert _float_state(hass, entity_id) == expected
 
     @pytest.mark.parametrize("devtype", ENV_DEVTYPES, ids=ENV_IDS)
     async def test_t4_global_refresh_reads_replaced_hub_table(
@@ -441,21 +480,27 @@ class TestEnvHumidity:
     @pytest.mark.parametrize("devtype", ENV_DEVTYPES, ids=ENV_IDS)
     @pytest.mark.parametrize(
         "io_data",
-        [{"val": "bad"}, {"val": None}, {"v": 55.5}, {"type": 0}],
-        ids=["string", "none", "only-v", "no-val"],
+        [
+            {"val": "bad"},
+            {"val": None},
+            {"val": True},
+            {"type": 0},
+            {"type": 0x1E, "val": 100},
+        ],
+        ids=["string", "none", "bool", "no-val", "invalid-type"],
     )
-    async def test_h3_invalid_or_missing_val_is_unknown(
+    async def test_h3_without_v_and_usable_val_is_unknown(
         self,
         hass: HomeAssistant,
         devices: list[dict[str, Any]],
         devtype: str,
         io_data: dict[str, Any],
     ):
-        """H3 逐实体信号 H 的 val 非数值（字符串、None）、只有 v 没有 val、或 val
-        缺失：状态为 unknown，不当作 0。
+        """H3 逐实体信号 H 没有 v，且 val 非数值、缺失或 type 是无效数据：状态为
+        unknown，不当作 0。
 
-        〔推论〕本集成按 val 除以 10 取值，v 不参与，缺值不伪造为 0；先推送 val 652
-        使状态为 65.2。
+        〔推论〕缺值不伪造为 0；〔附录〕p86 type 0x1E 是无效数据。先推送 val 652 使
+        状态为 65.2。
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "H")
@@ -465,6 +510,37 @@ class TestEnvHumidity:
         await _push_entity_update(hass, device, "H", io_data)
 
         assert _state(hass, entity_id).state == STATE_UNKNOWN
+
+    @pytest.mark.parametrize("devtype", ENV_DEVTYPES, ids=ENV_IDS)
+    @pytest.mark.parametrize(
+        ("io_data", "expected"),
+        [
+            # 实机样本（SL_SC_THL，type 95）；附录算法对 95 不缩放，按设备表除以 10
+            ({"type": 95, "val": 364, "v": 36.4}, 36.4),
+            ({"type": 95, "val": 364}, 36.4),
+            ({"type": 95, "val": 999, "v": 12.3}, 12.3),
+            ({"v": 12.3}, 12.3),
+        ],
+        ids=["live-with-v", "live-without-v", "prefers-v", "only-v"],
+    )
+    async def test_h5_prefers_v_then_table_scale(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        devtype: str,
+        io_data: dict[str, Any],
+        expected: float,
+    ):
+        """H5 逐实体信号 H：有 v 取 v；没有 v 时 val 除以 10，与 type 无关。
+
+        〔基线〕p38 val 为实际值乘 10，v 为实际值；〔附录〕p87 有 v 不需要转换。
+        """
+        device = _find_device(devices, devtype)
+        entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "H")
+
+        await _push_entity_update(hass, device, "H", io_data)
+
+        assert _float_state(hass, entity_id) == expected
 
     @pytest.mark.parametrize("devtype", ENV_DEVTYPES, ids=ENV_IDS)
     async def test_h4_global_refresh_reads_replaced_hub_table(
@@ -550,10 +626,10 @@ class TestEnvIlluminance:
         [
             # 〔附录〕3.5.1：缺 v 时 IO.v = getIoFriendVal(type, val)；type 0 精度为 1
             ({"type": 0, "val": 640}, 640.0),
-            # 〔附录〕3.5.1：type=0x1E 为异常数据，伪代码此时 IO.v = IO_VAL，取 val
-            ({"type": 0x1E, "val": 640}, 640.0),
+            # 〔附录〕p87：缺 type 无法换算，取 val
+            ({"val": 640}, 640.0),
         ],
-        ids=["no-v-precision-1", "invalid-type-uses-val"],
+        ids=["no-v-precision-1", "no-type-uses-val"],
     )
     async def test_z3_entity_update_without_v_falls_back_to_appendix(
         self,
@@ -577,8 +653,8 @@ class TestEnvIlluminance:
     @pytest.mark.parametrize("devtype", ENV_DEVTYPES, ids=ENV_IDS)
     @pytest.mark.parametrize(
         "io_data",
-        [{"type": 0}, {"type": 0x1E}],
-        ids=["no-v-no-val", "invalid-type-no-val"],
+        [{"type": 0}, {"type": 0x1E}, {"type": 0x1E, "val": 640}],
+        ids=["no-v-no-val", "invalid-type-no-val", "invalid-type-with-val"],
     )
     async def test_z4_without_v_and_val_is_unknown(
         self,
@@ -587,9 +663,9 @@ class TestEnvIlluminance:
         devtype: str,
         io_data: dict[str, int],
     ):
-        """Z4 逐实体信号 Z 缺 v 也缺 val（含 type=0x1E 异常数据）：状态为 unknown。
+        """Z4 逐实体信号 Z 没有 v 也没有可用的 val：状态为 unknown。
 
-        〔附录〕3.5.1：type=0x1E 为无效数据，用来表示异常。
+        〔附录〕p86：type 0x1E 为无效数据，VAL 长度为 0，带 val 也不取。
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "Z")
@@ -642,7 +718,7 @@ class TestEnvBattery:
         self, hass: HomeAssistant, devices: list[dict[str, Any]], devtype: str
     ):
         """V1 实体描述：key V、device_class battery、单位 %、state_class
-        measurement、处理器 v_field；初始：工厂 {type 0, val 3000, v 86} → 86。
+        measurement、处理器 battery_percentage；初始：工厂 {type 0, val 3000, v 86} → 86。
 
         〔基线〕p38 v 为剩余电量百分比 [0,100]；设备类、单位与状态类〔配置〕。
         """
@@ -656,7 +732,7 @@ class TestEnvBattery:
         assert description.device_class == "battery"
         assert description.native_unit_of_measurement == "%"
         assert description.state_class == "measurement"
-        assert description.ios["V"].processor_type == "v_field"
+        assert description.ios["V"].processor_type == "battery_percentage"
         assert _float_state(hass, entity_id) == 86
         assert attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "%"
         assert attributes.get("device_class") == "battery"
@@ -686,37 +762,34 @@ class TestEnvBattery:
 
     @pytest.mark.parametrize("devtype", ENV_DEVTYPES, ids=ENV_IDS)
     @pytest.mark.parametrize(
-        ("io_data", "expected"),
+        "io_data",
         [
-            # 〔附录〕3.5.1：缺 v 时 IO.v = getIoFriendVal(type, val)；type 0 精度为
-            # 1，原始电压 3000 换算后仍为 3000.0。PDF 的百分比只在后台给出 v 时才
-            # 有，缺 v 时附录换算不会把电压折算成 [0,100] 百分比，此为已知缺口，
-            # 仅按附录语义断言，不扩范围。
-            ({"type": 0, "val": 3000}, 3000.0),
-            # 〔附录〕3.5.1：getIoFriendVal 对 type=0x1E 返回 null，伪代码此时
-            # IO.v = IO_VAL，取 val
-            ({"type": 0x1E, "val": 3000}, 3000.0),
+            {"type": 0, "val": 3000},
+            # 实机样本：SL_BP_MZ 的 P3 在 8888 上是 type 11、val 300，没有 v
+            {"type": 11, "val": 300},
+            {"val": 95},
+            {"type": 0, "val": 3000, "v": "bad"},
+            {"type": 0x1E, "val": 3000},
         ],
-        ids=["no-v-precision-1", "invalid-type-uses-val"],
+        ids=["type-0", "type-11-local", "no-type", "bad-v", "invalid-type"],
     )
-    async def test_v3_entity_update_without_v_falls_back_to_appendix(
+    async def test_v3_entity_update_without_v_is_unknown(
         self,
         hass: HomeAssistant,
         devices: list[dict[str, Any]],
         devtype: str,
-        io_data: dict[str, int],
-        expected: float,
+        io_data: dict[str, Any],
     ):
-        """V3 逐实体信号 V：缺 v 时按附录 3.5.1 由 type、val 换算，换算不出取 val。
+        """V3 逐实体信号：没有可用的 v 时电量未知，不把 val 当百分比。
 
-        〔附录〕3.5.1。
+        〔基线〕p38：val 是原始电压值，v 才是剩余电量百分比，PDF 没有给出换算公式。
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "V")
 
         await _push_entity_update(hass, device, "V", io_data)
 
-        assert _float_state(hass, entity_id) == expected
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
 
     @pytest.mark.parametrize("devtype", ENV_DEVTYPES, ids=ENV_IDS)
     @pytest.mark.parametrize(
@@ -750,10 +823,10 @@ class TestEnvBattery:
         devices: list[dict[str, Any]],
         devtype: str,
     ):
-        """V5 全局刷新：hub 整表替换，先 {v 42} → 42；再去掉 v → 按附录由 val 换算
-        得 3000.0。装载时交给 hub 的设备列表（夹具对象）不变（v 仍为 86）。
+        """V5 全局刷新：hub 整表替换，先 {v 42} → 42；再去掉 v → unknown。
+        装载时交给 hub 的设备列表（夹具对象）不变（v 仍为 86）。
 
-        〔附录〕3.5.1。
+        〔基线〕p38 val 是原始电压值，只有 v 是百分比。
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "V")
@@ -768,7 +841,7 @@ class TestEnvBattery:
         await _global_refresh_with_replaced_table(
             hass, entry, _set_ios(devtype, {"V": {"type": 0, "val": 3000}})
         )
-        assert _float_state(hass, entity_id) == 3000.0
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
         assert device["data"]["V"]["v"] == 86
 
 

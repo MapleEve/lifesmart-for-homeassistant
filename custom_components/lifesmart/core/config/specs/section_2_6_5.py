@@ -21,9 +21,11 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "P1": {
                         "description": "formaldehyde_concentration",
                         "data_type": "formaldehyde_concentration",
-                        "processor_type": "v_field",
+                        "processor_type": "val_div_1000",
                         "device_class": "volatile_organic_compounds",
-                        "unit_of_measurement": "μg/m³",
+                        # 规格书第 38 页写除以 1000 后单位是 ug/m3，但同一栏的安全
+                        # 区间 [0,0.086]mg/m3 即 [0,86]ug/m3，除以 1000 后只能是 mg/m³
+                        "unit_of_measurement": "mg/m³",
                         "state_class": "measurement",
                     },
                 },

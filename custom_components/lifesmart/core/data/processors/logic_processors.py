@@ -24,6 +24,9 @@ from ..conversion import (
     convert_ieee754_float,
     get_io_friendly_val,
     get_io_friendly_val_spec,
+    is_ieee754_float_type,
+    is_invalid_io_type,
+    normalize_io_type,
 )
 
 _LOGGER = get_logger(__name__)
@@ -37,6 +40,18 @@ def _coerce_optional_int(raw_value: Any) -> int | None:
         return int(raw_value)
     except (TypeError, ValueError):
         return None
+
+
+def _finite_v(raw_io: dict[str, Any]) -> float | None:
+    """取 IO 数据里的实际值 v；缺失、bool、非数值或非有限值返回 None。"""
+    friendly_value = raw_io.get("v")
+    if friendly_value is None or isinstance(friendly_value, bool):
+        return None
+    try:
+        parsed = float(friendly_value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if math.isfinite(parsed) else None
 
 
 class DirectProcessor(ABC):
@@ -57,7 +72,12 @@ class DirectProcessor(ABC):
 
 
 class TypeBit0Processor(DirectProcessor):
-    """type&1开关逻辑处理器 - O(1)实现"""
+    """type&1开关逻辑处理器 - O(1)实现
+
+    开关状态只由 type 的 bit0 决定；type 缺失时状态未知，不能当作关闭。
+    """
+
+    requires_type = True
 
     def process_value(self, raw_value: Any, type_value: int = 0) -> bool:
         """解析开关状态: type&1==1 表示开启"""
@@ -203,35 +223,84 @@ class IEEE754FloatProcessor(DirectProcessor):
         return "ieee754_float"
 
 
-class ValDiv10Processor(DirectProcessor):
-    """Raw ``val`` divided by 10 processor."""
+class ScaledValueProcessor(DirectProcessor):
+    """设备表写明固定倍数的数值：优先取 ``v``，没有 ``v`` 时 ``val`` 除以倍数。
+
+    倍数以设备表为准，不看 type 的精度位（实机上温湿度的 type 是 95，附录 3.5.1
+    的通用算法对它不做缩放）。``val`` 大于 0x7FFF 时按附录（第 88 页）减 0x10000。
+    type 是 IEEE 754 浮点时 ``val`` 是浮点数的位布局而不是放大后的整数，按附录 3.4
+    （第 84 页）解码。无效数据返回 None。
+    """
+
+    use_raw_data = True
+    divisor: float
 
     def process_value(self, raw_value: Any, type_value: int = 0) -> float | None:
-        try:
-            return float(raw_value) / 10.0 if raw_value is not None else None
-        except (TypeError, ValueError):
+        if not isinstance(raw_value, dict):
             return None
+        friendly_value = _finite_v(raw_value)
+        if friendly_value is not None:
+            return friendly_value
+
+        raw_val = raw_value.get("val")
+        if raw_val is None or isinstance(raw_val, bool):
+            return None
+        raw_type = raw_value.get("type")
+        if isinstance(raw_type, int) and not isinstance(raw_type, bool):
+            if is_invalid_io_type(raw_type):
+                return None
+            if is_ieee754_float_type(raw_type):
+                decoded = get_io_friendly_val(raw_type, raw_val)
+                if decoded is None or not math.isfinite(decoded):
+                    return None
+                return decoded
+        try:
+            number = float(raw_val)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if number > 0x7FFF:
+            number -= 0x10000
+        return number / self.divisor
+
+
+class ValDiv10Processor(ScaledValueProcessor):
+    """设备表写明 ``val`` 是实际值的 10 倍。"""
+
+    divisor = 10.0
 
     def get_processor_type(self) -> str:
         return "val_div_10"
 
 
-class ValDiv1000Processor(DirectProcessor):
-    """Raw ``val`` divided by 1000 processor."""
+class ValDiv1000Processor(ScaledValueProcessor):
+    """设备表写明 ``val`` 是实际值的 1000 倍。"""
 
-    def process_value(self, raw_value: Any, type_value: int = 0) -> float | None:
-        try:
-            return float(raw_value) / 1000.0 if raw_value is not None else None
-        except (TypeError, ValueError):
-            return None
+    divisor = 1000.0
 
     def get_processor_type(self) -> str:
         return "val_div_1000"
 
 
+class BatteryPercentageProcessor(DirectProcessor):
+    """电量百分比：只取 ``v``，没有 ``v`` 时为未知。
+
+    设备表写明电量口的 ``val`` 是原始电压值，只有 ``v`` 是剩余电量百分比，且没有
+    给出换算公式（例如第 36-38 页），所以不适用附录 3.5.1「换算不出取 val」。
+    门锁 BAT 的 ``val`` 本身就是百分比（第 49、51 页），不使用本处理器。
+    """
+
+    use_raw_data = True
+
+    def process_value(self, raw_value: Any, type_value: int = 0) -> float | None:
+        return _finite_v(raw_value) if isinstance(raw_value, dict) else None
+
+    def get_processor_type(self) -> str:
+        return "battery_percentage"
+
+
 class FriendlyValueProcessor(DirectProcessor):
     """按规格基线附录 3.5.1 取 IO 实际值：优先 ``v``，缺 ``v`` 按附录换算，
-    换算不出取 ``val``（``if (not IO.v) then IO.v = IO_VAL``）。"""
+    换算不出取 ``val``（``if (not IO.v) then IO.v = IO_VAL``）；无效数据为 None。"""
 
     use_raw_data = True
 
@@ -257,12 +326,12 @@ class FriendlyValueProcessor(DirectProcessor):
 
         # 附录：IO.v = getIoFriendVal(IO_TYPE, IO_VAL)；非法时 IO.v = IO_VAL
         raw_type = raw_value.get("type")
-        if (
-            isinstance(raw_type, int)
-            and not isinstance(raw_type, bool)
-            and isinstance(raw_val, int)
-            and not isinstance(raw_val, bool)
-        ):
+        if isinstance(raw_type, int) and not isinstance(raw_type, bool):
+            # 第 86 页：无效数据的 VAL 长度为 0，没有 val 可以退回
+            if is_invalid_io_type(raw_type):
+                return None
+            if not isinstance(raw_val, int) or isinstance(raw_val, bool):
+                return raw_val
             converted = get_io_friendly_val(raw_type, raw_val)
             if converted is not None:
                 return converted
@@ -273,10 +342,12 @@ class FriendlyValueProcessor(DirectProcessor):
 
 
 class IEEE754OrFriendlyProcessor(DirectProcessor):
-    """Use friendly ``v`` when present, otherwise decode IEEE754 raw ``val``.
+    """设备表写明 ``val`` 是 IEEE 754 位布局的口（2.1.2、2.10.3、2.10.4）。
 
-    规格基线 2.10.3/2.10.4：``v值可以直接使用，若不存在v值，则需要手动转换``。
-    NaN/Inf 解码结果视为无效值返回 None。
+    第 7 页等：``v值可以直接使用，若不存在v值，则需要手动转换``。没有 ``v`` 时：
+    type 是浮点类型或缺失，按设备表以 IEEE 754 解码；type 是其他类型，``val`` 不是
+    浮点数（第 84 页「只有满足下面条件的IO数据其值IO_VAL才是浮点类型数据」），按
+    附录 3.5.1 换算。无效数据与 NaN/Inf 返回 None。
     """
 
     use_raw_data = True
@@ -299,11 +370,19 @@ class IEEE754OrFriendlyProcessor(DirectProcessor):
         raw_val = raw_value.get("val")
         if not isinstance(raw_val, int) or isinstance(raw_val, bool):
             return None
-        try:
-            decoded = convert_ieee754_float(raw_val)
-        except (TypeError, ValueError, struct.error):
+        raw_type = raw_value.get("type")
+        decoded: float | None
+        if isinstance(raw_type, int) and not isinstance(raw_type, bool):
+            # 浮点与非浮点类型都由附录换算区分；无效数据得到 None
+            decoded = get_io_friendly_val(raw_type, raw_val)
+        else:
+            try:
+                decoded = convert_ieee754_float(raw_val)
+            except (TypeError, ValueError, struct.error):
+                return None
+        if decoded is None or not math.isfinite(decoded):
             return None
-        return decoded if math.isfinite(decoded) else None
+        return decoded
 
     def get_processor_type(self) -> str:
         return "ieee754_or_friendly"
@@ -319,6 +398,9 @@ class VFieldProcessor(DirectProcessor):
       （``process_io_data`` 传入的 ``type_value`` 会把缺 type 变成 0）。
     - 缺 type、或 type/val 不是 int（val 为浮点、字符串等）时视为无法换算，
       原样返回 val，不做截断或字符串转数。
+    - type 是无效数据（第 86 页，VAL 长度为 0）时没有 val 可以退回，返回 None。
+    - 设备表写明固定倍数的口用 ``val_div_10``/``val_div_1000``，``val`` 是原始电压的
+      电量口用 ``battery_percentage``，都不使用本处理器。
     - v 存在但不能转成数值时，记 debug 日志并按 v 不存在处理。
     """
 
@@ -349,12 +431,11 @@ class VFieldProcessor(DirectProcessor):
             return raw_val
 
         # 附录：IO.v = getIoFriendVal(IO_TYPE, IO_VAL)；非法时 IO.v = IO_VAL
-        if (
-            isinstance(raw_type, int)
-            and not isinstance(raw_type, bool)
-            and isinstance(raw_val, int)
-            and not isinstance(raw_val, bool)
-        ):
+        if isinstance(raw_type, int) and not isinstance(raw_type, bool):
+            if is_invalid_io_type(raw_type):
+                return None
+            if not isinstance(raw_val, int) or isinstance(raw_val, bool):
+                return raw_val
             converted = get_io_friendly_val_spec(raw_type, raw_val)
             if converted is not None:
                 return converted
@@ -679,6 +760,7 @@ class ProcessorRegistry:
             IEEE754FloatProcessor(),
             ValDiv10Processor(),
             ValDiv1000Processor(),
+            BatteryPercentageProcessor(),
             FriendlyValueProcessor(),
             IEEE754OrFriendlyProcessor(),
             VFieldProcessor(),
@@ -754,13 +836,22 @@ def process_io_data(io_config: dict[str, Any], raw_data: dict[str, Any]) -> Any:
 
     # 操作3&4: 获取数据并处理
     try:
-        raw_value = (
-            raw_data
-            if getattr(processor, "use_raw_data", False)
-            else raw_data.get("val")
-        )
-        type_value = raw_data.get("type", 0)
-        result = processor.process_value(raw_value, type_value)
+        raw_type = raw_data.get("type")
+        # 云端返回过字符串 type；无法解析时按 type 缺失处理
+        io_type = normalize_io_type(raw_type)
+        if getattr(processor, "use_raw_data", False):
+            # 这类处理器优先取 v，缺 type 与无效数据由处理器自行判定
+            raw_value = (
+                raw_data if io_type is raw_type else {**raw_data, "type": io_type}
+            )
+        elif io_type is None and getattr(processor, "requires_type", False):
+            return None
+        elif io_type is not None and is_invalid_io_type(io_type):
+            # 第 86 页：无效数据的 val 与开关位都没有意义，状态为未知
+            return None
+        else:
+            raw_value = raw_data.get("val")
+        result = processor.process_value(raw_value, 0 if io_type is None else io_type)
 
         _LOGGER.debug(f"O(1) processed with {processor_type}: {raw_value} -> {result}")
         return result

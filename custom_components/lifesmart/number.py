@@ -33,6 +33,7 @@ from .core.const import (
     NUMBER_MIN_VALUE,
     NUMBER_STEP,
 )
+from .core.data.conversion import normalize_io_type
 from .core.data.processors import process_io_data
 from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_device_platform_mapping
@@ -282,33 +283,38 @@ class LifeSmartNumber(LifeSmartDeviceEntity, NumberEntity):
         else:
             send_val = int(clamped) if float(clamped).is_integer() else clamped
         rule = description.set_command_by_state
+        # 当前 IO 数据来自外部推送，type 可能是字符串、缺失或无法解析。
+        io_type = (
+            normalize_io_type(self._io_data.get("type"))
+            if isinstance(self._io_data, dict)
+            else None
+        )
         if rule is not None:
-            # 当前 IO 数据来自外部推送，缺 type 时使能状态未知，不下发。
-            if not isinstance(self._io_data, dict) or self._io_data.get("type") is None:
+            # 缺 type 或 type 是无效数据时使能状态未知，不下发，避免误关使能。
+            is_on = (
+                None
+                if io_type is None
+                else process_io_data(
+                    {"processor_type": rule["state_processor_type"]}, self._io_data
+                )
+            )
+            if is_on is None:
                 raise HomeAssistantError(
                     f"Number {io_key} on device {self._me} has no reported type; "
                     "current state is unknown, command not sent"
                 )
-            is_on = process_io_data(
-                {"processor_type": rule["state_processor_type"]}, self._io_data
-            )
             command_name = rule["on"] if is_on else rule["off"]
         else:
             command_name = description.set_command_name or "set_value"
         command = description.ios[io_key].commands.get(command_name)
         if command is not None and command.type_from_state:
             # type_from_state 命令取该 IO 当前上报的 type 下发；缺失则不下发。
-            if (
-                not isinstance(self._io_data, dict)
-                or type(self._io_data.get("type")) is not int
-            ):
+            if io_type is None:
                 raise HomeAssistantError(
                     f"Number {io_key} on device {self._me} has no reported int "
                     "type; command not sent"
                 )
-            await self._async_send(
-                io_key, command_name, send_val, cmd_type=self._io_data["type"]
-            )
+            await self._async_send(io_key, command_name, send_val, cmd_type=io_type)
             return
         await self._async_send(io_key, command_name, send_val)
 

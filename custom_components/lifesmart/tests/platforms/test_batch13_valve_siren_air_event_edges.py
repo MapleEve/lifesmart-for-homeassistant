@@ -97,10 +97,10 @@ class TestBatch13SirenEdges:
         assert siren.is_on is False
         client.async_send_command.assert_not_awaited()
 
-        # 推送载荷缺 type 时按 type=0 解析为关，并写状态。
+        # 开关只由 type 的奇偶决定（PDF p44）；推送载荷缺 type 时状态未知，并写状态。
         siren.async_write_ha_state.reset_mock()
         siren._handle_push("P1", {})
-        assert siren.is_on is False
+        assert siren.is_on is None
         siren.async_write_ha_state.assert_called_once()
 
         set_hub_devices(entry, [])

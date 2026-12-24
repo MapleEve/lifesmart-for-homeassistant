@@ -15,7 +15,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "P1": {
                         "description": "temperature",
                         "data_type": "temperature",
-                        "processor_type": "v_field",
+                        "processor_type": "val_div_10",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -23,7 +23,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "P2": {
                         "description": "humidity",
                         "data_type": "humidity",
-                        "processor_type": "v_field",
+                        "processor_type": "val_div_10",
                         "device_class": "humidity",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -39,7 +39,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "P4": {
                         "description": "tvoc_concentration",
                         "data_type": "tvoc_concentration",
-                        "processor_type": "v_field",
+                        "processor_type": "val_div_1000",
                         "device_class": "volatile_organic_compounds",
                         "unit_of_measurement": "mg/m³",
                         "state_class": "measurement",
@@ -47,7 +47,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "P5": {
                         "description": "energy",
                         "data_type": "battery",
-                        "processor_type": "v_field",
+                        "processor_type": "battery_percentage",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",

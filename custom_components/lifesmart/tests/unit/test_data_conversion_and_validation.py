@@ -23,7 +23,9 @@ from custom_components.lifesmart.core.data.conversion import (
     get_io_precision,
     get_tf_fan_mode,
     is_ieee754_float_type,
+    is_invalid_io_type,
     normalize_device_names,
+    normalize_io_type,
 )
 from custom_components.lifesmart.core.data.validators import (
     validate_device_data,
@@ -100,10 +102,28 @@ def test_io_precision_and_friendly_value_cover_float_exception_and_scaled_ints()
     assert get_io_friendly_val(136, 65526) == -1.0
     assert get_io_friendly_val(0, 42) == 42.0
     assert get_io_friendly_val(IO_TYPE_EXCEPTION, 42) is None
+    # p.86：无效数据只看 bit6-1，流向位与开关位不影响判定
+    for invalid_type in (0x1E, 0x1F, 0x9E, 0x9F):
+        assert is_invalid_io_type(invalid_type) is True
+        assert get_io_friendly_val(invalid_type, 42) is None
+    assert is_invalid_io_type(0x0E) is False
+    assert is_invalid_io_type(0x5E) is False
     assert get_io_friendly_val("bad", 42) is None
     assert get_io_friendly_val(True, 42) is None
     assert get_io_friendly_val(136, True) is None
     assert get_io_friendly_val(0x02, 1 << 40) is None
+    # p.84-85：第 31 位是符号位，负数以有符号或无符号写法到达结果相同
+    assert get_io_friendly_val(0x02, 0xC1200000) == -10.0
+    assert get_io_friendly_val(0x02, 0xC1200000 - (1 << 32)) == -10.0
+
+
+def test_normalize_io_type_accepts_integer_strings_only():
+    """type 按 p.86 是 8 位数字；字符串写法归一为整数，无法解析视为缺失。"""
+    assert normalize_io_type(128) == 128
+    assert normalize_io_type("0x80") == 128
+    assert normalize_io_type(" 128 ") == 128
+    for unusable in (None, True, "bad", "", 128.0, [128]):
+        assert normalize_io_type(unusable) is None
 
 
 def test_io_friendly_val_spec_follows_appendix_3_5_1_java_sample():

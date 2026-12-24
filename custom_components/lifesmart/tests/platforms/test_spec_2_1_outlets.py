@@ -40,6 +40,7 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityCategory,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -507,7 +508,7 @@ class TestMeterEnergyPowerSensorIO:
     @pytest.mark.parametrize(
         ("devtype", "sub_key"), METER_SENSOR_CASES, ids=METER_SENSOR_IDS
     )
-    async def test_b5_no_v_no_type_falls_back_to_val(
+    async def test_b5_no_v_no_type_decodes_ieee754(
         self,
         hass: HomeAssistant,
         setup_integration_outlets_2_1: ConfigEntry,
@@ -515,17 +516,17 @@ class TestMeterEnergyPowerSensorIO:
         devtype: str,
         sub_key: str,
     ):
-        """B5 无 v、无 type：取 val 原值。
+        """B5 无 v、无 type：仍按 IEEE 754 解码 val。
 
-        〔推论〕非基线：C0 v_field 选项「换算不出就取 val」；附录 3.5.1 只覆盖
-        getIoFriendVal 非法的情形。本用例不计入 ADR-0002 验收证据。
+        〔基线〕p7-8 直接写明 P2、P3 的 val 是 IEEE 754 浮点数的 32 位整数表示，没有以
+        type 为条件；不能把 1069547520 当成用电量。
         """
         device = _find_device(mock_outlet_devices_2_1, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, sub_key)
 
         await _push_entity_update(hass, device, sub_key, {"val": 1069547520})
 
-        assert _float_state(hass, entity_id) == 1069547520
+        assert _float_state(hass, entity_id) == 1.5
 
     @pytest.mark.parametrize(
         ("devtype", "sub_key"), METER_SENSOR_CASES, ids=METER_SENSOR_IDS
@@ -692,6 +693,48 @@ class TestMeterPowerThresholdNumber:
         _assert_single_command(mock_client, device, "P4", expected_type, 1500)
 
     @pytest.mark.parametrize("devtype", METER_DEVTYPES)
+    @pytest.mark.parametrize(
+        ("io_type", "command_type"),
+        [("0x81", 207), ("129", 207), ("0x80", 206)],
+        ids=["hex-on", "decimal-on", "hex-off"],
+    )
+    async def test_c8b_string_type_selects_command(
+        self,
+        hass: HomeAssistant,
+        setup_integration_outlets_2_1: ConfigEntry,
+        mock_outlet_devices_2_1: list,
+        mock_client: AsyncMock,
+        devtype: str,
+        io_type: str,
+        command_type: int,
+    ):
+        """C8b 上报的 type 是字符串时归一后再选命令。〔基线〕p8 使能发 207、不使能发 206。"""
+        device = _find_device(mock_outlet_devices_2_1, devtype)
+        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P4")
+        await _push_entity_update(hass, device, "P4", {"type": io_type, "val": 3000})
+        mock_client.async_send_single_command.reset_mock()
+
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            SERVICE_SET_VALUE,
+            {ATTR_ENTITY_ID: entity_id, ATTR_VALUE: 2000},
+            blocking=True,
+        )
+
+        _assert_single_command(mock_client, device, "P4", command_type, 2000)
+
+    @pytest.mark.parametrize("devtype", METER_DEVTYPES)
+    @pytest.mark.parametrize(
+        "io_data",
+        [
+            {"val": 3000},
+            {"type": "bad", "val": 3000},
+            # 〔基线〕p86：type 的 bit6-1 为 001111 是无效数据，不能当成不使能
+            {"type": 0x1E, "val": 3000},
+            {"type": 0x9F, "val": 3000},
+        ],
+        ids=["no-type", "bad-type", "invalid-0x1e", "invalid-0x9f"],
+    )
     async def test_c9_unknown_enable_state_raises(
         self,
         hass: HomeAssistant,
@@ -699,11 +742,12 @@ class TestMeterPowerThresholdNumber:
         mock_outlet_devices_2_1: list,
         mock_client: AsyncMock,
         devtype: str,
+        io_data: dict[str, Any],
     ):
-        """C9 当前 P4 无 type：使能状态未知，报错不下发。〔PM 答复〕"""
+        """C9 当前 P4 没有可用的 type：使能状态未知，报错不下发。〔PM 答复〕"""
         device = _find_device(mock_outlet_devices_2_1, devtype)
         entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P4")
-        await _push_entity_update(hass, device, "P4", {"val": 3000})
+        await _push_entity_update(hass, device, "P4", io_data)
         mock_client.async_send_single_command.reset_mock()
 
         with pytest.raises(HomeAssistantError, match="no reported type"):
@@ -943,18 +987,25 @@ class TestMeterPowerThresholdEnableSwitch:
         _assert_single_command(mock_client, device, "P4", 0x80, 0)
 
     @pytest.mark.parametrize("devtype", METER_DEVTYPES)
-    async def test_d5_device_class_outlet(
+    async def test_d5_is_config_switch_not_outlet(
         self,
         hass: HomeAssistant,
         setup_integration_outlets_2_1: ConfigEntry,
         mock_outlet_devices_2_1: list,
         devtype: str,
     ):
-        """D5 设备类 outlet。〔配置〕I1，与 main 一致。"""
+        """D5 P4 是用电保护的使能，不是第二路插座：设备类 switch、配置类实体。
+
+        〔基线〕p8 P4 为功率门限，0x81、0x80 是使能与不使能；按插座类别批量关闭时不能
+        关掉用电保护。唯一标识不变。
+        """
         device = _find_device(mock_outlet_devices_2_1, devtype)
         entity_id = _entity_id(hass, SWITCH_DOMAIN, device, "P4")
 
-        assert hass.states.get(entity_id).attributes.get("device_class") == "outlet"
+        assert hass.states.get(entity_id).attributes.get("device_class") == "switch"
+        entry = er.async_get(hass).async_get(entity_id)
+        assert entry is not None
+        assert entry.entity_category is EntityCategory.CONFIG
 
     @pytest.mark.parametrize("devtype", METER_DEVTYPES)
     async def test_d6_single_signal_updates_all_p4_entities(
