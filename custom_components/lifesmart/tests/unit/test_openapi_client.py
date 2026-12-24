@@ -1694,7 +1694,9 @@ class TestBatch3OpenAPIHighYieldBranches:
 
             mock_api.return_value = {"code": 0, "message": "not-list"}
             assert await client.get_all_device_async() == []
-            assert await client._async_get_all_devices() == []
+            # 应答里没有设备表不等于没有设备
+            with pytest.raises(LifeSmartAPIError):
+                await client._async_get_all_devices()
 
             mock_api.return_value = {
                 "code": 0,

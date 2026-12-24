@@ -36,6 +36,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.lifesmart.core.client_base import COMMAND_SENT
 from custom_components.lifesmart.core.client.local_tcp_client import (
     LifeSmartTCPClient,
     gateway_id,
@@ -2291,7 +2292,17 @@ class TestCommandResult:
         task, sn = await self._send(session)
         assert sn != 10
         session.reader.feed_data(_response_frame(10, {"ret": {1: False}}))
-        assert await task == 0
+        result = await task
+        assert result == 0 and result is COMMAND_SENT
+
+    @pytest.mark.asyncio
+    async def test_confirmed_command_is_not_marked_as_sent_only(self, session):
+        """网关应答没有拒绝：返回 0，不带“只是已发送”的标记。"""
+        session.client.COMMAND_TIMEOUT = 5.0
+        task, sn = await self._send(session)
+        session.reader.feed_data(_response_frame(sn, {"ret": {1: True}}))
+        result = await task
+        assert result == 0 and result is not COMMAND_SENT
 
     @pytest.mark.asyncio
     async def test_late_rejection_requests_device_table(self, session, caplog):

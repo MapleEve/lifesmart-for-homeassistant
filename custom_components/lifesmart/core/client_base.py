@@ -86,7 +86,8 @@ LifeSmart 客户端抽象基类模块 (Abstract Base Class Module)
    - 0 表示成功，非0值表示不同类型的错误
 
 2. **异常处理**：
-   - 网络异常由子类捕获并转换为状态码
+   - 取设备表失败时抛异常，见 `_async_get_all_devices`
+   - 命令的网络异常由子类捕获并转换为状态码
    - 业务逻辑错误在基类中统一处理
 
 3. **日志记录**：
@@ -116,14 +117,21 @@ LifeSmart 客户端抽象基类模块 (Abstract Base Class Module)
 1. **继承要求**：
    - 必须继承 LifeSmartClientBase
    - 必须实现所有 @abstractmethod 标记的方法
+   - 可选能力见 ClientCapability：支持哪项就覆盖对应的 `_async_<值>`，不支持的
+     不用写
+   - 由客户端自己维护推送连接的通道覆盖 async_connect、disconnect、
+     push_connected，推送消息的种类见 async_connect
+   - 新通道要自己给出不与其他通道相撞的网关标识（设备的 agt）：它进入实体唯一标识
+     与设备标识。同一网关允许经不同通道重复添加，得到两套实体；8888 的标识带 `/me`
+     后缀、云端不带，两者保持原样，去掉后缀的写法只用于比较
 
 2. **命名约定**：
    - 类名以 "Client" 结尾
    - 方法名遵循 async_xxx 或 _async_xxx 模式
 
 3. **错误处理**：
-   - 网络错误必须转换为相应的状态码
-   - 不应该让异常传播到基类
+   - 命令的网络错误转换为相应的状态码
+   - 取设备表失败时抛异常，不能返回空列表
 
 4. **性能考虑**：
    - 实现连接池以提高性能
@@ -140,7 +148,8 @@ LifeSmart 客户端抽象基类模块 (Abstract Base Class Module)
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
+from enum import StrEnum
 from typing import Any
 
 from homeassistant.components.climate import HVACMode
@@ -234,6 +243,30 @@ def _require_command_value(
     return command["val"]
 
 
+class ClientCapability(StrEnum):
+    """不是每个通道都有的能力；值是实现它的 `_async_<值>` 方法名。"""
+
+    ADD_SCENE = "add_scene"
+    DELETE_SCENE = "delete_scene"
+    SCENE_LIST = "get_scene_list"
+    ROOM_LIST = "get_room_list"
+    HUB_LIST = "get_hub_list"
+    CHANGE_DEVICE_ICON = "change_device_icon"
+    SET_DEVICE_EEPROM = "set_device_eeprom"
+    ADD_DEVICE_TIMER = "add_device_timer"
+    IR_RAW_CONTROL = "ir_raw_control"
+    SEND_IR_CODE = "send_ir_code"
+    IR_REMOTE_LIST = "get_ir_remote_list"
+
+
+class _SentUnconfirmed(int):
+    """数值同成功的 0。"""
+
+
+# 命令已发出、对端没有确认时的返回值；调用方按成功处理，需要区分时用 `is` 判断
+COMMAND_SENT = _SentUnconfirmed(0)
+
+
 class LifeSmartClientBase(ABC):
     """
     LifeSmart 客户端抽象基类 - 智能家居系统的核心通信接口
@@ -299,10 +332,10 @@ class LifeSmartClientBase(ABC):
     -----------------------------------------------------------------------------
     子类必须实现以下抽象方法：
     1. **核心通信方法**: _async_send_single_command, _async_send_multi_command
-    2. **设备管理方法**: _async_get_all_devices, _async_get_hub_list
-    3. **场景管理方法**: _async_set_scene, _async_add_scene, _async_delete_scene
-    4. **红外控制方法**: _async_send_ir_key, _async_send_ir_code
-    5. **高级功能方法**: _async_change_device_icon, _async_set_device_eeprom
+    2. **设备管理方法**: _async_get_all_devices
+    3. **场景与红外**: _async_set_scene, _async_send_ir_key, _async_ir_control
+
+    其余能力是可选的，见 ClientCapability；用 supports() 查询。
 
     ⚠️ 实现注意事项 (Implementation Notes)
     -----------------------------------------------------------------------------
@@ -327,6 +360,60 @@ class LifeSmartClientBase(ABC):
     result = await client.open_cover_async("hub_id", "device_id", device_data)
     ```
     """
+
+    # ==========================================================================
+    # 连接生命周期与能力查询
+    #
+    # 取数状态与推送状态分开给出：取数能否进行由推送回调里的 disconnected、refresh
+    # 表达（hub 据此决定实体是否可用），推送连接是否建立看 push_connected。8888 两者
+    # 是同一条连接。只是推送中断、仍能取数的通道不得发 disconnected。
+    #
+    # 凭据失效上报：取数时抛 LifeSmartAuthError；推送任务运行中被拒时回调
+    # login_rejected。
+    # ==========================================================================
+
+    async def async_connect(
+        self, callback: Callable[[dict[str, Any]], Awaitable[None]] | None
+    ) -> None:
+        """启动客户端自己维护的推送连接：长任务，持续到 disconnect() 或被取消。
+
+        默认立即返回（云端的推送连接由 hub 的状态管理器维护）。
+
+        回调收到的消息：
+        - ``{"type": "io", "msg": …}``：一个 IO 的取值变化；
+        - ``{"type": "refresh", "devices": […]}``：首次加载之后又取到设备表；
+        - ``{"type": "disconnected"}``：已取到设备表的连接断开，不能再取数；
+        - ``{"type": "login_rejected"}``：运行中登录被拒，不再重连；
+        - ``{"reload": True}``：网关上有设备增删，hub 随后调用 async_request_devices。
+        """
+
+    def disconnect(self) -> None:
+        """停止 async_connect；可重复调用。"""
+
+    async def async_request_devices(self) -> None:
+        """重新取设备表，结果以 refresh 回调给出；发 reload 消息的客户端须覆盖。"""
+
+    @property
+    def push_connected(self) -> bool | None:
+        """推送连接是否建立；客户端不掌握推送连接时为 None。"""
+        return None
+
+    def foreign_devices(self, gateway: str) -> dict[str, dict[str, Any]]:
+        """设备表里属于其他网关、因此没有计入本机的设备：{设备号: 设备}。"""
+        return {}
+
+    def supports(self, capability: ClientCapability) -> bool:
+        """本通道是否实现了某项可选能力。"""
+        name = f"_async_{capability}"
+        return getattr(type(self), name) is not getattr(LifeSmartClientBase, name)
+
+    @staticmethod
+    def _unsupported(capability: ClientCapability) -> HomeAssistantError:
+        return HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="capability_unsupported",
+            translation_placeholders={"capability": capability.value},
+        )
 
     # ==========================================================================
     # 公共接口层 (Public API Layer)
@@ -372,13 +459,11 @@ class LifeSmartClientBase(ABC):
 
         Returns:
             list[dict[str, Any]]: 设备信息字典列表。每个字典包含一个设备的
-                                完整信息。如果获取失败或无设备，返回空列表。
+                                完整信息。空列表只表示账号或网关下确实没有设备。
 
         Raises:
-            子类可能会抛出以下异常（由具体实现决定）：
-            - TimeoutError: 请求超时
-            - ConnectionError: 网络连接失败
-            - AuthenticationError: 认证失败
+            LifeSmartAuthError: 凭据失败
+            LifeSmartAPIError: 传输失败，或应答里没有设备表
 
         Example:
             >>> client = SomeConcreteClient()
@@ -784,39 +869,17 @@ class LifeSmartClientBase(ABC):
         - 对于大量设备，考虑分页或流式处理
         - 网络错误时应优雅降级
 
-        🔒 错误处理规范 (Error Handling Specification)
-        -------------------------------------------------------------------
-        实现者应处理以下错误情况：
-        1. **网络超时**: 返回空列表，记录警告日志
-        2. **认证失败**: 返回空列表，记录错误日志
-        3. **服务不可用**: 返回空列表，记录错误日志
-        4. **数据格式错误**: 尝试修复或跳过异常数据
-
         Args:
             timeout (int): 请求超时时间（秒）。子类应遵循此超时设置，
                           防止网络请求无限等待。
 
         Returns:
-            list[dict[str, Any]]: 设备信息字典列表。即使在错误情况下，
-                                 也应返回列表（可能为空），而不是 None。
+            list[dict[str, Any]]: 设备信息字典列表；空列表只表示确实没有设备。
 
-        Implementation Example:
-            >>> async def _async_get_all_devices(self, timeout=HTTP_TIMEOUT):
-            ...     try:
-            ...         # 执行具体的网络请求
-            ...         response = await self._make_request("/devices", timeout=timeout)
-            ...         return response.get("devices", [])
-            ...     except TimeoutError:
-            ...         _LOGGER.warning("获取设备列表超时")
-            ...         return []
-            ...     except Exception as e:
-            ...         _LOGGER.error("获取设备列表失败: %s", e)
-            ...         return []
-
-        Warning:
-            - 不要在此方法中抛出异常，应通过返回空列表处理错误
-            - 确保返回的数据格式符合上层代码的期望
-            - 注意处理网络重连和认证刷新
+        Raises:
+            LifeSmartAuthError: 凭据失败
+            LifeSmartAPIError: 传输失败，或应答里没有设备表。hub 保留上一次的设备表，
+                不会把失败当成设备全部消失。
         """
         pass
 
@@ -898,7 +961,8 @@ class LifeSmartClientBase(ABC):
         实现必须返回以下标准状态码：
 
         成功状态:
-        - 0: 命令执行成功
+        - 0: 对端确认命令执行成功
+        - COMMAND_SENT: 数值同为 0，命令已发出但对端没有确认
 
         客户端错误 (负数):
         - -1: 一般错误或未知错误
@@ -995,69 +1059,58 @@ class LifeSmartClientBase(ABC):
         """[抽象方法] 发送红外按键命令。"""
         pass
 
-    @abstractmethod
     async def _async_add_scene(self, agt: str, scene_name: str, actions: str) -> int:
-        """[抽象方法] 创建新场景。"""
-        pass
+        """[可选能力] 创建新场景。"""
+        raise self._unsupported(ClientCapability.ADD_SCENE)
 
-    @abstractmethod
     async def _async_delete_scene(self, agt: str, scene_name: str) -> int:
-        """[抽象方法] 删除场景。"""
-        pass
+        """[可选能力] 删除场景。"""
+        raise self._unsupported(ClientCapability.DELETE_SCENE)
 
-    @abstractmethod
     async def _async_get_scene_list(self, agt: str) -> list[dict[str, Any]]:
-        """[抽象方法] 获取场景列表。"""
-        pass
+        """[可选能力] 获取场景列表。"""
+        raise self._unsupported(ClientCapability.SCENE_LIST)
 
-    @abstractmethod
     async def _async_get_room_list(self, agt: str) -> list[dict[str, Any]]:
-        """[抽象方法] 获取房间列表。"""
-        pass
+        """[可选能力] 获取房间列表。"""
+        raise self._unsupported(ClientCapability.ROOM_LIST)
 
-    @abstractmethod
     async def _async_get_hub_list(self) -> list[dict[str, Any]]:
-        """[抽象方法] 获取中枢列表。"""
-        pass
+        """[可选能力] 获取中枢列表。"""
+        raise self._unsupported(ClientCapability.HUB_LIST)
 
-    @abstractmethod
     async def _async_change_device_icon(self, device_id: str, icon: str) -> int:
-        """[抽象方法] 修改设备图标。"""
-        pass
+        """[可选能力] 修改设备图标。"""
+        raise self._unsupported(ClientCapability.CHANGE_DEVICE_ICON)
 
-    @abstractmethod
     async def _async_set_device_eeprom(
         self, device_id: str, key: str, value: Any
     ) -> int:
-        """[抽象方法] 设置设备EEPROM。"""
-        pass
+        """[可选能力] 设置设备EEPROM。"""
+        raise self._unsupported(ClientCapability.SET_DEVICE_EEPROM)
 
-    @abstractmethod
     async def _async_add_device_timer(
         self, device_id: str, cron_info: str, key: str
     ) -> int:
-        """[抽象方法] 为设备添加定时器。"""
-        pass
+        """[可选能力] 为设备添加定时器。"""
+        raise self._unsupported(ClientCapability.ADD_DEVICE_TIMER)
 
     @abstractmethod
     async def _async_ir_control(self, device_id: str, options: dict) -> int:
         """[抽象方法] 通过场景控制红外设备。"""
         pass
 
-    @abstractmethod
     async def _async_send_ir_code(self, device_id: str, ir_data: list | bytes) -> int:
-        """[抽象方法] 发送原始红外码。"""
-        pass
+        """[可选能力] 发送原始红外码。"""
+        raise self._unsupported(ClientCapability.SEND_IR_CODE)
 
-    @abstractmethod
     async def _async_ir_raw_control(self, device_id: str, raw_data: str) -> int:
-        """[抽象方法] 发送原始红外控制数据。"""
-        pass
+        """[可选能力] 发送原始红外控制数据。"""
+        raise self._unsupported(ClientCapability.IR_RAW_CONTROL)
 
-    @abstractmethod
     async def _async_get_ir_remote_list(self, agt: str) -> dict[str, Any]:
-        """[抽象方法] 获取红外遥控器列表。"""
-        pass
+        """[可选能力] 获取红外遥控器列表。"""
+        raise self._unsupported(ClientCapability.IR_REMOTE_LIST)
 
     # ==========================================================================
     # 设备控制业务逻辑层 (Device Control Business Logic Layer)

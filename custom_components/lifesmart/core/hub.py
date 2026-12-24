@@ -1,7 +1,7 @@
 """LifeSmart 集成的 hub：每个 config entry 一个实例。
 
-- 客户端生命周期：按 entry 的连接类型建立云端 OpenAPI 客户端或本地 8888 TCP 客户端，
-  完成认证并在卸载时释放。
+- 客户端生命周期：按 entry 的连接类型在一处建立客户端（云端 OpenAPI 或本地 8888
+  TCP），完成认证并在卸载时释放；不认识的类型直接报加载失败。
 - 设备表：setup 时取全量设备并注册网关设备，之后每 10 分钟全量刷新一次。
 - 推送分发：把云端 WebSocket 与本地连接收到的设备状态推送按实体信号分发，
   按 entry 选项过滤设备与网关、识别 AI 事件；刷新与推送信号都带 entry_id，
@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Optional, Dict, Any
 import aiohttp
 from homeassistant.config_entries import (
     CONN_CLASS_CLOUD_PUSH,
+    CONN_CLASS_LOCAL_PUSH,
     ConfigEntry,
     ConfigEntryState,
 )
@@ -37,7 +38,11 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+)
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -219,7 +224,7 @@ class LifeSmartHub:
     Attributes:
         hass: Home Assistant 实例
         config_entry: 所属 config entry
-        client: 云端 OpenAPI 客户端或本地 8888 TCP 客户端，setup 时建立
+        client: setup 时按连接类型建立的客户端
         devices: 当前设备表
         platforms: setup 时转发的平台，卸载时按它卸载
         connection_type: entry 的连接类型；经 UI 创建的云端 entry 不存该键，即为云端
@@ -293,7 +298,7 @@ class LifeSmartHub:
 
         # 2. 注册中枢设备
         await self._async_register_hubs()
-        if self.connection_type != CONN_CLASS_CLOUD_PUSH:
+        if self.connection_type == CONN_CLASS_LOCAL_PUSH:
             has_devices = self._has_registered_devices()
             self._adopt_devices_from_other_entries()
             if not has_devices:
@@ -313,6 +318,7 @@ class LifeSmartHub:
         Raises:
             ConfigEntryAuthFailed: 云端凭据错误（10005、10006），或本地登录被拒
             ConfigEntryNotReady: 其余 API 错误、超时与本地连接失败
+            ConfigEntryError: 不认识的连接类型
         """
         config_data = self.config_entry.data.copy()
         auth_response = None
@@ -325,6 +331,41 @@ class LifeSmartHub:
             await self._setup_local_client()
 
         return auth_response
+
+    def _create_client(self) -> LifeSmartClientBase:
+        """按连接类型创建客户端；新通道在这里登记。
+
+        没有类型键是云端，local_push 是 8888。不认识的类型不能按任何一种协议去连。
+
+        Raises:
+            ConfigEntryError: 不认识的连接类型
+        """
+        data = self.config_entry.data
+        if self.connection_type == CONN_CLASS_CLOUD_PUSH:
+            return LifeSmartOpenAPIClient(
+                self.hass,
+                data.get(CONF_REGION),
+                data.get(CONF_LIFESMART_APPKEY),
+                data.get(CONF_LIFESMART_APPTOKEN),
+                data.get(CONF_LIFESMART_USERTOKEN),
+                data.get(CONF_LIFESMART_USERID),
+                data.get(CONF_LIFESMART_USERPASSWORD),
+                svrurl=data.get(CONF_LIFESMART_SVRURL),
+                svrrgnid=data.get(CONF_LIFESMART_SVRRGNID),
+            )
+        if self.connection_type == CONN_CLASS_LOCAL_PUSH:
+            return LifeSmartTCPClient(
+                data[CONF_HOST],
+                data[CONF_PORT],
+                data[CONF_USERNAME],
+                data[CONF_PASSWORD],
+                self.config_entry.entry_id,
+            )
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="unknown_connection_type",
+            translation_placeholders={"type": str(self.connection_type)},
+        )
 
     async def _setup_oapi_client(self, config_data: dict) -> dict:
         """设置 OAPI 客户端。
@@ -340,17 +381,7 @@ class LifeSmartHub:
             ConfigEntryNotReady: 其余 API 错误与超时
         """
         try:
-            self.client = LifeSmartOpenAPIClient(
-                self.hass,
-                config_data.get(CONF_REGION),
-                config_data.get(CONF_LIFESMART_APPKEY),
-                config_data.get(CONF_LIFESMART_APPTOKEN),
-                config_data.get(CONF_LIFESMART_USERTOKEN),
-                config_data.get(CONF_LIFESMART_USERID),
-                config_data.get(CONF_LIFESMART_USERPASSWORD),
-                svrurl=config_data.get(CONF_LIFESMART_SVRURL),
-                svrrgnid=config_data.get(CONF_LIFESMART_SVRRGNID),
-            )
+            self.client = self._create_client()
 
             # 处理认证和令牌刷新
             auth_response = await self._handle_oapi_authentication(config_data)
@@ -440,13 +471,7 @@ class LifeSmartHub:
         """
         host = self.config_entry.data.get(CONF_HOST)
         try:
-            self.client = LifeSmartTCPClient(
-                self.config_entry.data[CONF_HOST],
-                self.config_entry.data[CONF_PORT],
-                self.config_entry.data[CONF_USERNAME],
-                self.config_entry.data[CONF_PASSWORD],
-                self.config_entry.entry_id,
-            )
+            self.client = self._create_client()
 
             # 创建连接任务（绑定到 entry，卸载或 setup 失败时由 HA 取消）
             self._local_task = self.config_entry.async_create_background_task(
@@ -458,6 +483,8 @@ class LifeSmartHub:
             # 获取设备列表
             self.devices = await self.client.async_get_all_devices()
 
+        except ConfigEntryError:
+            raise  # 不认识的连接类型，重试也不会成功
         except Exception as e:
             await self._cleanup_local_task()
             reason = str(e) or type(e).__name__
@@ -585,7 +612,7 @@ class LifeSmartHub:
             entry
             for entry in self.hass.config_entries.async_loaded_entries(DOMAIN)
             if entry.entry_id != self.config_entry.entry_id
-            and entry.runtime_data.connection_type != CONN_CLASS_CLOUD_PUSH
+            and entry.runtime_data.connection_type == CONN_CLASS_LOCAL_PUSH
         ]
         registry = dr.async_get(self.hass)
         kept = []
@@ -673,8 +700,7 @@ class LifeSmartHub:
             for entry in self.hass.config_entries.async_entries(DOMAIN)
             if entry.entry_id != self.config_entry.entry_id
             and entry.state is not ConfigEntryState.LOADED
-            and entry.data.get(CONF_TYPE, CONN_CLASS_CLOUD_PUSH)
-            != CONN_CLASS_CLOUD_PUSH
+            and entry.data.get(CONF_TYPE) == CONN_CLASS_LOCAL_PUSH
         ]
         if not sources:
             return
@@ -893,7 +919,7 @@ class LifeSmartHub:
         if self._state_manager:
             await self._state_manager.stop()
 
-        # 清理本地连接（只有本地模式会设置 _local_task）
+        # 清理客户端自己维护的连接（云端不会设置 _local_task）
         await self._cleanup_local_task()
 
         # 关闭并发控制管理器

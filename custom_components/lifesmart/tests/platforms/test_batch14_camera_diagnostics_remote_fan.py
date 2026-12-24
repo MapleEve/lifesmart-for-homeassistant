@@ -85,7 +85,7 @@ class TestBatch14Diagnostics:
             "error": "集成数据不存在"
         }
 
-        client = SimpleNamespace(is_connected=True)
+        client = SimpleNamespace(push_connected=None)
         devices = [
             _device(data={"P1": {"type": 1, "val": 20}, "RAW": "nonstandard"}),
             _device(me="dev2", hub="hub2", data={"P2": {"type": 2}}),
@@ -111,7 +111,7 @@ class TestBatch14Diagnostics:
         assert result["devices"][0]["data_keys"] == ["P1", "RAW"]
 
         class Device:
-            identifiers = {(DOMAIN, "dev1")}
+            identifiers = {(DOMAIN, "hub1", "dev1")}
             name = "HA Device"
             model = "Model"
             manufacturer = None
@@ -137,7 +137,7 @@ class TestBatch14Diagnostics:
             "data_format": "非标准格式"
         }
 
-        Device.identifiers = {(DOMAIN, "missing")}
+        Device.identifiers = {(DOMAIN, "hub1", "missing")}
         missing = await async_get_device_diagnostics(hass, mock_config_entry, Device())
         assert missing["collection_success"] is False
         assert missing["raw_device_data"] == "未找到对应的LifeSmart设备数据"
@@ -145,8 +145,40 @@ class TestBatch14Diagnostics:
         assert _summarize_io_data(None) == {"summary": "无IO数据"}
 
     @pytest.mark.asyncio
+    async def test_device_diagnostics_matches_gateway_and_device(
+        self, hass, mock_config_entry
+    ):
+        """两台网关有同号设备时，只导出设备标识指向的那一台。"""
+        from custom_components.lifesmart.diagnostics import (
+            async_get_device_diagnostics,
+        )
+
+        devices = [_device(me="same", hub="hub1"), _device(me="same", hub="hub2")]
+        hub = create_mock_hub(devices, SimpleNamespace(push_connected=None))
+        attach_hub(hass, hub, mock_config_entry)
+
+        for agt in ("hub2", "hub1"):
+            result = await async_get_device_diagnostics(
+                hass,
+                mock_config_entry,
+                SimpleNamespace(
+                    identifiers={(DOMAIN, agt, "same")},
+                    name="HA Device",
+                    model="Model",
+                    manufacturer=None,
+                    sw_version=None,
+                    hw_version=None,
+                    entry_type=None,
+                    via_device_id=None,
+                    area_id=None,
+                    disabled_by=None,
+                ),
+            )
+            assert result["raw_device_data"]["hub_id"] == agt
+
+    @pytest.mark.asyncio
     async def test_local_entry_connected_reads_client_property(self, hass):
-        """本地 entry：connected 读客户端的 is_connected 属性，True、False 都如实反映。"""
+        """本地 entry：connected 读客户端的 push_connected 属性，True、False 都如实反映。"""
         from custom_components.lifesmart.diagnostics import (
             async_get_config_entry_diagnostics,
         )
@@ -167,12 +199,12 @@ class TestBatch14Diagnostics:
         hub.connection_type = CONN_CLASS_LOCAL_PUSH
         attach_hub(hass, hub, entry)
 
-        type(client).is_connected = PropertyMock(return_value=True)
+        type(client).push_connected = PropertyMock(return_value=True)
         result = await async_get_config_entry_diagnostics(hass, entry)
         assert result["client_status"]["connected"] is True
         assert "connection_check_error" not in result["client_status"]
 
-        type(client).is_connected = PropertyMock(return_value=False)
+        type(client).push_connected = PropertyMock(return_value=False)
         result = await async_get_config_entry_diagnostics(hass, entry)
         assert result["client_status"]["connected"] is False
         assert "connection_check_error" not in result["client_status"]
@@ -188,6 +220,7 @@ class TestBatch14Diagnostics:
         del data[CONF_TYPE]
         entry = MockConfigEntry(domain=DOMAIN, data=data, entry_id="batch14_cloud_diag")
         client = create_mock_oapi_client(spec=LifeSmartOpenAPIClient)
+        client.push_connected = None
         hub = create_mock_hub([_device()], client)
         hub.connection_type = CONN_CLASS_CLOUD_PUSH
         attach_hub(hass, hub, entry)
@@ -286,7 +319,7 @@ class TestBatch14Diagnostics:
             entry_id="batch14_local_login_diag",
         )
         client = create_autospec(LifeSmartTCPClient, instance=True)
-        type(client).is_connected = PropertyMock(return_value=True)
+        type(client).push_connected = PropertyMock(return_value=True)
         hub = create_mock_hub([_device()], client)
         hub.connection_type = CONN_CLASS_LOCAL_PUSH
         attach_hub(hass, hub, entry)

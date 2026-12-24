@@ -218,6 +218,7 @@ class TestSceneA35Contracts:
     async def test_local_entry_creates_no_scene_entities(self, hass: HomeAssistant):
         """本地 entry 不取场景列表，也不创建场景实体。"""
         client = _a35_client()
+        client.supports.return_value = False
         async with _a35_loaded_scene_entry(
             hass, client, connection_type=CONN_CLASS_LOCAL_PUSH
         ):

@@ -13,11 +13,11 @@ from homeassistant.components.climate import HVACMode
 from homeassistant.const import Platform
 from homeassistant.exceptions import (
     HomeAssistantError,
-    PlatformNotReady,
     ServiceValidationError,
 )
 
 from custom_components.lifesmart.core import client_base as client_base_mod
+from custom_components.lifesmart.core.client_base import ClientCapability
 from custom_components.lifesmart.core.client.local_tcp_client import LifeSmartTCPClient
 from custom_components.lifesmart.core.client.openapi_client import (
     LifeSmartOpenAPIClient,
@@ -523,12 +523,19 @@ async def test_local_tcp_simple_protocol_boundaries(monkeypatch):
     assert await client._async_get_hub_list() == [
         {"agt": "agt-local", "name": "Local Hub agt-local"}
     ]
-    with pytest.raises(PlatformNotReady):
-        await client._async_get_scene_list("agt")
-    with pytest.raises(PlatformNotReady):
-        await client._async_get_room_list("agt")
-    with pytest.raises(PlatformNotReady):
-        await client._async_get_ir_remote_list("agt")
+    for capability, call in (
+        (ClientCapability.SCENE_LIST, client.async_get_scene_list),
+        (ClientCapability.ROOM_LIST, client.async_get_room_list),
+        (ClientCapability.IR_REMOTE_LIST, client.async_get_ir_remote_list),
+    ):
+        assert not client.supports(capability)
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await call("agt")
+        assert exc_info.value.translation_key == "capability_unsupported"
+        assert exc_info.value.translation_placeholders == {
+            "capability": capability.value
+        }
+    assert client.supports(ClientCapability.HUB_LIST)
 
     assert await client._async_change_device_icon("dev", "icon") == 0
     assert await client._async_set_device_eeprom("dev", "k", "v") == 0

@@ -1706,6 +1706,34 @@ def _real_state_manager_runtime(managers, **timer_patch_kwargs):
         yield
 
 
+class TestClientFactory:
+    """按连接类型创建客户端。"""
+
+    @pytest.mark.asyncio
+    async def test_unknown_connection_type_fails_without_connecting(
+        self, hass: HomeAssistant
+    ):
+        """不认识的类型：加载失败且不重试，原因带翻译键，两种客户端都不创建。"""
+        entry = MockConfigEntry(
+            domain=DOMAIN, data={CONF_TYPE: "local_web"}, entry_id="unknown_type"
+        )
+        entry.add_to_hass(hass)
+
+        with (
+            patch("custom_components.lifesmart.core.hub.LifeSmartTCPClient") as tcp,
+            patch(
+                "custom_components.lifesmart.core.hub.LifeSmartOpenAPIClient"
+            ) as cloud,
+        ):
+            assert not await hass.config_entries.async_setup(entry.entry_id)
+
+        assert entry.state is ConfigEntryState.SETUP_ERROR
+        assert entry.error_reason_translation_key == "unknown_connection_type"
+        assert entry.error_reason_translation_placeholders == {"type": "local_web"}
+        tcp.assert_not_called()
+        cloud.assert_not_called()
+
+
 class TestHubEntryLifecycle:
     """经 hass.config_entries 驱动真实 hub 与 StateManager 的生命周期。"""
 

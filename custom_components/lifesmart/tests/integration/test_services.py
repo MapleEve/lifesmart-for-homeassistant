@@ -68,6 +68,8 @@ EXCEPTION_KEYS = {
     "foreign_hub_device": ("agt",),
     "io_state_unknown": ("entity_id", "io"),
     "setting_locked_by_device": ("entity_id",),
+    "capability_unsupported": ("capability",),
+    "unknown_connection_type": ("type",),
 }
 TRANSLATIONS_DIR = Path(__file__).parents[2] / "translations"
 

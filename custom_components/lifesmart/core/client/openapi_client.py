@@ -614,8 +614,9 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         if isinstance(message, list):
             return message
 
+        # 空列表只表示账号下没有设备；应答里没有设备表按取数失败处理
         _LOGGER.warning("EpGetAll 未返回预期的设备列表: %s", message)
-        return []
+        raise LifeSmartAPIError("EpGetAll 未返回设备列表")
 
     async def _async_send_single_command(
         self,

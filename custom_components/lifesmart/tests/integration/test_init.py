@@ -585,9 +585,7 @@ class TestPlatformLoading:
 
                 expected_platforms = _get_active_platforms(
                     mock_lifesmart_devices,
-                    connection_type=mock_config_entry.data.get(
-                        CONF_TYPE, CONN_CLASS_CLOUD_PUSH
-                    ),
+                    scenes_supported=True,
                     options=mock_config_entry.options,
                 )
                 assert set(platforms) == set(
@@ -667,9 +665,7 @@ class TestPlatformLoading:
                 assert platforms == forwarded_platforms, "应卸载 setup 时转发的平台"
                 assert platforms == _get_active_platforms(
                     mock_lifesmart_devices,
-                    connection_type=mock_config_entry.data.get(
-                        CONF_TYPE, CONN_CLASS_CLOUD_PUSH
-                    ),
+                    scenes_supported=True,
                     options=mock_config_entry.options,
                 ), "转发的平台由设备表决定"
 
@@ -732,6 +728,7 @@ class TestSceneAndRemoteForwarding:
         mock_client: MagicMock,
     ):
         """本地 entry 有网关设备也不转发 scene，不取场景列表。"""
+        mock_client.supports.return_value = False  # 本地协议取不到场景列表
         devices = create_gen2_devices(["SL_OL"])
         mock_local_config_entry.add_to_hass(hass)
 
@@ -1508,9 +1505,7 @@ class TestEntryLifecycleContracts:
         devices = create_gen2_devices(["SL_OL", "SL_LI_WW", "SL_SC_THL"])
         expected = _get_active_platforms(
             devices,
-            connection_type=mock_config_entry.data.get(
-                CONF_TYPE, CONN_CLASS_CLOUD_PUSH
-            ),
+            scenes_supported=True,
             options=mock_config_entry.options,
         )
         mock_config_entry.add_to_hass(hass)
