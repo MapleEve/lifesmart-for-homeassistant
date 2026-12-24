@@ -51,7 +51,6 @@ from custom_components.lifesmart.core.config.effect_mappings import (
     ALL_EFFECT_MAP,
     DYN_EFFECT_LIST,
     DYN_EFFECT_MAP,
-    QUANTUM_EFFECT_ALIASES,
 )
 from custom_components.lifesmart.core.const import (
     CMD_TYPE_OFF,
@@ -134,12 +133,12 @@ def test_to_device_range_keeps_nonzero_at_least_one(value, expected):
 
 
 def test_effect_tables_match_main_names_and_spec_values():
-    """效果名：21 个标准名与 main 完全相同；量子灯 12 个，main 的旧名只作别名。"""
+    """效果名：21 个标准名与 main 完全相同；量子灯 12 个，「听音变色」沿用 main 的名称。"""
     assert len(DYN_EFFECT_MAP) == 21
     assert DYN_EFFECT_MAP["深蓝山脉"] == 0x8418CC80
     assert len(ALL_EFFECT_MAP) == 33
-    assert QUANTUM_EFFECT_ALIASES == {"听音变色(二代专属)": 0x07BD0990}
-    assert not set(QUANTUM_EFFECT_ALIASES) & set(ALL_EFFECT_LIST)
+    assert ALL_EFFECT_MAP["听音变色(二代专属)"] == 0x07BD0990
+    assert "听音变色(二代专属)" in ALL_EFFECT_LIST
 
 
 # ==================== 测试套件 ====================
@@ -769,7 +768,8 @@ class TestLifeSmartSingleIORGBWLight:
         [
             # 规格 p32：开灯 type=0x81,val=1
             ({}, "on", 1),
-            ({ATTR_RGBW_COLOR: (10, 20, 30, 40)}, "set_color_on", 0x100A141E),
+            # 只给颜色：归一后乘当前亮度 255
+            ({ATTR_RGBW_COLOR: (10, 20, 30, 40)}, "set_color_on", 0x644080BF),
             ({ATTR_EFFECT: "魔力红"}, "set_color_on", DYN_EFFECT_MAP["魔力红"]),
             ({ATTR_BRIGHTNESS: 128}, "set_color_on", 50 << 24),
         ],

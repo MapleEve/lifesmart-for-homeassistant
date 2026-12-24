@@ -646,13 +646,14 @@ class TestGardenLightCommands:
             # HA 白光 0~255 换算到设备 0~100：round(w*100/255)〔推论〕
             ((255, 0, 0, 0), 0x00FF0000),
             ((10, 20, 30, 255), 0x640A141E),
-            ((10, 20, 30, 128), 0x320A141E),
+            # 颜色先归一到最大通道 255，再乘当前亮度 255
+            ((10, 20, 30, 128), 0x6414283C),
             ((255, 255, 255, 255), 0x64FFFFFF),
             # 非零白光至少为 1〔基线〕0 表示不显示白光
-            ((0, 0, 0, 1), 0x01000000),
-            # 白光夹取到 [0,100]：超上限与负数都不会越界，更不会进入 >=128 动态区
+            ((255, 0, 0, 1), 0x01FF0000),
+            # 越界输入：超上限与负数都不会越界，更不会进入 >=128 动态区
             ((0, 0, 0, 300), 0x64000000),
-            ((1, 2, 3, -10), 0x00010203),
+            ((1, 2, 3, -10), 0x0055AAFF),
         ],
         ids=[
             "no-white",
@@ -675,10 +676,13 @@ class TestGardenLightCommands:
         """K2 开灯并设置颜色值：type=0xff；val=颜色值，White 字节在 [0,100]。
 
         〔基线〕p32 开灯并设置颜色值；白光范围 [0~100] 与夹取〔推论〕。直调实体以便
-        覆盖 HA 服务层不会给出的越界白光。
+        覆盖 HA 服务层不会给出的越界白光。当前亮度取 255（纯白 100）。
         """
         entity_id = _entity_id(hass, LIGHT_DOMAIN, device, LIGHT_IO)
         entity = _entity_object(hass, entity_id)
+        await _push_entity_update(
+            hass, device, LIGHT_IO, {"type": TYPE_ON, "val": 0x64000000}
+        )
 
         await entity.async_turn_on(rgbw_color=rgbw_color)
 
@@ -688,8 +692,8 @@ class TestGardenLightCommands:
     async def test_k3_state_after_color_command(
         self, hass: HomeAssistant, device: dict[str, Any]
     ):
-        """K3 设颜色 (10,20,30,255) 成功后：on、亮度 255、rgbw (10,20,30,255)、无
-        效果。〔推论〕命令成功后本地状态与回读一致。"""
+        """K3 设颜色 (10,20,30,255) 成功后：on、保持原亮度 204、rgbw (10,20,30,255)、
+        无效果。〔推论〕命令成功后本地状态与回读一致。"""
         entity_id = _entity_id(hass, LIGHT_DOMAIN, device, LIGHT_IO)
         entity = _entity_object(hass, entity_id)
 
@@ -697,9 +701,43 @@ class TestGardenLightCommands:
 
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
-        assert state.attributes.get(ATTR_BRIGHTNESS) == 255
+        assert state.attributes.get(ATTR_BRIGHTNESS) == 204
         assert state.attributes.get(ATTR_RGBW_COLOR) == (10, 20, 30, 255)
         assert state.attributes.get(ATTR_EFFECT) is None
+
+    @pytest.mark.parametrize(
+        ("current_type", "current_val", "expected_val"),
+        [
+            # 白光 25（亮度 64）：蓝色按亮度 64 下发
+            (TYPE_ON, 0x19000000, 0x00000040),
+            # 关灯状态保留着原亮度
+            (TYPE_OFF, 0x19000000, 0x00000040),
+            # 动态效果与全黑没有可保持的亮度，按 255
+            (TYPE_ON, SEA_WAVE, 0x000000FF),
+            (TYPE_ON, 0x00000000, 0x000000FF),
+        ],
+        ids=["white", "off", "dynamic", "black"],
+    )
+    async def test_k2b_color_only_keeps_current_brightness(
+        self,
+        hass: HomeAssistant,
+        device: dict[str, Any],
+        mock_client: AsyncMock,
+        current_type: int,
+        current_val: int,
+        expected_val: int,
+    ):
+        """K2b 只给颜色：保持灯当前亮度，与其他灯一致。〔PM〕"""
+        entity_id = _entity_id(hass, LIGHT_DOMAIN, device, LIGHT_IO)
+        await _push_entity_update(
+            hass, device, LIGHT_IO, {"type": current_type, "val": current_val}
+        )
+
+        await _light_call(
+            hass, SERVICE_TURN_ON, entity_id, rgbw_color=(0, 0, 255, 0)
+        )
+
+        _assert_single_command(mock_client, device, TYPE_SET_ON, expected_val)
 
     @pytest.mark.parametrize(
         ("brightness", "expected_val"),
