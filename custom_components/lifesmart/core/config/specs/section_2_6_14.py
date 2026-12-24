@@ -105,17 +105,29 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "processor_type": "type_bit_0_switch",
                         "rw": "RW",
                         # siren.turn_on 的参数在当前 val 上改对应位段后用 0xFF 下发
+                        # 没给的参数若当前位段低于 audible_min 会无声播放，
+                        # 改写为 audible_fallback。PDF p.44 无默认值或示例值：
+                        # 音量取最大，时长（0.1 秒）与音频取最小有效值
                         "turn_on_params": {
-                            "duration": {"bit_shift": 16, "bit_mask": 0xFFFF},
+                            "duration": {
+                                "bit_shift": 16,
+                                "bit_mask": 0xFFFF,
+                                "audible_min": 1,
+                                "audible_fallback": 1,
+                            },
                             "volume_level": {
                                 "bit_shift": 8,
                                 "bit_mask": 0xFF,
                                 "range": (136, 255),
+                                "audible_min": 136,
+                                "audible_fallback": 255,
                             },
                             "tone": {
                                 "bit_shift": 0,
                                 "bit_mask": 0xFF,
                                 "options": _TONES,
+                                "audible_min": 1,
+                                "audible_fallback": 1,
                             },
                         },
                         "commands": {

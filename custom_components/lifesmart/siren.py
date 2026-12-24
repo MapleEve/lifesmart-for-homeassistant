@@ -5,6 +5,7 @@
 - 只支持 IO 配置里声明的 on、off 命令。
 - 声明了 turn_on_params 的 IO：siren.turn_on 带时长、音量或音频时，在当前 val 上
   只改对应位段，用 set_value 命令（设置值并播放）下发；不带参数时仍发 on。
+  没给的参数沿用当前值，当前值会导致无声时改用配置的可发声值。
 
 作者: @MapleEve
 """
@@ -34,6 +35,8 @@ from .entity import (
     LifeSmartEntityDescription,
     LifeSmartIO,
     bit_field,
+    read_bits,
+    valid_io_val,
     write_bits,
 )
 
@@ -157,7 +160,7 @@ class LifeSmartSiren(LifeSmartDeviceEntity, SirenEntity):
         """把 HA 服务参数换成位段码。"""
         param = self.entity_description.turn_on_params[name]
         if name == ATTR_DURATION:
-            # HA 为整数秒，设备单位 0.1 秒
+            # HA 为整数秒，设备单位 0.1 秒；超过位段上限时截到上限，不报错
             return min(value * 10, param["bit_mask"])
         if name == ATTR_VOLUME_LEVEL:
             low, high = param["range"]
@@ -173,17 +176,19 @@ class LifeSmartSiren(LifeSmartDeviceEntity, SirenEntity):
                 await self._async_send(io_key, "on")
                 val = None
             else:
-                val = 0
-                raw = self._io_data
-                for name, value in given.items():
-                    val = self._merged_val(
-                        io_key,
-                        raw,
-                        params[name]["bit_shift"],
-                        params[name]["bit_mask"],
-                        self._param_code(name, value),
-                    )
-                    raw = {**raw, "val": val}
+                current = valid_io_val(self._io_data)
+                if current is None:
+                    raise self._io_state_unknown(io_key)
+                val = current
+                for name, param in params.items():
+                    shift, mask = param["bit_shift"], param["bit_mask"]
+                    if name in given:
+                        code = self._param_code(name, given[name])
+                    elif read_bits(current, shift, mask) < param["audible_min"]:
+                        code = param["audible_fallback"]
+                    else:
+                        continue
+                    val = write_bits(val, shift, mask, code)
                 await self._async_send(io_key, "set_value", val)
             self._publish_turned(True, val)
 
