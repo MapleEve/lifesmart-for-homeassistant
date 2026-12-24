@@ -795,6 +795,12 @@
     "setting_locked_by_device": {
       "message": "The device only allows {entity_id} to be changed with its DIP switches, so the setting was not sent."
     },
+    "capability_unsupported": {
+      "message": "Capability \"{capability}\" is not supported by this connection type."
+    },
+    "unknown_connection_type": {
+      "message": "Unknown connection type \"{type}\". Remove this entry and add it again."
+    },
     "command_not_supported": {
       "message": "Entity {entity_id} does not support command {command}."
     },

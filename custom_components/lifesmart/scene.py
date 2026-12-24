@@ -1,7 +1,7 @@
 """LifeSmart 场景平台。
 
-- 仅云端 entry 创建场景实体：对每个未排除的网关调用 SceneGet 取场景列表，
-  只保留 cls 为 scene 的项；本地 entry 不创建场景实体。
+- 只有能取场景列表的通道创建场景实体（目前是云端）：对每个未排除的网关调用
+  SceneGet 取场景列表，只保留 cls 为 scene 的项。
 - 激活场景调用 SceneSet，按场景 ID 触发。
 - 场景实体挂在所属网关设备下。
 
@@ -12,12 +12,12 @@ from collections.abc import Mapping
 from typing import Any
 
 from homeassistant.components.scene import Scene
-from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import PlatformNotReady
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .core.client_base import ClientCapability
 from .core.const import DOMAIN, HUB_ID_KEY
 from .core.exceptions import LifeSmartAPIError
 from .core.hub import LifeSmartConfigEntry
@@ -31,9 +31,9 @@ async def async_setup_entry(
     config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """为云端 entry 的每个未排除网关创建其场景实体。"""
+    """为能取场景列表的 entry 的每个未排除网关创建其场景实体。"""
     hub = config_entry.runtime_data
-    if hub.connection_type != CONN_CLASS_CLOUD_PUSH:
+    if not hub.get_client().supports(ClientCapability.SCENE_LIST):
         return
     _, exclude_hubs = hub.get_exclude_config()
     hub_ids = sorted(

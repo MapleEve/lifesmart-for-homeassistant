@@ -23,7 +23,7 @@ from typing import Callable, Any
 from homeassistant.exceptions import HomeAssistantError
 
 from .protocol import CorruptFrameError, LifeSmartPacketFactory, LifeSmartProtocol
-from ..client_base import LifeSmartClientBase
+from ..client_base import COMMAND_SENT, LifeSmartClientBase
 from ..const import DOMAIN, TCP_CONNECT_TIMEOUT, TCP_READ_TIMEOUT, TCP_DEFAULT_TIMEOUT
 from ..data.conversion import normalize_device_names
 from ..exceptions import LifeSmartAPIError, LifeSmartCredentialError
@@ -167,6 +167,11 @@ class LifeSmartTCPClient(LifeSmartClientBase):
             and self.reader is not None
             and not self.writer.is_closing()
         )
+
+    @property
+    def push_connected(self) -> bool:
+        """推送与取数是同一条连接。"""
+        return self.is_connected
 
     def disconnect(self):
         """断开与本地客户端的连接。"""
@@ -690,7 +695,7 @@ class LifeSmartTCPClient(LifeSmartClientBase):
         对应依据：抓包中只改请求头的 sn（10→37），回包头的 sn 随之改变，所以给每条
         命令换一个 sn，再按 sn 认应答。回 ret False 或 err 时抛错；其他应答表示没有
         拒绝。时限内没有应答、应答之前先收到这些 IO 的取值推送、连接中断或无法给出
-        独占的 sn 时结果未知，同样返回 0，此时 0 只表示已发送。
+        独占的 sn 时结果未知，返回数值同为 0 的 COMMAND_SENT，表示只是已发送。
 
         等待时限由连续没有应答的命令合用（COMMAND_TIMEOUT）：用完之后只发送不等待，
         在时限内收到任何一条命令的应答后恢复。写 IO 与其他命令（场景、红外等）中有一种
@@ -700,7 +705,8 @@ class LifeSmartTCPClient(LifeSmartClientBase):
         sn = self._free_sn() if self._stage == _LOADED else None
         tagged = None if sn is None else _with_sn(packet, sn)
         if tagged is None:
-            return await self._send_packet(packet)
+            result = await self._send_packet(packet)
+            return COMMAND_SENT if result == 0 else result
 
         loop = asyncio.get_running_loop()
         answer = loop.create_future()
@@ -714,7 +720,7 @@ class LifeSmartTCPClient(LifeSmartClientBase):
             answer.cancel()  # 已有应答时不起作用；不再等待就让出 sn
         if answer.cancelled():
             _LOGGER.debug("命令已发送，返回前没有收到应答: sn=%s", sn)
-            return 0
+            return COMMAND_SENT
         if (error := answer.result()) is not None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -905,26 +911,6 @@ class LifeSmartTCPClient(LifeSmartClientBase):
         """
         return await self.delete_scene_async(scene_name)
 
-    async def _async_get_scene_list(self, agt: str) -> list[dict[str, Any]]:
-        """
-        [本地实现] 获取场景列表。
-        本地协议不支持场景列表查询，设备将被标记为不可用。
-        """
-        from homeassistant.exceptions import PlatformNotReady
-
-        _LOGGER.error("本地协议不支持场景列表查询功能")
-        raise PlatformNotReady("Local protocol does not support scene list queries")
-
-    async def _async_get_room_list(self, agt: str) -> list[dict[str, Any]]:
-        """
-        [本地实现] 获取房间列表。
-        本地协议不支持房间列表查询，设备将被标记为不可用。
-        """
-        from homeassistant.exceptions import PlatformNotReady
-
-        _LOGGER.error("本地协议不支持房间列表查询功能")
-        raise PlatformNotReady("Local protocol does not support room list queries")
-
     async def _async_get_hub_list(self) -> list[dict[str, Any]]:
         """
         [本地实现] 获取中枢列表。
@@ -980,16 +966,6 @@ class LifeSmartTCPClient(LifeSmartClientBase):
         此方法通过调用 ir_raw_control_async 来实现基类的抽象方法。
         """
         return await self.ir_raw_control_async(device_id, raw_data)
-
-    async def _async_get_ir_remote_list(self, agt: str) -> dict[str, Any]:
-        """
-        [本地实现] 获取红外遥控器列表。
-        本地协议不支持红外遥控器列表查询，相关实体将被标记为不可用。
-        """
-        from homeassistant.exceptions import PlatformNotReady
-
-        _LOGGER.error("本地协议不支持红外遥控器列表查询功能")
-        raise PlatformNotReady("Local protocol does not support IR remote list queries")
 
     # ====================================================================
     # 设备直接控制的辅助方法

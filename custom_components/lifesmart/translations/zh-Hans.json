@@ -1039,6 +1039,12 @@
     "setting_locked_by_device": {
       "message": "设备只允许用拨码开关修改 {entity_id}，设置没有下发。"
     },
+    "capability_unsupported": {
+      "message": "当前连接方式不支持功能 {capability}。"
+    },
+    "unknown_connection_type": {
+      "message": "无法识别的连接类型 {type}，请删除该条目后重新添加。"
+    },
     "command_not_supported": {
       "message": "实体 {entity_id} 不支持命令 {command}。"
     },

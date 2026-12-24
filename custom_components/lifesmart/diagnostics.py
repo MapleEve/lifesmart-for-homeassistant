@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
-from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH, ConfigEntryState
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 
@@ -16,6 +16,7 @@ from .core.const import (
     DEVICE_DATA_KEY,
     DEVICE_FULLCLS_KEY,
     DEVICE_VERSION_KEY,
+    DOMAIN,
     HUB_ID_KEY,
     MANUFACTURER,
 )
@@ -114,14 +115,10 @@ async def async_get_config_entry_diagnostics(
     # 收集客户端状态
     client = hub.get_client()
     if client:
-        # 本地客户端的 is_connected 是属性；云端客户端没有连接状态，记为 None
+        # connected 是客户端掌握的推送连接状态；云端客户端不掌握，记为 None
         diagnostics_data["client_status"] = {
             "client_type": type(client).__name__,
-            "connected": (
-                None
-                if hub.connection_type == CONN_CLASS_CLOUD_PUSH
-                else client.is_connected
-            ),
+            "connected": client.push_connected,
         }
 
     result = async_redact_data(diagnostics_data, TO_REDACT)
@@ -178,13 +175,15 @@ async def async_get_device_diagnostics(
     devices = hub.get_devices()
     matched_device = None
 
-    # 通过设备标识符匹配
+    # 按（网关, 设备号）匹配设备标识；设备号只在一台网关内唯一
+    identifiers = set(device.identifiers or ())
     for lifesmart_device in devices:
-        device_id = lifesmart_device.get(DEVICE_ID_KEY)
-        if device_id and any(
-            str(device_id) in identifier_tuple
-            for identifier_tuple in (device.identifiers or [])
-        ):
+        identifier = (
+            DOMAIN,
+            lifesmart_device.get(HUB_ID_KEY),
+            lifesmart_device.get(DEVICE_ID_KEY),
+        )
+        if identifier in identifiers:
             matched_device = lifesmart_device
             break
 
