@@ -357,6 +357,7 @@ class TestCommands:
         body = fake.bodies("ControlAI")[-1]
         assert body["params"]["id"] == "AI1535517960"
         assert json.loads(body["params"]["control"]) == {"command": "runOnce"}
+        assert body["params"]["nonResp"] == 1  # 不等场景执行完（p24-25）
 
     async def test_ir_service(self, hass: HomeAssistant, fake, add_entry):
         """SendKeys（超级碗 PDF p6-7）；没有 SendACKeys，空调整套状态不支持。"""
