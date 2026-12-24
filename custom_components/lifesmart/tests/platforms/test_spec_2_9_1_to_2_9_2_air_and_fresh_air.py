@@ -1950,7 +1950,7 @@ class TestFreshSensors:
             ("P4", {"type": 0x08, "val": 0}, 0.0),
             ("P5", {"type": 0, "val": 10, "v": 88}, 88.0),
             ("P5", {"type": 0x08, "val": 350}, 35.0),
-            ("P5", {"type": 0x1E, "val": 65}, 65.0),
+            ("P5", {"type": 0x1E, "val": 65}, None),
             ("P6", {"type": 0x08, "val": 198}, 19.8),
             ("P6", {"type": 0x08, "val": -50}, -5.0),
         ],
@@ -1959,7 +1959,7 @@ class TestFreshSensors:
             "p4-zero",
             "p5-v-88",
             "p5-type-0x08-350",
-            "p5-type-0x1e-uses-val",
+            "p5-type-0x1e-unknown",
             "p6-198",
             "p6-negative",
         ],
@@ -1974,7 +1974,7 @@ class TestFreshSensors:
     ):
         """S3 逐实体信号：P4 val 125 → 12.5、val 0 → 0.0（0 不是缺值）；P5 有 v 取 v
         （88 → 88.0），缺 v 时按附录由 type、val 换算（type 0x08、val 350 → 35.0；
-        type 0x1E 为异常数据，取 val 65 → 65.0）；P6 val 198 → 19.8、val -50 → -5.0。
+        type 0x1E 为无效数据 → unknown，PDF p86）；P6 val 198 → 19.8、val -50 → -5.0。
 
         工厂值为 3.5、42.0、23.5，推送值均不同。〔基线〕p55 val 除以 10、v 为实际值；
         〔附录〕3.5.1。
@@ -1984,7 +1984,10 @@ class TestFreshSensors:
 
         await _push_entity_update(hass, fresh_device, io_key, io_data)
 
-        assert _float_state(hass, entity_id) == expected
+        if expected is None:
+            assert _state(hass, entity_id).state == STATE_UNKNOWN
+        else:
+            assert _float_state(hass, entity_id) == expected
 
     @pytest.mark.parametrize("io_key", SENSOR_IO_KEYS, ids=SENSOR_IDS)
     @pytest.mark.parametrize(

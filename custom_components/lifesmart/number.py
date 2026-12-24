@@ -33,7 +33,7 @@ from .core.const import (
     NUMBER_MIN_VALUE,
     NUMBER_STEP,
 )
-from .core.data.conversion import normalize_io_type
+from .core.data.conversion import is_invalid_io_type, normalize_io_type
 from .core.data.processors import process_io_data
 from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_device_platform_mapping
@@ -309,7 +309,8 @@ class LifeSmartNumber(LifeSmartDeviceEntity, NumberEntity):
         command = description.ios[io_key].commands.get(command_name)
         if command is not None and command.type_from_state:
             # type_from_state 命令取该 IO 当前上报的 type 下发；缺失则不下发。
-            if io_type is None:
+            # 无效数据的 type（第 86 页）不能原样下发，和缺 type 一样处理
+            if io_type is None or is_invalid_io_type(io_type):
                 raise HomeAssistantError(
                     f"Number {io_key} on device {self._me} has no reported int "
                     "type; command not sent"

@@ -236,6 +236,25 @@ KNOWN_MODE_DIFFERENCES: tuple[KnownModeDifference, ...] = (
 )
 
 
+# main 的 SL_NATURE 温控版与 SL_FCU 在任何 P6 下都列出这组风速，取自 main 提交
+# 4e650ac 的 climate.py 与 const.py 的 LIFESMART_TF_FAN_MAP。不随本线规格修改。
+MAIN_TF_FAN_MODES = "auto low medium high"
+KNOWN_FAN_DIFFERENCES: tuple[KnownModeDifference, ...] = (
+    KnownModeDifference(
+        handling="无法保留：P6 为 2（水地暖）时 tF 不支持，没有风速可选",
+        pdf="p73、p76",
+        cases=MAIN_CLIMATE_CASES,
+        lost={2: MAIN_TF_FAN_MODES},
+    ),
+    KnownModeDifference(
+        handling="无法保留：SL_NATURE 在 P6 为 6（冷热风独立）时只有 Low 与 Stop",
+        pdf="p74",
+        cases=("cloud SL_NATURE p5_3", "cloud SL_NATURE p5_6"),
+        lost={6: "auto medium high"},
+    ),
+)
+
+
 # ==================== 装载辅助 ====================
 
 
@@ -444,6 +463,45 @@ async def test_missing_main_climate_modes_equal_known_differences(
     assert missing == {
         cfg: set(lost.split())
         for difference in KNOWN_MODE_DIFFERENCES
+        if case_name in difference.cases
+        for cfg, lost in difference.lost.items()
+    }
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case_name", MAIN_CLIMATE_CASES)
+async def test_missing_main_climate_fan_modes_equal_known_differences(
+    hass: HomeAssistant, mock_client: MagicMock, case_name
+):
+    """逐个 P6 取值推送：main 可选风速减本线可选风速严格等于差异清单。"""
+    case = MAIN_ENTITY_CASES_BY_NAME[case_name]
+    entry = _make_entry(hass, is_local=False)
+    push_callback = await _setup_cloud(hass, entry, mock_client, [case])
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "climate", DOMAIN, case.main_unique_id(CLOUD_AGT, "")
+    )
+
+    missing = {}
+    for cfg in MAIN_CLIMATE_MODES:
+        msg = {
+            "agt": CLOUD_AGT,
+            "me": case.me,
+            "devtype": case.reported["devtype"],
+            "idx": "P6",
+            "type": 0,
+            "val": cfg << 6,
+        }
+        await push_callback({"type": "io", "msg": msg})
+        await hass.async_block_till_done()
+        modes = set(hass.states.get(entity_id).attributes.get("fan_modes") or ())
+        if lost := set(MAIN_TF_FAN_MODES.split()) - modes:
+            missing[cfg] = lost
+
+    assert missing == {
+        cfg: set(lost.split())
+        for difference in KNOWN_FAN_DIFFERENCES
         if case_name in difference.cases
         for cfg, lost in difference.lost.items()
     }

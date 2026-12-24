@@ -1050,7 +1050,7 @@ class TestDeviceLevel:
         description = _entity_object(hass, SENSOR_DOMAIN, entity_id).entity_description
 
         assert description.key == "P4"
-        assert description.ios["P4"].processor_type == "v_field"
+        assert description.ios["P4"].processor_type == "val_div_10"
         assert description.device_class == "temperature"
         assert description.native_unit_of_measurement == "°C"
         assert description.state_class == "measurement"

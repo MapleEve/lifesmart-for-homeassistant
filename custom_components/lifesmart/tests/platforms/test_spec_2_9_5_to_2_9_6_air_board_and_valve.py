@@ -32,7 +32,7 @@
 - 〔基线〕p59 SL_CP_VL 的 P6 的 val 为原始电压值，v 为剩余电量百分比（0 至 100），本
   文件按 v 取值，初始 85.0 而不是原始电压 3000；
 - 〔基线〕附录 3.5.1：带实际值 v 的 sensor 有 v 取 v（0 也算存在），缺 v 由 type、val
-  换算，type 0x1E 为异常数据取 val，val 大于 0x7FFF 按 16 位有符号数处理。
+  换算，type 0x1E 为无效数据 → unknown（p86），val 大于 0x7FFF 按 16 位有符号数处理。
 """
 
 from __future__ import annotations
@@ -147,12 +147,12 @@ SENSOR_META_IDS = [
 TEMPERATURE_SENSORS = [(BOARD, "P6", 23.0), (VALVE, "P4", 20.5)]
 TEMPERATURE_IDS = ["board-p6", "valve-p4"]
 # 温度推送 (推送值, 期望)。〔附录〕3.5.1：有 v 取 v；缺 v 时 type 0x08 精度为 10，val 大于
-# 0x7FFF 按 16 位有符号数处理，type 0x1E 为异常数据取 val。
+# 0x7FFF 按 16 位有符号数处理，type 0x1E 为无效数据 → unknown（PDF p86）。
 TEMPERATURE_PUSH_CASES = [
     ({"type": 0x08, "val": 275, "v": 27.5}, 27.5),
     ({"type": 0x08, "val": 245}, 24.5),
     ({"type": 0x08, "val": 0xFFF6}, -1.0),
-    ({"type": 0x1E, "val": 20}, 20.0),
+    ({"type": 0x1E, "val": 20}, None),
 ]
 TEMPERATURE_PUSH_IDS = ["with-v", "type-0x08-val-245", "signed-negative", "type-0x1e"]
 
@@ -1285,7 +1285,7 @@ class TestValveClimate:
 
 @pytest.mark.usefixtures("setup_integration_thermostats_2_9")
 class TestTemperatureSensors:
-    """当前温度：有 v 取 v，缺 v 按附录 3.5.1 由 type、val 换算，换算不出取 val。"""
+    """当前温度：有 v 取 v，缺 v 时 val 除以 10（p58、p59），无效数据未知（p86）。"""
 
     @pytest.mark.parametrize(
         ("devtype", "io_key", "factory"), TEMPERATURE_SENSORS, ids=TEMPERATURE_IDS
@@ -1301,10 +1301,10 @@ class TestTemperatureSensors:
         io_key: str,
         factory: float,
         io_data: dict[str, Any],
-        expected: float,
+        expected: float | None,
     ):
         """T1 逐实体信号：有 v 取 v（27.5 → 27.5）；缺 v 时 type 0x08、val 245 → 24.5，
-        val 0xFFF6 按 16 位有符号数 → -1.0，type 0x1E 为异常数据取 val 20 → 20.0。
+        val 0xFFF6 按 16 位有符号数 → -1.0，type 0x1E 为无效数据 → unknown（p86）。
 
         工厂值为 23.0 与 20.5，推送值均不同。〔基线〕p58 P6、p59 P4 v 为实际温度值，
         val 为原始温度值（实际值乘 10）；〔附录〕3.5.1。
@@ -1315,7 +1315,10 @@ class TestTemperatureSensors:
 
         await _push_entity_update(hass, device, io_key, io_data)
 
-        assert _float_state(hass, entity_id) == expected
+        if expected is None:
+            assert _state(hass, entity_id).state == STATE_UNKNOWN
+        else:
+            assert _float_state(hass, entity_id) == expected
 
     @pytest.mark.parametrize(
         ("devtype", "io_key", "factory"), TEMPERATURE_SENSORS, ids=TEMPERATURE_IDS

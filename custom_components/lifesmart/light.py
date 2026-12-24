@@ -44,6 +44,7 @@ from .core.config.effect_mappings import (
     DYN_EFFECT_MAP,
 )
 from .core.const import DEVICE_DATA_KEY, DEVICE_NAME_KEY, DOMAIN
+from .core.data.conversion import is_invalid_io_type, normalize_io_type
 from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_light_subdevices
 from .entity import (
@@ -293,10 +294,23 @@ class LifeSmartBaseLight(LifeSmartDeviceEntity, LightEntity):
         return None if io is None else io.get("val")
 
     def _read_power(self) -> bool | None:
-        """主 IO 的 type 奇偶；没有主 IO 数据或 type 不是整数时为未知。"""
+        """主 IO 的 type 奇偶；没有主 IO 数据、type 无法解析或是无效数据时为未知。"""
+        io_type = self._valid_type(self.entity_description.primary_io)
+        return None if io_type is None else bool(io_type & 1)
+
+    def _valid_type(self, io_key: str | None) -> int | None:
+        """IO 归一后的 type；缺失、无法解析或无效数据（规格书第 86 页）时为 None。"""
+        io = self._io_data.get(io_key) if io_key else None
+        io_type = None if io is None else normalize_io_type(io.get("type"))
+        if io_type is None or is_invalid_io_type(io_type):
+            return None
+        return io_type
+
+    def _power_bit(self) -> bool:
+        """下发命令时判断灯是否已开：只看主 IO 的 type 最低位，无效数据也照此判断。"""
         io = self._io_data.get(self.entity_description.primary_io)
-        raw_type = None if io is None else io.get("type")
-        return None if type(raw_type) is not int else bool(raw_type & 1)
+        io_type = None if io is None else normalize_io_type(io.get("type"))
+        return io_type is not None and bool(io_type & 1)
 
     def _not_supported(self, command: str) -> ServiceValidationError:
         return ServiceValidationError(
@@ -535,7 +549,7 @@ class LifeSmartDimmerLight(LifeSmartBaseLight):
         elif ATTR_COLOR_TEMP_KELVIN not in kwargs:
             await self._async_power("on")
             return
-        elif not self._attr_is_on:
+        elif not self._power_bit():
             items.append((io_key, "on", None))
         if ATTR_COLOR_TEMP_KELVIN in kwargs:
             if temp_io is None:
@@ -549,7 +563,7 @@ class LifeSmartDimmerLight(LifeSmartBaseLight):
             temp = round((kelvin - DEFAULT_MIN_KELVIN) * 255 / span)
             items.append((temp_io, self._pick(temp_io, ("set_color_temp",)), temp))
         await self._async_send_multi(items)
-        if ATTR_BRIGHTNESS in kwargs and not self._attr_is_on:
+        if ATTR_BRIGHTNESS in kwargs and not self._power_bit():
             await self._async_send(io_key, "on")
             items.append((io_key, "on", None))
         for target, name, value in items:
@@ -646,7 +660,7 @@ class LifeSmartQuantumLight(LifeSmartBaseLight):
         if items:
             await self._async_send_multi(items)
         # 灯已打开时只调亮度，P1 的亮度命令已经够用，不再补发打开命令
-        send_on = not items or color_value is not None or not self._attr_is_on
+        send_on = not items or color_value is not None or not self._power_bit()
         if send_on:
             await self._async_send(io_key, "on")
         for target, name, value in items:
@@ -817,9 +831,9 @@ class LifeSmartDualIORGBWLight(LifeSmartBaseLight):
         self._attr_rgbw_color = None if color is None else _normalize(color)
         self._attr_brightness = None if color is None else max(color)
         dyn = self._io_data.get(desc.secondary_io) if desc.secondary_io else None
-        dyn_type = None if dyn is None else dyn.get("type")
+        dyn_type = self._valid_type(desc.secondary_io)
         self._attr_effect = None
-        if dyn is not None and type(dyn_type) is int and dyn_type & 1:
+        if dyn_type is not None and dyn_type & 1:
             # DYN 开启时优先于 RGBW 颜色显示（规格书 p28）
             self._attr_effect = _effect_name(DYN_EFFECT_MAP, dyn.get("val"))
             self._attr_rgbw_color = None
