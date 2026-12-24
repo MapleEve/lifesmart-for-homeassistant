@@ -33,7 +33,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Callable
 from typing import Any
-from unittest.mock import AsyncMock, call, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 from homeassistant.components.binary_sensor import (
@@ -51,7 +51,7 @@ from homeassistant.components.cover import (
 )
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     ATTR_ASSUMED_STATE,
     ATTR_ENTITY_ID,
@@ -81,6 +81,7 @@ from custom_components.lifesmart.core.helpers import (
     push_signal,
     refresh_signal,
 )
+from custom_components.lifesmart.core.hub import LifeSmartHub
 from custom_components.lifesmart.core.platform.platform_detection import (
     get_device_platform_mapping,
 )
@@ -1396,6 +1397,28 @@ class TestModeChangeReload:
             )
 
         schedule.assert_not_called()
+
+    def test_r5_invalid_type_at_load_no_extra_reload(self):
+        """装载时 P1 类型无效但 val 带模式：按 val 建实体，首条有效推送不重载。"""
+        entry = MagicMock()
+        entry.data, entry.options = {}, {}
+        entry.state = ConfigEntryState.LOADED
+        hub = LifeSmartHub(MagicMock(), entry)
+        hub.devices = [
+            {
+                "agt": "hub_a",
+                "me": "ctrl",
+                "devtype": "SL_P",
+                "data": {"P1": {"type": 0x1E, "val": 2 << 24}},
+            }
+        ]
+        hub.resolve_devices()
+        ((_, config),) = hub._resolved_devices
+        assert "cover" in config.platforms
+
+        hub._reload_if_mode_changed("hub_a", "ctrl", {"type": 0x81, "val": 2 << 24})
+
+        hub.hass.config_entries.async_schedule_reload.assert_not_called()
 
     async def test_r3_periodic_refresh_detects_change(
         self,
