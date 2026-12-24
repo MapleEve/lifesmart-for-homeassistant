@@ -1866,9 +1866,7 @@ class TestClimateConfig:
         features = after.attributes["supported_features"]
         assert bool(features & ClimateEntityFeature.FAN_MODE) is has_fan
         assert after.state == P6_COOL_STATE[cfg]
-        assert after.attributes.get("fan_mode") == (
-            "medium" if "medium" in fan_modes else None
-        )
+        assert after.attributes.get("fan_mode") == ("medium" if has_fan else None)
         has_preset = bool(features & ClimateEntityFeature.PRESET_MODE)
         assert has_preset is (cfg in P6_PRESETS)
         assert after.attributes.get("preset_modes") == P6_PRESETS.get(cfg)

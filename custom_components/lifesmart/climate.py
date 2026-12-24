@@ -9,7 +9,9 @@
 - 规格书里没有定义的能力不暴露：没有 climate_config 的设备只有开关机，没有下发
   命令的风速、温度也不会出现在界面上。
 - 声明了 cfg_mode_gating 的设备，可选模式与风速随配置 IO（如 P6）的位段变化；可选表
-  只限制能选什么、能下发什么，设备上报的模式码只要规格书有定义就照常显示。
+  只限制能选什么、能下发什么，设备上报的模式码与风速只要规格书有定义就照常显示。
+- 风速只在特定预设下生效的设备（新风的手动模式），其他预设下设风速照常下发、记一次
+  警告且不更新状态，自动化与场景恢复不中断。
 - 命令成功之后才更新状态，开机与模式两条命令各自生效；模式与风速写入时保留同一 IO
   上其余位，规格书要求「type 保持当前值」的命令用设备当前上报的 type，未知时不下发。
 
@@ -53,6 +55,7 @@ from .core.const import (
 )
 from .core.data.conversion import get_io_friendly_val_spec
 from .core.hub import LifeSmartConfigEntry
+from .core.log_redaction import get_logger
 from .core.platform.platform_detection import get_device_platform_mapping
 from .entity import (
     LifeSmartDeviceEntity,
@@ -64,6 +67,8 @@ from .entity import (
 )
 
 PARALLEL_UPDATES = 0
+
+_LOGGER = get_logger(__name__)
 
 _HVAC_MODES = {
     "auto": HVACMode.AUTO,
@@ -511,6 +516,8 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
         self._active_reverse_hvac_mode_map: Mapping[HVACMode, int] = {}
         self._active_presets: Mapping[int, str] = {}
         self._active_reverse_fan_mode_map: Mapping[str, int] = {}
+        # 「风速设置不被设备采用」的警告每个实体只记一次
+        self._fan_ignored_warned = False
         super().__init__(entry, device, model, description)
         self._attr_target_temperature_step = description.temp_step
         if description.min_temp is not None:
@@ -665,8 +672,8 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
         code = self._current_code(desc.fan_io, desc.fan_bit_shift, desc.fan_bit_mask)
         if code is None:
             return None
-        speed = self._decode_fan_mode(code)
-        return speed if speed in self._active_reverse_fan_mode_map else None
+        # 按完整风速表解析：改了 P6 之后设备可能仍在用当前不可选的档位
+        return self._decode_fan_mode(code)
 
     def _recompute_state(self) -> None:
         desc = self.entity_description
@@ -740,13 +747,15 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
         code: int,
         *,
         power_on: bool = False,
+        record: bool = True,
     ) -> None:
         """把 code 写入 IO 的位段（掩码为 0 时写整个 val），power_on 时先开机。
 
         type 与 val 的检查都在第一条命令之前，未知时一条都不发。电源与配置在同一
         IO 且已经开机时只发配置；关机时开机命令使 type 最低位变为 1，配置随之用
         新的 type。每条命令成功后只更新它自己改变的内容，调用结束时（含后一条失败）
-        一次写出状态，中途不把原来的模式当成新状态发布。
+        一次写出状态，中途不把原来的模式当成新状态发布。record 为 False 时只下发，
+        不把 code 记入本地状态（设备不会采用该值）。
         """
         desc = self.entity_description
         power_io = desc.power_io
@@ -769,6 +778,8 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
                         # 开机改变了同一 IO 的 type，配置须带上新的最低位
                         cmd_type |= 1
                 await self._async_send(io_key, command, val, cmd_type=cmd_type)
+                if not record:
+                    return
                 target = self._io_data.setdefault(io_key, {})
                 target["val"] = val
                 target.pop("v", None)
@@ -849,23 +860,26 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
             or desc.fan_command is None
         ):
             raise self._not_supported("set_fan_mode")
-        if (
-            desc.fan_requires_preset is not None
-            and self._attr_preset_mode != desc.fan_requires_preset
-        ):
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="fan_mode_requires_manual",
-                translation_placeholders={
-                    "entity_id": self.entity_id or self._attr_unique_id or ""
-                },
-            )
+        # 规格书第 55 页：非手动模式下设备不采用风速，命令照发但不更新状态
+        applies = (
+            desc.fan_requires_preset is None
+            or self._attr_preset_mode == desc.fan_requires_preset
+        )
         await self._async_write_code(
             desc.fan_io,
             desc.fan_command,
             (desc.fan_bit_shift, desc.fan_bit_mask),
             self._active_reverse_fan_mode_map[fan_mode],
+            record=applies,
         )
+        if not applies and not self._fan_ignored_warned:
+            self._fan_ignored_warned = True
+            _LOGGER.warning(
+                "%s 的风速只在 %s 模式下生效，当前模式为 %s：命令已下发，设备不会采用",
+                self.entity_id,
+                desc.fan_requires_preset,
+                self._attr_preset_mode,
+            )
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """设目标温度；同时带 hvac_mode 时先确认两者都能下发，再设模式、设温度。"""
