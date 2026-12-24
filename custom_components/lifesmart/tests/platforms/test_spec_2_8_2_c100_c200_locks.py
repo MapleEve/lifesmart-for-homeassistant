@@ -463,21 +463,31 @@ class TestC100C200Doorbell:
         assert _state(hass, entity_id).state == expected_state
 
     @pytest.mark.parametrize("devtype", DEVTYPES, ids=DEVTYPE_IDS)
-    async def test_d3_empty_io_is_off(
-        self, hass: HomeAssistant, devices: list[dict[str, Any]], devtype: str
+    @pytest.mark.parametrize(
+        "io_data",
+        [{}, {"type": 0x1E, "val": 0}, {"type": 0x1F, "val": 0}],
+        ids=["empty", "invalid-0x1e", "invalid-0x1f"],
+    )
+    async def test_d3_without_usable_type_is_unknown(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        devtype: str,
+        io_data: dict[str, Any],
     ):
-        """D3 逐实体信号 EVTBELL {}：没有 type 时按 0 处理 → off，不是 unknown。
+        """D3 逐实体信号 EVTBELL 没有可用的 type → unknown。
 
-        〔推论〕缺省 type 为 0；先推送 type 1 使状态为 on。
+        〔基线〕p52 门铃只由 type%2 决定，p86 type 的 bit6-1 为 001111 是无效数据；
+        〔推论〕没有 type 时无从判断。先推送 type 1 使状态为 on。
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "EVTBELL")
         await _push_entity_update(hass, device, "EVTBELL", {"type": 1, "val": 0})
         assert _state(hass, entity_id).state == STATE_ON
 
-        await _push_entity_update(hass, device, "EVTBELL", {})
+        await _push_entity_update(hass, device, "EVTBELL", io_data)
 
-        assert _state(hass, entity_id).state == STATE_OFF
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
 
     @pytest.mark.parametrize("devtype", DEVTYPES, ids=DEVTYPE_IDS)
     async def test_d4_global_refresh_reads_replaced_hub_table(

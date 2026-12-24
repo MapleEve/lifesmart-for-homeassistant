@@ -41,7 +41,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
                         "processor_type": "type_bit_0_switch",
-                        "device_class": "outlet",
+                        "entity_category": "config",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -60,8 +60,8 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "P2": {
                         "description": "energy",
                         "data_type": "energy",
-                        "conversion": "v_field",
-                        "processor_type": "v_field",
+                        "conversion": "ieee754_or_friendly",
+                        "processor_type": "ieee754_or_friendly",
                         "device_class": "energy",
                         "unit_of_measurement": "kWh",
                         "state_class": "total_increasing",
@@ -69,8 +69,8 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "P3": {
                         "description": "power",
                         "data_type": "power",
-                        "conversion": "v_field",
-                        "processor_type": "v_field",
+                        "conversion": "ieee754_or_friendly",
+                        "processor_type": "ieee754_or_friendly",
                         "device_class": "power",
                         "unit_of_measurement": "W",
                         "state_class": "measurement",
@@ -143,7 +143,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
                         "processor_type": "type_bit_0_switch",
-                        "device_class": "outlet",
+                        "entity_category": "config",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -162,8 +162,8 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "P2": {
                         "description": "energy",
                         "data_type": "energy",
-                        "conversion": "v_field",
-                        "processor_type": "v_field",
+                        "conversion": "ieee754_or_friendly",
+                        "processor_type": "ieee754_or_friendly",
                         "device_class": "energy",
                         "unit_of_measurement": "kWh",
                         "state_class": "total_increasing",
@@ -171,8 +171,8 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "P3": {
                         "description": "power",
                         "data_type": "power",
-                        "conversion": "v_field",
-                        "processor_type": "v_field",
+                        "conversion": "ieee754_or_friendly",
+                        "processor_type": "ieee754_or_friendly",
                         "device_class": "power",
                         "unit_of_measurement": "W",
                         "state_class": "measurement",
@@ -245,7 +245,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "data_type": "binary_switch",
                         "conversion": "type_bit_0",
                         "processor_type": "type_bit_0_switch",
-                        "device_class": "outlet",
+                        "entity_category": "config",
                         "commands": {
                             "on": {
                                 "type": CMD_TYPE_ON,
@@ -264,8 +264,8 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "P2": {
                         "description": "energy",
                         "data_type": "energy",
-                        "conversion": "v_field",
-                        "processor_type": "v_field",
+                        "conversion": "ieee754_or_friendly",
+                        "processor_type": "ieee754_or_friendly",
                         "device_class": "energy",
                         "unit_of_measurement": "kWh",
                         "state_class": "total_increasing",
@@ -273,8 +273,8 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "P3": {
                         "description": "power",
                         "data_type": "power",
-                        "conversion": "v_field",
-                        "processor_type": "v_field",
+                        "conversion": "ieee754_or_friendly",
+                        "processor_type": "ieee754_or_friendly",
                         "device_class": "power",
                         "unit_of_measurement": "W",
                         "state_class": "measurement",

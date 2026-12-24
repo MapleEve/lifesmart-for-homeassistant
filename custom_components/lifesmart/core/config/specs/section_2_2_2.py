@@ -78,7 +78,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "P4": {
                         "description": "battery",
                         "data_type": "battery",
-                        "processor_type": "v_field",
+                        "processor_type": "battery_percentage",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -154,7 +154,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "P4": {
                         "description": "battery",
                         "data_type": "battery",
-                        "processor_type": "v_field",
+                        "processor_type": "battery_percentage",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -218,7 +218,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "P3": {
                         "description": "battery",
                         "data_type": "battery",
-                        "processor_type": "v_field",
+                        "processor_type": "battery_percentage",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -279,7 +279,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "P3": {
                         "description": "battery",
                         "data_type": "battery",
-                        "processor_type": "v_field",
+                        "processor_type": "battery_percentage",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -328,7 +328,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "P2": {
                         "description": "battery",
                         "data_type": "battery",
-                        "processor_type": "v_field",
+                        "processor_type": "battery_percentage",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -374,7 +374,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "P2": {
                         "description": "battery",
                         "data_type": "battery",
-                        "processor_type": "v_field",
+                        "processor_type": "battery_percentage",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",

@@ -392,20 +392,8 @@ class TestCubeClickerBatterySensor:
             # 〔附录〕3.5.1：有 v 取 v（0 也算存在）
             ({"val": 3000, "v": 55}, 55.0),
             ({"val": 3000, "v": 0}, 0.0),
-            # 〔附录〕3.5.1：缺 v 且缺 type 无法换算，取 val
-            ({"val": 90}, 90.0),
-            # 〔附录〕3.5.1：缺 v 时 type 0 精度为 1，取 val / 1
-            ({"type": 0, "val": 88}, 88.0),
-            # 〔附录〕3.5.1：(type & 0x78)==0x08 精度为 10，870 / 10 = 87.0
-            ({"type": 0x08, "val": 870}, 87.0),
         ],
-        ids=[
-            "v-55",
-            "v-0",
-            "no-v-no-type",
-            "no-v-precision-1",
-            "no-v-precision-10",
-        ],
+        ids=["v-55", "v-0"],
     )
     async def test_v2_entity_update(
         self,
@@ -415,7 +403,7 @@ class TestCubeClickerBatterySensor:
         io_data: dict,
         expected: float,
     ):
-        """V2 逐实体信号：优先取 v，缺 v 按附录 3.5.1 由 type、val 换算。"""
+        """V2 逐实体信号：有 v 取 v，忽略 val。"""
         device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, DEVTYPE)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "V")
 
@@ -423,15 +411,43 @@ class TestCubeClickerBatterySensor:
 
         assert _float_state(hass, entity_id) == expected
 
+    @pytest.mark.parametrize(
+        "io_data",
+        [
+            # 实机样本：8888 上 SL_SC_BB 的 V 只有 val 150，另一通道报 100%
+            {"val": 150},
+            {"type": 0, "val": 88},
+            {"type": 0x08, "val": 870},
+        ],
+        ids=["no-type-live", "type-0", "type-0x08"],
+    )
+    async def test_v2b_entity_update_without_v_is_unknown(
+        self,
+        hass: HomeAssistant,
+        setup_integration_switches_2_2_2_to_2_2_7: ConfigEntry,
+        mock_switch_devices_2_2_2_to_2_2_7: list,
+        io_data: dict,
+    ):
+        """V2b 逐实体信号：没有 v 时电量未知，不把 val 当百分比。
+
+        〔基线〕p13：val 是原始电压值，v 才是剩余电量百分比，PDF 没有给出换算公式。
+        """
+        device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, DEVTYPE)
+        entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "V")
+
+        await _push_entity_update(hass, device, "V", io_data)
+
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
+
     async def test_v3_global_refresh_reads_replaced_hub_table(
         self,
         hass: HomeAssistant,
         setup_integration_switches_2_2_2_to_2_2_7: ConfigEntry,
         mock_switch_devices_2_2_2_to_2_2_7: list,
     ):
-        """V3 全局刷新：hub 整表替换，先 {v 42} → 42；再缺 v → 按附录由 val 换算。
+        """V3 全局刷新：hub 整表替换，先 {v 42} → 42；再缺 v → unknown。
 
-        〔附录〕3.5.1；装载时的夹具对象不变（仍为 v 80）。
+        〔基线〕p13；装载时的夹具对象不变（仍为 v 80）。
         """
         device = _find_device(mock_switch_devices_2_2_2_to_2_2_7, DEVTYPE)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "V")
@@ -451,7 +467,7 @@ class TestCubeClickerBatterySensor:
             mock_switch_devices_2_2_2_to_2_2_7,
             _set_io(DEVTYPE, "V", {"type": 0, "val": 64}),
         )
-        assert _float_state(hass, entity_id) == 64.0
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
         assert _find_device(loaded_devices, DEVTYPE)["data"]["V"]["v"] == 80
 
     async def test_v4_missing_device_unavailable_and_recovery(

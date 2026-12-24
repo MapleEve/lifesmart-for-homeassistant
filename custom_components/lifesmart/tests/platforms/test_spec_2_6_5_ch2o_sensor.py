@@ -78,7 +78,7 @@ SPEC_ENTITIES: tuple[tuple[str, str], ...] = (
     (SWITCH_DOMAIN, "P3"),
 )
 
-# 浓度单位 μg/m³，μ 为希腊字母 U+03BC。〔配置〕B7-1 R2 修正的 HA 标准字符。
+# 门限 P2 的单位 μg/m³（p39），μ 为希腊字母 U+03BC。〔配置〕HA 标准字符。
 CONCENTRATION_UNIT = "\u03bcg/m\u00b3"
 
 # 规格基线下发命令字面值。〔基线〕p38-39
@@ -335,12 +335,13 @@ class TestCh2oConcentration:
     async def test_c1_description_and_initial_value(
         self, hass: HomeAssistant, device: dict[str, Any]
     ):
-        """C1 实体描述：key P1、device_class volatile_organic_compounds、单位 μg/m³
-        （μ 为希腊字母 U+03BC）、state_class measurement、处理器 v_field；初始：
-        工厂 {type 0, val 42000, v 42.0} → 42.0。
+        """C1 实体描述：key P1、device_class volatile_organic_compounds、单位 mg/m³、
+        state_class measurement、处理器 val_div_1000；初始：工厂 {type 0, val 42000,
+        v 42.0} → 42.0。
 
-        〔基线〕p38 v 表示实际值；设备类、单位与状态类〔配置〕，字符取 B7-1 R2 修正的
-        HA 标准 U+03BC〔配置〕。
+        〔基线〕p38 实际值等于原始值除以 1000，v 表示实际值；同一栏写安全区间
+        [0,0.086]mg/m3 即 [0,86]ug/m3，所以除以 1000 后的单位是 mg/m³。设备类与状态类
+        〔配置〕。
         """
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P1")
         entity = _entity_object(hass, SENSOR_DOMAIN, entity_id)
@@ -349,23 +350,24 @@ class TestCh2oConcentration:
 
         assert description.key == "P1"
         assert description.device_class == "volatile_organic_compounds"
-        assert description.native_unit_of_measurement == CONCENTRATION_UNIT
-        assert ord(CONCENTRATION_UNIT[0]) == 0x3BC
+        assert description.native_unit_of_measurement == "mg/m³"
         assert description.state_class == "measurement"
-        assert description.ios["P1"].processor_type == "v_field"
+        assert description.ios["P1"].processor_type == "val_div_1000"
         assert _float_state(hass, entity_id) == 42.0
-        assert attributes.get(ATTR_UNIT_OF_MEASUREMENT) == CONCENTRATION_UNIT
+        assert attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "mg/m³"
         assert attributes.get("device_class") == "volatile_organic_compounds"
         assert attributes.get("state_class") == "measurement"
 
-    @pytest.mark.parametrize("v", [0.0, 42.0, 86.0], ids=["v-0", "v-42", "v-86"])
+    @pytest.mark.parametrize(
+        "v", [0.0, 0.042, 0.086], ids=["v-0", "v-0.042", "v-0.086"]
+    )
     async def test_c2_entity_update_prefers_v(
         self, hass: HomeAssistant, device: dict[str, Any], v: float
     ):
-        """C2 逐实体信号 P1：有 v 时取 v（0.0 也算存在，86.0 为安全区间上限），忽略
+        """C2 逐实体信号 P1：有 v 时取 v（0.0 也算存在，0.086 为安全区间上限），忽略
         val。
 
-        〔基线〕p38 v 表示实际值，安全区间 [0,86]；〔附录〕3.5.1：IO 存在实际值 v 时
+        〔基线〕p38 v 表示实际值，安全区间 [0,0.086]mg/m3；〔附录〕3.5.1：IO 存在实际值 v 时
         不需要转换（v=0 也算存在）。
         """
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P1")
@@ -381,47 +383,42 @@ class TestCh2oConcentration:
     @pytest.mark.parametrize(
         ("io_data", "expected"),
         [
-            # 〔附录〕3.5.1：缺 v 时 IO.v = getIoFriendVal(type, val)；type 0x0C 满足
-            # (type & 0x78) == 0x08 且 (type & 0x06) / 2 == 2，精度为 1000，
-            # 30000 / 1000 = 30.0（val 须不超过 0x7FFF，否则按有符号 16 位折算）
+            # 〔基线〕p38：安全区间上限的原始值 86 对应 0.086
+            ({"type": 0, "val": 86}, 0.086),
+            ({"type": 95, "val": 86}, 0.086),
             ({"type": 0x0C, "val": 30000}, 30.0),
-            # 〔附录〕3.5.1：type 0 精度为 1，val 原样换算
-            ({"type": 0, "val": 86}, 86.0),
-            # 〔附录〕3.5.1：type=0x1E 返回 null，伪代码此时 IO.v = IO_VAL，取 val
-            ({"type": 0x1E, "val": 42}, 42.0),
+            ({"val": 1000}, 1.0),
         ],
-        ids=["precision-3-decimals", "precision-1", "invalid-type-uses-val"],
+        ids=["type-0", "type-95", "type-0x0c", "no-type"],
     )
-    async def test_c3_entity_update_without_v_falls_back_to_appendix(
+    async def test_c3_entity_update_without_v_divides_by_1000(
         self,
         hass: HomeAssistant,
         device: dict[str, Any],
         io_data: dict[str, int],
         expected: float,
     ):
-        """C3 逐实体信号 P1：缺 v 时按附录 3.5.1 由 type、val 换算（type 0x0C 精度为
-        1000，30000 → 30.0；type 0 精度为 1，86 → 86.0），type=0x1E 换算不出则取
-        val（42 → 42.0）。
+        """C3 逐实体信号 P1：没有 v 时 val 除以 1000，与 type 无关。
 
-        〔附录〕3.5.1。
+        〔基线〕p38 实际值等于原始值除以 1000。
         """
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P1")
 
         await _push_entity_update(hass, device, "P1", io_data)
 
-        assert _float_state(hass, entity_id) == expected
+        assert _float_state(hass, entity_id) == pytest.approx(expected)
 
     @pytest.mark.parametrize(
         "io_data",
-        [{"type": 0}, {"type": 0x1E}],
-        ids=["no-v-no-val", "invalid-type-no-val"],
+        [{"type": 0}, {"type": 0x1E}, {"type": 0x1E, "val": 42}],
+        ids=["no-v-no-val", "invalid-type-no-val", "invalid-type-with-val"],
     )
     async def test_c4_without_v_and_val_is_unknown(
         self, hass: HomeAssistant, device: dict[str, Any], io_data: dict[str, int]
     ):
-        """C4 逐实体信号 P1 缺 v 也缺 val（含 type=0x1E 异常数据）：状态为 unknown。
+        """C4 逐实体信号 P1 没有 v 也没有可用的 val：状态为 unknown。
 
-        〔附录〕3.5.1：type=0x1E 为无效数据，用来表示异常。
+        〔附录〕p86：type 0x1E 为无效数据，VAL 长度为 0，带 val 也不取。
         """
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P1")
 
@@ -432,25 +429,25 @@ class TestCh2oConcentration:
     async def test_c5_global_refresh_reads_replaced_hub_table(
         self, hass: HomeAssistant, entry: ConfigEntry, device: dict[str, Any]
     ):
-        """C5 全局刷新：hub 整表替换，先 {v 86.0} → 86.0；再去掉 v 并改为
-        {type 0x0C, val 30000} → 按附录换算得 30.0。装载时交给 hub 的设备列表
+        """C5 全局刷新：hub 整表替换，先 {v 0.086} → 0.086；再去掉 v 并改为
+        {type 0, val 30000} → 除以 1000 得 30.0。装载时交给 hub 的设备列表
         （夹具对象）不变（v 仍为 42.0）。
 
-        〔附录〕3.5.1。
+        〔基线〕p38。
         """
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P1")
 
         await _global_refresh_with_replaced_table(
             hass,
             entry,
-            _set_ios(DEVTYPE, {"P1": {"type": 0, "val": 99999, "v": 86.0}}),
+            _set_ios(DEVTYPE, {"P1": {"type": 0, "val": 99999, "v": 0.086}}),
         )
-        assert _float_state(hass, entity_id) == 86.0
+        assert _float_state(hass, entity_id) == 0.086
 
         await _global_refresh_with_replaced_table(
             hass,
             entry,
-            _set_ios(DEVTYPE, {"P1": {"type": 0x0C, "val": 30000}}),
+            _set_ios(DEVTYPE, {"P1": {"type": 0, "val": 30000}}),
         )
         assert _float_state(hass, entity_id) == 30.0
         assert device["data"]["P1"]["v"] == 42.0

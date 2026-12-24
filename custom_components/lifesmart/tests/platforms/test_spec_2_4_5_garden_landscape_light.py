@@ -1156,33 +1156,31 @@ class TestGardenLightBattery:
         assert _float_state(hass, entity_id) == v
 
     @pytest.mark.parametrize(
-        ("io_data", "expected"),
+        "io_data",
         [
-            # 〔附录〕3.5.1：缺 v 时 IO.v = getIoFriendVal(type, val)；type 0 精度为
-            # 1，真实锂电电压 4100 换算后仍为 4100.0。PDF p.32 的百分比只在后台给出
-            # v 时才有，缺 v 时附录换算不会把电压折算成 [0,100] 百分比，此为已知
-            # 缺口，仅按附录语义断言，不扩范围。
-            ({"type": 0, "val": 4100}, 4100.0),
-            # 〔附录〕3.5.1：getIoFriendVal 对 type=0x1E 返回 null，伪代码此时
-            # IO.v = IO_VAL，取 val
-            ({"type": 0x1E, "val": 4100}, 4100.0),
+            {"type": 0, "val": 4100},
+            {"type": 0x08, "val": 870},
+            {"type": 0x1E, "val": 64},
+            {"val": 3000},
         ],
-        ids=["no-v-precision-1", "invalid-type-uses-val"],
+        ids=["type-0", "type-0x08", "invalid-type", "no-type"],
     )
-    async def test_b3_entity_update_without_v_falls_back_to_appendix(
+    async def test_b3_entity_update_without_v_is_unknown(
         self,
         hass: HomeAssistant,
         mock_light_spot_devices_2_4_to_2_5: list,
         io_data: dict[str, int],
-        expected: float,
     ):
-        """B3 逐实体信号：缺 v 时按附录 3.5.1 由 type、val 换算，换算不出取 val。"""
+        """B3 逐实体信号：没有 v 时电量未知，不把 val 当百分比。
+
+        〔基线〕p32：val 是原始电压值，v 才是剩余电量百分比，PDF 没有给出换算公式。
+        """
         device = _find_device(mock_light_spot_devices_2_4_to_2_5)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, BATTERY_IO)
 
         await _push_entity_update(hass, device, BATTERY_IO, io_data)
 
-        assert _float_state(hass, entity_id) == expected
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
 
     @pytest.mark.parametrize(
         "io_data",
@@ -1210,9 +1208,9 @@ class TestGardenLightBattery:
         setup_integration_lights_spots_2_4_to_2_5: ConfigEntry,
         mock_light_spot_devices_2_4_to_2_5: list,
     ):
-        """B5 全局刷新：hub 整表替换，先 {v 42} → 42；再去掉 v → 按附录由 val 换算。
+        """B5 全局刷新：hub 整表替换，先 {v 42} → 42；再去掉 v → unknown。
 
-        〔附录〕3.5.1；装载时交给 hub 的设备列表（夹具对象）不变（仍为 v 85）。
+        〔基线〕p32；装载时交给 hub 的设备列表（夹具对象）不变（仍为 v 85）。
         """
         device = _find_device(mock_light_spot_devices_2_4_to_2_5)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, BATTERY_IO)
@@ -1226,7 +1224,7 @@ class TestGardenLightBattery:
         await _global_refresh_with_replaced_table(
             hass, entry, _set_io(BATTERY_IO, {"type": 0, "val": 4000})
         )
-        assert _float_state(hass, entity_id) == 4000.0
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
         assert device["data"][BATTERY_IO]["v"] == FACTORY_BATTERY
 
 

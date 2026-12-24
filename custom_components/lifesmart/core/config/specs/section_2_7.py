@@ -44,7 +44,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "T": {
                         "description": "temperature",
                         "data_type": "temperature",
-                        "processor_type": "v_field",
+                        "processor_type": "val_div_10",
                         "unit_of_measurement": "°C",
                         "device_class": "temperature",
                         "state_class": "measurement",
@@ -52,7 +52,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "H": {
                         "description": "humidity",
                         "data_type": "humidity",
-                        "processor_type": "v_field",
+                        "processor_type": "val_div_10",
                         "unit_of_measurement": "%",
                         "device_class": "humidity",
                         "state_class": "measurement",

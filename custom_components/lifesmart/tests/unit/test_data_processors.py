@@ -1,5 +1,7 @@
 """Unit tests for LifeSmart direct data processors."""
 
+import pytest
+
 from custom_components.lifesmart.core.config.alm_config import ALM_BIT_CONFIG
 from custom_components.lifesmart.core.config.lock_event_config import EVTLO_DATA_CONFIG
 from custom_components.lifesmart.core.const import UNLOCK_METHOD
@@ -169,9 +171,6 @@ def test_v_field_converts_val_by_appendix_when_v_missing():
 
 def test_v_field_falls_back_to_val_when_conversion_is_invalid_or_impossible():
     """附录 3.5.1：getIoFriendVal 返回非法值时 IO.v = IO_VAL。"""
-    # 附录：if (ioType == 0x1E) return null; → 回退 val
-    assert process_io_data(V_FIELD_CONFIG, {"type": 0x1E, "val": 42}) == 42
-
     # PM 定法：缺 type 视为无法换算，直接取 val（不做精度换算与符号处理）
     assert process_io_data(V_FIELD_CONFIG, {"val": 42}) == 42
     assert process_io_data(V_FIELD_CONFIG, {"val": 40000}) == 40000
@@ -235,3 +234,164 @@ def test_type_bit_0_gated_value_returns_none_for_bool_or_non_int_type():
     assert processor.process_value(1, "1") is None
     assert processor.process_value(1, None) is None
     assert processor.process_value(1, 1) == 1
+
+
+# 规格书第 86 页：type 的 bit6-1 为 001111 是「无效数据，用来表示异常」，VAL 长度为 0
+INVALID_TYPES = (0x1E, 0x1F, 0x9E, 0x9F)
+
+
+@pytest.mark.parametrize("io_type", [*INVALID_TYPES, "0x1E"])
+@pytest.mark.parametrize(
+    "processor_type",
+    [
+        "v_field",
+        "friendly_value",
+        "ieee754_or_friendly",
+        "val_div_10",
+        "val_div_1000",
+        "direct_value",
+        "type_bit_0_switch",
+        "type_bit_0_gated_value",
+        "motion_sensor",
+        "security_alarm",
+        "water_leak_sensor",
+        "door_window_sensor",
+        "dooya_cover_position",
+    ],
+)
+def test_invalid_data_type_has_no_value_or_state(processor_type, io_type):
+    """第 86 页：无效数据的 val 与开关位都没有意义，数值和开关状态都未知。"""
+    config = {"processor_type": processor_type}
+
+    assert process_io_data(config, {"type": io_type, "val": 42}) is None
+
+
+@pytest.mark.parametrize(
+    "processor_type",
+    ["v_field", "friendly_value", "ieee754_or_friendly", "val_div_10", "val_div_1000"],
+)
+def test_invalid_data_type_still_uses_v(processor_type):
+    """第 87 页：IO 数据存在实际值 v 时不需要转换，与 type 无关。"""
+    config = {"processor_type": processor_type}
+
+    assert process_io_data(config, {"type": 0x1E, "val": 42, "v": 5.5}) == 5.5
+
+
+@pytest.mark.parametrize(
+    ("io_type", "expected"),
+    [
+        ("0x80", False),
+        ("0x81", True),
+        ("0X81", True),
+        ("128", False),
+        ("129", True),
+        (128, False),
+        (129, True),
+        # 开关只由 type 的奇偶决定；没有可用的 type 时未知，不能当作关闭
+        ("bad", None),
+        ("", None),
+        (None, None),
+        (True, None),
+    ],
+)
+def test_switch_state_accepts_string_type(io_type, expected):
+    """云端返回过 "0x80" 这样的字符串 type（issue #43），归一后再判断奇偶。"""
+    config = {"processor_type": "type_bit_0_switch"}
+
+    assert process_io_data(config, {"type": io_type, "val": 0}) is expected
+
+
+def test_string_type_is_normalized_for_value_conversion_without_mutation():
+    """字符串 type 参与附录换算，且不改动传入的数据；无法解析时按缺 type 处理。"""
+    raw = {"type": "0x88", "val": 250}
+
+    assert process_io_data(V_FIELD_CONFIG, raw) == 25.0
+    assert raw == {"type": "0x88", "val": 250}
+    assert process_io_data(V_FIELD_CONFIG, {"type": "bad", "val": 7}) == 7
+
+
+@pytest.mark.parametrize(
+    ("raw_io", "expected"),
+    [
+        ({"type": 11, "val": 300, "v": 85}, 85.0),
+        ({"type": 0, "val": 3000, "v": 0}, 0.0),
+        ({"v": "85"}, 85.0),
+        # 第 36-38 页：val 是原始电压值，没有 v 就没有百分比
+        ({"type": 11, "val": 300}, None),
+        ({"type": 0, "val": 90}, None),
+        ({"val": 90}, None),
+        ({"val": 90, "v": "bad"}, None),
+        ({"val": 90, "v": True}, None),
+        ({"val": 90, "v": float("nan")}, None),
+        ({}, None),
+    ],
+)
+def test_battery_percentage_only_uses_v(raw_io, expected):
+    """电量口只取 v；没有 v 时未知，不把原始电压当百分比。"""
+    config = {"processor_type": "battery_percentage"}
+
+    assert process_io_data(config, raw_io) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw_io", "expected"),
+    [
+        # 实机样本 SL_SC_THL：T 的 type 95、val 197 对应 v 19.7
+        ({"type": 95, "val": 197, "v": 19.7}, 19.7),
+        ({"type": 95, "val": 197}, 19.7),
+        ({"type": 95, "val": 999, "v": 12.3}, 12.3),
+        ({"v": 12.3}, 12.3),
+        # 第 88 页：val 大于 0x7FFF 先减 0x10000
+        ({"type": 95, "val": 65486}, -5.0),
+        ({"type": 95, "val": 0x7FFF}, 3276.7),
+        ({"val": -25}, -2.5),
+        # 倍数以设备表为准，不看 type 的精度位
+        ({"type": 0x08, "val": 250}, 25.0),
+        ({"type": 0x0A, "val": 250}, 25.0),
+        # 第 84 页：Float32 类型的 val 是位布局，不是放大后的整数
+        ({"type": 0x02, "val": 0x41C80000}, 25.0),
+        ({"type": 0x02, "val": 0x7FC00000}, None),
+        ({"val": "235"}, 23.5),
+        ({"val": "bad"}, None),
+        ({"val": True}, None),
+        ({}, None),
+    ],
+)
+def test_val_div_10_prefers_v_then_table_scale(raw_io, expected):
+    """设备表写明 val 是实际值 10 倍的口：先取 v，没有 v 时除以 10。"""
+    config = {"processor_type": "val_div_10"}
+    result = process_io_data(config, raw_io)
+
+    assert result == (None if expected is None else pytest.approx(expected))
+
+
+def test_val_div_1000_follows_table_scale():
+    """第 38、40 页：甲醛与 TVOC 的 val 是实际值的 1000 倍。"""
+    config = {"processor_type": "val_div_1000"}
+
+    assert process_io_data(config, {"type": 0, "val": 86}) == pytest.approx(0.086)
+    assert process_io_data(config, {"type": 95, "val": 340}) == pytest.approx(0.34)
+    assert process_io_data(config, {"type": 0, "val": 86, "v": 0.09}) == 0.09
+
+
+@pytest.mark.parametrize(
+    ("raw_io", "expected"),
+    [
+        # 第 84 页例子
+        ({"type": 3, "val": 1024913643}, 0.03685085),
+        ({"val": 1024913643}, 0.03685085),
+        ({"type": "bad", "val": 1024913643}, 0.03685085),
+        # 第 84-85 页：第 31 位是符号位，有符号与无符号写法结果相同
+        ({"type": 3, "val": 0xC1200000}, -10.0),
+        ({"type": 3, "val": 0xC1200000 - (1 << 32)}, -10.0),
+        ({"val": 0xC1200000}, -10.0),
+        # 第 84 页：type 不是浮点类型时 val 不是浮点数，按第 88 页换算
+        ({"type": 10, "val": 23}, 0.23),
+        ({"type": 94, "val": 26}, 26.0),
+    ],
+)
+def test_ieee754_or_friendly_checks_type_before_decoding(raw_io, expected):
+    """计量口：type 是浮点或缺失时按 IEEE 754 解码，其他类型按附录换算。"""
+    config = {"processor_type": "ieee754_or_friendly"}
+
+    assert process_io_data(config, raw_io) == pytest.approx(expected)

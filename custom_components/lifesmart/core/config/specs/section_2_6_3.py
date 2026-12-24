@@ -38,7 +38,7 @@ def _env_platforms() -> dict[str, Any]:
                 "V": {
                     "description": "energy",
                     "data_type": "battery",
-                    "processor_type": "v_field",
+                    "processor_type": "battery_percentage",
                     "device_class": "battery",
                     "unit_of_measurement": "%",
                     "state_class": "measurement",

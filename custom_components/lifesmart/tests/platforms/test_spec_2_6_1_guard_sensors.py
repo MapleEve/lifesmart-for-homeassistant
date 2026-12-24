@@ -685,7 +685,7 @@ class TestGuardBattery:
         factory_v: int,
     ):
         """V1 实体描述：key 为 IO 键、device_class battery、单位 %、state_class
-        measurement、处理器 v_field；初始值取工厂 v（90、88、95）。
+        measurement、处理器 battery_percentage；初始值取工厂 v（90、88、95）。
 
         〔基线〕p36 v 为剩余电量百分比 [0,100]；设备类、单位与状态类〔配置〕。
         """
@@ -699,7 +699,7 @@ class TestGuardBattery:
         assert description.device_class == "battery"
         assert description.native_unit_of_measurement == "%"
         assert description.state_class == "measurement"
-        assert description.ios[io_key].processor_type == "v_field"
+        assert description.ios[io_key].processor_type == "battery_percentage"
         assert _float_state(hass, entity_id) == factory_v
         assert attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "%"
         assert attributes.get("device_class") == "battery"
@@ -734,38 +734,35 @@ class TestGuardBattery:
 
     @pytest.mark.parametrize(("devtype", "io_key"), BATTERY_KEY_CASES, ids=BATTERY_IDS)
     @pytest.mark.parametrize(
-        ("io_data", "expected"),
+        "io_data",
         [
-            # 〔附录〕3.5.1：缺 v 时 IO.v = getIoFriendVal(type, val)；type 0 精度为
-            # 1，原始电压 3000 换算后仍为 3000.0。PDF 的百分比只在后台给出 v 时才
-            # 有，缺 v 时附录换算不会把电压折算成 [0,100] 百分比，此为已知缺口，
-            # 仅按附录语义断言，不扩范围。
-            ({"type": 0, "val": 3000}, 3000.0),
-            # 〔附录〕3.5.1：getIoFriendVal 对 type=0x1E 返回 null，伪代码此时
-            # IO.v = IO_VAL，取 val
-            ({"type": 0x1E, "val": 3000}, 3000.0),
+            {"type": 0, "val": 3000},
+            # 实机样本：SL_BP_MZ 的 P3 在 8888 上是 type 11、val 300，没有 v
+            {"type": 11, "val": 300},
+            {"val": 95},
+            {"type": 0, "val": 3000, "v": "bad"},
+            {"type": 0x1E, "val": 3000},
         ],
-        ids=["no-v-precision-1", "invalid-type-uses-val"],
+        ids=["type-0", "type-11-local", "no-type", "bad-v", "invalid-type"],
     )
-    async def test_v3_entity_update_without_v_falls_back_to_appendix(
+    async def test_v3_entity_update_without_v_is_unknown(
         self,
         hass: HomeAssistant,
         devices: list[dict[str, Any]],
         devtype: str,
         io_key: str,
-        io_data: dict[str, int],
-        expected: float,
+        io_data: dict[str, Any],
     ):
-        """V3 逐实体信号：缺 v 时按附录 3.5.1 由 type、val 换算，换算不出取 val。
+        """V3 逐实体信号：没有可用的 v 时电量未知，不把 val 当百分比。
 
-        〔附录〕3.5.1。
+        〔基线〕p36：val 是原始电压值，v 才是剩余电量百分比，PDF 没有给出换算公式。
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
 
         await _push_entity_update(hass, device, io_key, io_data)
 
-        assert _float_state(hass, entity_id) == expected
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
 
     @pytest.mark.parametrize(("devtype", "io_key"), BATTERY_KEY_CASES, ids=BATTERY_IDS)
     @pytest.mark.parametrize(
@@ -799,10 +796,10 @@ class TestGuardBattery:
         devtype: str,
         io_key: str,
     ):
-        """V5 全局刷新：hub 整表替换，先 {v 42} → 42；再去掉 v → 按附录由 val 换算
-        得 3000.0。装载时交给 hub 的设备列表（夹具对象）不变（v 仍为工厂值）。
+        """V5 全局刷新：hub 整表替换，先 {v 42} → 42；再去掉 v → unknown。
+        装载时交给 hub 的设备列表（夹具对象）不变（v 仍为工厂值）。
 
-        〔附录〕3.5.1。
+        〔基线〕p36 val 是原始电压值，只有 v 是百分比。
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
@@ -818,7 +815,7 @@ class TestGuardBattery:
         await _global_refresh_with_replaced_table(
             hass, entry, _set_ios(devtype, {io_key: {"type": 0, "val": 3000}})
         )
-        assert _float_state(hass, entity_id) == 3000.0
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
         assert device["data"][io_key]["v"] == factory_v
 
 

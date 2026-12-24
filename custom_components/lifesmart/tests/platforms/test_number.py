@@ -747,14 +747,14 @@ class TestNumberA34Contracts:
 
     @pytest.mark.parametrize(
         "bad_type",
-        [None, "129", True, 129.0],
-        ids=["missing", "str", "bool", "float"],
+        [None, "bad", True, 129.0],
+        ids=["missing", "bad-str", "bool", "float"],
     )
     @pytest.mark.asyncio
     async def test_dimmer_config_number_without_int_type_is_not_sent(
         self, hass: HomeAssistant, bad_type
     ):
-        """P5/P6 当前上报缺 type 或 type 不是 int 时不下发，避免写错类型。"""
+        """P5/P6 当前上报缺 type 或 type 无法归一为整数时不下发，避免写错类型。"""
         device = _dimmer_with_config_types(P5=bad_type)
         client = _a34_client()
 
@@ -765,6 +765,22 @@ class TestNumberA34Contracts:
                 await _a34_set_value(hass, entity_id, 1234)
 
             client.async_send_single_command.assert_not_called()
+
+    @pytest.mark.parametrize("raw_type", ["0x81", "129"], ids=["hex", "decimal"])
+    @pytest.mark.asyncio
+    async def test_dimmer_config_number_string_type_is_normalized(
+        self, hass: HomeAssistant, raw_type
+    ):
+        """上报的 type 是字符串时归一为整数再下发（规格书 p86：type 是 8 位数字）。"""
+        device = _dimmer_with_config_types(P5=raw_type)
+        client = _a34_client()
+
+        async with _a34_loaded_entry(hass, [device], client):
+            await _a34_set_value(hass, _a34_entity_id(hass, device, "P5"), 1234)
+
+            args = client.async_send_single_command.call_args.args
+            assert args[2:] == ("P5", 129, 1234)
+            assert type(args[3]) is int
 
     @pytest.mark.asyncio
     async def test_dimmer_config_number_local_tcp_rejection_propagates(

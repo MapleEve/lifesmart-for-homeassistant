@@ -37,7 +37,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "T": {
                         "description": "temperature",
                         "data_type": "temperature",
-                        "processor_type": "v_field",
+                        "processor_type": "val_div_10",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -45,7 +45,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "V": {
                         "description": "energy",
                         "data_type": "battery",
-                        "processor_type": "v_field",
+                        "processor_type": "battery_percentage",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",

@@ -27,11 +27,11 @@ p85（附录 3.4 IEEE754 例值 1024913643 → 0.03685085102915764）、p86-p88�
 - 〔配置〕sensor 的 PMx 含小写 x，sensor.py 经 expand_wildcard_ios 退回精确匹配
   （platform_detection.py:380-381），设备数据没有 PMx 时不出实体；
 - 〔基线〕p65-p67「v值可以直接使用，若不存在v值，则需要手动转换」：IEEE754 处理器（P1、
-  EE、EE1、EP、EP1）先取 v，缺 v 才按 val 解码；v 为布尔或非有限、无 v 时解码为 NaN 或
-  无穷，都为 unknown（logic_processors.py:275-306）；
+  EE、EE1、EP、EP1）先取 v，缺 v 时 type 是浮点或缺失就按 IEEE754 解码 val，type 是其他
+  类型就按附录 3.5.1 换算（p84）；v 为布尔或非有限、解码为 NaN 或无穷，都为 unknown；
 - 〔附录〕p87-p88 附录 3.5.1：友好值处理器（其余 21 个）先取 v，缺 v 按 type 与 val 换算
   （(type & 0x78) == 0x08 时精度为 10、100、1000、10000，conversion.py:52-71，
-  conversion.py:91-129），换不出取 val（logic_processors.py:232-269）。
+  conversion.py:91-129），换不出取 val；type 是无效数据（p86）时没有 val 可取，为 unknown。
 """
 
 from __future__ import annotations
@@ -164,20 +164,39 @@ IEEE_PUSH_CASES: list[tuple[dict[str, Any], float]] = [
     ({"val": 1024913643}, PDF_EE),
     ({"v": 7.5}, 7.5),
     ({"val": 0x7F800000, "v": 1.0}, 1.0),
+    # 〔附录〕p84 例子：{type:3, val:1024913643}
+    ({"type": 3, "val": 1024913643}, PDF_EE),
+    # 〔附录〕p84-85：第 31 位是符号位；负数可能以有符号或无符号整数到达
+    ({"type": 3, "val": 0xC1200000}, -10.0),
+    ({"type": 3, "val": 0xC1200000 - (1 << 32)}, -10.0),
+    # 〔附录〕p84：type 不是浮点类型时 val 不是浮点数，按 p88 换算
+    ({"type": 10, "val": 23}, 0.23),
 ]
-IEEE_PUSH_IDS = ["v-wins-over-val", "val-only", "pdf-example", "v-only", "v-wins-inf"]
+IEEE_PUSH_IDS = [
+    "v-wins-over-val",
+    "val-only",
+    "pdf-example",
+    "v-only",
+    "v-wins-inf",
+    "pdf-p84-type-3",
+    "negative-unsigned",
+    "negative-signed",
+    "non-float-type",
+]
 # 缺 v 时 val 解码为非有限值：0x7F800000 为正无穷、0x7FC00000 为 NaN。〔附录〕p85；
+# type 0x1E 是无效数据，没有 val。〔附录〕p86；
 # 〔推论〕非有限值不是有效实际值，所有 IEEE754 sensor（含 P1）都为 unknown。
 NON_FINITE_CASES = [
     {"val": 0x7F800000},
     {"val": 0x7FC00000},
+    {"type": 0x1E, "val": 1095237632},
 ]
-NON_FINITE_IDS = ["positive-infinity", "nan"]
+NON_FINITE_IDS = ["positive-infinity", "nan", "invalid-type"]
 
 # 友好值处理器缺 v 时按 type 与 val 换算 (IO 数据, 期望值)。〔附录〕p88 getIoFriendVal：
 # (type & 0x78) == 0x08 时精度为 10（0x88）、100（0x0A）、1000（0x8C）、10000（0x8E），
-# val 大于 0x7FFF 按 16 位有符号处理；0x02 为 IEEE754 浮点；0x1E 为异常数据，
-# 先取 v（5.5），没有 v 时退回 val（77）。
+# val 大于 0x7FFF 按 16 位有符号处理；0x02 为 IEEE754 浮点；0x1E 为无效数据，
+# 有 v 取 v（5.5），没有 v 时为 unknown（见 FRIENDLY_INVALID_CASES）。
 FRIENDLY_TYPE_CASES: list[tuple[dict[str, Any], float]] = [
     ({"type": 136, "val": 250}, 25.0),
     ({"type": 10, "val": 23}, 0.23),
@@ -186,7 +205,6 @@ FRIENDLY_TYPE_CASES: list[tuple[dict[str, Any], float]] = [
     ({"type": 136, "val": 65526}, -1.0),
     ({"type": 0x02, "val": 1103626240}, 25.0),
     ({"type": 0x1E, "val": 77, "v": 5.5}, 5.5),
-    ({"type": 0x1E, "val": 77}, 77.0),
 ]
 # PDF 附录 3.5.1 p87 的 V_485_P 原始载荷样例 (IO 键, 载荷, 期望值)：有 v 直接取 v
 # （0.05 / 0.23）；去掉 v 后按 type=10 精度 100 换算，得到同样的 0.05 / 0.23。
@@ -208,8 +226,18 @@ FRIENDLY_INVALID_CASES: list[dict[str, Any]] = [
     {"v": True},
     {"v": float("nan")},
     {"v": float("inf")},
+    # 〔附录〕p86：type 的 bit6-1 为 001111 时 VAL 长度为 0，不能退回 val
+    {"type": 0x1E, "val": 77},
+    {"type": 0x9F, "val": 77},
 ]
-FRIENDLY_INVALID_IDS = ["non-numeric-string", "bool", "nan", "infinity"]
+FRIENDLY_INVALID_IDS = [
+    "non-numeric-string",
+    "bool",
+    "nan",
+    "infinity",
+    "invalid-type-0x1e",
+    "invalid-type-0x9f",
+]
 
 # 全部 30 个实体 (me, domain, IO 键, 工厂初始状态)。〔基线〕IO idx 列；O 打开为 on，
 # 数据里的 L1 工厂 type 为关闭 → off（L* 展开为 L1，没有字面量 L* 实体）。
@@ -719,8 +747,8 @@ class TestFriendlySensors:
     ):
         """F2 逐实体信号缺 v 的 {type, val}：type 136 → 除以 10（250 → 25.0），10 →
         除以 100（23 → 0.23），0x8C → 除以 1000，0x8E → 除以 10000，val 65526 按
-        16 位有符号为 -1.0，0x02 → IEEE754 浮点（25.0）；type 0x1E 为异常数据，取 v
-        （5.5），没有 v 时取 val（77）。
+        16 位有符号为 -1.0，0x02 → IEEE754 浮点（25.0）；type 0x1E 为无效数据，有 v
+        仍取 v（5.5）。
 
         每条前先推送 v 3.0，确保观察到一次变化。〔附录〕p88 getIoValPrecision 与
         getIoFriendVal：(type & 0x78) == 0x08 取精度，type 0x1E 为异常数据，0x02 为浮点。
@@ -750,10 +778,10 @@ class TestFriendlySensors:
         factory: float,
         io_data: dict[str, Any],
     ):
-        """F3 逐实体信号 v 为非数值字符串、布尔、NaN 或无穷：数值型 sensor 为
-        unknown，实体保持可用，不当作 0 或 1。
+        """F3 逐实体信号 v 为非数值字符串、布尔、NaN 或无穷，或 type 为无效数据且没有
+        v：数值型 sensor 为 unknown，实体保持可用，不当作 0 或 1。
 
-        先推送 v 3.0 使状态为数值。〔配置〕_coerce_numeric_value 过滤。
+        先推送 v 3.0 使状态为数值。〔配置〕_coerce_numeric_value 过滤；〔附录〕p86。
         """
         device = _find_device(devices, me)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)

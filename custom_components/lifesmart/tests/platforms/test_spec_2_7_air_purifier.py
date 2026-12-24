@@ -16,9 +16,8 @@
 - 状态解析覆盖三条路径：初始装载、逐实体推送信号 push_signal、全局刷新；
 - 全局刷新一律模拟 hub 整表替换：hub.get_devices 返回深拷贝后改目标 IO 的新列表，
   装载时交给 hub 的设备列表（夹具对象）保持不动；
-- 带实际值 v 的 sensor（T、H、PM）按附录 3.5.1：有 v 取 v（0 也算存在），缺 v 由
-  type、val 换算，换算不出取 val；精度位看 (type & 0x78) == 0x08，val 大于 0x7FFF
-  按 16 位有符号数处理；
+- 带实际值 v 的 sensor（T、H、PM）有 v 取 v（0 也算存在）；没有 v 时 T、H 的 val 除以
+  10（设备表写明，不看 type），PM 按附录 3.5.1 由 type、val 换算，换算不出取 val；
 - number 的下发走 HA 的 number.set_value 服务，夹取直调 async_set_native_value
   （HA 服务层会拦截越界值）；switch 的下发走 switch.turn_on 与 switch.turn_off；
 - 下发断言 mock_client 的 async_send_single_command；
@@ -112,6 +111,20 @@ V_CASES = [
 ]
 V_KEY_CASES = [case[:2] for case in V_CASES]
 V_IDS = ["t", "h", "pm"]
+
+# 各设备类对应的处理器。〔基线〕p49：温湿度 val 是实际值乘 10。
+V_PROCESSORS = {
+    "temperature": "val_div_10",
+    "humidity": "val_div_10",
+    "pm25": "v_field",
+}
+PLAIN_KEY_CASES = [case[:2] for case in V_CASES if case[2] == "pm25"]
+# 没有 v 时 val 要除以的倍数 (devtype, IO 键, 倍数)。
+V_DIVISORS = {"temperature": 10, "humidity": 10}
+SCALED_CASES = [
+    (case[0], case[1], V_DIVISORS[case[2]]) for case in V_CASES if case[2] in V_DIVISORS
+]
+SCALED_IDS = [f"{case[0]}-{case[1]}".lower() for case in SCALED_CASES]
 
 
 # ============================================================================
@@ -673,8 +686,8 @@ class TestAirPurifierMode:
 
 @pytest.mark.usefixtures("setup_integration_sensors_2_6_7_to_2_7")
 class TestAirPurifierVField:
-    """带实际值 v 的 sensor：有 v 取 v（含 0），缺 v 按附录 3.5.1 由 type、val
-    换算，换算不出取 val，v 与 val 都没有则为 unknown。"""
+    """带实际值 v 的 sensor：有 v 取 v（含 0）；没有 v 时温湿度的 val 除以 10，PM2.5 按
+    附录 3.5.1 由 type、val 换算，换算不出取 val。"""
 
     @pytest.mark.parametrize(
         ("devtype", "io_key", "device_class", "unit", "factory_v"),
@@ -692,7 +705,7 @@ class TestAirPurifierVField:
         factory_v: float,
     ):
         """V1 实体描述：key 为 IO 键、device_class、单位、state_class
-        measurement、处理器 v_field；初始值取工厂 v。
+        measurement、处理器与 PDF 的 val 含义一致；初始值取工厂 v。
 
         〔基线〕p49 v 为实际值；设备类、单位与状态类〔配置〕。
         """
@@ -706,7 +719,7 @@ class TestAirPurifierVField:
         assert description.device_class == device_class
         assert description.native_unit_of_measurement == unit
         assert description.state_class == "measurement"
-        assert description.ios[io_key].processor_type == "v_field"
+        assert description.ios[io_key].processor_type == V_PROCESSORS[device_class]
         assert _float_state(hass, entity_id) == factory_v
         assert attributes.get(ATTR_UNIT_OF_MEASUREMENT) == unit
         assert attributes.get("device_class") == device_class
@@ -739,7 +752,80 @@ class TestAirPurifierVField:
 
         assert _float_state(hass, entity_id) == v
 
-    @pytest.mark.parametrize(("devtype", "io_key"), V_KEY_CASES, ids=V_IDS)
+    @pytest.mark.parametrize(
+        ("devtype", "io_key", "divisor"), SCALED_CASES, ids=SCALED_IDS
+    )
+    @pytest.mark.parametrize(
+        ("io_data", "scaled_val"),
+        [
+            ({"type": 0, "val": 3000}, 3000),
+            # 实机样本：温湿度的 type 是 95，附录算法对它不缩放
+            ({"type": 95, "val": 197}, 197),
+            ({"type": 136, "val": 250}, 250),
+            # 倍数只看设备表，不看 type 的精度位
+            ({"type": 0x0A, "val": 2350}, 2350),
+            # 〔附录〕p88：val 大于 0x7FFF 先减 0x10000
+            ({"type": 95, "val": 65486}, -50),
+            ({"val": 235}, 235),
+            # 〔推论〕v 存在但不是数值时按 v 不存在处理
+            ({"type": 0, "val": 3000, "v": "bad"}, 3000),
+        ],
+        ids=[
+            "type-0",
+            "type-95-live",
+            "type-136",
+            "type-0x0a",
+            "signed-16-bit",
+            "no-type",
+            "bad-v",
+        ],
+    )
+    async def test_v3_without_v_divides_by_table_scale(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        devtype: str,
+        io_key: str,
+        divisor: int,
+        io_data: dict[str, Any],
+        scaled_val: int,
+    ):
+        """V3 逐实体信号：没有 v 时 val 除以设备表写明的倍数，与 type 无关。
+
+        〔基线〕p49：温湿度的 val 是实际值乘 10；〔附录〕p88 负数按 16 位补码。
+        """
+        device = _find_device(devices, devtype)
+        entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
+
+        await _push_entity_update(hass, device, io_key, io_data)
+
+        assert _float_state(hass, entity_id) == pytest.approx(scaled_val / divisor)
+
+    @pytest.mark.parametrize(
+        ("devtype", "io_key", "divisor"), SCALED_CASES, ids=SCALED_IDS
+    )
+    async def test_v3_without_v_float32_type_decodes_ieee754(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        devtype: str,
+        io_key: str,
+        divisor: int,
+    ):
+        """V3b type 是 Float32 时 val 是位布局而不是放大后的整数，按 IEEE 754 解码。
+
+        〔附录〕p84：(type & 0x7e) == 0x2 的 val 才是浮点类型数据。
+        """
+        device = _find_device(devices, devtype)
+        entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
+
+        await _push_entity_update(
+            hass, device, io_key, {"type": 0x02, "val": 0x41C80000}
+        )
+
+        assert _float_state(hass, entity_id) == 25.0
+
+    @pytest.mark.parametrize(("devtype", "io_key"), PLAIN_KEY_CASES)
     @pytest.mark.parametrize(
         ("io_data", "expected"),
         [
@@ -758,8 +844,6 @@ class TestAirPurifierVField:
             ({"type": 0x08, "val": 0xFFF6}, -1.0),
             # 〔附录〕p86 与 p88：(type & 0x7e) == 0x2 为 Float32，val 按 IEEE754 解码
             ({"type": 0x02, "val": 0x41C80000}, 25.0),
-            # 〔附录〕p88：type 0x1E 为异常数据，伪代码此时 IO.v = IO_VAL
-            ({"type": 0x1E, "val": 3000}, 3000.0),
             # 〔附录〕p87：缺 type 无法换算，取 val
             ({"val": 235}, 235.0),
             # 〔推论〕v 存在但不是数值时按 v 不存在处理
@@ -774,7 +858,6 @@ class TestAirPurifierVField:
             "type-0x04-precision-1",
             "signed-16-bit",
             "ieee754-float32",
-            "invalid-type-uses-val",
             "no-type-uses-val",
             "bad-v-uses-val",
         ],
@@ -803,8 +886,24 @@ class TestAirPurifierVField:
     @pytest.mark.parametrize(("devtype", "io_key"), V_KEY_CASES, ids=V_IDS)
     @pytest.mark.parametrize(
         "io_data",
-        [{"type": 0}, {"type": 0x1E}, {"v": None}, {"v": "bad"}],
-        ids=["no-v-no-val", "invalid-type-no-val", "none-v", "bad-v-no-val"],
+        [
+            {"type": 0},
+            {"v": None},
+            {"v": "bad"},
+            {"type": 0x1E, "val": 3000},
+            {"type": 0x1F, "val": 3000},
+            {"type": 0x9E, "val": 3000},
+            {"type": 0x9F, "val": 3000},
+        ],
+        ids=[
+            "no-v-no-val",
+            "none-v",
+            "bad-v-no-val",
+            "invalid-0x1e",
+            "invalid-0x1f",
+            "invalid-0x9e",
+            "invalid-0x9f",
+        ],
     )
     async def test_v4_without_v_and_val_is_unknown(
         self,
@@ -814,10 +913,10 @@ class TestAirPurifierVField:
         io_key: str,
         io_data: dict[str, Any],
     ):
-        """V4 缺 v 也缺 val（含 type 0x1E 异常数据、v 为 None 或非数值）：换算不出
-        也无 val 可取 → unknown，不当作 0。
+        """V4 没有可用的 v 也没有可用的 val → unknown，不当作 0。
 
-        〔附录〕3.5.1：type 0x1E 为无效数据，用来表示异常；先推送 v 50 使状态为 50。
+        〔附录〕p86：type 的 bit6-1 为 001111 是无效数据，VAL 长度为 0，数据里带 val
+        也不取；先推送 v 50 使状态为 50。
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
@@ -837,14 +936,17 @@ class TestAirPurifierVField:
         devtype: str,
         io_key: str,
     ):
-        """V5 全局刷新：hub 整表替换，先 {v 42} → 42；再去掉 v → 按附录由 val 换算
-        得 3000.0。装载时交给 hub 的设备列表（夹具对象）不变（v 仍为工厂值）。
+        """V5 全局刷新：hub 整表替换，先 {v 42} → 42；再去掉 v → 按设备表
+        由 val 换算。装载时交给 hub 的设备列表（夹具对象）不变（v 仍为工厂值）。
 
-        〔附录〕3.5.1。
+        〔基线〕p49 的 val 含义。
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
         factory_v = device["data"][io_key]["v"]
+        device_class = next(
+            case[2] for case in V_CASES if case[:2] == (devtype, io_key)
+        )
 
         await _global_refresh_with_replaced_table(
             hass,
@@ -856,7 +958,7 @@ class TestAirPurifierVField:
         await _global_refresh_with_replaced_table(
             hass, entry, _set_ios(devtype, {io_key: {"type": 0, "val": 3000}})
         )
-        assert _float_state(hass, entity_id) == 3000.0
+        assert _float_state(hass, entity_id) == 3000 / V_DIVISORS.get(device_class, 1)
         assert device["data"][io_key]["v"] == factory_v
 
 

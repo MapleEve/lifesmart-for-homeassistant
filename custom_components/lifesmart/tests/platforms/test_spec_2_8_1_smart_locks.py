@@ -491,20 +491,31 @@ class TestSmartLockEvtlo:
 
         assert _state(hass, entity_id).state == expected_state
 
-    async def test_l3_empty_io_is_locked(
-        self, hass: HomeAssistant, device: dict[str, Any]
+    @pytest.mark.parametrize(
+        "io_data",
+        [
+            {},
+            {"type": "bad", "val": 0},
+            {"type": 0x1E, "val": 0},
+            {"type": 0x1F, "val": 0},
+        ],
+        ids=["empty", "bad-type", "invalid-0x1e", "invalid-0x1f"],
+    )
+    async def test_l3_without_usable_type_is_unknown(
+        self, hass: HomeAssistant, device: dict[str, Any], io_data: dict[str, Any]
     ):
-        """L3 逐实体信号 EVTLO {}：没有 type 时按 0 处理 → locked，不是 unknown。
+        """L3 逐实体信号 EVTLO 没有可用的 type → unknown，不能显示成已上锁。
 
-        〔推论〕缺省 type 为 0；先推送 type 1 使状态为 unlocked。
+        〔基线〕p50 开关只由 type%2 决定，p86 type 的 bit6-1 为 001111 是无效数据；
+        〔推论〕没有 type 时无从判断。先推送 type 1 使状态为 unlocked。
         """
         entity_id = _entity_id(hass, LOCK_DOMAIN, device, "EVTLO")
         await _push_entity_update(hass, device, "EVTLO", {"type": 1, "val": 0})
         assert _state(hass, entity_id).state == LockState.UNLOCKED
 
-        await _push_entity_update(hass, device, "EVTLO", {})
+        await _push_entity_update(hass, device, "EVTLO", io_data)
 
-        assert _state(hass, entity_id).state == LockState.LOCKED
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
 
     async def test_l4_global_refresh_reads_replaced_hub_table(
         self, hass: HomeAssistant, entry: ConfigEntry, device: dict[str, Any]

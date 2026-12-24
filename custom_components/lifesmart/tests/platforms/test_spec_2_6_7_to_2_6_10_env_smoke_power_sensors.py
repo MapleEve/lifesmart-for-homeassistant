@@ -18,15 +18,13 @@ SL_P_A 与 SL_SC_CA 在 p41，SL_SC_CA 的 P5 在 p42）、附录 3.1（p81 名�
 - 状态解析覆盖三条路径：初始装载、逐实体推送信号 push_signal、全局刷新；
 - 全局刷新一律模拟 hub 整表替换：hub.get_devices 返回深拷贝后改目标 IO 的新列表，
   装载时交给 hub 的设备列表（夹具对象）保持不动；
-- 带实际值 v 的 sensor（v_field）按附录 3.5.1：有 v 取 v（0 也算存在），缺 v 由 type、
-  val 换算，换算不出取 val；精度位看 (type & 0x78) == 0x08，val 大于 0x7FFF 按 16 位
-  有符号数处理；
+- 带实际值 v 的 sensor 有 v 取 v（0 也算存在）。没有 v 时：温湿度的 val 除以 10、TVOC
+  的 val 除以 1000（设备表写明，不看 type）；电量为 unknown（val 是原始电压）；CO2 按
+  附录 3.5.1 由 type、val 换算，换算不出取 val；
 - 数值型直取 val 的 sensor（direct_value）只接受有限数值，字符串、bool、None 与缺失
   一律 unknown；
 - 本文件四个型号的实体全是只读的 binary_sensor 与 sensor，没有下发命令；
-- 〔推论〕SL_SC_CA 的 P3 在 PDF p41 与 SL_SC_CQ 的 P3 同样写「val 值表示 CO2 浓度值，
-  v 值表示实际值」，本集成对 SL_SC_CA 的 P3 用 co2_scaled 处理器（缺 v 时 val 小于 10
-  乘 100、否则乘 10），与 SL_SC_CQ 的 v_field 不同；本文件只按现有配置断言，不裁定。
+- SL_SC_CA 的 P3（p41）与 SL_SC_CQ 的 P3（p40）写法相同，val 就是 ppm，没有倍率。
 """
 
 from __future__ import annotations
@@ -120,6 +118,24 @@ V_IDS = [
     "sl-sc-ca-p2",
     "sl-sc-ca-p4",
 ]
+
+# 各设备类对应的处理器。〔基线〕p40-41：温湿度 val 是实际值乘 10，TVOC 是乘 1000，
+# 电量的 val 是原始电压、只有 v 是百分比。
+V_PROCESSORS = {
+    "temperature": "val_div_10",
+    "humidity": "val_div_10",
+    "volatile_organic_compounds": "val_div_1000",
+    "battery": "battery_percentage",
+    "carbon_dioxide": "v_field",
+}
+PLAIN_KEY_CASES = [case[:2] for case in V_CASES if case[2] == "carbon_dioxide"]
+# 没有 v 时 val 要除以的倍数 (devtype, IO 键, 倍数)。
+V_DIVISORS = {"temperature": 10, "humidity": 10, "volatile_organic_compounds": 1000}
+SCALED_CASES = [
+    (case[0], case[1], V_DIVISORS[case[2]]) for case in V_CASES if case[2] in V_DIVISORS
+]
+SCALED_IDS = [f"{case[0]}-{case[1]}".lower() for case in SCALED_CASES]
+BATTERY_KEY_CASES = [case[:2] for case in V_CASES if case[2] == "battery"]
 
 # 数值型直取 val 的 sensor (devtype, IO 键, 设备类, 单位, 工厂 val)。〔基线〕p40 P6 与
 # p42 P5 为 USB 供电电压原始值，p40 EPA 为平均功率；设备类、单位与状态类〔配置〕。
@@ -333,8 +349,8 @@ class TestEnvSmokePowerDeviceLevel:
 
 @pytest.mark.usefixtures("setup_integration_sensors_2_6_7_to_2_7")
 class TestEnvSmokePowerVField:
-    """带实际值 v 的 sensor：有 v 取 v（含 0），缺 v 按附录 3.5.1 由 type、val
-    换算，换算不出取 val，v 与 val 都没有则为 unknown。"""
+    """带实际值 v 的 sensor：有 v 取 v（含 0）；没有 v 时温湿度与 TVOC 按设备表的倍数
+    换算，CO2 按附录 3.5.1 换算，电量为 unknown。"""
 
     @pytest.mark.parametrize(
         ("devtype", "io_key", "device_class", "unit", "factory_v"),
@@ -352,7 +368,7 @@ class TestEnvSmokePowerVField:
         factory_v: float,
     ):
         """V1 实体描述：key 为 IO 键、device_class、单位、state_class
-        measurement、处理器 v_field；初始值取工厂 v。
+        measurement、处理器与 PDF 的 val 含义一致；初始值取工厂 v。
 
         〔基线〕pp.40-41 v 为实际值；设备类、单位与状态类〔配置〕。
         """
@@ -366,7 +382,7 @@ class TestEnvSmokePowerVField:
         assert description.device_class == device_class
         assert description.native_unit_of_measurement == unit
         assert description.state_class == "measurement"
-        assert description.ios[io_key].processor_type == "v_field"
+        assert description.ios[io_key].processor_type == V_PROCESSORS[device_class]
         assert _float_state(hass, entity_id) == factory_v
         assert attributes.get(ATTR_UNIT_OF_MEASUREMENT) == unit
         assert attributes.get("device_class") == device_class
@@ -399,7 +415,112 @@ class TestEnvSmokePowerVField:
 
         assert _float_state(hass, entity_id) == v
 
-    @pytest.mark.parametrize(("devtype", "io_key"), V_KEY_CASES, ids=V_IDS)
+    @pytest.mark.parametrize(
+        ("devtype", "io_key", "divisor"), SCALED_CASES, ids=SCALED_IDS
+    )
+    @pytest.mark.parametrize(
+        ("io_data", "scaled_val"),
+        [
+            ({"type": 0, "val": 3000}, 3000),
+            # 实机样本：温湿度的 type 是 95，附录算法对它不缩放
+            ({"type": 95, "val": 197}, 197),
+            ({"type": 136, "val": 250}, 250),
+            # 倍数只看设备表，不看 type 的精度位
+            ({"type": 0x0A, "val": 2350}, 2350),
+            # 〔附录〕p88：val 大于 0x7FFF 先减 0x10000
+            ({"type": 95, "val": 65486}, -50),
+            ({"val": 235}, 235),
+            # 〔推论〕v 存在但不是数值时按 v 不存在处理
+            ({"type": 0, "val": 3000, "v": "bad"}, 3000),
+        ],
+        ids=[
+            "type-0",
+            "type-95-live",
+            "type-136",
+            "type-0x0a",
+            "signed-16-bit",
+            "no-type",
+            "bad-v",
+        ],
+    )
+    async def test_v3_without_v_divides_by_table_scale(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        devtype: str,
+        io_key: str,
+        divisor: int,
+        io_data: dict[str, Any],
+        scaled_val: int,
+    ):
+        """V3 逐实体信号：没有 v 时 val 除以设备表写明的倍数，与 type 无关。
+
+        〔基线〕p40-41：温湿度的 val 是实际值乘 10，TVOC 是乘 1000；〔附录〕p88 负数按 16 位补码。
+        """
+        device = _find_device(devices, devtype)
+        entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
+
+        await _push_entity_update(hass, device, io_key, io_data)
+
+        assert _float_state(hass, entity_id) == pytest.approx(scaled_val / divisor)
+
+    @pytest.mark.parametrize(
+        ("devtype", "io_key", "divisor"), SCALED_CASES, ids=SCALED_IDS
+    )
+    async def test_v3_without_v_float32_type_decodes_ieee754(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        devtype: str,
+        io_key: str,
+        divisor: int,
+    ):
+        """V3b type 是 Float32 时 val 是位布局而不是放大后的整数，按 IEEE 754 解码。
+
+        〔附录〕p84：(type & 0x7e) == 0x2 的 val 才是浮点类型数据。
+        """
+        device = _find_device(devices, devtype)
+        entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
+
+        await _push_entity_update(
+            hass, device, io_key, {"type": 0x02, "val": 0x41C80000}
+        )
+
+        assert _float_state(hass, entity_id) == 25.0
+
+    @pytest.mark.parametrize(("devtype", "io_key"), BATTERY_KEY_CASES)
+    @pytest.mark.parametrize(
+        "io_data",
+        [
+            {"type": 0, "val": 3000},
+            {"type": 1, "val": 3000},
+            {"type": 11, "val": 300},
+            {"type": 136, "val": 250},
+            {"val": 95},
+            {"type": 0, "val": 3000, "v": "bad"},
+        ],
+        ids=["type-0", "type-1", "type-11", "type-136", "no-type", "bad-v"],
+    )
+    async def test_v3_battery_without_v_is_unknown(
+        self,
+        hass: HomeAssistant,
+        devices: list[dict[str, Any]],
+        devtype: str,
+        io_key: str,
+        io_data: dict[str, Any],
+    ):
+        """V3 逐实体信号：没有可用的 v 时电量未知，不把 val 当百分比。
+
+        〔基线〕p40-41：val 是原始电压值，v 才是剩余电量百分比，没有换算公式。
+        """
+        device = _find_device(devices, devtype)
+        entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
+
+        await _push_entity_update(hass, device, io_key, io_data)
+
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
+
+    @pytest.mark.parametrize(("devtype", "io_key"), PLAIN_KEY_CASES)
     @pytest.mark.parametrize(
         ("io_data", "expected"),
         [
@@ -418,8 +539,6 @@ class TestEnvSmokePowerVField:
             ({"type": 0x08, "val": 0xFFF6}, -1.0),
             # 〔附录〕p86 与 p88：(type & 0x7e) == 0x2 为 Float32，val 按 IEEE754 解码
             ({"type": 0x02, "val": 0x41C80000}, 25.0),
-            # 〔附录〕p88：type 0x1E 为异常数据，伪代码此时 IO.v = IO_VAL
-            ({"type": 0x1E, "val": 3000}, 3000.0),
             # 〔附录〕p87：缺 type 无法换算，取 val
             ({"val": 235}, 235.0),
             # 〔推论〕v 存在但不是数值时按 v 不存在处理
@@ -434,7 +553,6 @@ class TestEnvSmokePowerVField:
             "type-0x04-precision-1",
             "signed-16-bit",
             "ieee754-float32",
-            "invalid-type-uses-val",
             "no-type-uses-val",
             "bad-v-uses-val",
         ],
@@ -463,8 +581,24 @@ class TestEnvSmokePowerVField:
     @pytest.mark.parametrize(("devtype", "io_key"), V_KEY_CASES, ids=V_IDS)
     @pytest.mark.parametrize(
         "io_data",
-        [{"type": 0}, {"type": 0x1E}, {"v": None}, {"v": "bad"}],
-        ids=["no-v-no-val", "invalid-type-no-val", "none-v", "bad-v-no-val"],
+        [
+            {"type": 0},
+            {"v": None},
+            {"v": "bad"},
+            {"type": 0x1E, "val": 3000},
+            {"type": 0x1F, "val": 3000},
+            {"type": 0x9E, "val": 3000},
+            {"type": 0x9F, "val": 3000},
+        ],
+        ids=[
+            "no-v-no-val",
+            "none-v",
+            "bad-v-no-val",
+            "invalid-0x1e",
+            "invalid-0x1f",
+            "invalid-0x9e",
+            "invalid-0x9f",
+        ],
     )
     async def test_v4_without_v_and_val_is_unknown(
         self,
@@ -474,10 +608,10 @@ class TestEnvSmokePowerVField:
         io_key: str,
         io_data: dict[str, Any],
     ):
-        """V4 缺 v 也缺 val（含 type 0x1E 异常数据、v 为 None 或非数值）：换算不出
-        也无 val 可取 → unknown，不当作 0。
+        """V4 没有可用的 v 也没有可用的 val → unknown，不当作 0。
 
-        〔附录〕3.5.1：type 0x1E 为无效数据，用来表示异常；先推送 v 50 使状态为 50。
+        〔附录〕p86：type 的 bit6-1 为 001111 是无效数据，VAL 长度为 0，数据里带 val
+        也不取；先推送 v 50 使状态为 50。
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
@@ -497,14 +631,17 @@ class TestEnvSmokePowerVField:
         devtype: str,
         io_key: str,
     ):
-        """V5 全局刷新：hub 整表替换，先 {v 42} → 42；再去掉 v → 按附录由 val 换算
-        得 3000.0。装载时交给 hub 的设备列表（夹具对象）不变（v 仍为工厂值）。
+        """V5 全局刷新：hub 整表替换，先 {v 42} → 42；再去掉 v → 按设备表
+        由 val 换算，电量为 unknown。装载时交给 hub 的设备列表（夹具对象）不变（v 仍为工厂值）。
 
-        〔附录〕3.5.1。
+        〔基线〕p40-41 的 val 含义。
         """
         device = _find_device(devices, devtype)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, io_key)
         factory_v = device["data"][io_key]["v"]
+        device_class = next(
+            case[2] for case in V_CASES if case[:2] == (devtype, io_key)
+        )
 
         await _global_refresh_with_replaced_table(
             hass,
@@ -516,24 +653,29 @@ class TestEnvSmokePowerVField:
         await _global_refresh_with_replaced_table(
             hass, entry, _set_ios(devtype, {io_key: {"type": 0, "val": 3000}})
         )
-        assert _float_state(hass, entity_id) == 3000.0
+        if device_class == "battery":
+            assert _state(hass, entity_id).state == STATE_UNKNOWN
+        else:
+            assert _float_state(hass, entity_id) == 3000 / V_DIVISORS.get(
+                device_class, 1
+            )
         assert device["data"][io_key]["v"] == factory_v
 
 
 # ============================================================================
-# === sensor SL_SC_CA P3：CO2 浓度（co2_scaled） ===
+# === sensor SL_SC_CA P3：CO2 浓度 ===
 # ============================================================================
 
 
 @pytest.mark.usefixtures("setup_integration_sensors_2_6_7_to_2_7")
-class TestCo2Scaled:
-    """SL_SC_CA 的 P3：有 v 取 v；缺 v 时 val 小于 10 乘 100、否则乘 10。"""
+class TestCo2SensorCa:
+    """SL_SC_CA 的 P3：有 v 取 v；没有 v 时 val 就是 ppm。"""
 
     async def test_c1_description_and_initial_value(
         self, hass: HomeAssistant, devices: list[dict[str, Any]]
     ):
         """C1 实体描述：key P3、device_class carbon_dioxide、单位 ppm、state_class
-        measurement、处理器 co2_scaled；初始：工厂 v 800 → 800。
+        measurement、处理器 v_field；初始：工厂 v 800 → 800。
 
         〔基线〕p41 val 为 CO2 浓度值，v 为实际值（单位 ppm）；处理器、设备类、单位与
         状态类〔配置〕。
@@ -548,7 +690,7 @@ class TestCo2Scaled:
         assert description.device_class == "carbon_dioxide"
         assert description.native_unit_of_measurement == "ppm"
         assert description.state_class == "measurement"
-        assert description.ios["P3"].processor_type == "co2_scaled"
+        assert description.ios["P3"].processor_type == "v_field"
         assert _float_state(hass, entity_id) == 800
         assert attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "ppm"
         assert attributes.get("device_class") == "carbon_dioxide"
@@ -572,36 +714,34 @@ class TestCo2Scaled:
         assert _float_state(hass, entity_id) == v
 
     @pytest.mark.parametrize(
-        ("val", "expected"),
-        [(0, 0.0), (9, 900.0), (10, 100.0), (80, 800.0)],
-        ids=["val-0", "val-9", "val-10", "val-80"],
+        "val",
+        [0, 9, 80, 800, 1200],
+        ids=["val-0", "val-9", "val-80", "val-800", "val-1200"],
     )
-    async def test_c3_entity_update_without_v_scales_val(
+    async def test_c3_entity_update_without_v_uses_val_as_ppm(
         self,
         hass: HomeAssistant,
         devices: list[dict[str, Any]],
         val: int,
-        expected: float,
     ):
-        """C3 逐实体信号 P3 缺 v：val 小于 10 乘 100（0 → 0、9 → 900），val 大于等于
-        10 乘 10（10 → 100、80 → 800）。
+        """C3 逐实体信号 P3 没有 v：状态等于 val，不乘任何倍数。
 
-        先推送 v 500 使状态不同于期望。〔配置〕co2_scaled 处理器的换算规则，PDF 没有
-        给出缺 v 时的换算。
+        先推送 v 500 使状态不同于期望。〔基线〕p41 val 表示 CO2 浓度值，单位 ppm，分档
+        也直接用 val 判断。
         """
         device = _find_device(devices, CO2_DEVTYPE)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P3")
         await _push_entity_update(hass, device, "P3", {"v": 500})
         assert _float_state(hass, entity_id) == 500
 
-        await _push_entity_update(hass, device, "P3", {"val": val})
+        await _push_entity_update(hass, device, "P3", {"type": 0, "val": val})
 
-        assert _float_state(hass, entity_id) == expected
+        assert _float_state(hass, entity_id) == val
 
     @pytest.mark.parametrize(
         "io_data",
-        [{"v": "bad", "val": 80}, {}, {"val": "bad"}, {"val": None}],
-        ids=["bad-v-with-val", "empty", "bad-val", "none-val"],
+        [{}, {"val": "bad"}, {"val": None}, {"type": 0x1E, "val": 80}],
+        ids=["empty", "bad-val", "none-val", "invalid-type"],
     )
     async def test_c4_invalid_or_missing_is_unknown(
         self,
@@ -609,10 +749,10 @@ class TestCo2Scaled:
         devices: list[dict[str, Any]],
         io_data: dict[str, Any],
     ):
-        """C4 逐实体信号 P3 的 v 为非数值（即使带 val）、空数据、val 为非数值或
-        None：状态为 unknown，不当作 0，也不退回 val 换算。
+        """C4 逐实体信号 P3 为空数据、val 为非数值或 None、type 为无效数据：状态为
+        unknown，不当作 0。
 
-        〔推论〕缺值与非数值不伪造为 0；先推送 v 500 使状态为 500。
+        〔推论〕缺值与非数值不伪造为 0；〔附录〕p86 无效数据没有 val；先推送 v 500 使状态为 500。
         """
         device = _find_device(devices, CO2_DEVTYPE)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P3")
@@ -629,8 +769,8 @@ class TestCo2Scaled:
         entry: ConfigEntry,
         devices: list[dict[str, Any]],
     ):
-        """C5 全局刷新：hub 整表替换，先 {v 450} → 450；再去掉 v 只留 val 80 → 800。
-        装载时交给 hub 的设备列表（夹具对象）不变（v 仍为 800）。〔配置〕co2_scaled。"""
+        """C5 全局刷新：hub 整表替换，先 {v 450} → 450；再去掉 v 只留 val 650 → 650。
+        装载时交给 hub 的设备列表（夹具对象）不变（v 仍为 800）。〔基线〕p41。"""
         device = _find_device(devices, CO2_DEVTYPE)
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P3")
 
@@ -640,9 +780,9 @@ class TestCo2Scaled:
         assert _float_state(hass, entity_id) == 450
 
         await _global_refresh_with_replaced_table(
-            hass, entry, _set_ios(CO2_DEVTYPE, {"P3": {"val": 80}})
+            hass, entry, _set_ios(CO2_DEVTYPE, {"P3": {"type": 0, "val": 650}})
         )
-        assert _float_state(hass, entity_id) == 800
+        assert _float_state(hass, entity_id) == 650
         assert device["data"]["P3"]["v"] == 800
 
 
