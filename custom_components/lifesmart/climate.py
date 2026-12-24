@@ -18,7 +18,7 @@
 作者: @MapleEve
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
@@ -47,13 +47,16 @@ from .core.const import (
     CMD_TYPE_ON,
     DEVICE_DATA_KEY,
     DOMAIN,
-    IO_TYPE_EXCEPTION,
     IO_TYPE_FLOAT_MASK,
     IO_TYPE_FLOAT_VALUE,
     IO_TYPE_PRECISION_BASE,
     IO_TYPE_PRECISION_MASK,
 )
-from .core.data.conversion import get_io_friendly_val_spec
+from .core.data.conversion import (
+    get_io_friendly_val_spec,
+    is_invalid_io_type,
+    normalize_io_type,
+)
 from .core.hub import LifeSmartConfigEntry
 from .core.log_redaction import get_logger
 from .core.platform.platform_detection import get_device_platform_mapping
@@ -470,6 +473,21 @@ def _to_float(value: Any) -> float | None:
         return None
 
 
+def _normalized_io(io: Mapping[str, Any]) -> dict[str, Any]:
+    """复制 IO 数据；可解析的字符串 type 归一为整数。"""
+    normalized = dict(io)
+    io_type = normalize_io_type(normalized.get("type"))
+    if io_type is not None:
+        normalized["type"] = io_type
+    return normalized
+
+
+def _is_invalid_io(raw: Mapping[str, Any] | None) -> bool:
+    """IO 的 type 是否为无效数据（规格书第 86 页）。"""
+    io_type = io_int(raw, "type")
+    return io_type is not None and is_invalid_io_type(io_type)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: LifeSmartConfigEntry,
@@ -529,7 +547,7 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
         data = device.get(DEVICE_DATA_KEY, {})
         self._assumed_types.clear()
         self._io_data = {
-            io_key: dict(data[io_key])
+            io_key: _normalized_io(data[io_key])
             for io_key in self.entity_description.ios
             if io_key in data
         }
@@ -537,7 +555,7 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
 
     def _update_from_push(self, io_key: str, io: dict[str, Any]) -> None:
         self._assumed_types.discard(io_key)
-        self._io_data[io_key] = dict(io)
+        self._io_data[io_key] = _normalized_io(io)
         self._recompute_state()
 
     @staticmethod
@@ -550,13 +568,14 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
         raw_val = raw.get("val")
         if raw_val is None:
             return None
-        raw_type = raw.get("type")
+        raw_type = normalize_io_type(raw.get("type"))
+        if raw_type is not None and is_invalid_io_type(raw_type):
+            return None
         if (
-            _is_int(raw_type)
+            raw_type is not None
             and _is_int(raw_val)
             and (
-                raw_type == IO_TYPE_EXCEPTION
-                or raw_type & IO_TYPE_FLOAT_MASK == IO_TYPE_FLOAT_VALUE
+                raw_type & IO_TYPE_FLOAT_MASK == IO_TYPE_FLOAT_VALUE
                 or raw_type & IO_TYPE_PRECISION_MASK == IO_TYPE_PRECISION_BASE
             )
         ):
@@ -586,10 +605,15 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
             return FAN_AUTO if raw_val == _FAN_VAL_AUTO else None
         return FAN_HIGH
 
+    def _usable_io(self, io_key: str | None) -> dict[str, Any] | None:
+        """该 IO 的当前数据；无效数据的 val 与开关位都没有意义，按没有数据处理。"""
+        raw = self._io_data.get(io_key)
+        return None if _is_invalid_io(raw) else raw
+
     def _apply_cfg_gating(self) -> None:
         """按 CFG IO 的位段限定可选模式、预设与风速；无法判定时放开描述里的全部表。"""
         desc = self.entity_description
-        raw_cfg = io_int(self._io_data.get(desc.cfg_io), "val") if desc.cfg_io else None
+        raw_cfg = io_int(self._usable_io(desc.cfg_io), "val") if desc.cfg_io else None
         cfg = (
             None
             if raw_cfg is None
@@ -641,12 +665,12 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
 
     def _current_code(self, io_key: str | None, shift: int, mask: int) -> int | None:
         """IO 当前 val 的位段；IO 或 val 未知时为 None。"""
-        raw_val = io_int(self._io_data.get(io_key), "val")
+        raw_val = io_int(self._usable_io(io_key), "val")
         return None if raw_val is None else read_bits(raw_val, shift, mask)
 
     def _read_hvac_mode(self) -> HVACMode | None:
         desc = self.entity_description
-        raw_type = io_int(self._io_data.get(desc.power_io), "type")
+        raw_type = io_int(self._usable_io(desc.power_io), "type")
         if raw_type is None:
             return None
         if not raw_type & 1:
@@ -700,7 +724,7 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
 
     def _reported_io(self, io_key: str) -> dict[str, Any]:
         """该 IO 的当前数据；本地推定的 type 不算设备上报值，去掉后返回。"""
-        raw = dict(self._io_data.get(io_key) or {})
+        raw = dict(self._usable_io(io_key) or {})
         if io_key in self._assumed_types:
             raw.pop("type", None)
         return raw
@@ -709,6 +733,10 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
         """开关机命令成功后更新电源 IO：只改 type 最低位，val 不动。"""
         power_io = self.entity_description.power_io
         power = self._io_data.setdefault(power_io, {})
+        if _is_invalid_io(power):
+            # 无效数据带来的 val 一并丢弃，避免被当成当前模式
+            del power["type"]
+            power.pop("val", None)
         reported = io_int(power, "type")
         if reported is None:
             self._assumed_types.add(power_io)
@@ -747,15 +775,16 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
         code: int,
         *,
         power_on: bool = False,
-        record: bool = True,
-    ) -> None:
+        applies: Callable[[], bool] | None = None,
+    ) -> bool:
         """把 code 写入 IO 的位段（掩码为 0 时写整个 val），power_on 时先开机。
 
         type 与 val 的检查都在第一条命令之前，未知时一条都不发。电源与配置在同一
         IO 且已经开机时只发配置；关机时开机命令使 type 最低位变为 1，配置随之用
         新的 type。每条命令成功后只更新它自己改变的内容，调用结束时（含后一条失败）
-        一次写出状态，中途不把原来的模式当成新状态发布。record 为 False 时只下发，
-        不把 code 记入本地状态（设备不会采用该值）。
+        一次写出状态，中途不把原来的模式当成新状态发布。applies 在命令发出后才判定，
+        返回 False 时只下发，不把 code 记入本地状态（设备不会采用该值）。返回值为该
+        判定结果。
         """
         desc = self.entity_description
         power_io = desc.power_io
@@ -778,13 +807,14 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
                         # 开机改变了同一 IO 的 type，配置须带上新的最低位
                         cmd_type |= 1
                 await self._async_send(io_key, command, val, cmd_type=cmd_type)
-                if not record:
-                    return
+                if applies is not None and not applies():
+                    return False
                 target = self._io_data.setdefault(io_key, {})
                 target["val"] = val
                 target.pop("v", None)
                 if io_key not in changed:
                     changed.append(io_key)
+                return True
             finally:
                 if changed:
                     self._commit(*changed)
@@ -860,19 +890,19 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
             or desc.fan_command is None
         ):
             raise self._not_supported("set_fan_mode")
-        # 规格书第 55 页：非手动模式下设备不采用风速，命令照发但不更新状态
-        applies = (
-            desc.fan_requires_preset is None
-            or self._attr_preset_mode == desc.fan_requires_preset
-        )
-        await self._async_write_code(
+        # 规格书第 55 页：非手动模式下设备不采用风速，命令照发但不更新状态。命令
+        # 发出后再判定，同时下发的切到手动模式的命令此时已经生效
+        applied = await self._async_write_code(
             desc.fan_io,
             desc.fan_command,
             (desc.fan_bit_shift, desc.fan_bit_mask),
             self._active_reverse_fan_mode_map[fan_mode],
-            record=applies,
+            applies=lambda: (
+                desc.fan_requires_preset is None
+                or self._attr_preset_mode == desc.fan_requires_preset
+            ),
         )
-        if not applies and not self._fan_ignored_warned:
+        if not applied and not self._fan_ignored_warned:
             self._fan_ignored_warned = True
             _LOGGER.warning(
                 "%s 的风速只在 %s 模式下生效，当前模式为 %s：命令已下发，设备不会采用",

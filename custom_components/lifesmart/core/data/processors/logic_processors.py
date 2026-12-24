@@ -445,29 +445,6 @@ class VFieldProcessor(DirectProcessor):
         return "v_field"
 
 
-class CO2ScaledProcessor(DirectProcessor):
-    """CO2 processor using final ``v`` first and scaled raw ``val`` fallback."""
-
-    use_raw_data = True
-
-    def process_value(self, raw_value: Any, type_value: int = 0) -> float | None:
-        if not isinstance(raw_value, dict):
-            return None
-        if raw_value.get("v") is not None:
-            try:
-                return float(raw_value.get("v"))
-            except (TypeError, ValueError):
-                return None
-        try:
-            value = float(raw_value.get("val"))
-        except (TypeError, ValueError):
-            return None
-        return value * 100 if value < 10 else value * 10
-
-    def get_processor_type(self) -> str:
-        return "co2_scaled"
-
-
 # ================= 专用业务逻辑处理器 =================
 
 
@@ -764,7 +741,6 @@ class ProcessorRegistry:
             FriendlyValueProcessor(),
             IEEE754OrFriendlyProcessor(),
             VFieldProcessor(),
-            CO2ScaledProcessor(),
             # 专用业务逻辑处理器
             LockEventProcessor(),
             EVTLOProcessor(),  # 新增EVTLO处理器

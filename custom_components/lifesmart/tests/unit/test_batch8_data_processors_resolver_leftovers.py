@@ -215,20 +215,6 @@ def test_native_scalar_processor_types_cover_success_and_invalid_inputs():
     assert logic.process_io_data(ieee, {"val": 0x7FC00000}) is None
     assert logic.process_io_data(ieee, {"val": 0x7F800000}) is None
 
-    assert (
-        logic.process_io_data({"processor_type": "co2_scaled"}, {"v": 800, "val": 80})
-        == 800
-    )
-    assert logic.process_io_data({"processor_type": "co2_scaled"}, {"val": 80}) == 800
-    assert logic.process_io_data({"processor_type": "co2_scaled"}, {"val": 5}) == 500
-    assert (
-        logic.process_io_data({"processor_type": "co2_scaled"}, {"v": "bad", "val": 80})
-        is None
-    )
-    assert (
-        logic.process_io_data({"processor_type": "co2_scaled"}, {"val": "bad"}) is None
-    )
-
 
 def test_io_attribute_generators_and_light_state(monkeypatch):
     registry = io_mod.get_attribute_generator_registry()

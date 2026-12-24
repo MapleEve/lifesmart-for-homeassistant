@@ -217,6 +217,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
             "sensor": {
                 "P4": {
                     **_temperature_io("temperature"),
+                    "processor_type": "val_div_10",
                     "device_class": "temperature",
                     "state_class": "measurement",
                 },

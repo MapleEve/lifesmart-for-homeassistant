@@ -48,13 +48,10 @@ p76（P7、P9 选项说明）、附录 3.5.1（p86-88）。
   section_2_14_4 的阀门 IO 与 SL_NATURE（section_2_14_1 的 _valve_io）一样按
   type 最低位取开关；
 - sensor.P4（section_2_14_4）声明 state_class 为 measurement，进入长期统计；
-  sensor.P4 走 v_field（缺 v 时按附录 3.5.1 换算，conversion.py:91-129、:354-361，
-  type 为 0x08 时精度为 10，val 大于 0x7FFF 按有符号 16 位取负）；climate 的当前温度走
-  climate.py 的 _read_temperature，type 为温度类时同样经 conversion.py 的换算，缺 type 时 val 除以
-  10；两者对同一份 P4 数据：type 为 0x08、val 为 0xFFE7 时同为 -2.5。
-
-PM 缺口（本文件按生产现状断言，不改生产）：
-- 缺 type 时 sensor.P4 显示原始 val（235）而 climate 为 23.5。
+  sensor.P4 走 val_div_10（p75：有 v 取 v，缺 v 时 val 除以 10，val 大于 0x7FFF 按有符号
+  16 位取负，无效数据为 unknown）；climate 的当前温度走 climate.py 的
+  _read_temperature；两者对同一份 P4 数据一致：val 0xFFE7 时同为 -2.5，缺 type 时
+  val 235 同为 23.5。
 """
 
 from __future__ import annotations
@@ -218,8 +215,8 @@ TEMP_CASES = [
 TEMP_IDS = ["v-and-val", "v-wins-over-val", "val-only", "v-zero", "val-negative"]
 
 # sensor.P4 的 (IO 数据, sensor 期望值, 同一份数据下 climate 当前温度)。〔基线〕p75 P4
-# 写明 type==0x08；〔附录〕缺 v 时精度为 10，val 大于 0x7FFF 取负。缺 type 时 sensor
-# 与 climate 不一致（PM 缺口，见模块说明）。
+# 写明 type==0x08；〔附录〕缺 v 时精度为 10，val 大于 0x7FFF 取负。缺 type 时两者
+# 同样除以 10（p75）。
 P4_CASES = [
     ({"type": 0x08, "v": 19.9, "val": 199}, 19.9, 19.9),
     ({"type": 0x08, "v": 19.9, "val": 999}, 19.9, 19.9),
@@ -227,7 +224,7 @@ P4_CASES = [
     ({"type": 0x08, "val": 186}, 18.6, 18.6),
     ({"type": 0x08, "val": 0}, 0.0, 0.0),
     ({"type": 0x08, "val": 0xFFE7}, -2.5, -2.5),
-    ({"val": 235}, 235.0, 23.5),
+    ({"val": 235}, 23.5, 23.5),
 ]
 P4_IDS = [
     "v-and-val",
@@ -236,7 +233,7 @@ P4_IDS = [
     "type-0x08-val-only",
     "type-0x08-val-zero",
     "type-0x08-negative",
-    "no-type-raw-val",
+    "no-type-val-div-10",
 ]
 # 无法得到温度的 P4。〔推论〕无效值不伪造为 0。
 BAD_P4_IOS = [{}, {"val": "bad"}, {"type": 0x08, "val": "bad"}]
@@ -280,7 +277,7 @@ BINARY_IDS = [
     "type-0x80-val-1-off",
     "type-0x81-val-0-on",
 ]
-# 取不到 type 的 P2、P3。〔配置〕没有 type 时按 0 取最低位，状态为 off。
+# 取不到 type 的 P2、P3。开关位在 type 里（PDF p86），没有 type 时状态未知。
 BAD_BINARY_IOS = [{}, {"val": 1}]
 BAD_BINARY_IDS = ["empty", "val-only"]
 
@@ -739,7 +736,7 @@ class TestDeviceLevel:
     async def test_g4_sensor_p4_description_and_initial_state(
         self, hass: HomeAssistant, device: dict[str, Any]
     ):
-        """G4 sensor P4（当前温度）：key P4、处理器 v_field、device_class
+        """G4 sensor P4（当前温度）：key P4、处理器 val_div_10、device_class
         temperature、单位 °C、state_class measurement；初始：工厂 v 为 23.5 → 23.5。
 
         〔基线〕p75 P4 的 v 为温度值；设备类、单位与状态类（section_2_14_4，
@@ -750,7 +747,7 @@ class TestDeviceLevel:
         attributes = _state(hass, entity_id).attributes
 
         assert description.key == "P4"
-        assert description.ios["P4"].processor_type == "v_field"
+        assert description.ios["P4"].processor_type == "val_div_10"
         assert description.device_class == "temperature"
         assert description.native_unit_of_measurement == "°C"
         assert description.state_class == "measurement"
@@ -1309,14 +1306,9 @@ class TestSharedSensors:
         climate_expected: float,
     ):
         """S1 对 P4 的一次逐实体推送同时更新 sensor.P4 与 climate 的当前温度：有 v 取
-        v；type 为 0x08 缺 v 时两者按附录取 val 除以 10（186 → 18.6，0xFFE7 → -2.5，
-        val 大于 0x7FFF 取有符号 16 位）；缺 type 时 sensor 显示原始 val（235），
-        climate 的 val 除以 10（23.5）。
+        v；缺 v 时两者都取 val 除以 10（186 → 18.6，235 → 23.5，0xFFE7 → -2.5）。
 
-        PM 缺口：缺 type 时（sensor 235、climate 23.5）两个实体对同一份 P4 数据不一
-        致。〔基线〕p75 P4 写明 type==0x08，v 为温度值、val 为温度值乘 10；〔附录〕
-        3.5.1 精度与 0x7FFF 符号处理见 conversion.py:52-71、:126-129，climate 当前温度见
-        climate.py 的 _read_temperature。
+        〔基线〕p75 P4 写明 type==0x08，v 为温度值、val 为温度值乘 10。
         """
         sensor_id = _entity_id(hass, SENSOR_DOMAIN, device, "P4")
         climate_id = _climate_id(hass, device)
@@ -1469,17 +1461,17 @@ class TestValveBinarySensors:
 
     @pytest.mark.parametrize("io_key", ["P2", "P3"])
     @pytest.mark.parametrize("bad_io", BAD_BINARY_IOS, ids=BAD_BINARY_IDS)
-    async def test_v3_missing_type_reads_as_off_and_stays_available(
+    async def test_v3_missing_type_is_unknown_and_stays_available(
         self,
         hass: HomeAssistant,
         device: dict[str, Any],
         io_key: str,
         bad_io: dict[str, Any],
     ):
-        """V3 推送 {} 或只有 val 没有 type → off（type 缺失按 0 取最低位），实体保持
-        可用（不是 unavailable）。
+        """V3 推送 {} 或只有 val 没有 type → unknown，实体保持可用（不是
+        unavailable），不当作关闭。
 
-        先推送一个有效值使状态为 on。〔配置〕type 缺失时按 0 处理。
+        先推送一个有效值使状态为 on。开关位在 type 的 bit0（PDF p86）。
         """
         entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, io_key)
         await _push_entity_update(hass, device, io_key, POWER_ON)
@@ -1487,7 +1479,7 @@ class TestValveBinarySensors:
 
         await _push_entity_update(hass, device, io_key, bad_io)
 
-        assert _state(hass, entity_id).state == STATE_OFF
+        assert _state(hass, entity_id).state == STATE_UNKNOWN
 
     @pytest.mark.parametrize("io_key", ["P2", "P3"])
     async def test_v4_global_refresh_and_missing_io(

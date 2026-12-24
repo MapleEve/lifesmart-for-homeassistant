@@ -44,6 +44,7 @@ from .core.const import (
     HUB_ID_KEY,
     MANUFACTURER,
 )
+from .core.data.conversion import is_invalid_io_type
 from .core.data.processors import process_io_data
 from .core.helpers import generate_unique_id, push_signal, refresh_signal
 from .core.hub import LifeSmartConfigEntry
@@ -345,14 +346,14 @@ class LifeSmartDeviceEntity(LifeSmartEntity):
     ) -> int | None:
         """type_from_state 命令本次下发的 type；其余命令返回 None，用命令自带的 type。
 
-        取设备当前上报的 type；未知时用规格书写明的 fallback_type，两者都没有则抛
-        ServiceValidationError。
+        取设备当前上报的 type；未知或是无效数据时用规格书写明的 fallback_type，两者
+        都没有则抛 ServiceValidationError。
         """
         command = self.entity_description.ios[io_key].commands.get(name)
         if command is None or not command.type_from_state:
             return None
         reported = io_int(raw, "type")
-        if reported is not None:
+        if reported is not None and not is_invalid_io_type(reported):
             return reported
         if command.fallback_type is None:
             raise self._io_state_unknown(io_key)
@@ -370,7 +371,9 @@ class LifeSmartDeviceEntity(LifeSmartEntity):
         if mask == 0:
             return code
         current = io_int(raw, "val")
-        if current is None:
+        io_type = io_int(raw, "type")
+        # 无效数据的 VAL 长度为 0，不能作为位段写入的底数
+        if current is None or (io_type is not None and is_invalid_io_type(io_type)):
             raise self._io_state_unknown(io_key)
         return write_bits(current, shift, mask, code)
 

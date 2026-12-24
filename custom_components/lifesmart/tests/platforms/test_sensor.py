@@ -538,14 +538,6 @@ def test_ieee754_float_processor_decodes_raw_val_not_human_v():
     assert process_io_data(io_config, {"v": 1.5}) is None
 
 
-def test_co2_scaled_processor_uses_final_v_and_scales_raw_val_fallback():
-    io_config = {"processor_type": "co2_scaled"}
-    assert process_io_data(io_config, {"v": 800, "val": 800}) == 800
-    assert process_io_data(io_config, {"val": 80}) == 800
-    assert process_io_data(io_config, {"val": 5}) == 500
-    assert process_io_data(io_config, {"v": "bad", "val": 80}) is None
-
-
 # ==================== A3-3 合同测试 ====================
 
 _A33_HUB_ENTRY_ID = "sensor_a33_entry"

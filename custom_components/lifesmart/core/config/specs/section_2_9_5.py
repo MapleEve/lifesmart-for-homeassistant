@@ -101,7 +101,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "P6": {
                         "description": "temperature",
                         "data_type": "temperature",
-                        "processor_type": "v_field",
+                        "processor_type": "val_div_10",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
