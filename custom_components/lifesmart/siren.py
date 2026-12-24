@@ -6,6 +6,7 @@
 - 声明了 turn_on_params 的 IO：siren.turn_on 带时长、音量或音频时，在当前 val 上
   只改对应位段，用 set_value 命令（设置值并播放）下发；不带参数时仍发 on。
   没给的参数沿用当前值，当前值会导致无声时改用配置的可发声值。
+  当前 val 未知或无效时：参数覆盖全部 32 位则按 0 处理，否则拒绝下发。
 
 作者: @MapleEve
 """
@@ -178,7 +179,13 @@ class LifeSmartSiren(LifeSmartDeviceEntity, SirenEntity):
             else:
                 current = valid_io_val(self._io_data)
                 if current is None:
-                    raise self._io_state_unknown(io_key)
+                    covered = 0
+                    for param in params.values():
+                        covered |= param["bit_mask"] << param["bit_shift"]
+                    # 有参数之外的位时，未知的当前值无法保留
+                    if covered != 0xFFFFFFFF:
+                        raise self._io_state_unknown(io_key)
+                    current = 0
                 val = current
                 for name, param in params.items():
                     shift, mask = param["bit_shift"], param["bit_mask"]
