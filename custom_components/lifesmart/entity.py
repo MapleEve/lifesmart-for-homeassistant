@@ -44,7 +44,7 @@ from .core.const import (
     HUB_ID_KEY,
     MANUFACTURER,
 )
-from .core.data.conversion import is_invalid_io_type
+from .core.data.conversion import is_invalid_io_type, normalize_io_type
 from .core.data.processors import process_io_data
 from .core.helpers import generate_unique_id, push_signal, refresh_signal
 from .core.hub import LifeSmartConfigEntry
@@ -143,6 +143,19 @@ def io_int(raw: Mapping[str, Any] | None, field_name: str) -> int | None:
     value = None if raw is None else raw.get(field_name)
     # 值来自设备推送，这里是外部数据边界
     return value if type(value) is int else None
+
+
+def io_type_of(raw: Mapping[str, Any] | None) -> int | None:
+    """IO 数据里归一后的 type（接受 "0x81" 这样的字符串）；缺失或无法解析时为 None。"""
+    return None if raw is None else normalize_io_type(raw.get("type"))
+
+
+def valid_io_val(raw: Mapping[str, Any] | None) -> int | None:
+    """IO 的整数 val；type 是无效数据（第 86 页，VAL 长度为 0）时为 None。"""
+    io_type = io_type_of(raw)
+    if io_type is not None and is_invalid_io_type(io_type):
+        return None
+    return io_int(raw, "val")
 
 
 def read_bits(val: int, shift: int, mask: int) -> int:
@@ -352,7 +365,7 @@ class LifeSmartDeviceEntity(LifeSmartEntity):
         command = self.entity_description.ios[io_key].commands.get(name)
         if command is None or not command.type_from_state:
             return None
-        reported = io_int(raw, "type")
+        reported = io_type_of(raw)
         if reported is not None and not is_invalid_io_type(reported):
             return reported
         if command.fallback_type is None:
@@ -370,10 +383,9 @@ class LifeSmartDeviceEntity(LifeSmartEntity):
         """下发值：mask 为 0 时就是 code，否则在当前 val 上只改目标位段。"""
         if mask == 0:
             return code
-        current = io_int(raw, "val")
-        io_type = io_int(raw, "type")
         # 无效数据的 VAL 长度为 0，不能作为位段写入的底数
-        if current is None or (io_type is not None and is_invalid_io_type(io_type)):
+        current = valid_io_val(raw)
+        if current is None:
             raise self._io_state_unknown(io_key)
         return write_bits(current, shift, mask, code)
 

@@ -302,6 +302,25 @@ def test_io_attribute_generators_and_light_state(monkeypatch):
     )
     assert missing_bit_attrs == {"a": None, "b": None}
 
+    # 非数字的 val、valts 按未知处理，不抛错
+    bad_bit_attrs = io_mod.process_io_attributes(
+        {
+            "attribute_generator": "bitmask_alarm_attributes",
+            "attribute_config": {"bit_mapping": {"a": 0b1, "b": 0b10}},
+        },
+        {"val": "bad"},
+        None,
+    )
+    assert bad_bit_attrs == {"a": None, "b": None}
+    bad_lock_attrs = io_mod.process_io_attributes(
+        {"attribute_generator": "door_lock_attributes"},
+        {"val": "bad", "valts": "bad"},
+        None,
+    )
+    assert bad_lock_attrs["unlocking_method"] == "Unknown"
+    assert bad_lock_attrs["unlocking_user"] is None
+    assert bad_lock_attrs["last_updated"] is None
+
     with pytest.raises(RuntimeError, match="Unknown attribute generator: unknown"):
         io_mod.process_io_attributes(
             {"attribute_generator": "unknown"}, {"val": 9}, False

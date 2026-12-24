@@ -45,6 +45,7 @@ from .entity import (
     bit_field,
     build_command,
     io_int,
+    io_type_of,
     read_bits,
 )
 
@@ -247,6 +248,10 @@ class LifeSmartNumber(LifeSmartDeviceEntity, NumberEntity):
     def _scaled_value(self, io: dict[str, Any]) -> float | None:
         """按 scale、offset 换算；整个 val 的实体优先取实际值 v。"""
         desc = self.entity_description
+        io_type = io_type_of(io)
+        # 无效数据（第 86 页）的 val 与 v 都没有意义
+        if io_type is not None and is_invalid_io_type(io_type):
+            return None
         friendly = io.get("v")
         # v 来自设备推送，这里是外部数据边界
         if desc.bit_mask == 0 and type(friendly) in (int, float):

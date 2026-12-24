@@ -2176,3 +2176,38 @@ class TestLightSceneRestore:
             await async_reproduce_states(hass, [saved])
 
             assert ("P2", 0xFF, expected_val) in _sent_ios(client)
+
+
+class TestLightIOType:
+    """IO 的 type 是无效数据或字符串（规格书 p86）。"""
+
+    ENTITY_ID = "light.wall_dimmer_light_p1"
+
+    @pytest.mark.parametrize("io_type", [0x1E, 0x1F, 0x9E, 0x9F, "0x9F"])
+    @pytest.mark.asyncio
+    async def test_invalid_type_is_unknown(
+        self, hass: HomeAssistant, setup_integration_light_only, io_type
+    ):
+        await _dispatch_entity_update(
+            hass, self.ENTITY_ID, {"type": io_type, "val": 120}
+        )
+
+        assert _state(hass, self.ENTITY_ID).state == STATE_UNKNOWN
+
+    @pytest.mark.parametrize("io_type", ["0x81", "129"])
+    @pytest.mark.asyncio
+    async def test_string_type_is_normalized(
+        self, hass: HomeAssistant, setup_integration_light_only, io_type
+    ):
+        await _dispatch_entity_update(
+            hass, self.ENTITY_ID, {"type": "0x80", "val": 120}
+        )
+        assert _state(hass, self.ENTITY_ID).state == STATE_OFF
+
+        await _dispatch_entity_update(
+            hass, self.ENTITY_ID, {"type": io_type, "val": 120}
+        )
+
+        state = _state(hass, self.ENTITY_ID)
+        assert state.state == STATE_ON
+        assert state.attributes.get(ATTR_BRIGHTNESS) == 120

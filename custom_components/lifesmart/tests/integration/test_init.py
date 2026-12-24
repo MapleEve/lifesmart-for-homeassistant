@@ -2029,7 +2029,6 @@ class TestSpecProcessorTypePlatformLoading:
 GEN2_ENTITY_BASELINE = {
     "binary_sensor": {
         "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single_p2",
-        "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p2",
         "sl_li_gd1_a3eaaabgaewqrzmonjg1na_wall_dimmer_light_p2",
         "sl_li_ug1_a3eaaabgaewqrzmonjg1na_outdoor_light_p3",
         "sl_lk_ls_f8jfffglej1vwzrtrok6sf_sl_lk_ls_alm",
@@ -2143,9 +2142,21 @@ GEN2_ENTITY_BASELINE = {
         "sl_lk_ls_f8jfffglej1vwzrtrok6sf_sl_lk_ls_evtlo",
     },
     "number": {
+        # PDF p57 表 2-18-1：P1 位段 7~3 温度修正、12~8 外置探头回差
+        "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single_p1_outer_probe_diff",
+        "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single_p1_temp_correction",
+        # PDF p56 表 2-17-1：P1 位段 24~19 限温、14~11 与 10~8 探头差、7~3 温度修正
+        "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p1_limit_temp",
+        "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p1_outer_probe_diff",
+        "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p1_inner_probe_diff",
+        "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p1_temp_correction",
         "sl_oe_3c_a3eaaabtaewqrzmonjg5na_sensor_power_plug_p4",
         "sl_oe_de_a3eaaabtaewqrzmonjg5na_oe_de_p4",
         "sl_oe_w_a3eaaabtaewqrzmonjg5na_oe_w_p4",
+    },
+    # PDF p72：P6 (val>>6)&0x7 设备类型，RW
+    "select": {
+        "sl_nature_h0lhhhingl3xyztvtqm8uh_climate_nature_thermo_p6",
     },
     "sensor": {
         "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single_p3",
@@ -2161,6 +2172,8 @@ GEN2_ENTITY_BASELINE = {
         "sl_lk_ls_f8jfffglej1vwzrtrok6sf_sl_lk_ls_evtop",
         "sl_lk_ls_f8jfffglej1vwzrtrok6sf_sl_lk_ls_hislk",
         "sl_nature_h0lhhhingl3xyztvtqm8uh_climate_nature_thermo_p4",
+        # PDF p73：P10 当前风速（R）
+        "sl_nature_h0lhhhingl3xyztvtqm8uh_climate_nature_thermo_p10",
         "sl_oe_3c_a3eaaabtaewqrzmonjg5na_sensor_power_plug_p2",
         "sl_oe_3c_a3eaaabtaewqrzmonjg5na_sensor_power_plug_p3",
         "sl_oe_3c_a3eaaabtaewqrzmonjg5na_sensor_power_plug_p4",
@@ -2182,6 +2195,16 @@ GEN2_ENTITY_BASELINE = {
         "sl_sc_wa_a3eaaabgaewqrzmonjg1na_sl_sc_wa_wa",
     },
     "switch": {
+        # PDF p57：P1 位 0 风机 Fn、位 1 背光、位 2 停电后状态
+        "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single_p1_fan_fn",
+        "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single_p1_backlight",
+        "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single_p1_power_restore",
+        # PDF p55-56：P2 继电器开关（RW）；P1 位 0 背光、位 1 停电后状态、位 2 防冻。
+        # main 从未给本型号建 P2 实体（utils/main_entity_baseline 只有 climate）
+        "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p2",
+        "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p1_anti_freeze",
+        "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p1_power_restore",
+        "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p1_backlight",
         "od_we_ot1_a3eaaabgaewqrzmonjg1na_od_we_ot1_p1",
         "sl_oe_3c_a3eaaabtaewqrzmonjg5na_sensor_power_plug_p1",
         "sl_oe_3c_a3eaaabtaewqrzmonjg5na_sensor_power_plug_p4",
