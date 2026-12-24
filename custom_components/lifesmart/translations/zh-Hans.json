@@ -43,6 +43,24 @@
         "data": {
           "userpassword": "App 用户的密码"
         }
+      },
+      "local_web": {
+        "title": "添加本地 Web 网关",
+        "description": "2025 年后的网关版本才支持本地 Web 接口，且默认关闭：请先用官方 App 扫描“开启 WebAPI”的二维码开启。搜索到的网关列在地址栏中，也可以直接填写地址。账号和密码是网关的本地登录账号和密码。",
+        "data": {
+          "host": "网关局域网 IP",
+          "port": "端口 (默认 8008)",
+          "username": "本地账号",
+          "password": "本地密码"
+        }
+      },
+      "local_web_reauth": {
+        "title": "本地 Web 网关重新登录",
+        "description": "请输入网关的本地登录账号和密码。",
+        "data": {
+          "username": "本地账号",
+          "password": "本地密码"
+        }
       }
     },
     "abort": {
@@ -104,6 +122,15 @@
         "data": {
           "userpassword": "App 用户的密码"
         }
+      },
+      "local_remote": {
+        "title": "添加遥控器",
+        "description": "选择网关上已经建好的遥控器和发射它的超级碗。",
+        "data": {
+          "ai": "遥控器",
+          "spot": "超级碗",
+          "remote_name": "名称（留空沿用网关上的名称）"
+        }
       }
     },
     "error": {
@@ -112,6 +139,11 @@
       "unknown": "发生未知错误，请检查日志",
       "login_rejected": "LifeSmart 拒绝了登录：{reason}",
       "invalid_response": "API 返回了无效的响应，请检查您的凭据和网络"
+    },
+    "abort": {
+      "api_error": "获取数据失败，请检查网关连接和账号",
+      "no_spot": "这台网关下没有超级碗设备",
+      "no_remotes": "网关上还没有遥控器，请先在官方 App 中创建"
     }
   },
   "services": {
@@ -236,7 +268,8 @@
     "connection_type": {
       "options": {
         "local_push": "本地连接",
-        "cloud_push": "云端连接"
+        "cloud_push": "云端连接",
+        "local_web": "本地 Web 连接"
       }
     },
     "auth_method": {

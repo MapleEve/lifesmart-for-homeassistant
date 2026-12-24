@@ -77,6 +77,7 @@ from .const import (
     CONF_WS_MAX_RECONNECT_ATTEMPTS,
     CONF_WS_NETWORK_MODE,
     CONN_TYPE_LOCAL_WEB,
+    LOCAL_WEB_GATEWAY_SUFFIX,
     DEFAULT_LOCAL_WEB_PORT,
     DEVICE_DATA_KEY,
     DEVICE_ID_KEY,
@@ -241,6 +242,14 @@ def _parse_id_list(value: str) -> set[str]:
     return {item.strip() for item in value.split(",") if item.strip()}
 
 
+def _with_web_suffix(hubs: set[str]) -> set[str]:
+    """网关标识列表同时认带与不带本地 Web 后缀的写法。"""
+    return hubs | {
+        hub.removesuffix(LOCAL_WEB_GATEWAY_SUFFIX) + LOCAL_WEB_GATEWAY_SUFFIX
+        for hub in hubs
+    }
+
+
 class LifeSmartHub:
     """一个 config entry 的 hub：客户端、设备表、推送分发与后台任务。
 
@@ -280,6 +289,10 @@ class LifeSmartHub:
         self._excluded_hubs = _parse_id_list(options.get(CONF_EXCLUDE_AGTS, ""))
         self._ai_include_hubs = _parse_id_list(options.get(CONF_AI_INCLUDE_AGTS, ""))
         self._ai_include_items = _parse_id_list(options.get(CONF_AI_INCLUDE_ITEMS, ""))
+        if self.connection_type == CONN_TYPE_LOCAL_WEB:
+            # 用户填的是 App 里的网关标识，本通道的设备表带后缀
+            self._excluded_hubs = _with_web_suffix(self._excluded_hubs)
+            self._ai_include_hubs = _with_web_suffix(self._ai_include_hubs)
 
         # 本次加载所用的数据与选项，供 update listener 判断是否需要重载
         self._loaded_data = dict(config_entry.data)
@@ -800,11 +813,14 @@ class LifeSmartHub:
         registry = dr.async_get(self.hass)
         hubs = {d[HUB_ID_KEY] for d in self.devices if HUB_ID_KEY in d}
         for hub_id in hubs:
+            name = hub_id
+            if self.connection_type == CONN_TYPE_LOCAL_WEB:
+                name = hub_id.removesuffix(LOCAL_WEB_GATEWAY_SUFFIX)
             device_entry = registry.async_get_or_create(
                 config_entry_id=self.config_entry.entry_id,
                 identifiers={(DOMAIN, hub_id)},
                 manufacturer=MANUFACTURER,
-                name=f"LifeSmart Hub ({hub_id[-6:]})",
+                name=f"LifeSmart Hub ({name[-6:]})",
                 model="LifeSmart Gateway",
             )
             self._gateway_device_ids[hub_id] = device_entry.id

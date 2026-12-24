@@ -82,6 +82,8 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
         self._category = remote_config.get("category")
         self._brand = remote_config.get("brand")
         self._idx = remote_config.get("idx")
+        # 本地 Web 的遥控器按网关上的 ai 发码；云端码库遥控器没有这一项
+        self._ai = remote_config.get("ai", "")
 
         remote_name = remote_config.get("name") or f"遥控器 {remote_id}"
         self._remote_name = remote_name
@@ -222,7 +224,7 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
             _LOGGER.warning("遥控器 %s 收到空命令列表，未发送任何命令", self._remote_name)
             return
 
-        if self._category == "ac":
+        if self._category == "ac" and not self._ai:
             # 空调设备使用特殊的控制方法
             await self._send_ac_command(commands)
         else:
@@ -242,7 +244,7 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
                 category=self._category,
                 brand=self._brand,
                 keys=commands,
-                ai="",
+                ai=self._ai,
                 **optional,
             )
         )

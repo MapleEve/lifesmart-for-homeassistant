@@ -93,7 +93,9 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
         self._push_up = False
         # 推送已中断且记过日志；恢复时补一次全量
         self._push_lost = False
+        # 连续失败次数与是否已告警；连接稳定后才清零
         self._attempt = 0
+        self._warned = False
 
     # ------------------------------------------------------------------ HTTP
 
@@ -228,11 +230,15 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
         ]
 
     async def _async_set_scene(self, agt: str, scene_id: str) -> int:
-        """ControlAI 运行一次（AIAPI p24-25）。"""
+        """ControlAI 运行一次，不等场景执行完（nonResp，AIAPI p24-25）。"""
         self._real_gateway(agt)
         await self._request(
             "ControlAI",
-            {"id": scene_id, "control": json.dumps({"command": "runOnce"})},
+            {
+                "id": scene_id,
+                "control": json.dumps({"command": "runOnce"}),
+                "nonResp": 1,
+            },
         )
         return 0
 
@@ -324,7 +330,8 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
                 _LOGGER.debug("本地 web 推送异常", exc_info=True)
                 reason = type(err).__name__
             self._attempt += 1
-            log = _LOGGER.debug if self._push_lost else _LOGGER.warning
+            log = _LOGGER.debug if self._warned else _LOGGER.warning
+            self._warned = True
             log("本地 web 推送中断，设备状态改由定时刷新更新，将继续重连: %s", reason)
             self._push_lost = True
             await asyncio.sleep(
@@ -360,6 +367,7 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
             # 字段损坏时后续数据都被当成同一帧的正文，只有这样才能发现并重连
             deadline: float = loop.time() + TCP_READ_TIMEOUT
             next_heartbeat = math.inf
+            heartbeat_sent = False
             while True:
                 now = loop.time()
                 if now >= deadline:
@@ -377,6 +385,7 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
                         )
                     )
                     await writer.drain()
+                    heartbeat_sent = True
                     next_heartbeat = now + LOCAL_WEB_HEARTBEAT_INTERVAL
                     deadline = min(deadline, now + TCP_READ_TIMEOUT)
                 try:
@@ -393,6 +402,10 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
                 if decoder.bad_frames > bad:
                     _LOGGER.debug("丢弃了无法解析的推送帧")
                 for pkg_type, body in frames:
+                    if heartbeat_sent:
+                        # 心跳之后还收得到帧才算稳定；刚认证就断的连接继续退避
+                        self._attempt = 0
+                        self._warned = False
                     if not self._push_up:
                         if pkg_type != PKG_AUTH_REPLY:
                             continue
@@ -409,7 +422,6 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
 
     async def _on_push_up(self, callback: _Callback) -> None:
         self._push_up = True
-        self._attempt = 0
         if self._push_lost:
             self._push_lost = False
             _LOGGER.info("本地 web 推送已恢复。")

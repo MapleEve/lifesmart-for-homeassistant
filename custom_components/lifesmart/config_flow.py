@@ -18,6 +18,7 @@ from homeassistant.helpers import selector
 from homeassistant.helpers.selector import SelectSelectorMode
 
 from .core.client.local_tcp_client import LifeSmartTCPClient
+from .core.client.local_web_client import LifeSmartLocalWebClient
 from .core.client.openapi_client import LifeSmartOpenAPIClient, authorized_server
 from .core.config_state import ConfigFlowStateManager
 from .core.const import (
@@ -33,17 +34,27 @@ from .core.const import (
     CONF_LIFESMART_USERTOKEN,
     CONF_LIFESMART_USERPASSWORD,
     CONF_LIFESMART_AUTH_METHOD,
+    CONN_TYPE_LOCAL_WEB,
     DEFAULT_LOCAL_PORT,
+    DEFAULT_LOCAL_WEB_PORT,
+    DEVICE_ID_KEY,
+    DEVICE_NAME_KEY,
+    DEVICE_TYPE_KEY,
+    HUB_ID_KEY,
     DOMAIN,
     LIFESMART_REGION_OPTIONS,
 )
 from .core.error_mapping import get_error_advice
-from .core.exceptions import LifeSmartAuthError
+from .core.exceptions import LifeSmartAPIError, LifeSmartAuthError
 from .core.hub import is_credential_error
+from .core.local_web_discovery import async_discover_gateways
 from .core.log_redaction import get_logger
 from .core.platform.platform_detection import safe_get
 
 _LOGGER = get_logger(__name__)
+
+# 能发红外的超级碗型号
+_SPOT_TYPES = frozenset({"MSL_IRCTL", "OD_WE_IRCTL", "SL_SPOT", "SL_P_IR"})
 
 
 def _auth_error(err: ConfigEntryAuthFailed) -> tuple[str, dict[str, str] | None]:
@@ -191,6 +202,42 @@ async def validate_local_input(
     return data
 
 
+def _local_web_client(
+    hass: HomeAssistant, data: dict[str, Any]
+) -> LifeSmartLocalWebClient:
+    return LifeSmartLocalWebClient(
+        hass,
+        data[CONF_HOST],
+        data.get(CONF_PORT, DEFAULT_LOCAL_WEB_PORT),
+        data[CONF_USERNAME],
+        data[CONF_PASSWORD],
+    )
+
+
+async def _validate_local_web(
+    hass: HomeAssistant, data: dict[str, Any]
+) -> tuple[list[dict[str, Any]], str | None]:
+    """取一次设备表校验本地 Web 配置，返回（设备表, 错误键）。
+
+    日志只记异常类型，不带请求内容。
+    """
+    try:
+        devices = await _local_web_client(hass, data).async_get_all_devices()
+    except LifeSmartAuthError:
+        return [], "invalid_auth"
+    except LifeSmartAPIError as err:
+        # 有起因的是传输失败，没有的是网关应答不对
+        return [], "cannot_connect" if err.__cause__ else "invalid_response"
+    except Exception as err:
+        _LOGGER.error("本地 Web 校验发生未知错误: %s", type(err).__name__)
+        return [], "unknown"
+    return devices, None
+
+
+def _password_selector() -> selector.TextSelector:
+    return selector.TextSelector(selector.TextSelectorConfig(type="password"))
+
+
 @config_entries.HANDLERS.register(DOMAIN)
 class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     """处理 LifeSmart 配置流程。"""
@@ -203,6 +250,8 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         super().__init__()
         # 使用新的状态管理器替代简单的config_data字典
         self._state = ConfigFlowStateManager.create_state()
+        # 本次流程搜到的本地网关；None 表示还没有搜过
+        self._discovered = None
 
     # 统一的流程结束处理函数
     async def _async_finish_flow(self, validation_result: dict[str, Any]) -> FlowResult:
@@ -236,6 +285,8 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             if user_input[CONF_TYPE] == config_entries.CONN_CLASS_LOCAL_PUSH:
                 return await self.async_step_local()
+            if user_input[CONF_TYPE] == CONN_TYPE_LOCAL_WEB:
+                return await self.async_step_local_web()
             return await self.async_step_cloud()
 
         schema = vol.Schema(
@@ -247,6 +298,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                         options=[
                             config_entries.CONN_CLASS_LOCAL_PUSH,
                             config_entries.CONN_CLASS_CLOUD_PUSH,
+                            CONN_TYPE_LOCAL_WEB,
                         ],
                         mode=SelectSelectorMode.DROPDOWN,
                         translation_key="connection_type",
@@ -300,6 +352,87 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         )
         return self.async_show_form(
             step_id="local", data_schema=local_schema, errors=errors
+        )
+
+    async def async_step_local_web(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """添加本地 Web 网关：搜到的网关列为可选项，地址也可以手工填。"""
+        errors = {}
+        if user_input is not None:
+            devices, error = await _validate_local_web(self.hass, user_input)
+            if error is None:
+                # 设备表里没有设备时认不出网关，退回用地址区分
+                gateways = sorted({device[HUB_ID_KEY] for device in devices})
+                identity = ",".join(gateways) or (
+                    f"{user_input[CONF_HOST]}:{user_input[CONF_PORT]}"
+                )
+                await self.async_set_unique_id(f"{CONN_TYPE_LOCAL_WEB}_{identity}")
+                self._abort_if_unique_id_configured()
+                return self.async_create_entry(
+                    title=f"Local Web ({user_input[CONF_HOST]})",
+                    data={**user_input, CONF_TYPE: CONN_TYPE_LOCAL_WEB},
+                )
+            errors["base"] = error
+
+        if self._discovered is None:
+            self._discovered = await async_discover_gateways()
+
+        values = user_input or {}
+        host_field: Any = str
+        if self._discovered:
+            host_field = selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[
+                        {
+                            "value": gateway.host,
+                            "label": f"{gateway.name or gateway.model} "
+                            f"({gateway.host}, {gateway.serial})",
+                        }
+                        for gateway in self._discovered
+                    ],
+                    custom_value=True,
+                    mode=SelectSelectorMode.DROPDOWN,
+                )
+            )
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_HOST, default=values.get(CONF_HOST, "")): host_field,
+                vol.Required(
+                    CONF_PORT, default=values.get(CONF_PORT, DEFAULT_LOCAL_WEB_PORT)
+                ): int,
+                vol.Required(
+                    CONF_USERNAME, default=values.get(CONF_USERNAME, "")
+                ): str,
+                vol.Required(CONF_PASSWORD): _password_selector(),
+            }
+        )
+        return self.async_show_form(
+            step_id="local_web", data_schema=schema, errors=errors
+        )
+
+    async def async_step_local_web_reauth(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """本地 Web 重新登录：只填用户名和密码，地址沿用条目。"""
+        errors = {}
+        data = self._reauth_entry.data
+        if user_input is not None:
+            data = {**data, **user_input}
+            _, error = await _validate_local_web(self.hass, data)
+            if error is None:
+                return await self._async_finish_flow({"data": data})
+            errors["base"] = error
+
+        return self.async_show_form(
+            step_id="local_web_reauth",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_USERNAME, default=data[CONF_USERNAME]): str,
+                    vol.Required(CONF_PASSWORD): _password_selector(),
+                }
+            ),
+            errors=errors,
         )
 
     async def async_step_cloud(
@@ -495,6 +628,8 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             config_entries.CONN_CLASS_LOCAL_PUSH
         ):
             return await self.async_step_local()
+        if self._reauth_entry.data.get(CONF_TYPE) == CONN_TYPE_LOCAL_WEB:
+            return await self.async_step_local_web_reauth()
 
         # 使用状态管理器初始化重认证状态
         self._state = ConfigFlowStateManager.create_reauth_state(self._reauth_entry)
@@ -546,6 +681,8 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
         if connection_type == config_entries.CONN_CLASS_CLOUD_PUSH:
             menu_options.append("auth_params")
             menu_options.append("add_remote")  # 添加遥控器配置选项
+        elif connection_type == CONN_TYPE_LOCAL_WEB:
+            menu_options.append("add_remote")
 
         return self.async_show_menu(
             step_id="init",
@@ -693,6 +830,8 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """添加遥控器配置 - 第1步：基本信息"""
+        if self.config_entry.data.get(CONF_TYPE) == CONN_TYPE_LOCAL_WEB:
+            return await self.async_step_local_remote()
         if user_input is not None:
             self.temp_data = user_input.copy()
             return await self.async_step_select_category()
@@ -818,15 +957,7 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
         if user_input is not None:
             self.temp_data.update(user_input)
 
-            # 保存遥控器配置到选项中
-            # 复制一份再改：原字典与条目共享，就地修改会让 HA 判断为没有变化
-            remotes = dict(self.options_data.get("remotes", {}))
-            remote_id = (
-                f"{self.temp_data['category']}_"
-                f"{self.temp_data['brand']}_{self.temp_data['idx']}"
-            )
-
-            remotes[remote_id] = {
+            remote = {
                 "name": self.temp_data["remote_name"],
                 "hub_id": self.temp_data["hub_id"],
                 "device_id": self.temp_data["device_id"],
@@ -834,9 +965,18 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
                 "brand": self.temp_data["brand"],
                 "idx": self.temp_data["idx"],
             }
-
-            self.options_data["remotes"] = remotes
-            return self.async_create_entry(title="", data=self.options_data)
+            base = f"{remote['category']}_{remote['brand']}_{remote['idx']}"
+            # 同型号的另一个遥控器另起保存键；名称和超级碗都相同才是重新保存同一个。
+            # 已有的键不变，实体唯一标识由它生成
+            remotes = self.options_data.get("remotes", {})
+            remote_id, number = base, 1
+            while remote_id in remotes and any(
+                remotes[remote_id].get(key) != remote[key]
+                for key in ("name", "hub_id", "device_id")
+            ):
+                number += 1
+                remote_id = f"{base}_{number}"
+            return self._async_save_remote(remote_id, remote)
 
         try:
             config_data = self.config_entry.data
@@ -873,6 +1013,103 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
         except Exception as e:
             _LOGGER.error("Failed to get remote control model: %s", e)
             return self.async_abort(reason="api_error")
+
+    @callback
+    def _async_save_remote(
+        self, remote_id: str, remote: dict[str, Any]
+    ) -> FlowResult:
+        # 复制一份再改：原字典与条目共享，就地修改会让 HA 判断为没有变化
+        remotes = dict(self.options_data.get("remotes", {}))
+        remotes[remote_id] = remote
+        self.options_data["remotes"] = remotes
+        return self.async_create_entry(title="", data=self.options_data)
+
+    async def async_step_local_remote(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """本地 Web：从网关已建好的遥控器里选一个（超级碗分册 p3-4）。"""
+        if user_input is not None:
+            ai = user_input["ai"]
+            found = self.temp_data["remotes"][ai]
+            hub_id, device_id = self.temp_data["spots"][user_input["spot"]]
+            return self._async_save_remote(
+                ai,
+                {
+                    "name": user_input.get("remote_name") or found.get("name") or ai,
+                    "hub_id": hub_id,
+                    "device_id": device_id,
+                    "category": found["category"],
+                    "brand": found.get("brand", ""),
+                    "ai": ai,
+                },
+            )
+
+        client = _local_web_client(self.hass, self.config_entry.data)
+        try:
+            spots = {
+                f"{device[HUB_ID_KEY]}/{device[DEVICE_ID_KEY]}": device
+                for device in await client.async_get_all_devices()
+                if device.get(DEVICE_TYPE_KEY) in _SPOT_TYPES
+            }
+            if not spots:
+                return self.async_abort(reason="no_spot")
+            listed = await client.async_get_ir_remote_list(
+                next(iter(spots.values()))[HUB_ID_KEY]
+            )
+        except (LifeSmartAPIError, LifeSmartAuthError) as err:
+            _LOGGER.error("获取网关上的遥控器失败: %s", err)
+            return self.async_abort(reason="api_error")
+        remotes = {
+            ai: info
+            for ai, info in listed.items()
+            if isinstance(info, dict) and info.get("category")
+        }
+        if not remotes:
+            return self.async_abort(reason="no_remotes")
+
+        self.temp_data = {
+            "remotes": remotes,
+            "spots": {
+                key: (device[HUB_ID_KEY], device[DEVICE_ID_KEY])
+                for key, device in spots.items()
+            },
+        }
+
+        def _dropdown(options: list[dict[str, str]]) -> selector.SelectSelector:
+            return selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=options, mode=SelectSelectorMode.DROPDOWN
+                )
+            )
+
+        return self.async_show_form(
+            step_id="local_remote",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("ai"): _dropdown(
+                        [
+                            {
+                                "value": ai,
+                                "label": f"{info.get('name') or ai} "
+                                f"({info['category']} {info.get('brand', '')})",
+                            }
+                            for ai, info in remotes.items()
+                        ]
+                    ),
+                    vol.Required("spot"): _dropdown(
+                        [
+                            {
+                                "value": key,
+                                "label": f"{device.get(DEVICE_NAME_KEY) or ''} "
+                                f"({device[DEVICE_ID_KEY]})",
+                            }
+                            for key, device in spots.items()
+                        ]
+                    ),
+                    vol.Optional("remote_name"): str,
+                }
+            ),
+        )
 
     def _get_category_label(self, category: str) -> str:
         """获取设备类别的显示名称"""
