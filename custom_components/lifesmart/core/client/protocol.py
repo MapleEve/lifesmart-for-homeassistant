@@ -7,6 +7,7 @@
 
 import gzip
 import json
+import re
 import struct
 import zlib
 from collections import OrderedDict
@@ -21,6 +22,44 @@ from ..const import (
 from ..log_redaction import get_logger
 
 _LOGGER = get_logger(__name__)
+
+# 帧头：魔数加两个保留字节（抓包里都是 0）
+_FRAME_STARTS = (b"GL00\x00\x00", b"ZZ00\x00\x00")
+_FRAME_START_RE = re.compile(b"|".join(_FRAME_STARTS))
+
+
+class CorruptFrameError(ValueError):
+    """帧残缺或损坏，再收数据也不会补齐；remaining 是这一帧之后的数据。"""
+
+    def __init__(self, message: str, remaining: bytes) -> None:
+        super().__init__(message)
+        self.remaining = remaining
+
+
+def _from_next_frame(data: bytes) -> bytes:
+    """分不出损坏内容到哪里为止时，从其后第一个帧头开始继续；没有帧头时全部丢弃。
+
+    末尾只收到一部分的帧头也保留，等后续数据补齐。
+    """
+    for at in range(1, len(data)):
+        head = data[at : at + 6]
+        if any(start.startswith(head) for start in _FRAME_STARTS):
+            return data[at:]
+    return b""
+
+
+def _after_truncated_stream(data: bytes) -> bytes | None:
+    """压缩流没有结束、后面却已接着别的帧时，返回从那个帧头开始的数据；否则返回 None。
+
+    压缩数据里碰巧出现完整帧头的可能可以忽略。例外是不压缩的存储块：内层帧头会原样
+    出现，它前面紧挨着块长度和块长度的反码，据此排除。
+    """
+    for match in _FRAME_START_RE.finditer(data, 10):
+        at = match.start()
+        size, inverted = struct.unpack("<HH", data[at - 4 : at])
+        if size ^ inverted != 0xFFFF:
+            return data[at:]
+    return None
 
 
 class LSEncoder(json.JSONEncoder):
@@ -266,7 +305,8 @@ class LifeSmartProtocol:
             _LOGGER.warning("未知的解码数据类型: 0x%02x", data_type)
             return None
         except Exception as e:
-            _LOGGER.error(
+            # 每层嵌套都会经过这里；对外只由读取方记一次警告
+            _LOGGER.debug(
                 "在位置 %d 解析时出错: %s, 类型[0x%x] 调用栈[%s]",
                 stream.tell(),
                 str(e),
@@ -276,7 +316,12 @@ class LifeSmartProtocol:
             raise
 
     def decode(self, data):
-        """解码一个完整的 LifeSmart 数据包。"""
+        """解码 data 开头的一帧，返回（其后的数据, 内容）。
+
+        Raises:
+            EOFError: 这一帧还没有收全，应继续接收
+            CorruptFrameError: 这一帧残缺或损坏，应丢弃它并接着处理 remaining
+        """
         original_data = data
         try:
             if len(data) < 10:
@@ -293,8 +338,14 @@ class LifeSmartProtocol:
                 try:
                     decompressed = decompressor.decompress(data[10:])
                 except zlib.error as e:
-                    raise ValueError(f"解压失败: {str(e)}") from e
+                    # 压缩流损坏时没有可靠的帧尾
+                    raise CorruptFrameError(
+                        f"解压失败: {str(e)}", _from_next_frame(data)
+                    ) from e
                 if not decompressor.eof:
+                    # 被截短的流会把后续帧当成压缩数据吞掉，不能一直等它结束
+                    if (following := _after_truncated_stream(data)) is not None:
+                        raise CorruptFrameError("压缩数据被截短", following)
                     raise EOFError("压缩数据不完整")
                 if len(decompressed) != pkt_len:
                     _LOGGER.warning(
@@ -307,8 +358,10 @@ class LifeSmartProtocol:
                 # 内层残缺不会因为再收数据而补齐，不能再用 EOFError 让调用方等待。
                 try:
                     _, structure = self.decode(decompressed)
-                except EOFError as e:
-                    raise ValueError(f"压缩帧内容残缺: {str(e)}") from e
+                except (EOFError, CorruptFrameError) as e:
+                    raise CorruptFrameError(
+                        f"压缩帧内容残缺: {str(e)}", decompressor.unused_data
+                    ) from e
                 return decompressor.unused_data, structure
 
             elif header == b"GL00":  # 标准包处理
@@ -319,15 +372,25 @@ class LifeSmartProtocol:
                 remaining_data = original_data[total_length:]
                 stream = BytesIO(packet_data)
                 result = []
-                while stream.tell() < len(packet_data):
-                    # 官方要求每个块都是一个字典
-                    # _parse_value 会处理读取类型、长度和内容
-                    parsed = self._parse_value(stream, 0x12)
-                    result.append(parsed)
-                return remaining_data, self._normalize_structure(result)
-            raise ValueError(f"未知的包头: {header.hex()}")
+                try:
+                    while stream.tell() < len(packet_data):
+                        # 官方要求每个块都是一个字典
+                        # _parse_value 会处理读取类型、长度和内容
+                        parsed = self._parse_value(stream, 0x12)
+                        result.append(parsed)
+                    return remaining_data, self._normalize_structure(result)
+                except Exception as e:
+                    # 长度已收全，字段读到末尾也是损坏，不能再用 EOFError 让调用方等待
+                    raise CorruptFrameError(
+                        f"帧内容残缺: {str(e)}", remaining_data
+                    ) from e
+            raise CorruptFrameError(
+                f"未知的包头: {header.hex()}", _from_next_frame(data)
+            )
         except EOFError as e:
             _LOGGER.debug("解码时遇到 EOF: %s", str(e))
+            raise
+        except CorruptFrameError:
             raise
         except Exception as e:
             _LOGGER.error("解码时出错: %s", str(e), exc_info=True)

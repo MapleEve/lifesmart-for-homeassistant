@@ -277,6 +277,43 @@ class TestCommandsAndDeviceSet:
         assert exc_info.value.translation_key == "command_rejected"
         assert _state(hass, entity_id) == STATE_ON
 
+    @pytest.mark.parametrize(
+        "agt, warned",
+        [("all", False), ("hub/me", False), (GATEWAY_A, False), ("old-hub", True)],
+    )
+    async def test_services_accept_old_gateway_spellings(
+        self, hass: HomeAssistant, gateways, add_entry, caplog, agt, warned
+    ):
+        """早先的版本不看 agt：这些写法的服务调用照常发给当前网关，不认识的提示一次。"""
+        # 点动开关用九路开关控制器（SL_P_SW）的 P1 口，插座不支持点动
+        relay = {**_plug(), "cls": "SL_P_SW"}
+        relay["_chd"] = {"m": {"_chd": {"P1": {"type": 0x81, "val": 1}}}}
+        _, writer = gateways.queue(
+            "a", _login(GATEWAY_A), _table(d0001=_plug(1), d0002=relay)
+        )
+        entry = await add_entry("a")
+        relay_id = er.async_get(hass).async_get_entity_id(
+            "switch",
+            DOMAIN,
+            generate_unique_id("SL_P_SW", f"{GATEWAY_A}/me", "0002", "P1"),
+        )
+        entry.runtime_data.client.COMMAND_TIMEOUT = 0.01
+        sent = writer.write.call_count
+        target = {"config_entry_id": entry.entry_id, "agt": agt}
+        remote = {**target, "me": "0001", "category": "ac", "brand": "1", "ai": "AI_1"}
+        climate = {"power": 1, "mode": 1, "temp": 25, "wind": 0, "swing": 0}
+
+        for service, data in (
+            ("send_ir_keys", {**remote, "keys": "POWER"}),
+            ("send_ackeys", {**remote, **climate, "key": "power"}),
+            ("trigger_scene", {**target, "id": "scene1"}),
+            ("press_switch", {"entity_id": relay_id}),
+        ):
+            await hass.services.async_call(DOMAIN, service, data, blocking=True)
+
+        assert writer.write.call_count == sent + 4
+        assert caplog.text.count("建议在自动化") == warned
+
     async def test_removed_device_becomes_unavailable(
         self, hass: HomeAssistant, gateways, add_entry
     ):
@@ -467,6 +504,23 @@ class TestSyncedDevices:
         assert await hass.config_entries.async_reload(entry_b.entry_id)
         await hass.async_block_till_done()
         assert caplog.text.count("当前没有加载") == 1
+
+    async def test_entry_in_use_is_not_told_to_be_deleted(
+        self, hass: HomeAssistant, gateways, add_entry, caplog
+    ):
+        """在用的条目新增设备，另一个未加载条目有同号设备：不提示删除重加。"""
+        entry_a = await add_entry("a")
+        self._register_old(hass, entry_a, GATEWAY_A, "0002")
+        gateways.queue("b", _login(GATEWAY_B), _table(d0001=_plug()))
+        entry_b = await add_entry("b")
+        assert "当前没有加载" not in caplog.text
+
+        table = _table(d0001=_plug(), d0002=_plug())
+        gateways.queue("b", _login(GATEWAY_B), table)
+        assert await hass.config_entries.async_reload(entry_b.entry_id)
+        await hass.async_block_till_done()
+        assert _entity_id(hass, GATEWAY_B, "0002") is not None
+        assert "当前没有加载" not in caplog.text
 
     async def test_two_wrong_entries_are_ambiguous(
         self, hass: HomeAssistant, gateways, add_entry, caplog

@@ -10,7 +10,8 @@
   或 <网关标识>；
 - 推送路径是 <网关标识>/me/ep/<设备>/m/<IO>，同一帧同时带 _schg、_sadd、_sdel；
   参考仓库 iKaew/hass-lifesmart-addon（01f6cf1）还记录了 hub/me/ep/… 的写法，hub 不是
-  网关标识，指当前登录的网关。
+  网关标识，指当前登录的网关；
+- 命令被接受时是否一定有应答、应答多快，都没有样本，以下等待应答的做法是推断。
 """
 
 import asyncio
@@ -21,7 +22,7 @@ from typing import Callable, Any
 
 from homeassistant.exceptions import HomeAssistantError
 
-from .protocol import LifeSmartPacketFactory, LifeSmartProtocol
+from .protocol import CorruptFrameError, LifeSmartPacketFactory, LifeSmartProtocol
 from ..client_base import LifeSmartClientBase
 from ..const import DOMAIN, TCP_CONNECT_TIMEOUT, TCP_READ_TIMEOUT, TCP_DEFAULT_TIMEOUT
 from ..data.conversion import normalize_device_names
@@ -37,6 +38,8 @@ _SCHG_PATH_RE = re.compile(r"(?P<agt>.+)/ep/(?P<devid>[^/]+)/m/(?P<idx>[^/]+)")
 
 # 推送路径里指代当前登录网关的相对写法，没有给出网关标识
 _RELATIVE_GATEWAY = "hub"
+# 命令的 agt 用这些写法时（已经过 gateway_id 统一）也指当前登录的网关
+_LOCAL_TARGETS = frozenset({"", "all", _RELATIVE_GATEWAY})
 
 # 变化里带这些字段才是取值变化；网关也会推送只带 ts 的心跳
 _VALUE_KEYS = frozenset({"val", "type", "v"})
@@ -60,6 +63,7 @@ class _PendingCommand:
 
     answer: asyncio.Future[str | None]
     ios: frozenset[tuple[str, str]]  # 命令写入的 IO：（设备号, IO）
+    sent_at: float
 
 
 def gateway_id(agt: str) -> str:
@@ -106,7 +110,8 @@ class LifeSmartTCPClient(LifeSmartClientBase):
     IDLE_TIMEOUT = 65.0
     # 空闲时发出心跳后，这段时间内没有收到任何数据就判定断线
     HEARTBEAT_TIMEOUT = TCP_READ_TIMEOUT
-    # 等待命令应答的时限；成功的命令是否一定有应答没有样本，超时只表示没有收到拒绝
+    # 等待命令应答的时限；成功的命令是否一定有应答没有样本，超时只表示没有收到拒绝。
+    # 这是同一条连接上连续没有应答时的合计时限，不是每条命令各等这么久
     COMMAND_TIMEOUT = 2.0
 
     def __init__(self, host, port, username, password, config_agt=None) -> None:
@@ -135,13 +140,22 @@ class LifeSmartTCPClient(LifeSmartClientBase):
         self._own_gateways: set[str] = set()
         # 其他网关同步过来的设备：{网关标识: {设备号: 设备}}
         self._foreign_devices: dict[str, dict[str, dict[str, Any]]] = {}
+        # 设备表里出现过的其他网关标识，每个只提示一次
         self._reported_gateways: set[str] = set()
+        # 已提示过的、不认识的命令目标网关写法
+        self._reported_targets: set[str] = set()
         # 主动请求的设备表还没有结果；这期间又要求取表时记下，有结果后再取一次
         self._table_requested = False
         self._table_outdated = False
         # 已发出的命令，按 sn 存；不再等待的也留着，迟到的拒绝仍能认出来
         self._commands: dict[int, _PendingCommand] = {}
         self._command_sns = itertools.cycle(_COMMAND_SNS)
+        # 等满时限也没有应答的命令种类：True 是写 IO，False 是场景、红外等其他命令
+        self._silent_kinds: set[bool] = set()
+        # 上次及时收到命令应答以来，已经花在等待应答上的时间；并行的等待只算一份
+        self._unanswered_wait = 0.0
+        self._waiting_commands = 0
+        self._wait_deadline = 0.0
 
     @property
     def is_connected(self) -> bool:
@@ -180,7 +194,8 @@ class LifeSmartTCPClient(LifeSmartClientBase):
             self.writer.write(pkt)
             await self.writer.drain()
             response = b""
-            while not self.disconnected:
+            answered = False
+            while not answered and not self.disconnected:
                 # 在读取操作上增加超时，防止无限期等待
                 buf = await asyncio.wait_for(
                     self.reader.read(4096), timeout=TCP_READ_TIMEOUT
@@ -191,18 +206,20 @@ class LifeSmartTCPClient(LifeSmartClientBase):
                         "Connection closed by peer during login."
                     )
                 response += buf
-                if response:
+                while response and not answered:
                     try:
                         _, decoded = self._proto.decode(response)
-                        if decoded and (error := _login_error(decoded[1])) is not None:
-                            _LOGGER.error("本地登录失败 -> %s", error)
-                            raise asyncio.InvalidStateError(
-                                "Login failed with error response."
-                            )
-                        break  # 成功解码并验证，跳出循环
                     except EOFError:
-                        # 数据包尚不完整，继续读取
-                        pass
+                        break  # 数据包尚不完整，继续读取
+                    except CorruptFrameError as e:
+                        response = self._drop_corrupt_frame(e)
+                        continue
+                    if decoded and (error := _login_error(decoded[1])) is not None:
+                        _LOGGER.error("本地登录失败 -> %s", error)
+                        raise asyncio.InvalidStateError(
+                            "Login failed with error response."
+                        )
+                    answered = True  # 成功解码并验证
             return True
         finally:
             if self.writer:
@@ -325,6 +342,10 @@ class LifeSmartTCPClient(LifeSmartClientBase):
                                 "捕获到 EOFError，数据包不完整，等待更多数据..."
                             )
                             break  # 跳出内层 while response 循环，去外层循环读取更多数据
+                        except CorruptFrameError as e:
+                            response = self._drop_corrupt_frame(e)
+                            # 丢掉的可能是设备表回包，不再等它
+                            await self._finish_table_request()
                         except OSError:
                             raise  # 连接已不可用，由外层重连
                         except Exception as e:
@@ -374,10 +395,18 @@ class LifeSmartTCPClient(LifeSmartClientBase):
                         await self._notify(callback, {"type": "disconnected"})
                     await asyncio.sleep(5.0)
 
+    @staticmethod
+    def _drop_corrupt_frame(error: CorruptFrameError) -> bytes:
+        """丢弃一个已收全但损坏的帧，返回其后还要处理的数据。"""
+        _LOGGER.warning("网关发来的一帧内容损坏，已丢弃: %s", error)
+        return error.remaining
+
     def _end_session(self) -> None:
         """连接结束：清掉只对这条连接有效的状态，未得到应答的命令按结果未知处理。"""
         self._stage = None
         self._table_requested = self._table_outdated = False
+        self._silent_kinds.clear()
+        self._reset_answer_wait()
         waiting = [c.answer for c in self._commands.values() if not c.answer.done()]
         if waiting:
             _LOGGER.warning("连接中断，%d 条命令没有得到应答，结果未知。", len(waiting))
@@ -408,6 +437,9 @@ class LifeSmartTCPClient(LifeSmartClientBase):
             # 登录后网关可能先发推送或不含设备表的回包，只有设备表回包才算
             # 加载完成（空表 {} 仍是有效回包）
             _LOGGER.debug("加载阶段跳过不含设备表的帧，继续等待")
+            if body.get("_sadd") or body.get("_sdel"):
+                # 接下来到的设备表可能是增删之前的内容，到了之后再取一次
+                self._table_outdated = True
         elif "ret" in body or "err" in body:
             await self._process_response(safe_get(decoded, 0, "sn"), body)
         else:
@@ -578,6 +610,11 @@ class LifeSmartTCPClient(LifeSmartClientBase):
                 await self._finish_table_request()
             return
         _LOGGER.debug("收到命令应答: sn=%s, %s", sn, body)
+        waited = asyncio.get_running_loop().time() - command.sent_at
+        if waited <= self.COMMAND_TIMEOUT:
+            # 超过时限才到的应答不算：恢复等待也等不到，只会让后面的命令逐条变慢
+            self._silent_kinds.discard(bool(command.ios))
+            self._reset_answer_wait()
         error = _rejection(body)
         if not command.answer.done():
             command.answer.set_result(error)
@@ -602,27 +639,40 @@ class LifeSmartTCPClient(LifeSmartClientBase):
 
     async def _finish_table_request(self) -> None:
         """设备表请求有了结果（取到、被拒或无法解析）；其间又要求过取表时再取一次。"""
+        if self._stage != _LOADED:
+            return  # 还没有取到这条连接的设备表，增删的记录留到取到之后处理
         again = self._table_outdated
         self._table_requested = self._table_outdated = False
         if again:
             await self.async_request_devices()
 
     def _check_target(self, agt: str, me: str | None = None) -> None:
-        """目标不属于当前连接的网关时抛错，不发送任何包。
+        """目标确定属于其他网关时抛错，不发送任何包。
 
-        设备号只在一台网关内唯一，发出去会失败或控制到本机的同号设备。
+        设备号只在一台网关内唯一，发出去会失败或控制到本机的同号设备。能确定的只有两种：
+        agt 是设备表里出现过的其他网关，或设备是从其他网关同步来的。早先的版本不看 agt，
+        不认识的写法照旧发给当前网关，只提示改正。比较前去掉多余的斜杠和空格。
         """
-        if self._is_own(gateway_id(agt)) and (
-            me is None
-            or me in self.devices
-            or not any(me in devices for devices in self._foreign_devices.values())
+        gateway = gateway_id("/".join(filter(None, map(str.strip, agt.split("/")))))
+        is_own = gateway in _LOCAL_TARGETS or self._is_own(gateway)
+        if (not is_own and gateway in self._reported_gateways) or (
+            me is not None
+            and me not in self.devices
+            and any(me in devices for devices in self._foreign_devices.values())
         ):
-            return
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="foreign_hub_device",
-            translation_placeholders={"agt": agt},
-        )
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="foreign_hub_device",
+                translation_placeholders={"agt": agt},
+            )
+        if not is_own and agt not in self._reported_targets:
+            self._reported_targets.add(agt)
+            _LOGGER.warning(
+                "命令里的网关标识 %s 不是当前连接的网关，仍按当前网关发送。"
+                "建议在自动化或脚本里把 agt 改成 %s。",
+                agt,
+                self.node_agt,
+            )
 
     def _free_sn(self) -> int | None:
         """取下一个没有命令在等应答的 sn；全部占用时返回 None。"""
@@ -641,19 +691,25 @@ class LifeSmartTCPClient(LifeSmartClientBase):
         命令换一个 sn，再按 sn 认应答。回 ret False 或 err 时抛错；其他应答表示没有
         拒绝。时限内没有应答、应答之前先收到这些 IO 的取值推送、连接中断或无法给出
         独占的 sn 时结果未知，同样返回 0，此时 0 只表示已发送。
+
+        等待时限由连续没有应答的命令合用（COMMAND_TIMEOUT）：用完之后只发送不等待，
+        在时限内收到任何一条命令的应答后恢复。写 IO 与其他命令（场景、红外等）中有一种
+        等满时限也没有应答时，这一种要等它自己有及时的应答才恢复。这样不应答的网关不会
+        让一串命令逐条变慢；同一种命令时有应答时没有的，每次有应答后仍可能再等一次。
         """
         sn = self._free_sn() if self._stage == _LOADED else None
         tagged = None if sn is None else _with_sn(packet, sn)
         if tagged is None:
             return await self._send_packet(packet)
 
-        answer = asyncio.get_running_loop().create_future()
-        self._commands[sn] = _PendingCommand(answer, ios)
+        loop = asyncio.get_running_loop()
+        answer = loop.create_future()
+        command = self._commands[sn] = _PendingCommand(answer, ios, loop.time())
         try:
             if (result := await self._send_packet(tagged)) != 0:
                 self._commands.pop(sn, None)
                 return result
-            await asyncio.wait({answer}, timeout=self.COMMAND_TIMEOUT)
+            await self._wait_for_answer(command)
         finally:
             answer.cancel()  # 已有应答时不起作用；不再等待就让出 sn
         if answer.cancelled():
@@ -666,6 +722,35 @@ class LifeSmartTCPClient(LifeSmartClientBase):
                 translation_placeholders={"error": error},
             )
         return 0
+
+    async def _wait_for_answer(self, command: _PendingCommand) -> None:
+        """等应答，最多等到剩余的合计时限；同时在等的命令共用一个截止时间。"""
+        writes_io = bool(command.ios)
+        if writes_io in self._silent_kinds:
+            return
+        loop = asyncio.get_running_loop()
+        if not self._waiting_commands:
+            self._wait_deadline = (
+                loop.time() + self.COMMAND_TIMEOUT - self._unanswered_wait
+            )
+        timeout = self._wait_deadline - loop.time()
+        if timeout <= 0:
+            return
+        self._waiting_commands += 1
+        try:
+            await asyncio.wait({command.answer}, timeout=timeout)
+            if not command.answer.done():
+                self._silent_kinds.add(writes_io)
+        finally:
+            self._waiting_commands -= 1
+            if not self._waiting_commands:
+                left = self._wait_deadline - loop.time()
+                self._unanswered_wait = self.COMMAND_TIMEOUT - left
+
+    def _reset_answer_wait(self) -> None:
+        """重新给足等待应答的时限：及时收到了命令应答，或连接已结束。"""
+        self._unanswered_wait = 0.0
+        self._wait_deadline = asyncio.get_running_loop().time() + self.COMMAND_TIMEOUT
 
     async def _send_packet(self, packet: bytes):
         if self.writer and not self.writer.is_closing():

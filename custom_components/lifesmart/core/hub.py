@@ -265,8 +265,10 @@ class LifeSmartHub:
         # 2. 注册中枢设备
         await self._async_register_hubs()
         if self.connection_type != CONN_CLASS_CLOUD_PUSH:
+            has_devices = self._has_registered_devices()
             self._adopt_devices_from_other_entries()
-            self._warn_unloaded_sources()
+            if not has_devices:
+                self._warn_unloaded_sources()
 
         # 3. 设置后台任务
         await self._async_setup_background_tasks(auth_response)
@@ -495,6 +497,16 @@ class LifeSmartHub:
             _LOGGER.info("网关新增了 %d 台设备，重载条目以建立实体。", len(added))
             self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
 
+    def _has_registered_devices(self) -> bool:
+        """本条目以前是否建立过设备；网关自身（标识里没有设备号）不算。"""
+        return any(
+            len(identifier) > 2
+            for device in dr.async_entries_for_config_entry(
+                dr.async_get(self.hass), self.config_entry.entry_id
+            )
+            for identifier in device.identifiers
+        )
+
     @callback
     def _adopt_devices_from_other_entries(self) -> None:
         """把误建在其他本地条目下、实际属于本网关的设备与实体迁到本条目。
@@ -584,10 +596,11 @@ class LifeSmartHub:
 
     @callback
     def _warn_unloaded_sources(self) -> None:
-        """将要新建的设备在未加载的本地条目下有同号同型号的记录时，提示用户。
+        """本条目首次建立设备时，若未加载的本地条目下有同号同型号的记录，提示用户。
 
         那个条目没有设备表，分不出记录是它自己的设备还是从本网关同步来的，所以不迁移；
-        本条目建好自己的实体之后，旧实体就不会再自动迁移。
+        本条目建好自己的实体之后，旧实体就不会再自动迁移。已经在用的条目新增设备时
+        不提示：照提示删除重加，会丢掉它已有的实体登记。
         """
         sources = [
             entry
