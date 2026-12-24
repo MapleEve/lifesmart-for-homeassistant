@@ -321,7 +321,9 @@ def _registry_entities(
     device_id = _device_entry(hass, device).id
     return {
         (entry.domain, entry.unique_id)
-        for entry in er.async_entries_for_device(er.async_get(hass), device_id)
+        for entry in er.async_entries_for_device(
+            er.async_get(hass), device_id, include_disabled_entities=True
+        )
     }
 
 
