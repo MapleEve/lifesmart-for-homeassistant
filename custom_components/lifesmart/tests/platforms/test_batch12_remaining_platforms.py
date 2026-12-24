@@ -104,7 +104,7 @@ class TestBatch12SirenRuntime:
     async def test_siren_setup_commands_updates_auto_off_and_refresh(
         self, hass, mock_config_entry
     ):
-        """真实 SL_DF_SR：只有 on/off，推送与刷新按 IO 数据更新，失败原样抛出。"""
+        """真实 SL_DF_SR：开关与带参数播放，推送与刷新按 IO 数据更新，失败原样抛出。"""
         from homeassistant.components.siren import SirenEntityFeature
 
         from custom_components.lifesmart.siren import async_setup_entry
@@ -139,13 +139,24 @@ class TestBatch12SirenRuntime:
         assert siren.has_entity_name is True
         assert siren.name == "Alarm"
         assert siren.is_on is True
-        assert (
-            siren.supported_features
-            == SirenEntityFeature.TURN_ON | SirenEntityFeature.TURN_OFF
+        assert siren.supported_features == (
+            SirenEntityFeature.TURN_ON
+            | SirenEntityFeature.TURN_OFF
+            | SirenEntityFeature.DURATION
+            | SirenEntityFeature.VOLUME_SET
+            | SirenEntityFeature.TONES
         )
 
-        # 额外的 duration、volume_level 参数不再受支持，下发的仍是 on 命令本身。
-        await siren.async_turn_on(duration=0, volume_level=4)
+        # p44：带参数时用 0xFF 下发改过位段的 val；时长单位 0.1 秒，音量 136-255。
+        await siren.async_turn_on(duration=3, volume_level=1, tone=2)
+        client.async_send_single_command.assert_awaited_with(
+            siren_device[HUB_ID_KEY],
+            siren_device[DEVICE_ID_KEY],
+            "P1",
+            0xFF,
+            (30 << 16) | (255 << 8) | 2,
+        )
+        await siren.async_turn_on()
         client.async_send_single_command.assert_awaited_with(
             *_expected_io_command_args(siren_device, "siren", "P1", "on")
         )

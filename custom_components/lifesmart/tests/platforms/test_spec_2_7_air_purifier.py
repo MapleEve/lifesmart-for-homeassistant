@@ -37,12 +37,8 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from homeassistant.components.number import NumberMode
-from homeassistant.components.number.const import (
-    ATTR_VALUE,
-    DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
-)
+from homeassistant.components.number.const import DOMAIN as NUMBER_DOMAIN
+from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import ConfigEntry
@@ -81,7 +77,7 @@ DEVTYPE = "OD_MFRESH_M8088"
 # 实体 (domain, IO 键)。〔基线〕IO idx 列；平台归属与设备类〔配置〕。
 SPEC_ENTITIES: tuple[tuple[str, str], ...] = (
     (SWITCH_DOMAIN, "O"),
-    (NUMBER_DOMAIN, "RM"),
+    (SELECT_DOMAIN, "RM"),
     (SENSOR_DOMAIN, "T"),
     (SENSOR_DOMAIN, "H"),
     (SENSOR_DOMAIN, "PM"),
@@ -93,11 +89,7 @@ SPEC_ENTITIES: tuple[tuple[str, str], ...] = (
 # RM 的命令 type 0xCF〔配置〕。
 TYPE_ON = 0x81
 TYPE_OFF = 0x80
-TYPE_SET_VAL = 0xCF
 
-# RM 运行模式。〔基线〕p49 0 为 auto，1 至 3 为风量 1 至 3，4 为风量最大，5 为睡眠模式。
-MODE_VALUES = [0, 1, 2, 3, 4, 5]
-MODE_IDS = ["auto", "level-1", "level-2", "level-3", "level-max", "sleep"]
 
 # PM2.5 单位用 HA 标准写法：希腊字母 mu（U+03BC）加 g/m³。
 PM_UNIT = "\u03bcg/m\u00b3"
@@ -290,16 +282,6 @@ def _assert_single_command(
     mock_client.async_send_multi_command.assert_not_called()
 
 
-async def _number_set(hass: HomeAssistant, entity_id: str, value: float) -> None:
-    """调用 number.set_value 服务（阻塞到执行完成）。"""
-    await hass.services.async_call(
-        NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_VALUE: value},
-        blocking=True,
-    )
-
-
 async def _switch_call(hass: HomeAssistant, service: str, entity_id: str) -> None:
     """调用 switch 服务（阻塞到执行完成）。"""
     await hass.services.async_call(
@@ -337,7 +319,7 @@ class TestAirPurifierDeviceLevel:
     async def test_g1_entity_registry_set(
         self, hass: HomeAssistant, device: dict[str, Any]
     ):
-        """G1 实体注册表集合恰为 SPEC_ENTITIES：switch O、number RM、sensor T、H、PM、FL、UV 共 7 个，不多不少。
+        """G1 实体注册表集合恰为 SPEC_ENTITIES：switch O、select RM、sensor T、H、PM、FL、UV 共 7 个，不多不少。
 
         〔基线〕p49 IO idx 列；平台归属〔配置〕。
         """
@@ -360,12 +342,12 @@ class TestAirPurifierDeviceLevel:
         """G3 配置的 category 虽为 fan，没有 fan 平台映射：设备条目下不出 fan 实体，
         状态机里也没有 fan 实体。
 
-        〔配置〕只出 switch、number、sensor 三个平台。
+        〔配置〕只出 switch、select、sensor 三个平台。
         """
         domains = {domain for domain, _ in _registry_entities(hass, device)}
 
         assert "fan" not in domains
-        assert domains == {SWITCH_DOMAIN, NUMBER_DOMAIN, SENSOR_DOMAIN}
+        assert domains == {SWITCH_DOMAIN, SELECT_DOMAIN, SENSOR_DOMAIN}
         assert hass.states.async_entity_ids("fan") == []
 
 
@@ -508,170 +490,6 @@ class TestAirPurifierSwitch:
 
         with pytest.raises(HomeAssistantError) as exc_info:
             await _switch_call(hass, service, entity_id)
-
-        assert exc_info.value.translation_key == "command_failed"
-        after = _state(hass, entity_id)
-        assert after.state == before.state
-        assert dict(after.attributes) == dict(before.attributes)
-
-
-# ============================================================================
-# === number RM：运行模式 ===
-# ============================================================================
-
-
-@pytest.mark.usefixtures("setup_integration_sensors_2_6_7_to_2_7")
-class TestAirPurifierMode:
-    """RM：val 为运行模式，0 为 auto，1 至 3 为风量 1 至 3，4 为风量最大，5 为
-    睡眠模式。"""
-
-    async def test_n1_description_and_attributes(
-        self, hass: HomeAssistant, device: dict[str, Any]
-    ):
-        """N1 实体描述与属性：key RM；min 0、max 5、step 1、mode box；无设备类、
-        无单位；处理器 direct_value；写命令只有 set_value，type 0xCF 且不固定
-        val；初始：工厂 val 0 → 0。
-
-        〔基线〕p49 RM val 为运行模式 0 至 5；min、max、step、mode、单位与命令名〔配置〕。
-        """
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "RM")
-        entity = _entity_object(hass, NUMBER_DOMAIN, entity_id)
-        description = entity.entity_description
-        commands = description.ios["RM"].commands
-        attributes = _state(hass, entity_id).attributes
-
-        assert description.key == "RM"
-        assert description.native_min_value == 0
-        assert description.native_max_value == 5
-        assert description.native_step == 1
-        assert description.mode == NumberMode.BOX
-        assert description.device_class is None
-        assert description.native_unit_of_measurement is None
-        assert description.ios["RM"].processor_type == "direct_value"
-        assert set(commands) == {"set_value"}
-        assert commands["set_value"].cmd_type == TYPE_SET_VAL
-        assert commands["set_value"].val is None
-        assert attributes.get("min") == 0
-        assert attributes.get("max") == 5
-        assert attributes.get("step") == 1
-        assert attributes.get("mode") == "box"
-        assert ATTR_UNIT_OF_MEASUREMENT not in attributes
-        assert _float_state(hass, entity_id) == 0
-
-    @pytest.mark.parametrize("val", MODE_VALUES, ids=MODE_IDS)
-    async def test_n2_entity_update(
-        self, hass: HomeAssistant, device: dict[str, Any], val: int
-    ):
-        """N2 逐实体信号 RM {val}：六种模式 0 至 5 都原样读出。
-
-        先推送 9 使状态不同于期望。〔基线〕p49 RM val 为运行模式 0 至 5。
-        """
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "RM")
-        await _push_entity_update(hass, device, "RM", {"val": 9})
-        assert _float_state(hass, entity_id) == 9
-
-        await _push_entity_update(hass, device, "RM", {"val": val})
-
-        assert _float_state(hass, entity_id) == val
-
-    @pytest.mark.parametrize(
-        "io_data",
-        [
-            {"val": True},
-            {"val": False},
-            {"val": "bad"},
-            {"val": None},
-            {"type": 0},
-        ],
-        ids=["bool-true", "bool-false", "string", "none", "no-val"],
-    )
-    async def test_n3_non_numeric_or_missing_val_is_unknown(
-        self, hass: HomeAssistant, device: dict[str, Any], io_data: dict[str, Any]
-    ):
-        """N3 逐实体信号 RM 的 val 为布尔、字符串、None 或缺失：状态为 unknown，不
-        当作 0。
-
-        〔推论〕布尔与非数值不是数值，缺值不伪造为 0；先推送 val 9 使状态为
-        9。
-        """
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "RM")
-        await _push_entity_update(hass, device, "RM", {"val": 9})
-        assert _float_state(hass, entity_id) == 9
-
-        await _push_entity_update(hass, device, "RM", io_data)
-
-        assert _state(hass, entity_id).state == STATE_UNKNOWN
-
-    async def test_n4_global_refresh_reads_replaced_hub_table(
-        self, hass: HomeAssistant, entry: ConfigEntry, device: dict[str, Any]
-    ):
-        """N4 全局刷新：hub 整表替换，RM 改为 {val 5} → 5。装载时
-        交给 hub 的设备列表（夹具对象）不变（val 仍为 0）。
-        〔基线〕p49 RM val 为运行模式 0 至 5。"""
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "RM")
-
-        await _global_refresh_with_replaced_table(
-            hass, entry, _set_ios(DEVTYPE, {"RM": {"val": 5}})
-        )
-
-        assert _float_state(hass, entity_id) == 5
-        assert device["data"]["RM"]["val"] == 0
-
-    @pytest.mark.parametrize("val", MODE_VALUES, ids=MODE_IDS)
-    async def test_n5_set_value_command(
-        self,
-        hass: HomeAssistant,
-        device: dict[str, Any],
-        mock_client: AsyncMock,
-        val: int,
-    ):
-        """N5 经 HA number.set_value 设置：六种模式 0 至 5 各下发恰一条单命令
-        (RM, 0xCF, val)，val 为 int。
-
-        〔基线〕p49 RM 取值 0 至 5；下发 type 0xCF 为〔配置〕。
-        """
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "RM")
-
-        await _number_set(hass, entity_id, val)
-
-        _assert_single_command(mock_client, device, "RM", TYPE_SET_VAL, val)
-
-    @pytest.mark.parametrize(
-        ("value", "expected_val"),
-        [(-1, 0), (6, 5)],
-        ids=["below-min", "above-max"],
-    )
-    async def test_n6_set_value_is_clamped(
-        self,
-        hass: HomeAssistant,
-        device: dict[str, Any],
-        mock_client: AsyncMock,
-        value: float,
-        expected_val: int,
-    ):
-        """N6 越界值夹取到 [0,5] 后下发：-1 → 0，6 → 5。
-
-        HA 的 number.set_value 服务层会拦截越界值，所以这里直接调实体的
-        async_set_native_value，覆盖生产代码的夹取。〔基线〕p49 RM 取值 0 至 5。
-        """
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "RM")
-        entity = _entity_object(hass, NUMBER_DOMAIN, entity_id)
-
-        await entity.async_set_native_value(value)
-
-        _assert_single_command(mock_client, device, "RM", TYPE_SET_VAL, expected_val)
-
-    async def test_n7_command_failure_keeps_state(
-        self, hass: HomeAssistant, device: dict[str, Any], mock_client: AsyncMock
-    ):
-        """N7 下发返回非 0：抛 command_failed，状态与属性保持原值（不回滚也不伪造
-        乐观更新）。〔配置〕命令成功之后才更新本地状态。"""
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "RM")
-        before = _state(hass, entity_id)
-        mock_client.async_send_single_command.return_value = 1
-
-        with pytest.raises(HomeAssistantError) as exc_info:
-            await _number_set(hass, entity_id, 3)
 
         assert exc_info.value.translation_key == "command_failed"
         after = _state(hass, entity_id)
@@ -1175,7 +993,7 @@ class TestAirPurifierUvIndex:
 # PM 推送带 v 的新值，FL 推送 4800，UV 推送 3。
 PUSH_CASES = [
     (SWITCH_DOMAIN, "O", {"type": TYPE_ON, "val": 1}, STATE_ON),
-    (NUMBER_DOMAIN, "RM", {"val": 3}, "3"),
+    (SELECT_DOMAIN, "RM", {"val": 3}, "fan_3"),
     (SENSOR_DOMAIN, "T", {"val": 250, "v": 25.0}, "25.0"),
     (SENSOR_DOMAIN, "H", {"val": 600, "v": 60.0}, "60.0"),
     (SENSOR_DOMAIN, "PM", {"type": 0, "val": 50, "v": 50}, "50"),
@@ -1185,7 +1003,7 @@ PUSH_CASES = [
 AVAILABILITY_CASES = [case[:2] for case in PUSH_CASES]
 AVAILABILITY_IDS = [
     "switch-o",
-    "number-rm",
+    "select-rm",
     "sensor-t",
     "sensor-h",
     "sensor-pm",

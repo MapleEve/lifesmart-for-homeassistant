@@ -22,8 +22,7 @@ P4 在 p48）、附录 3.1（p81 名称）、附录 3.5.1（p86-88）。本型�
 - 下发断言 mock_client 的 async_send_single_command；
 - 〔推论〕P1 的 type 奇偶表示噪音值是否大于告警门限，本集成只取 val 的分贝值，
   不映射 type；
-- P2 缺省门限 0x140A0646 = 336201286，按 PDF p46：AA 为警报持续时间 20（0.5 秒单位，
-  即 10 秒），BB 为采样值 10，CC 为采样值 6，DD 为告警门限 70（分贝）。
+- P2、P3 的设置实体读写见 test_spec_writable_settings.py（p46-47）。
 """
 
 from __future__ import annotations
@@ -41,6 +40,7 @@ from homeassistant.components.number.const import (
     DOMAIN as NUMBER_DOMAIN,
     SERVICE_SET_VALUE,
 )
+from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import ConfigEntry
@@ -80,7 +80,13 @@ DEVTYPE = "SL_SC_CN"
 SPEC_ENTITIES: tuple[tuple[str, str], ...] = (
     (SENSOR_DOMAIN, "P1"),
     (BINARY_SENSOR_DOMAIN, "P1"),
-    (NUMBER_DOMAIN, "P2"),
+    (NUMBER_DOMAIN, "P2_threshold"),
+    (NUMBER_DOMAIN, "P2_over_count"),
+    (NUMBER_DOMAIN, "P2_sample_count"),
+    (NUMBER_DOMAIN, "P2_alarm_duration"),
+    (NUMBER_DOMAIN, "P3_duration"),
+    (NUMBER_DOMAIN, "P3_volume"),
+    (SELECT_DOMAIN, "P3_tone"),
     (SWITCH_DOMAIN, "P3"),
     (NUMBER_DOMAIN, "P4"),
 )
@@ -92,11 +98,6 @@ TYPE_SET_RAW_ON = 0xFF  # 修改门限值 type=255；设置值并播放 type=0xf
 TYPE_SET_RAW_OFF = 0xFE  # 设置值并停止：type=0xfe
 TYPE_SET_VAL = 0xCF  # 修改校正值 type=207
 
-# P2 门限 32 位值 0xAABBCCDD。〔基线〕p46 缺省 AA 20、BB 10、CC 6、DD 70。
-DEFAULT_THRESHOLD = (20 << 24) | (10 << 16) | (6 << 8) | 70
-THRESHOLD_MAX = 4294967295
-THRESHOLD_VALUES = [0, DEFAULT_THRESHOLD, THRESHOLD_MAX]
-THRESHOLD_IDS = ["zero", "default-0x140A0646", "max-32-bit"]
 
 # P4 校正值取值范围 [-128, 127]。〔基线〕p48
 CALIBRATION_VALUES = [-128, -50, 0, 127]
@@ -313,7 +314,8 @@ class TestNoiseDeviceLevel:
     async def test_g1_entity_registry_set(
         self, hass: HomeAssistant, device: dict[str, Any]
     ):
-        """G1 实体注册表集合恰为 SPEC_ENTITIES：sensor 与 binary_sensor P1、number P2、switch P3、number P4，不多不少。
+        """G1 实体注册表集合恰为 SPEC_ENTITIES：sensor 与 binary_sensor P1、P2 的四个设置、P3 的时长、音量、音频模式与开关、number P4，
+        不多不少。
 
         〔基线〕pp.45-48 IO idx 列；平台归属〔配置〕。
         """
@@ -413,170 +415,6 @@ class TestNoiseLevel:
 
         assert _float_state(hass, entity_id) == 120
         assert device["data"]["P1"]["val"] == 45
-
-
-# ============================================================================
-# === number P2：告警门限设置 ===
-# ============================================================================
-
-
-@pytest.mark.usefixtures("setup_integration_sensors_2_6_7_to_2_7")
-class TestNoiseThreshold:
-    """P2：val 为 32 位值 0xAABBCCDD，DD 为告警门限（分贝），CC 与 BB 为越限率的
-    两个采样值，AA 为警报持续时间；缺省 0x140A0646。"""
-
-    async def test_n1_description_and_attributes(
-        self, hass: HomeAssistant, device: dict[str, Any]
-    ):
-        """N1 实体描述与属性：key P2；min 0、max 4294967295、step 1、mode box；无设备类、
-        无单位；处理器 direct_value；写命令只有 set_value，type 0xFF 且不固定
-        val；初始：工厂 val 336201286 → 336201286。
-
-        〔基线〕p46 P2 val 为 32 位值，修改门限值 type=255，缺省 336201286；min、max、step、mode、单位与命令名〔配置〕。
-        """
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P2")
-        entity = _entity_object(hass, NUMBER_DOMAIN, entity_id)
-        description = entity.entity_description
-        commands = description.ios["P2"].commands
-        attributes = _state(hass, entity_id).attributes
-
-        assert description.key == "P2"
-        assert description.native_min_value == 0
-        assert description.native_max_value == THRESHOLD_MAX
-        assert description.native_step == 1
-        assert description.mode == NumberMode.BOX
-        assert description.device_class is None
-        assert description.native_unit_of_measurement is None
-        assert description.ios["P2"].processor_type == "direct_value"
-        assert set(commands) == {"set_value"}
-        assert commands["set_value"].cmd_type == TYPE_SET_RAW_ON
-        assert commands["set_value"].val is None
-        assert attributes.get("min") == 0
-        assert attributes.get("max") == THRESHOLD_MAX
-        assert attributes.get("step") == 1
-        assert attributes.get("mode") == "box"
-        assert ATTR_UNIT_OF_MEASUREMENT not in attributes
-        assert _float_state(hass, entity_id) == DEFAULT_THRESHOLD
-
-    @pytest.mark.parametrize("val", THRESHOLD_VALUES, ids=THRESHOLD_IDS)
-    async def test_n2_entity_update(
-        self, hass: HomeAssistant, device: dict[str, Any], val: int
-    ):
-        """N2 逐实体信号 P2 {val}：全 0、缺省 336201286、32 位全 1 的 4294967295 都原样读出。
-
-        先推送 12345 使状态不同于期望。〔基线〕p46 val 为 32 位值。
-        """
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P2")
-        await _push_entity_update(hass, device, "P2", {"val": 12345})
-        assert _float_state(hass, entity_id) == 12345
-
-        await _push_entity_update(hass, device, "P2", {"val": val})
-
-        assert _float_state(hass, entity_id) == val
-
-    @pytest.mark.parametrize(
-        "io_data",
-        [
-            {"val": True},
-            {"val": False},
-            {"val": "bad"},
-            {"val": None},
-            {"type": 0},
-        ],
-        ids=["bool-true", "bool-false", "string", "none", "no-val"],
-    )
-    async def test_n3_non_numeric_or_missing_val_is_unknown(
-        self, hass: HomeAssistant, device: dict[str, Any], io_data: dict[str, Any]
-    ):
-        """N3 逐实体信号 P2 的 val 为布尔、字符串、None 或缺失：状态为 unknown，不
-        当作 0。
-
-        〔推论〕布尔与非数值不是数值，缺值不伪造为 0；先推送 val 12345 使状态为
-        12345。
-        """
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P2")
-        await _push_entity_update(hass, device, "P2", {"val": 12345})
-        assert _float_state(hass, entity_id) == 12345
-
-        await _push_entity_update(hass, device, "P2", io_data)
-
-        assert _state(hass, entity_id).state == STATE_UNKNOWN
-
-    async def test_n4_global_refresh_reads_replaced_hub_table(
-        self, hass: HomeAssistant, entry: ConfigEntry, device: dict[str, Any]
-    ):
-        """N4 全局刷新：hub 整表替换，P2 改为 {val 4294967295} → 4294967295。装载时
-        交给 hub 的设备列表（夹具对象）不变（val 仍为 336201286）。
-        〔基线〕p46 val 为 32 位值。"""
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P2")
-
-        await _global_refresh_with_replaced_table(
-            hass, entry, _set_ios(DEVTYPE, {"P2": {"val": THRESHOLD_MAX}})
-        )
-
-        assert _float_state(hass, entity_id) == THRESHOLD_MAX
-        assert device["data"]["P2"]["val"] == DEFAULT_THRESHOLD
-
-    @pytest.mark.parametrize("val", THRESHOLD_VALUES, ids=THRESHOLD_IDS)
-    async def test_n5_set_value_command(
-        self,
-        hass: HomeAssistant,
-        device: dict[str, Any],
-        mock_client: AsyncMock,
-        val: int,
-    ):
-        """N5 经 HA number.set_value 设置：全 0、缺省 336201286、4294967295 各下发恰一条单命令
-        (P2, 0xFF, val)，val 为 int。
-
-        〔基线〕p46 修改门限值 type=255，val 取值参考属性值描述。
-        """
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P2")
-
-        await _number_set(hass, entity_id, val)
-
-        _assert_single_command(mock_client, device, "P2", TYPE_SET_RAW_ON, val)
-
-    @pytest.mark.parametrize(
-        ("value", "expected_val"),
-        [(-1, 0), (THRESHOLD_MAX + 1, THRESHOLD_MAX)],
-        ids=["below-min", "above-max"],
-    )
-    async def test_n6_set_value_is_clamped(
-        self,
-        hass: HomeAssistant,
-        device: dict[str, Any],
-        mock_client: AsyncMock,
-        value: float,
-        expected_val: int,
-    ):
-        """N6 越界值夹取到 [0,4294967295] 后下发：-1 → 0，4294967296 → 4294967295。
-
-        HA 的 number.set_value 服务层会拦截越界值，所以这里直接调实体的
-        async_set_native_value，覆盖生产代码的夹取。〔基线〕p46 32 位值最大 4294967295。
-        """
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P2")
-        entity = _entity_object(hass, NUMBER_DOMAIN, entity_id)
-
-        await entity.async_set_native_value(value)
-
-        _assert_single_command(mock_client, device, "P2", TYPE_SET_RAW_ON, expected_val)
-
-    async def test_n7_command_failure_keeps_state(
-        self, hass: HomeAssistant, device: dict[str, Any], mock_client: AsyncMock
-    ):
-        """N7 下发返回非 0：抛 command_failed，状态与属性保持原值（不回滚也不伪造
-        乐观更新）。〔配置〕命令成功之后才更新本地状态。"""
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, device, "P2")
-        before = _state(hass, entity_id)
-        mock_client.async_send_single_command.return_value = 1
-
-        with pytest.raises(HomeAssistantError) as exc_info:
-            await _number_set(hass, entity_id, 100)
-
-        assert exc_info.value.translation_key == "command_failed"
-        after = _state(hass, entity_id)
-        assert after.state == before.state
-        assert dict(after.attributes) == dict(before.attributes)
 
 
 # ============================================================================
@@ -898,16 +736,15 @@ class TestNoiseCalibration:
 # ============================================================================
 
 
-# 推送恢复用例：(domain, IO 键, 推送值, 期望状态)。P1 推送 val 80，P2 推送 100，P3
+# 推送恢复用例：(domain, IO 键, 推送值, 期望状态)。P1 推送 val 80，P3
 # 推送 type 0x81，P4 推送 -50。
 PUSH_CASES = [
     (SENSOR_DOMAIN, "P1", {"val": 80}, "80"),
-    (NUMBER_DOMAIN, "P2", {"val": 100}, "100"),
     (SWITCH_DOMAIN, "P3", {"type": TYPE_ON, "val": 1}, STATE_ON),
     (NUMBER_DOMAIN, "P4", {"val": -50}, "-50"),
 ]
 AVAILABILITY_CASES = [case[:2] for case in PUSH_CASES]
-AVAILABILITY_IDS = ["sensor-p1", "number-p2", "switch-p3", "number-p4"]
+AVAILABILITY_IDS = ["sensor-p1", "switch-p3", "number-p4"]
 
 
 @pytest.mark.usefixtures("setup_integration_sensors_2_6_7_to_2_7")
