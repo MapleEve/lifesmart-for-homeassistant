@@ -133,6 +133,9 @@ def build_sensor_description(
         native_unit_of_measurement=io_config.get("unit_of_measurement"),
         icon=io_config.get("icon"),
         entity_category=entity_category,
+        entity_registry_enabled_default=io_config.get(
+            "entity_registry_enabled_default", True
+        ),
         translation_key=io_config.get("translation_key"),
         **_enum_fields(io_key, io_config),
         ios={

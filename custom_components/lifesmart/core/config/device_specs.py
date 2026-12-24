@@ -22,6 +22,7 @@ TOTAL_DEVICES = 126
 _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
     # ================= 2.2 开关系列 (Switch Series) =================
     # 2.2.3.5 环境传感器 B1 系列 (Environmental Sensor B1 Series)
+    # 规格 PDF（v2.32）没有这个型号的 IO 表，以下配置没有规格依据，不计为已验收。
     "SL_SC_B1": {
         "name": "高级环境传感器",
         "category": "sensor",
@@ -49,8 +50,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                     "CO2": {
                         "description": "co2_concentration",
                         "data_type": "co2_concentration",
-                        "conversion": "v_field",
-                                      "processor_type": "direct_value",
+                        "processor_type": "v_field",
                         "device_class": "carbon_dioxide",
                         "unit_of_measurement": "ppm",
                         "state_class": "measurement",
@@ -67,8 +67,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                     "V": {
                         "description": "energy",
                         "data_type": "battery",
-                        "conversion": "v_field",
-                                      "processor_type": "direct_value",
+                        "processor_type": "battery_percentage",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -78,6 +77,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         },
     },
     # 2.2.4 随心开关按钮系列 (Button Switch Series)
+    # 规格 PDF（v2.32）没有这个型号的 IO 表，以下配置没有规格依据，不计为已验收。
     "SL_P_B": {
         "name": "随心按键",
         "category": "button",
@@ -100,8 +100,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                     "V": {
                         "description": "battery",
                         "data_type": "battery",
-                        "conversion": "v_field",
-                                      "processor_type": "direct_value",
+                        "processor_type": "battery_percentage",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -118,6 +117,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "platforms": {},
     },
     # ================= 第三方设备 (Third-party Devices) =================
+    # 规格 PDF 第 82 页只有设备名称，没有 IO 表；以下配置没有规格依据，不计为已验收。
     "V_HG_L": {
         "name": "极速开关组",
         "official_name": "极速开关组",
@@ -177,6 +177,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
             },
         },
     },
+    # 规格 PDF 第 82 页只有设备名称，没有 IO 表；以下配置没有规格依据，不计为已验收。
     "V_HG_XX": {
         "name": "极速虚拟设备",
         "official_name": "极速虚拟设备",
@@ -204,28 +205,34 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
             },
         },
     },
+    # 规格 PDF（v2.32）没有这个型号，依据是 main 的行为和 issue #43、#8 的实机样本：
+    # 按设备实际上报的 P 口建开关，状态看 type 奇偶，命令与 main 一致。
     "V_IND_S": {
         "name": "工业传感器",
         "official_name": "工业传感器",
-        "category": "sensor",
+        "category": "switch",
         "platforms": {
-            "sensor": {
+            "switch": {
                 "io_configs": {
-                    "P1": {
-                        "description": "v_ind_s",
-                        "data_type": "generic_value",
-                        "conversion": "ieee754_or_friendly",
-                                      "processor_type": "ieee754_or_friendly",
+                    "P*": {
+                        "description": "switch",
+                        "data_type": "binary_switch",
+                        "processor_type": "type_bit_0_switch",
+                        "commands": {
+                            "on": {"type": CMD_TYPE_ON, "val": 1},
+                            "off": {"type": CMD_TYPE_OFF, "val": 0},
+                        },
                     },
-                }
+                },
             },
         },
     },
     # ================= 2.11 摄像头系列 (Camera Series) =================
     # 基于官方文档2.13摄像头系列规格
     # 基础设备类型: cam，通过dev_rt属性区分具体型号
+    # 规格 PDF 第 82 页只有设备名称，没有 IO 表；以下配置没有规格依据，不计为已验收。
     "LSSSMINIV1": {
-        "name": "红外夜灯",
+        "name": "多功能报警器",
         "official_name": "多功能报警器",
         "category": "light",
         "platforms": {
@@ -269,8 +276,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                     "P3": {
                         "description": "illuminance",
                         "data_type": "illuminance",
-                        "conversion": "v_field",
-                                      "processor_type": "direct_value",
+                        "processor_type": "v_field",
                         "device_class": "illuminance",
                         "unit_of_measurement": "lx",
                         "state_class": "measurement",
@@ -278,8 +284,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                     "P4": {
                         "description": "energy",
                         "data_type": "battery",
-                        "conversion": "v_field",
-                                      "processor_type": "direct_value",
+                        "processor_type": "battery_percentage",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
@@ -288,36 +293,42 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
             },
         },
     },
+    # 依据 DEFED Keypad 键盘 PDF 第 5 页 2.1.1 的 IO 表（名称见规格 PDF 第 81 页）。
+    # 同页起 2.1.2 的 9 个 P 属性（心跳、设备配置等）本集成不做。
     "SL_DF_KP": {
-        "name": "云防键盘",
+        "name": "云防KeyPad（DEFED KeyPad）",
         "official_name": "云防KeyPad (DEFED KeyPad)",
         "category": "sensor",
         "platforms": {
             "binary_sensor": {
                 "io_configs": {
-                    "KY": {
-                        "description": "button",
-                        "data_type": "keypad_status",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
-                        "device_class": "moving",
+                    # V 的 type%2==1 表示低电报警
+                    "V": {
+                        "description": "low_battery",
+                        "data_type": "battery",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "battery",
                     },
                     "TR": {
                         "description": "tamper",
                         "data_type": "tamper_status",
-                        "conversion": "type_bit_0",
                         "processor_type": "type_bit_0_switch",
                         "device_class": "tamper",
                     },
-                }
+                },
             },
             "sensor": {
                 "io_configs": {
+                    # val 是最近一次事件的键盘用户编号
+                    "EVT": {
+                        "description": "last_event_user_id",
+                        "data_type": "generic_value",
+                        "processor_type": "direct_value",
+                    },
                     "T": {
                         "description": "temperature",
                         "data_type": "temperature",
-                        "conversion": "v_field",
-                                      "processor_type": "direct_value",
+                        "processor_type": "val_div_10",
                         "device_class": "temperature",
                         "unit_of_measurement": "°C",
                         "state_class": "measurement",
@@ -325,13 +336,19 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                     "V": {
                         "description": "energy",
                         "data_type": "battery",
-                        "conversion": "v_field",
-                                      "processor_type": "direct_value",
+                        "processor_type": "battery_percentage",
                         "device_class": "battery",
                         "unit_of_measurement": "%",
                         "state_class": "measurement",
                     },
-                }
+                    # 辅助供电：键盘 PDF 没有写取值，只给原始值
+                    "V_DC": {
+                        "description": "auxiliary_power",
+                        "data_type": "generic_value",
+                        "processor_type": "direct_value",
+                        "entity_registry_enabled_default": False,
+                    },
+                },
             },
         },
     },
@@ -538,8 +555,8 @@ LIFESMART_TF_FAN_MAP = {
 NON_POSITIONAL_COVER_CONFIG = {
     "SL_SW_WIN": {"open": "OP", "close": "CL", "stop": "ST"},
     "SL_P_V2": {"open": "P2", "close": "P3", "stop": "P4"},
-    "SL_CN_IF": {"open": "P1", "close": "P2", "stop": "P3"},
-    "SL_CN_FE": {"open": "P1", "close": "P2", "stop": "P3"},
+    "SL_CN_IF": {"open": "P1", "close": "P3", "stop": "P2"},
+    "SL_CN_FE": {"open": "P1", "close": "P3", "stop": "P2"},
     "SL_P": {"open": "P2", "close": "P3", "stop": "P4"},
     "SL_JEMA": {"open": "P2", "close": "P3", "stop": "P4"},
 }
