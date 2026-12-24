@@ -17,12 +17,12 @@ V_T8600_P。
 
 通用做法：
 - 设备取自 C3 命名工厂（经 setup_integration_appendix_c3 装载 4 个门锁与 2 个温控各
-  一台，共 22 个实体：门锁 20 个 sensor，温控 2 个 climate）；
+  一台，共 30 个实体：门锁 8 个 binary_sensor 与 20 个 sensor，温控 2 个 climate）；
 - 状态解析覆盖三条路径：初始装载、逐实体推送信号 push_signal、全局刷新；
 - 全局刷新一律模拟 hub 整表替换：hub.get_devices 返回深拷贝后改目标 IO 的新列表，
   装载时交给 hub 的设备列表（夹具对象）保持不动；
 - 〔配置〕附录门锁沿用 2.8.1 的 IO 表，只出 5 个 sensor（BAT、ALM、EVTLO、HISLK、
-  EVTOP），没有 lock 与 binary_sensor 实体；
+  EVTOP）与 2 个 binary_sensor（EVTLO、ALM），没有 lock 实体；
 - 〔基线〕p50 EVTLO 与 p51 HISLK 的 val：bit0-11 为用户编号，bit12-15 为开锁方式
   （0 未定义、1 密码、2 指纹、3 NFC、4 机械钥匙、5 远程开锁、6 一键开启（12V 开锁
   信号开锁）、7 APP 开启、8 蓝牙开锁、9 手动开锁、15 出错），双开时 bit16-27 与
@@ -47,6 +47,7 @@ from homeassistant.components.climate import (
     ClimateEntityFeature,
     HVACMode,
 )
+from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -55,6 +56,7 @@ from homeassistant.const import (
     ATTR_UNIT_OF_MEASUREMENT,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
+    STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
@@ -184,7 +186,7 @@ AVAIL_PUSH: dict[str, tuple[dict[str, Any], str]] = {
     "EVTOP": ({"type": 0x7E, "val": 0x02000103}, str(0x02000103)),
 }
 
-# 全部 20 个门锁实体 (devtype, IO 键)。
+# 全部 20 个门锁 sensor 实体 (devtype, IO 键)。
 LOCK_ENTITY_CASES = [
     (devtype, io_key) for devtype in LOCK_DEVTYPES for io_key in SENSOR_IO_KEYS
 ]
@@ -594,13 +596,18 @@ class TestUnlockMethodSpecData:
 
     @pytest.mark.parametrize("devtype", LOCK_DEVTYPES, ids=LOCK_IDS)
     def test_s4_appendix_lock_names_match_pdf(self, devtype: str):
-        """S4 附录门锁的规格名称、类别与平台：名称取 p82 原文，类别为 lock，只有
-        sensor 平台的 5 个 IO。〔基线〕p82 附录 3.1 名称；平台归属〔配置〕。"""
+        """S4 附录门锁的规格名称、类别与平台：名称取 p82 原文，类别为 lock，
+        binary_sensor 为 EVTLO、ALM，sensor 为 5 个 IO。〔基线〕p82 附录 3.1
+        名称；平台归属〔配置〕。"""
         spec = section_2_8_1.DEVICES[devtype]
 
         assert spec["name"] == PDF_LOCK_NAMES[devtype]
         assert spec["category"] == "lock"
-        assert set(spec["platforms"]) == {SENSOR_DOMAIN}
+        assert set(spec["platforms"]) == {BINARY_SENSOR_DOMAIN, SENSOR_DOMAIN}
+        assert set(spec["platforms"][BINARY_SENSOR_DOMAIN]["io_configs"]) == {
+            "EVTLO",
+            "ALM",
+        }
         assert tuple(spec["platforms"][SENSOR_DOMAIN]["io_configs"]) == SENSOR_IO_KEYS
 
     def test_s5_appendix_locks_do_not_share_containers(self):
@@ -631,27 +638,29 @@ class TestAppendixLockDeviceLevel:
     async def test_g1_entity_registry_set(
         self, hass: HomeAssistant, devices: list[dict[str, Any]], devtype: str
     ):
-        """G1 实体注册表集合恰为 5 个 sensor（BAT、ALM、EVTLO、HISLK、EVTOP），
-        没有 lock 与 binary_sensor。
+        """G1 实体注册表集合恰为 7 个：sensor BAT、ALM、EVTLO、HISLK、EVTOP 与
+        binary_sensor EVTLO、ALM，没有 lock。
 
         〔基线〕pp.49-51 IO idx 列；平台归属〔配置〕。
         """
         device = _find_device(devices, devtype)
         expected = {
             (SENSOR_DOMAIN, _unique_id(device, io_key)) for io_key in SENSOR_IO_KEYS
+        } | {
+            (BINARY_SENSOR_DOMAIN, _unique_id(device, io_key))
+            for io_key in ("EVTLO", "ALM")
         }
 
         registry = _registry_entities(hass, device)
 
         assert registry == expected
-        assert {domain for domain, _ in registry} == {SENSOR_DOMAIN}
 
     async def test_g2_total_entity_count(
         self, hass: HomeAssistant, devices: list[dict[str, Any]]
     ):
-        """G2 4 个门锁共 20 个实体，2 个温控共 2 个 climate 实体。
+        """G2 4 个门锁共 28 个实体，2 个温控共 2 个 climate 实体。
 
-        〔配置〕门锁 4×5 个 sensor；温控每台一个设备级 climate。
+        〔配置〕门锁 4×(5 个 sensor + 2 个 binary_sensor)；温控每台一个设备级 climate。
         """
         lock_total = sum(
             len(_registry_entities(hass, _find_device(devices, devtype)))
@@ -662,7 +671,7 @@ class TestAppendixLockDeviceLevel:
             for devtype in THERMOSTATS
         ]
 
-        assert lock_total == 20
+        assert lock_total == 28
         assert [len(items) for items in thermo_registry] == [1, 1]
 
     @pytest.mark.parametrize("devtype", LOCK_DEVTYPES, ids=LOCK_IDS)
@@ -699,6 +708,32 @@ class TestAppendixLockDeviceLevel:
         assert set(virtual) == {"alm_bitmask", "evtlo_data"}
         assert set(virtual["alm_bitmask"]["bit_definitions"]) == set(ALM_BITS)
         assert _resolved_unlock_mapping(device) == PDF_UNLOCK_METHOD
+
+
+@pytest.mark.usefixtures("setup_integration_appendix_c3")
+class TestAppendixLockBinary:
+    """附录门锁的二元 EVTLO、ALM 与 2.8.1 同一套解码。"""
+
+    @pytest.mark.parametrize("devtype", LOCK_DEVTYPES, ids=LOCK_IDS)
+    async def test_e1_push_updates_binary_entities(
+        self, hass: HomeAssistant, devices: list[dict[str, Any]], devtype: str
+    ):
+        """E1 EVTLO {type 1, val 8234} → on，指纹用户 42；ALM 64 → 门铃。〔基线〕p50。"""
+        device = _find_device(devices, devtype)
+        lock_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "EVTLO")
+        alarm_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "ALM")
+
+        await _push_entity_update(
+            hass, device, "EVTLO", {"type": 1, "val": SINGLE_UNLOCK}
+        )
+        await _push_entity_update(hass, device, "ALM", {"val": 64})
+
+        assert _state(hass, lock_id).state == STATE_ON
+        assert _state(hass, lock_id).attributes["unlocking_method"] == "Fingerprint"
+        assert _state(hass, lock_id).attributes["unlocking_user"] == 42
+        assert _state(hass, alarm_id).state == STATE_ON
+        assert _state(hass, alarm_id).attributes["doorbell"] is True
+        assert _state(hass, alarm_id).attributes["tamper_alarm"] is False
 
 
 # ============================================================================

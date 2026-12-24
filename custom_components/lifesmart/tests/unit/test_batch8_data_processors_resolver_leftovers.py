@@ -261,7 +261,9 @@ def test_io_attribute_generators_and_light_state(monkeypatch):
     alarm_attrs = io_mod.process_io_attributes(
         {"attribute_generator": "door_lock_alarm_attributes"}, {"val": 3}, False
     )
-    assert alarm_attrs == {"alarm_type": 3}
+    assert alarm_attrs["alarm_type"] == 3
+    assert alarm_attrs["error_alarm"] is True
+    assert alarm_attrs["tamper_alarm"] is False
     water_attrs = io_mod.process_io_attributes(
         {"attribute_generator": "water_sensor_attributes"}, {"val": 5}, False
     )
@@ -279,12 +281,15 @@ def test_io_attribute_generators_and_light_state(monkeypatch):
     missing_lock_attrs = io_mod.process_io_attributes(
         {"attribute_generator": "door_lock_attributes"}, {"valts": 1000}, None
     )
-    assert missing_lock_attrs["unlocking_method"] == "Unknown"
-    assert missing_lock_attrs["unlocking_user"] is None
+    # 取不到 val 时与 main 一样按 0 处理
+    assert missing_lock_attrs["unlocking_method"] == "None"
+    assert missing_lock_attrs["unlocking_user"] == 0
+    assert missing_lock_attrs["unlocking_success"] is False
     missing_alarm_attrs = io_mod.process_io_attributes(
         {"attribute_generator": "door_lock_alarm_attributes"}, {}, None
     )
-    assert missing_alarm_attrs == {"alarm_type": None}
+    assert missing_alarm_attrs["alarm_type"] == 0
+    assert missing_alarm_attrs["doorbell"] is None
     missing_water_attrs = io_mod.process_io_attributes(
         {"attribute_generator": "water_sensor_attributes"}, {}, None
     )
@@ -317,9 +322,9 @@ def test_io_attribute_generators_and_light_state(monkeypatch):
         {"val": "bad", "valts": "bad"},
         None,
     )
-    assert bad_lock_attrs["unlocking_method"] == "Unknown"
-    assert bad_lock_attrs["unlocking_user"] is None
-    assert bad_lock_attrs["last_updated"] is None
+    assert bad_lock_attrs["unlocking_method"] == "None"
+    assert bad_lock_attrs["unlocking_user"] == 0
+    assert bad_lock_attrs["last_updated"].startswith("19")
 
     with pytest.raises(RuntimeError, match="Unknown attribute generator: unknown"):
         io_mod.process_io_attributes(

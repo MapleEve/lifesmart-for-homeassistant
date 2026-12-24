@@ -19,6 +19,7 @@ from custom_components.lifesmart.core.const import (
     CONF_EXCLUDE_ITEMS,
     CONF_EXCLUDE_AGTS,
 )
+from custom_components.lifesmart.core.resolver import get_device_resolver
 from .utils.constants import (
     REGION_IDENTIFIERS,
     TEST_CONFIG_ENTRY,
@@ -607,6 +608,27 @@ def mock_sensor_devices_2_6_7_to_2_7():
         create_sensor_sc_cn(),
         create_air_purifier_mfresh(),
     ]
+
+
+@pytest.fixture
+def ls_lock_platform(monkeypatch):
+    """给 SL_LK_LS 临时挂上 lock 平台配置。
+
+    PDF p50 写明 EVTLO 只读，现行规格没有型号使用 lock 平台；平台代码保留，
+    它的行为用这份配置覆盖。
+    """
+    platforms = get_device_resolver().configs["SL_LK_LS"]["platforms"]
+    monkeypatch.setitem(
+        platforms,
+        "lock",
+        {
+            "EVTLO": {
+                "description": "door_lock_status",
+                "data_type": "door_lock",
+                "processor_type": "type_bit_0_switch",
+            }
+        },
+    )
 
 
 @pytest.fixture

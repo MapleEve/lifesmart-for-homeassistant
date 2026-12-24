@@ -37,7 +37,7 @@ ALM_BIT_CONFIG: dict[int, dict[str, Any]] = {
         "name": "key_alarm",
         "description": "机械钥匙报警",
         "detail": "使用机械钥匙开锁",
-        "device_class": BinarySensorDeviceClass.LOCK,
+        "device_class": BinarySensorDeviceClass.PROBLEM,
         "friendly_name": "机械钥匙报警",
     },
     4: {

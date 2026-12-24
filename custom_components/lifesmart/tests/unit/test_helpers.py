@@ -456,10 +456,10 @@ class TestBinarySensorSubdeviceAndGetters:
         subdevices = get_binary_sensor_subdevices(bs_water)
         assert "WA" in subdevices
 
-        # 智能锁 current Gen2 binary_sensor only exposes ALM; EVTLO is lock/sensor.
+        # PDF p50：智能锁的二元实体为 EVTLO 与 ALM
         bs_lock = find_test_device(binary_sensor_devices, "SL_LK_LS")
         subdevices = get_binary_sensor_subdevices(bs_lock)
-        assert "EVTLO" not in subdevices
+        assert "EVTLO" in subdevices
         assert "ALM" in subdevices
 
     def test_get_binary_sensor_subdevices_non_binary_sensor_device(self):
@@ -694,7 +694,7 @@ class TestSubdeviceLogicParametrized:
             ("SL_SC_G", "G", True),  # 门磁传感器
             ("SL_SC_MHW", "M", True),  # 运动传感器
             ("SL_SC_WA", "WA", True),  # 水浸传感器
-            ("SL_LK_LS", "EVTLO", False),  # EVTLO is lock/sensor, not binary_sensor
+            ("SL_LK_LS", "EVTLO", True),  # PDF p50：门锁开关为二元实体
             ("SL_LK_LS", "ALM", True),  # 智能锁报警
             ("SL_P_A", "P1", True),  # 烟雾传感器
             ("SL_P_RM", "P1", True),  # 雷达传感器

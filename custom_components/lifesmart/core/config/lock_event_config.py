@@ -8,8 +8,6 @@
 
 from typing import Any, Optional
 
-from homeassistant.components.binary_sensor import BinarySensorDeviceClass
-
 from ..const import UNLOCK_METHOD
 
 # 有价值的EVTLO数据提取配置
@@ -46,7 +44,6 @@ EVTLO_DATA_CONFIG: dict[str, dict[str, Any]] = {
         "description": "是否为双开模式",
         "extraction_logic": "dual_unlock_detection",
         "platform": "binary_sensor",
-        "device_class": BinarySensorDeviceClass.LOCK,
         "friendly_name": "双开模式",
     },
 }

@@ -12,18 +12,18 @@ SL_LK_SG、SL_LK_YL 续在 p82）。五个型号共用同一张 IO 表，IO 全�
 
 通用做法：
 - 设备取自 B9 命名工厂（经 setup_integration_locks_2_8 装载 7 个型号各一台，本文件
-  取 2.8.1 的 5 个型号，共 27 个实体）；
+  取 2.8.1 的 5 个型号，共 35 个实体）；
 - 状态解析覆盖三条路径：初始装载、逐实体推送信号 push_signal、全局刷新；
 - 全局刷新一律模拟 hub 整表替换：hub.get_devices 返回深拷贝后改目标 IO 的新列表，
   装载时交给 hub 的设备列表（夹具对象）保持不动；
-- 〔配置〕SL_LK_LS 出 lock、binary_sensor、sensor 共 7 个实体，其中 EVTLO 与 ALM 各
-  出现在两个平台，unique_id 相同，一次逐实体推送同时更新两个实体；其余 4 个型号只出
-  5 个 sensor；
-- 〔基线〕p50 EVTLO 的 type 为奇数表示打开、偶数表示关闭，val 为开锁信息；lock 实体
-  只读，PDF 没有为门锁定义下发命令，lock 与 unlock 服务一律不支持；
+- 〔配置〕5 个型号都出 binary_sensor 的 EVTLO、ALM 与 5 个 sensor，共 7 个实体；
+  EVTLO 与 ALM 各出现在两个平台，unique_id 相同，一次逐实体推送同时更新两个实体；
+- 〔基线〕p50 EVTLO 的 type 为奇数表示打开、偶数表示关闭，val 为开锁信息；IO 全为
+  只读，binary_sensor.EVTLO 打开为 on，属性名沿用 main；
 - 〔基线〕p50 ALM 的 val 按位定义：bit0 错误报警、bit1 劫持报警、bit2 防撬报警、
   bit3 机械钥匙报警、bit4 低电压报警、bit5 异动告警、bit6 门铃、bit7 火警、
-  bit8 入侵告警、bit11 恢复出厂告警；binary_sensor.ALM 只看 val 是否大于 0；
+  bit8 入侵告警、bit11 恢复出厂告警；binary_sensor.ALM 只看 val 是否大于 0，各位以
+  状态属性给出；
 - 〔基线〕p50 EVTLO 与 p51 HISLK 的 val：bit0-11 为用户编号，bit12-15 为开锁方式，
   双开时 bit16-27 与 bit28-31 为第二组；除 BAT 外的 sensor 没有设备类、单位与状态类，
   整数值原样显示为字符串，不经数值过滤；
@@ -36,25 +36,19 @@ from __future__ import annotations
 import copy
 from collections.abc import Callable
 from typing import Any
-from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
-from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockState
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ATTR_UNIT_OF_MEASUREMENT,
-    SERVICE_LOCK,
-    SERVICE_UNLOCK,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant, State
-from homeassistant.exceptions import ServiceNotSupported
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
@@ -129,7 +123,7 @@ CANON_IO_DATA: dict[str, dict[str, Any]] = {
 # 实体 (domain, IO 键) → (推送值, 推送后的期望状态)。〔基线〕IO idx 列；平台归属〔配置〕。
 # 顺序即 SL_LK_LS 的 7 个实体。
 AVAIL_PUSH: dict[tuple[str, str], tuple[dict[str, Any], str]] = {
-    (LOCK_DOMAIN, "EVTLO"): ({"type": 1, "val": SINGLE_UNLOCK}, LockState.UNLOCKED),
+    (BINARY_SENSOR_DOMAIN, "EVTLO"): ({"type": 1, "val": SINGLE_UNLOCK}, STATE_ON),
     (BINARY_SENSOR_DOMAIN, "ALM"): ({"val": 4}, STATE_ON),
     (SENSOR_DOMAIN, "BAT"): ({"val": 70}, "70"),
     (SENSOR_DOMAIN, "ALM"): ({"val": 4}, "4"),
@@ -142,14 +136,10 @@ AVAIL_PUSH: dict[tuple[str, str], tuple[dict[str, Any], str]] = {
 }
 
 SPEC_ENTITIES: dict[str, tuple[tuple[str, str], ...]] = {
-    "SL_LK_LS": tuple(AVAIL_PUSH),
-    **{
-        devtype: tuple((SENSOR_DOMAIN, io_key) for io_key in SENSOR_IO_KEYS)
-        for devtype in OTHER_DEVTYPES
-    },
+    devtype: tuple(AVAIL_PUSH) for devtype in DEVTYPES
 }
 
-# 全部 27 个实体 (devtype, domain, IO 键)。
+# 全部 35 个实体 (devtype, domain, IO 键)。
 AVAILABILITY_CASES = [
     (devtype, domain, io_key)
     for devtype in DEVTYPES
@@ -357,45 +347,51 @@ def device(devices: list[dict[str, Any]]) -> dict[str, Any]:
 class TestSmartLockDeviceLevel:
     """5 个型号各一台：实体注册表集合、设备注册表 model、lock_features。"""
 
-    async def test_g1_ls_entity_registry_set(
-        self, hass: HomeAssistant, device: dict[str, Any]
+    @pytest.mark.parametrize("devtype", DEVTYPES, ids=DEVTYPE_IDS)
+    async def test_g1_entity_registry_set(
+        self, hass: HomeAssistant, devices: list[dict[str, Any]], devtype: str
     ):
-        """G1 SL_LK_LS 实体注册表集合恰为 7 个：lock EVTLO、binary_sensor ALM、
-        sensor BAT、ALM、EVTLO、HISLK、EVTOP，不多不少。
+        """G1 实体注册表集合恰为 7 个：binary_sensor EVTLO、ALM，sensor BAT、ALM、
+        EVTLO、HISLK、EVTOP，不多不少；没有 lock（p50 EVTLO 只读）。
 
         EVTLO 与 ALM 各在两个平台出现，(domain, unique_id) 不同而 unique_id 相同。
         〔基线〕pp.49-51 IO idx 列；平台归属〔配置〕。
         """
+        device = _find_device(devices, devtype)
         expected = {
             (domain, _unique_id(device, io_key))
-            for domain, io_key in SPEC_ENTITIES[DEVTYPE]
+            for domain, io_key in SPEC_ENTITIES[devtype]
         }
 
         registry = _registry_entities(hass, device)
 
         assert len(expected) == 7
         assert registry == expected
-        assert (LOCK_DOMAIN, _unique_id(device, "EVTLO")) in registry
-        assert (SENSOR_DOMAIN, _unique_id(device, "EVTLO")) in registry
-        assert (BINARY_SENSOR_DOMAIN, _unique_id(device, "ALM")) in registry
-        assert (SENSOR_DOMAIN, _unique_id(device, "ALM")) in registry
+        assert {domain for domain, _ in registry} == {
+            BINARY_SENSOR_DOMAIN,
+            SENSOR_DOMAIN,
+        }
 
-    @pytest.mark.parametrize("devtype", OTHER_DEVTYPES, ids=OTHER_DEVTYPE_IDS)
-    async def test_g1_other_models_sensor_only_registry_set(
-        self, hass: HomeAssistant, devices: list[dict[str, Any]], devtype: str
+    @pytest.mark.parametrize(
+        ("devtype", "name"),
+        [
+            ("SL_LK_LS", "智能门锁"),
+            ("SL_LK_GTM", "智能门锁 耶鲁门锁"),
+            ("SL_LK_AG", "智能门锁 西勒奇锁模块"),
+            ("SL_LK_SG", "思哥智能门锁"),
+            ("SL_LK_YL", "Yale/Gateman门锁模块"),
+        ],
+        ids=DEVTYPE_IDS,
+    )
+    async def test_g4_spec_names(
+        self, devices: list[dict[str, Any]], devtype: str, name: str
     ):
-        """G1 SL_LK_GTM、SL_LK_AG、SL_LK_SG、SL_LK_YL 实体注册表集合恰为 5 个
-        sensor（BAT、ALM、EVTLO、HISLK、EVTOP），没有 lock 与 binary_sensor。
+        """G4 规格名称与附录一致。〔基线〕p81、p82。"""
+        result = get_device_resolver().resolve_device_config(
+            _find_device(devices, devtype)
+        )
 
-        〔基线〕pp.49-51 IO idx 列；平台归属〔配置〕。
-        """
-        device = _find_device(devices, devtype)
-        expected = {(SENSOR_DOMAIN, _unique_id(device, io)) for io in SENSOR_IO_KEYS}
-
-        registry = _registry_entities(hass, device)
-
-        assert registry == expected
-        assert {domain for domain, _ in registry} == {SENSOR_DOMAIN}
+        assert result.device_config.name == name
 
     @pytest.mark.parametrize("devtype", DEVTYPES, ids=DEVTYPE_IDS)
     async def test_g2_device_registry_model_is_devtype(
@@ -427,44 +423,42 @@ class TestSmartLockDeviceLevel:
 
 
 # ============================================================================
-# === lock EVTLO（SL_LK_LS）===
+# === binary_sensor EVTLO（SL_LK_LS）===
 # ============================================================================
 
 
 @pytest.mark.usefixtures("setup_integration_locks_2_8")
 class TestSmartLockEvtlo:
-    """lock.EVTLO：type 为奇数表示打开（unlocked），为偶数表示关闭（locked），
-    与 val 无关；只读。"""
+    """binary_sensor.EVTLO：type 为奇数表示打开（on），为偶数表示关闭（off），
+    与 val 无关；开锁方式与用户编号在状态属性里。"""
 
     async def test_l1_description_and_initial_state(
         self, hass: HomeAssistant, device: dict[str, Any]
     ):
-        """L1 实体描述：key EVTLO、处理器 type_bit_0_switch、没有任何命令；
-        supported_features 为 0；初始：工厂 type 0 → locked。
+        """L1 实体描述：key EVTLO、device_class lock、处理器 type_bit_0_switch、
+        属性生成器 door_lock_attributes；初始：工厂 type 0 → off。
 
-        〔基线〕p50 type%2==0 表示关闭；处理器与功能位〔配置〕。
+        〔基线〕p50 type%2==0 表示关闭；设备类与处理器〔配置〕。
         """
-        entity_id = _entity_id(hass, LOCK_DOMAIN, device, "EVTLO")
-        entity = _entity_object(hass, LOCK_DOMAIN, entity_id)
+        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "EVTLO")
+        entity = _entity_object(hass, BINARY_SENSOR_DOMAIN, entity_id)
         description = entity.entity_description
-        state = _state(hass, entity_id)
 
         assert description.key == "EVTLO"
+        assert description.device_class == "lock"
         assert description.ios["EVTLO"].processor_type == "type_bit_0_switch"
-        assert not description.ios["EVTLO"].commands
-        assert int(entity.supported_features) == 0
-        assert state.attributes.get("supported_features", 0) == 0
-        assert state.state == LockState.LOCKED
+        assert description.attribute_generator == "door_lock_attributes"
+        assert _state(hass, entity_id).state == STATE_OFF
 
     @pytest.mark.parametrize(
         ("io_type", "val", "expected_state"),
         [
-            (1, 0, LockState.UNLOCKED),
-            (3, SINGLE_UNLOCK, LockState.UNLOCKED),
-            (0x81, 0, LockState.UNLOCKED),
-            (0, SINGLE_UNLOCK, LockState.LOCKED),
-            (2, 0, LockState.LOCKED),
-            (0x80, SINGLE_UNLOCK, LockState.LOCKED),
+            (1, 0, STATE_ON),
+            (3, SINGLE_UNLOCK, STATE_ON),
+            (0x81, 0, STATE_ON),
+            (0, SINGLE_UNLOCK, STATE_OFF),
+            (2, 0, STATE_OFF),
+            (0x80, SINGLE_UNLOCK, STATE_OFF),
         ],
         ids=["type-1", "type-3", "type-0x81", "type-0", "type-2", "type-0x80"],
     )
@@ -476,14 +470,14 @@ class TestSmartLockEvtlo:
         val: int,
         expected_state: str,
     ):
-        """L2 逐实体信号 EVTLO {type, val}：type 为奇数 → unlocked，为偶数 →
-        locked，与 val 无关。
+        """L2 逐实体信号 EVTLO {type, val}：type 为奇数 → on，为偶数 →
+        off，与 val 无关。
 
         先推送与期望相反的 type，确保每条用例都观察到一次状态变化。〔基线〕p50
         type%2==1 表示打开，type%2==0 表示关闭。
         """
-        entity_id = _entity_id(hass, LOCK_DOMAIN, device, "EVTLO")
-        seed_type = 0 if expected_state == LockState.UNLOCKED else 1
+        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "EVTLO")
+        seed_type = 0 if expected_state == STATE_ON else 1
         await _push_entity_update(hass, device, "EVTLO", {"type": seed_type, "val": 0})
         assert _state(hass, entity_id).state != expected_state
 
@@ -504,14 +498,14 @@ class TestSmartLockEvtlo:
     async def test_l3_without_usable_type_is_unknown(
         self, hass: HomeAssistant, device: dict[str, Any], io_data: dict[str, Any]
     ):
-        """L3 逐实体信号 EVTLO 没有可用的 type → unknown，不能显示成已上锁。
+        """L3 逐实体信号 EVTLO 没有可用的 type → unknown，不能显示成关闭。
 
         〔基线〕p50 开关只由 type%2 决定，p86 type 的 bit6-1 为 001111 是无效数据；
-        〔推论〕没有 type 时无从判断。先推送 type 1 使状态为 unlocked。
+        〔推论〕没有 type 时无从判断。先推送 type 1 使状态为 on。
         """
-        entity_id = _entity_id(hass, LOCK_DOMAIN, device, "EVTLO")
+        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "EVTLO")
         await _push_entity_update(hass, device, "EVTLO", {"type": 1, "val": 0})
-        assert _state(hass, entity_id).state == LockState.UNLOCKED
+        assert _state(hass, entity_id).state == STATE_ON
 
         await _push_entity_update(hass, device, "EVTLO", io_data)
 
@@ -520,24 +514,24 @@ class TestSmartLockEvtlo:
     async def test_l4_global_refresh_reads_replaced_hub_table(
         self, hass: HomeAssistant, entry: ConfigEntry, device: dict[str, Any]
     ):
-        """L4 全局刷新：hub 整表替换，EVTLO 改为 {type 1, val 8234} → unlocked。
+        """L4 全局刷新：hub 整表替换，EVTLO 改为 {type 1, val 8234} → on。
         装载时交给 hub 的设备列表（夹具对象）不变（type 仍为 0）。
         〔基线〕p50 type%2==1 表示打开。"""
-        entity_id = _entity_id(hass, LOCK_DOMAIN, device, "EVTLO")
+        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "EVTLO")
 
         await _global_refresh_with_replaced_table(
             hass, entry, _set_ios(DEVTYPE, {"EVTLO": {"type": 1, "val": 8234}})
         )
 
-        assert _state(hass, entity_id).state == LockState.UNLOCKED
+        assert _state(hass, entity_id).state == STATE_ON
         assert device["data"]["EVTLO"]["type"] == 0
 
     async def test_l5_missing_io_is_unknown(
         self, hass: HomeAssistant, entry: ConfigEntry, device: dict[str, Any]
     ):
-        """L5 设备数据里没有 EVTLO：状态为 unknown，不是 locked。〔配置〕缺 IO
+        """L5 设备数据里没有 EVTLO：状态为 unknown，不是 off。〔配置〕缺 IO
         不伪造为 0。"""
-        entity_id = _entity_id(hass, LOCK_DOMAIN, device, "EVTLO")
+        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "EVTLO")
 
         await _global_refresh_with_replaced_table(
             hass, entry, _drop_ios(DEVTYPE, ("EVTLO",))
@@ -545,27 +539,56 @@ class TestSmartLockEvtlo:
 
         assert _state(hass, entity_id).state == STATE_UNKNOWN
 
-    @pytest.mark.parametrize("service", [SERVICE_LOCK, SERVICE_UNLOCK])
-    async def test_l6_lock_services_not_supported(
-        self,
-        hass: HomeAssistant,
-        device: dict[str, Any],
-        mock_client: AsyncMock,
-        service: str,
+    async def test_l6_attributes_keep_main_names(
+        self, hass: HomeAssistant, device: dict[str, Any]
     ):
-        """L6 lock.lock 与 lock.unlock：抛 ServiceNotSupported，不下发任何命令，
-        状态保持原值。〔基线〕PDF 没有为门锁定义下发命令（IO 全为 R）。"""
-        entity_id = _entity_id(hass, LOCK_DOMAIN, device, "EVTLO")
-        before = _state(hass, entity_id).state
+        """L6 type 奇数、val 8234：on，五个属性名沿用 main，方式为指纹、用户 42；
+        单开时没有第二组属性。〔基线〕p50 val 位定义。"""
+        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "EVTLO")
 
-        with pytest.raises(ServiceNotSupported):
-            await hass.services.async_call(
-                LOCK_DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True
-            )
+        await _push_entity_update(
+            hass, device, "EVTLO", {"type": 1, "val": SINGLE_UNLOCK}
+        )
 
-        mock_client.async_send_single_command.assert_not_called()
-        mock_client.async_send_multi_command.assert_not_called()
-        assert _state(hass, entity_id).state == before
+        state = _state(hass, entity_id)
+        assert state.state == STATE_ON
+        assert state.attributes["unlocking_method"] == "Fingerprint"
+        assert state.attributes["unlocking_user"] == 42
+        assert state.attributes["device_type"] == DEVTYPE
+        assert state.attributes["unlocking_success"] is True
+        assert "last_updated" in state.attributes
+        assert "second_unlocking_user" not in state.attributes
+
+    async def test_l7_dual_unlock_gives_both_groups(
+        self, hass: HomeAssistant, device: dict[str, Any]
+    ):
+        """L7 双开：第一组指纹用户 42，第二组密码用户 7。〔基线〕p50 bit16-31。"""
+        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "EVTLO")
+
+        await _push_entity_update(
+            hass, device, "EVTLO", {"type": 1, "val": DUAL_UNLOCK}
+        )
+
+        attributes = _state(hass, entity_id).attributes
+        assert attributes["unlocking_method"] == "Fingerprint"
+        assert attributes["unlocking_user"] == 42
+        assert attributes["second_unlocking_method"] == "Password"
+        assert attributes["second_unlocking_user"] == 7
+
+    async def test_l8_unusable_val_uses_main_defaults(
+        self, hass: HomeAssistant, device: dict[str, Any]
+    ):
+        """L8 val、valts 不是数字：不抛异常，方式 None、用户 0（main 缺值时按 0）。"""
+        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "EVTLO")
+
+        await _push_entity_update(
+            hass, device, "EVTLO", {"type": 1, "val": "bad", "valts": "bad"}
+        )
+
+        state = _state(hass, entity_id)
+        assert state.state == STATE_ON
+        assert state.attributes["unlocking_method"] == "None"
+        assert state.attributes["unlocking_user"] == 0
 
 
 # ============================================================================
@@ -575,14 +598,14 @@ class TestSmartLockEvtlo:
 
 @pytest.mark.usefixtures("setup_integration_locks_2_8")
 class TestSmartLockAlarm:
-    """binary_sensor.ALM：val 大于 0 表示有告警；val 原样保留为状态属性。"""
+    """binary_sensor.ALM：val 大于 0 表示有告警；alarm_type 与各告警位为状态属性。"""
 
     async def test_a1_description_and_initial_state(
         self, hass: HomeAssistant, device: dict[str, Any]
     ):
         """A1 实体描述：key ALM、device_class problem、处理器 security_alarm、
-        属性生成器 raw_value_attributes（raw_fields 只有 val）；初始：工厂 val 0 →
-        off，属性 val 为 0。
+        属性生成器 door_lock_alarm_attributes；初始：工厂 val 0 → off，alarm_type
+        为 0。
 
         〔基线〕p50 ALM 的 val 按位定义；设备类、处理器与属性〔配置〕。
         """
@@ -594,17 +617,16 @@ class TestSmartLockAlarm:
         assert description.key == "ALM"
         assert description.device_class == "problem"
         assert description.ios["ALM"].processor_type == "security_alarm"
-        assert description.attribute_generator == "raw_value_attributes"
-        assert description.attribute_config == {"raw_fields": ["val"]}
+        assert description.attribute_generator == "door_lock_alarm_attributes"
         assert state.state == STATE_OFF
         assert state.attributes.get("device_class") == "problem"
-        assert state.attributes["val"] == 0
+        assert state.attributes["alarm_type"] == 0
 
     @pytest.mark.parametrize("val", [0, -1], ids=["val-0", "val-minus-1"])
     async def test_a2_non_positive_val_is_off(
         self, hass: HomeAssistant, device: dict[str, Any], val: int
     ):
-        """A2 逐实体信号 ALM {val}：0 与 -1 → off，属性 val 为推送值。
+        """A2 逐实体信号 ALM {val}：0 与 -1 → off，属性 alarm_type 为推送值。
 
         先推送 val 1 使状态为 on。〔推论〕只有 val 大于 0 才算告警。
         """
@@ -616,7 +638,7 @@ class TestSmartLockAlarm:
 
         state = _state(hass, entity_id)
         assert state.state == STATE_OFF
-        assert state.attributes["val"] == val
+        assert state.attributes["alarm_type"] == val
 
     @pytest.mark.parametrize(
         "val",
@@ -627,7 +649,7 @@ class TestSmartLockAlarm:
         self, hass: HomeAssistant, device: dict[str, Any], val: int
     ):
         """A3 逐实体信号 ALM {val}：bit0-8 与 bit11 单独置位，以及全部已定义位同时
-        置位 → on，属性 val 为推送值（位掩码原样保留）。
+        置位 → on，属性 alarm_type 为推送值（位掩码原样保留）。
 
         〔基线〕p50 ALM 的 bit0-8、bit11 各表示一种告警；先推送 val 0 使状态为 off。
         """
@@ -639,7 +661,7 @@ class TestSmartLockAlarm:
 
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
-        assert state.attributes["val"] == val
+        assert state.attributes["alarm_type"] == val
 
     @pytest.mark.parametrize("val", ["bad", None], ids=["string", "none"])
     async def test_a4_non_numeric_val_is_unknown(
@@ -655,13 +677,12 @@ class TestSmartLockAlarm:
 
         assert _state(hass, entity_id).state == STATE_UNKNOWN
 
-    async def test_a5_missing_val_is_unknown_without_val_attribute(
+    async def test_a5_missing_val_is_unknown_with_unknown_bits(
         self, hass: HomeAssistant, device: dict[str, Any]
     ):
-        """A5 逐实体信号 ALM {type 0}（没有 val）：状态为 unknown，属性里没有 val，
-        extra_state_attributes 为空字典。〔推论〕缺值不伪造为 0，也不伪造属性。"""
+        """A5 逐实体信号 ALM {type 0}（没有 val）：状态为 unknown，alarm_type 按
+        main 给 0，各告警位为 None。"""
         entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "ALM")
-        entity = _entity_object(hass, BINARY_SENSOR_DOMAIN, entity_id)
         await _push_entity_update(hass, device, "ALM", {"val": 4})
         assert _state(hass, entity_id).state == STATE_ON
 
@@ -669,8 +690,8 @@ class TestSmartLockAlarm:
 
         state = _state(hass, entity_id)
         assert state.state == STATE_UNKNOWN
-        assert "val" not in state.attributes
-        assert entity.extra_state_attributes == {}
+        assert state.attributes["alarm_type"] == 0
+        assert state.attributes["tamper_alarm"] is None
 
     async def test_a6_missing_io_is_unknown_without_attributes(
         self, hass: HomeAssistant, entry: ConfigEntry, device: dict[str, Any]
@@ -691,7 +712,7 @@ class TestSmartLockAlarm:
         self, hass: HomeAssistant, entry: ConfigEntry, device: dict[str, Any]
     ):
         """A7 全局刷新：hub 整表替换，ALM 改为 {val 4}（bit2 防撬报警）→ on，属性
-        val 为 4。装载时交给 hub 的设备列表（夹具对象）不变（val 仍为 0）。
+        alarm_type 为 4。装载时交给 hub 的设备列表（夹具对象）不变（val 仍为 0）。
         〔基线〕p50 bit2 为防撬报警。"""
         entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "ALM")
 
@@ -701,8 +722,21 @@ class TestSmartLockAlarm:
 
         state = _state(hass, entity_id)
         assert state.state == STATE_ON
-        assert state.attributes["val"] == 4
+        assert state.attributes["alarm_type"] == 4
+        assert state.attributes["tamper_alarm"] is True
         assert device["data"]["ALM"]["val"] == 0
+
+    async def test_a8_doorbell_has_its_own_attribute(
+        self, hass: HomeAssistant, device: dict[str, Any]
+    ):
+        """A8 ALM 64（bit6 门铃）：门铃属性为真、撬锁为假。〔基线〕p50。"""
+        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "ALM")
+
+        await _push_entity_update(hass, device, "ALM", {"val": 64})
+
+        attributes = _state(hass, entity_id).attributes
+        assert attributes["doorbell"] is True
+        assert attributes["tamper_alarm"] is False
 
 
 # ============================================================================
@@ -714,21 +748,21 @@ class TestSmartLockAlarm:
 class TestSmartLockSharedSignals:
     """EVTLO 与 ALM 各有两个实体共用同一个 unique_id，一次推送同时更新两个。"""
 
-    async def test_s1_one_evtlo_push_updates_lock_and_sensor(
+    async def test_s1_one_evtlo_push_updates_binary_sensor_and_sensor(
         self, hass: HomeAssistant, device: dict[str, Any]
     ):
-        """S1 一次 EVTLO 推送 {type 1, val 单开}：lock.EVTLO → unlocked，
+        """S1 一次 EVTLO 推送 {type 1, val 单开}：binary_sensor.EVTLO → on，
         sensor.EVTLO → 推送的 val。〔配置〕两个实体订阅同一个信号名。"""
-        lock_id = _entity_id(hass, LOCK_DOMAIN, device, "EVTLO")
+        binary_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "EVTLO")
         sensor_id = _entity_id(hass, SENSOR_DOMAIN, device, "EVTLO")
-        assert _state(hass, lock_id).state == LockState.LOCKED
+        assert _state(hass, binary_id).state == STATE_OFF
         assert _state(hass, sensor_id).state == "4121"
 
         await _push_entity_update(
             hass, device, "EVTLO", {"type": 1, "val": SINGLE_UNLOCK}
         )
 
-        assert _state(hass, lock_id).state == LockState.UNLOCKED
+        assert _state(hass, binary_id).state == STATE_ON
         assert _state(hass, sensor_id).state == str(SINGLE_UNLOCK)
 
     async def test_s2_one_alm_push_updates_binary_sensor_and_sensor(
@@ -1066,6 +1100,8 @@ class TestSmartLockBitfields:
 
         assert io_type == 0x40 + (bits - 1) * 2
         assert int(_state(hass, entity_id).state) == val
+        # 只解码 32 位记录
+        assert ("user_id" in _state(hass, entity_id).attributes) is (bits == 32)
 
     async def test_f5_evtop_admin_record(
         self, hass: HomeAssistant, device: dict[str, Any]
@@ -1083,6 +1119,10 @@ class TestSmartLockBitfields:
 
         shown = int(_state(hass, entity_id).state)
         assert (shown >> 24, (shown >> 8) & 0xFFFF, shown & 0x3) == (1, 2, 0b11)
+        attributes = _state(hass, entity_id).attributes
+        assert attributes["record_type"] == 1
+        assert attributes["user_id"] == 2
+        assert attributes["user_role"] == "Admin"
 
     async def test_f6_hislk_single_and_dual(
         self, hass: HomeAssistant, device: dict[str, Any]
@@ -1101,10 +1141,16 @@ class TestSmartLockBitfields:
         assert (single & 0xFFF, (single >> 12) & 0xF, single >> 16) == (5, 1, 0)
         assert dual == HISLK_DUAL
         assert ((dual >> 16) & 0xFFF, (dual >> 28) & 0xF) == (9, 2)
+        attributes = _state(hass, entity_id).attributes
+        assert attributes["door_open"] is True
+        assert attributes["unlocking_method"] == "Password"
+        assert attributes["unlocking_user"] == 5
+        assert attributes["second_unlocking_method"] == "Fingerprint"
+        assert attributes["second_unlocking_user"] == 9
 
 
 # ============================================================================
-# === 可用性（27 个实体）===
+# === 可用性（35 个实体）===
 # ============================================================================
 
 
@@ -1153,8 +1199,8 @@ class TestSmartLockAvailability:
         io_data: dict[str, Any],
         expected_state: str,
     ):
-        """A2 缺设备后该实体 IO 的逐实体推送让它恢复可用并按推送值更新（lock 取
-        locked 或 unlocked，binary_sensor 取 on 或 off，BAT 取推送的数值，其余
+        """A2 缺设备后该实体 IO 的逐实体推送让它恢复可用并按推送值更新（binary_sensor 取 on 或
+        off，BAT 取推送的数值，其余
         sensor 取推送的 val 字符串）。
 
         〔配置〕_handle_push 先置可用再更新。

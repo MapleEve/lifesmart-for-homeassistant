@@ -58,6 +58,9 @@ from ..utils.helpers import create_mock_hub, get_loaded_entry_id, patched_hub_se
 # ==================== 内联 Fixture ====================
 
 
+pytestmark = pytest.mark.usefixtures("ls_lock_platform")
+
+
 @pytest.fixture
 def mock_lock_devices_only() -> list[dict[str, Any]]:
     """提供严格的 Gen2 门锁测试设备 fixture。

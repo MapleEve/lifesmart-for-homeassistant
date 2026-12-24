@@ -4,7 +4,7 @@
 依据：规格基线 PDF v2.32 pp.51-52（2.8.2 表：BAT、ALM 在 p51，EVTLO、EVTBELL、
 HISLK、P1 在 p52；p52 提示 SL_LK_TY 为 C100 门锁、SL_LK_DJ 为 C200 门锁）、附录
 3.1（p82 名称：SL_LK_TY 智能门锁C100，SL_LK_DJ_V2 智能门锁C200）。p82 另列
-SL_LK_DJ_V1（C210），没有各自的规格表，本文件不涉及。
+SL_LK_DJ_V1（C210），没有各自的规格表，两个版本共用 2.8.2 的 IO 表。
 
 每条用例的期望来源标在注释中：
 - 〔基线〕规格基线 PDF 字面值；
@@ -13,15 +13,15 @@ SL_LK_DJ_V1（C210），没有各自的规格表，本文件不涉及。
 
 通用做法：
 - 设备取自 B9 命名工厂（经 setup_integration_locks_2_8 装载 7 个型号各一台，本文件
-  取 2.8.2 的 SL_LK_TY 与 SL_LK_DJ，共 10 个实体）；
+  取 2.8.2 的 SL_LK_TY 与 SL_LK_DJ，共 14 个实体）；
 - 状态解析覆盖三条路径：初始装载、逐实体推送信号 push_signal、全局刷新；
 - 全局刷新一律模拟 hub 整表替换：hub.get_devices 返回深拷贝后改目标 IO 的新列表，
   装载时交给 hub 的设备列表（夹具对象）保持不动；
-- 〔配置〕每个型号出 1 个 binary_sensor（EVTBELL）与 4 个 sensor（BAT、ALM、EVTLO、
-  HISLK），没有 lock 实体，也没有 2.8.1 的 EVTOP；
+- 〔配置〕每个型号出 3 个 binary_sensor（EVTLO、ALM、EVTBELL）与 4 个 sensor（BAT、
+  ALM、EVTLO、HISLK），没有 lock 实体，也没有 2.8.1 的 EVTOP；
 - 〔基线〕p52 的 IO 名因换行写作「EVTBEL」「L」两行，实为 EVTBELL，本集成没有旧写法
-  EVTBEL 的实体；p52 的 P1（远程开门）要调用 OpenAPI 的 UnlockDoor 接口，不是设备 IO，
-  本集成没有 P1 实体；
+  EVTBEL 的实体；p52 的 P1（远程开门）是 PDF 列出的 IO，要调用 OpenAPI 的 UnlockDoor
+  接口下发，本集成尚未实现，归 F2；
 - 〔基线〕p52 EVTBELL 的 type 为奇数表示有门铃消息、偶数表示没有，val 忽略；
 - 〔基线〕p51 ALM 按位定义（bit0-8、bit11），p52 EVTLO 与 HISLK 的 val：bit0-11 为
   用户编号，bit12-15 为开锁方式，双开时 bit16-27 与 bit28-31 为第二组；除 BAT 外的
@@ -71,9 +71,11 @@ DEVTYPE_IDS = ["sl-lk-ty", "sl-lk-dj"]
 # 解析后的设备名。〔基线〕p52 提示与 p82：SL_LK_TY 为 C100，SL_LK_DJ（V2）为 C200。
 DEVICE_NAMES = {"SL_LK_TY": "智能门锁C100", "SL_LK_DJ": "智能门锁C200"}
 
-# 每个型号的 5 个实体 (domain, IO 键)。〔基线〕pp.51-52 IO idx 列；平台归属〔配置〕。
+# 每个型号的 7 个实体 (domain, IO 键)。〔基线〕pp.51-52 IO idx 列；平台归属〔配置〕。
 SPEC_ENTITIES: tuple[tuple[str, str], ...] = (
     (BINARY_SENSOR_DOMAIN, "EVTBELL"),
+    (BINARY_SENSOR_DOMAIN, "EVTLO"),
+    (BINARY_SENSOR_DOMAIN, "ALM"),
     (SENSOR_DOMAIN, "BAT"),
     (SENSOR_DOMAIN, "ALM"),
     (SENSOR_DOMAIN, "EVTLO"),
@@ -114,13 +116,15 @@ CANON_IO_DATA: dict[str, dict[str, Any]] = {
 # 有门铃消息。
 AVAIL_PUSH: dict[tuple[str, str], tuple[dict[str, Any], str]] = {
     (BINARY_SENSOR_DOMAIN, "EVTBELL"): ({"type": 1, "val": 0}, STATE_ON),
+    (BINARY_SENSOR_DOMAIN, "EVTLO"): ({"type": 1, "val": DUAL_UNLOCK}, STATE_ON),
+    (BINARY_SENSOR_DOMAIN, "ALM"): ({"val": 4}, STATE_ON),
     (SENSOR_DOMAIN, "BAT"): ({"val": 70}, "70"),
     (SENSOR_DOMAIN, "ALM"): ({"val": 4}, "4"),
     (SENSOR_DOMAIN, "EVTLO"): ({"type": 1, "val": DUAL_UNLOCK}, str(DUAL_UNLOCK)),
     (SENSOR_DOMAIN, "HISLK"): ({"type": 1, "val": HISLK_DUAL}, str(HISLK_DUAL)),
 }
 
-# 全部 10 个实体 (devtype, domain, IO 键)。
+# 全部 14 个实体 (devtype, domain, IO 键)。
 AVAILABILITY_CASES = [
     (devtype, domain, io_key)
     for devtype in DEVTYPES
@@ -320,8 +324,8 @@ class TestC100C200DeviceLevel:
     async def test_g1_entity_registry_set(
         self, hass: HomeAssistant, devices: list[dict[str, Any]], devtype: str
     ):
-        """G1 实体注册表集合恰为 5 个：binary_sensor EVTBELL、sensor BAT、ALM、
-        EVTLO、HISLK，不多不少。
+        """G1 实体注册表集合恰为 7 个：binary_sensor EVTLO、ALM、EVTBELL，sensor
+        BAT、ALM、EVTLO、HISLK，不多不少。
 
         〔基线〕pp.51-52 IO idx 列；平台归属〔配置〕。
         """
@@ -349,9 +353,11 @@ class TestC100C200DeviceLevel:
     ):
         """G3 没有旧写法 EVTBEL、2.8.1 的 EVTOP、远程开门 P1 的实体，也没有 lock
         实体；解析后的设备名为「智能门锁C100」（SL_LK_TY）与「智能门锁C200」
-        （SL_LK_DJ）；解析后的 IO 配置只有 EVTBELL 与 BAT、ALM、EVTLO、HISLK。
+        （SL_LK_DJ）；解析后的 IO 配置只有 EVTLO、ALM、EVTBELL 与 BAT、ALM、EVTLO、
+        HISLK。
 
-        〔基线〕p52 IO 表没有 EVTOP，P1 要调用 OpenAPI；名称 p52 提示与 p82。
+        〔基线〕p52 IO 表没有 EVTOP；P1 是 PDF 列出、尚未实现的 IO，归 F2；名称 p52
+        提示与 p82。
         """
         device = _find_device(devices, devtype)
         registry = _registry_entities(hass, device)
@@ -368,7 +374,9 @@ class TestC100C200DeviceLevel:
         assert result.device_config.name == DEVICE_NAMES[devtype]
         assert result.device_config.get_platform_config("lock") is None
         assert set(result.device_config.get_platform_config("binary_sensor")) == {
-            "EVTBELL"
+            "EVTLO",
+            "ALM",
+            "EVTBELL",
         }
         assert set(result.device_config.get_platform_config("sensor")) == set(
             SENSOR_IO_KEYS
@@ -387,6 +395,27 @@ class TestC100C200DeviceLevel:
 
         virtual = result.source_mapping["lock_features"]["virtual_entities"]
         assert set(virtual) == {"alm_bitmask", "evtlo_data"}
+
+
+    @pytest.mark.parametrize(
+        ("full_cls", "name"),
+        [("SL_LK_DJ_V1", "智能门锁C210"), ("SL_LK_DJ_V2", "智能门锁C200")],
+        ids=["v1", "v2"],
+    )
+    async def test_g5_dj_versions_share_table(
+        self, devices: list[dict[str, Any]], full_cls: str, name: str
+    ):
+        """G5 SL_LK_DJ 的 V1、V2 名称不同、IO 表相同。〔基线〕p82。"""
+        base = _find_device(devices, "SL_LK_DJ")
+        resolver = get_device_resolver()
+
+        result = resolver.resolve_device_config({**base, "fullCls": full_cls})
+
+        assert result.device_config.name == name
+        assert (
+            result.device_config.platforms
+            == resolver.resolve_device_config(base).device_config.platforms
+        )
 
 
 # ============================================================================
@@ -830,7 +859,7 @@ class TestC100C200Bitfields:
 
 
 # ============================================================================
-# === 可用性（10 个实体）===
+# === 可用性（14 个实体）===
 # ============================================================================
 
 

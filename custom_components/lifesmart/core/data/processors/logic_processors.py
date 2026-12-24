@@ -38,7 +38,7 @@ def _coerce_optional_int(raw_value: Any) -> int | None:
         return None
     try:
         return int(raw_value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
