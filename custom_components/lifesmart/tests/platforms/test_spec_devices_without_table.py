@@ -3,8 +3,9 @@
 
 依据：
 - SL_DF_KP：DEFED Keypad 键盘 PDF 第 5 页 2.1.1 的 IO 表；
-- V_IND_S：main 的行为（P 口开关，命令 0x81/1、0x80/0）与 issue #43、#8 的实机样本
-  （type 以字符串到达）；
+- V_IND_S：没有规格依据，依据是 main 的行为（L 口与 P 口开关，命令 0x81/1、0x80/0，
+  点动 0x89、val 为时长除以 100 毫秒）；issue #137 的设备清单里有这个型号，但没有
+  IO 数据；
 - LSSSMINIV1、SL_SC_B1、SL_P_B：规格 PDF 没有 IO 表，只核对已声明的口取 v。
 """
 
@@ -132,12 +133,14 @@ class TestDefedKeypad:
 
 @pytest.mark.usefixtures("mock_hub_for_testing")
 class TestIndustrialSwitches:
-    """V_IND_S：按上报的 P 口建开关。"""
+    """V_IND_S：按上报的 L 口与 P 口建开关。"""
 
     @staticmethod
     def _ind() -> dict:
         data = {f"P{i}": {"type": "0x80", "val": 0} for i in range(1, 9)}
         data["P2"] = {"type": "0x81", "val": 1}
+        data.update({f"L{i}": {"type": "0x80", "val": 0} for i in range(1, 4)})
+        data["L2"] = {"type": "0x81", "val": 1}
         return _device("V_IND_S", data)
 
     async def test_reported_ports_become_switches(self, hass: HomeAssistant):
@@ -148,6 +151,38 @@ class TestIndustrialSwitches:
                 assert _state(hass, SWITCH_DOMAIN, device, f"P{index}") == expected
             assert _entity_id(hass, SWITCH_DOMAIN, device, "P9") is None
             assert _entity_id(hass, SENSOR_DOMAIN, device, "P1") is None
+            for index in range(1, 4):
+                expected = STATE_ON if index == 2 else STATE_OFF
+                assert _state(hass, SWITCH_DOMAIN, device, f"L{index}") == expected
+            assert _entity_id(hass, SWITCH_DOMAIN, device, "L4") is None
+
+    async def test_unreported_ports_are_not_created(self, hass: HomeAssistant):
+        device = _device("V_IND_S", {"L1": {"type": 0x80, "val": 0}})
+        async with _loaded(hass, [device]):
+            assert _state(hass, SWITCH_DOMAIN, device, "L1") == STATE_OFF
+            for io_key in ("L2", "L3", "P1"):
+                assert _entity_id(hass, SWITCH_DOMAIN, device, io_key) is None
+
+    @pytest.mark.parametrize("io_key", ["L1", "P4"])
+    @pytest.mark.parametrize(
+        "service_data", [{"duration": 1000}, {}], ids=["1000ms", "default"]
+    )
+    async def test_press(
+        self, hass: HomeAssistant, io_key: str, service_data: dict
+    ):
+        """点动没有规格依据，依据是 main 的行为；缺省时长为 1000 毫秒。"""
+        device = self._ind()
+        async with _loaded(hass, [device]) as (_, client):
+            await hass.services.async_call(
+                DOMAIN,
+                "press_switch",
+                {ATTR_ENTITY_ID: _entity_id(hass, SWITCH_DOMAIN, device, io_key)}
+                | service_data,
+                blocking=True,
+            )
+            client.async_send_single_command.assert_called_once_with(
+                AGT, device["me"], io_key, 0x89, 10
+            )
 
     async def test_commands_and_push(self, hass: HomeAssistant):
         device = self._ind()
