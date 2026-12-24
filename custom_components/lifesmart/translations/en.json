@@ -275,6 +275,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "pairing_button": {
+        "name": "Pairing button"
+      }
+    },
     "climate": {
       "thermostat": {
         "state_attributes": {
@@ -292,6 +297,57 @@
       }
     },
     "number": {
+      "indicator_brightness_on": {
+        "name": "Indicator brightness when on"
+      },
+      "indicator_brightness_off": {
+        "name": "Indicator brightness when off"
+      },
+      "default_brightness": {
+        "name": "Default brightness of the physical button"
+      },
+      "min_brightness": {
+        "name": "Minimum dimming brightness"
+      },
+      "max_brightness": {
+        "name": "Maximum dimming brightness"
+      },
+      "motion_lock_time": {
+        "name": "Motion lock time"
+      },
+      "motion_sensitivity": {
+        "name": "Motion sensitivity (lower is more sensitive)"
+      },
+      "siren_duration": {
+        "name": "Siren duration"
+      },
+      "siren_volume": {
+        "name": "Siren volume"
+      },
+      "noise_threshold": {
+        "name": "Noise alarm threshold"
+      },
+      "noise_over_count": {
+        "name": "Samples over threshold to alarm"
+      },
+      "noise_sample_count": {
+        "name": "Sample window size"
+      },
+      "noise_alarm_duration": {
+        "name": "Noise alarm duration"
+      },
+      "alarm_duration_value": {
+        "name": "Playback duration or count"
+      },
+      "alarm_playback_volume": {
+        "name": "Playback volume (0 uses alarm volume)"
+      },
+      "alarm_tone_number": {
+        "name": "Sound number"
+      },
+      "alarm_volume": {
+        "name": "Alarm volume"
+      },
       "controller_auto_off_delay": {
         "name": "Auto-off delay"
       },
@@ -318,6 +374,233 @@
       }
     },
     "select": {
+      "panel_key1_function": {
+        "name": "Button 1 function",
+        "state": {
+          "auto_off_5s": "Turns off after 5 s",
+          "relay_l1": "Relay L1",
+          "relay_l2": "Relay L2",
+          "relay_l3": "Relay L3",
+          "auto_off_20s": "Turns off after 20 s",
+          "auto_off_35s": "Turns off after 35 s",
+          "auto_off_50s": "Turns off after 50 s",
+          "auto_off_65s": "Turns off after 65 s",
+          "auto_off_80s": "Turns off after 80 s",
+          "auto_off_95s": "Turns off after 95 s",
+          "auto_off_110s": "Turns off after 110 s",
+          "auto_off_125s": "Turns off after 125 s",
+          "auto_off_140s": "Turns off after 140 s",
+          "auto_off_155s": "Turns off after 155 s",
+          "auto_off_170s": "Turns off after 170 s",
+          "no_auto_off": "No automatic off"
+        }
+      },
+      "panel_key2_function": {
+        "name": "Button 2 function",
+        "state": {
+          "auto_off_5s": "Turns off after 5 s",
+          "relay_l1": "Relay L1",
+          "relay_l2": "Relay L2",
+          "relay_l3": "Relay L3",
+          "auto_off_20s": "Turns off after 20 s",
+          "auto_off_35s": "Turns off after 35 s",
+          "auto_off_50s": "Turns off after 50 s",
+          "auto_off_65s": "Turns off after 65 s",
+          "auto_off_80s": "Turns off after 80 s",
+          "auto_off_95s": "Turns off after 95 s",
+          "auto_off_110s": "Turns off after 110 s",
+          "auto_off_125s": "Turns off after 125 s",
+          "auto_off_140s": "Turns off after 140 s",
+          "auto_off_155s": "Turns off after 155 s",
+          "auto_off_170s": "Turns off after 170 s",
+          "no_auto_off": "No automatic off"
+        }
+      },
+      "panel_key3_function": {
+        "name": "Button 3 function",
+        "state": {
+          "auto_off_5s": "Turns off after 5 s",
+          "relay_l1": "Relay L1",
+          "relay_l2": "Relay L2",
+          "relay_l3": "Relay L3",
+          "auto_off_20s": "Turns off after 20 s",
+          "auto_off_35s": "Turns off after 35 s",
+          "auto_off_50s": "Turns off after 50 s",
+          "auto_off_65s": "Turns off after 65 s",
+          "auto_off_80s": "Turns off after 80 s",
+          "auto_off_95s": "Turns off after 95 s",
+          "auto_off_110s": "Turns off after 110 s",
+          "auto_off_125s": "Turns off after 125 s",
+          "auto_off_140s": "Turns off after 140 s",
+          "auto_off_155s": "Turns off after 155 s",
+          "auto_off_170s": "Turns off after 170 s",
+          "no_auto_off": "No automatic off"
+        }
+      },
+      "panel_key4_function": {
+        "name": "Button 4 function",
+        "state": {
+          "auto_off_5s": "Turns off after 5 s",
+          "relay_l1": "Relay L1",
+          "relay_l2": "Relay L2",
+          "relay_l3": "Relay L3",
+          "auto_off_20s": "Turns off after 20 s",
+          "auto_off_35s": "Turns off after 35 s",
+          "auto_off_50s": "Turns off after 50 s",
+          "auto_off_65s": "Turns off after 65 s",
+          "auto_off_80s": "Turns off after 80 s",
+          "auto_off_95s": "Turns off after 95 s",
+          "auto_off_110s": "Turns off after 110 s",
+          "auto_off_125s": "Turns off after 125 s",
+          "auto_off_140s": "Turns off after 140 s",
+          "auto_off_155s": "Turns off after 155 s",
+          "auto_off_170s": "Turns off after 170 s",
+          "no_auto_off": "No automatic off"
+        }
+      },
+      "panel_key5_function": {
+        "name": "Button 5 function",
+        "state": {
+          "auto_off_5s": "Turns off after 5 s",
+          "relay_l1": "Relay L1",
+          "relay_l2": "Relay L2",
+          "relay_l3": "Relay L3",
+          "auto_off_20s": "Turns off after 20 s",
+          "auto_off_35s": "Turns off after 35 s",
+          "auto_off_50s": "Turns off after 50 s",
+          "auto_off_65s": "Turns off after 65 s",
+          "auto_off_80s": "Turns off after 80 s",
+          "auto_off_95s": "Turns off after 95 s",
+          "auto_off_110s": "Turns off after 110 s",
+          "auto_off_125s": "Turns off after 125 s",
+          "auto_off_140s": "Turns off after 140 s",
+          "auto_off_155s": "Turns off after 155 s",
+          "auto_off_170s": "Turns off after 170 s",
+          "no_auto_off": "No automatic off"
+        }
+      },
+      "panel_key6_function": {
+        "name": "Button 6 function",
+        "state": {
+          "auto_off_5s": "Turns off after 5 s",
+          "relay_l1": "Relay L1",
+          "relay_l2": "Relay L2",
+          "relay_l3": "Relay L3",
+          "auto_off_20s": "Turns off after 20 s",
+          "auto_off_35s": "Turns off after 35 s",
+          "auto_off_50s": "Turns off after 50 s",
+          "auto_off_65s": "Turns off after 65 s",
+          "auto_off_80s": "Turns off after 80 s",
+          "auto_off_95s": "Turns off after 95 s",
+          "auto_off_110s": "Turns off after 110 s",
+          "auto_off_125s": "Turns off after 125 s",
+          "auto_off_140s": "Turns off after 140 s",
+          "auto_off_155s": "Turns off after 155 s",
+          "auto_off_170s": "Turns off after 170 s",
+          "no_auto_off": "No automatic off"
+        }
+      },
+      "dimming_type": {
+        "name": "Dimming type",
+        "state": {
+          "auto": "Automatic",
+          "hz_50": "50 Hz",
+          "hz_60": "60 Hz",
+          "binary": "Dimming off (switch only)"
+        }
+      },
+      "dimming_speed": {
+        "name": "Dimming speed",
+        "state": {
+          "x8": "8×",
+          "x4": "4×",
+          "x2": "2×",
+          "x1": "1×"
+        }
+      },
+      "dimming_sensitivity": {
+        "name": "Dimming sensitivity",
+        "state": {
+          "high": "High",
+          "middle_high": "Medium high",
+          "middle_low": "Medium low",
+          "low": "Low"
+        }
+      },
+      "keep_default_brightness": {
+        "name": "Always use the default brightness",
+        "state": {
+          "disabled": "Disabled",
+          "enabled": "Enabled"
+        }
+      },
+      "motion_turns_on": {
+        "name": "Turn light on when motion is detected",
+        "state": {
+          "disabled": "Disabled",
+          "enabled": "Enabled"
+        }
+      },
+      "motion_end_turns_off": {
+        "name": "Turn light off when motion ends",
+        "state": {
+          "disabled": "Disabled",
+          "enabled": "Enabled"
+        }
+      },
+      "motion_keeps_brightness": {
+        "name": "Keep brightness on motion turn-on",
+        "state": {
+          "disabled": "Disabled",
+          "enabled": "Enabled"
+        }
+      },
+      "nightlight_level": {
+        "name": "Night light brightness",
+        "state": {
+          "off": "Off",
+          "level_1": "Level 1",
+          "level_2": "Level 2",
+          "level_3": "Level 3",
+          "level_4": "Level 4"
+        }
+      },
+      "siren_tone": {
+        "name": "Siren sound",
+        "state": {
+          "none": "None",
+          "info": "Information",
+          "alarm": "Alarm"
+        }
+      },
+      "noise_tone_mode": {
+        "name": "Alarm sound mode",
+        "state": {
+          "none": "Silent",
+          "indicator": "Indicator",
+          "alarm": "Alarm",
+          "test": "Test",
+          "custom": "Custom"
+        }
+      },
+      "alarm_duration_mode": {
+        "name": "Playback limit",
+        "state": {
+          "time": "By time (seconds)",
+          "count": "By repeat count"
+        }
+      },
+      "purifier_mode": {
+        "name": "Mode",
+        "state": {
+          "auto": "Auto",
+          "fan_1": "Fan speed 1",
+          "fan_2": "Fan speed 2",
+          "fan_3": "Fan speed 3",
+          "fan_max": "Maximum fan speed",
+          "sleep": "Sleep"
+        }
+      },
       "controller_work_mode": {
         "name": "Work mode",
         "state": {
@@ -374,6 +657,13 @@
       }
     },
     "sensor": {
+      "knob_enable": {
+        "name": "Knob",
+        "state": {
+          "disabled": "Disabled",
+          "enabled": "Enabled"
+        }
+      },
       "fan_speed": {
         "name": "Fan speed",
         "state": {
