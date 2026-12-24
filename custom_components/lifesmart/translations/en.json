@@ -795,6 +795,9 @@
     "setting_locked_by_device": {
       "message": "The device only allows {entity_id} to be changed with its DIP switches, so the setting was not sent."
     },
+    "ac_state_unknown": {
+      "message": "The current mode, temperature and other state of the air conditioner remote {name} are unknown, so nothing was sent. Use the lifesmart.send_ackeys action with the full state, or lifesmart.send_ir_keys for a key-based air conditioner."
+    },
     "capability_unsupported": {
       "message": "Capability \"{capability}\" is not supported by this connection type."
     },

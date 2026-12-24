@@ -850,19 +850,19 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         return self._get_code_from_response(response, "SendKeys")
 
     async def _send_ac_keys_api(self, options: dict) -> int:
-        """发送空调红外按键API调用。"""
+        """发送空调红外按键API调用。(API: SendACKeys，超级碗 PDF p23-26)
+
+        只发送调用方给出的状态字段，不代填默认值。
+        """
         ac_params = {
             "agt": options["agt"],
             "me": options["me"],
             "category": options["category"],
             "brand": options["brand"],
-            "key": options.get("key", "power"),
-            "power": options.get("power", 1),
-            "mode": options.get("mode", 1),
-            "temp": options.get("temp", 25),
-            "wind": options.get("wind", 0),
-            "swing": options.get("swing", 0),
         }
+        for field in ("key", "power", "mode", "temp", "wind", "swing"):
+            if field in options:
+                ac_params[field] = options[field]
 
         # 处理可选的keyDetail参数 (根据官方API文档)
         if "keyDetail" in options:

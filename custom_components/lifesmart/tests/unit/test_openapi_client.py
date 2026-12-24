@@ -893,6 +893,62 @@ class TestOfficialRequestShapes:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
+        ("remote", "signed_remote"),
+        [
+            ({"idx": "33.irxs"}, "brand:aux,category:ac,idx:33.irxs,"),
+            (
+                {"ai": "AI_IR_2713_1477029095"},
+                "ai:AI_IR_2713_1477029095,brand:aux,category:ac,",
+            ),
+        ],
+        ids=["idx", "ai"],
+    )
+    async def test_send_ac_keys(self, sent, remote, signed_remote):
+        """SendACKeys（超级碗 PDF p23-26）范例的请求体与签名串。"""
+        client, requests = sent
+        params = {
+            "agt": "_3MAAG1nYTAwMDA",
+            "me": "2718",
+            "category": "ac",
+            "brand": "aux",
+            **remote,
+            "key": "power",
+            "power": 1,
+            "mode": 1,
+            "temp": 25,
+            "wind": 3,
+            "swing": 0,
+        }
+
+        result = await client.async_ir_control("2718", dict(params))
+
+        assert result == 0
+        self._assert_request(
+            requests,
+            "https://api.ilifesmart.com/app/irapi.SendACKeys",
+            "SendACKeys",
+            params,
+            f"agt:_3MAAG1nYTAwMDA,{signed_remote}key:power,me:2718,"
+            "mode:1,power:1,swing:0,temp:25,wind:3",
+        )
+
+    @pytest.mark.asyncio
+    async def test_get_remote_feature(self, sent):
+        """GetRemoteFeature（超级碗 PDF p42-44）范例：签名用真实的用户身份。"""
+        client, requests = sent
+
+        await client.get_ir_remote_feature_async("ac", "DaiKin", idx="10502")
+
+        self._assert_request(
+            requests,
+            "https://api.ilifesmart.com/app/irapi.GetRemoteFeature",
+            "GetRemoteFeature",
+            {"category": "ac", "brand": "DaiKin", "idx": "10502"},
+            "brand:DaiKin,category:ac,idx:10502",
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
         ("keys", "expected"),
         [
             ("POWER", '["POWER"]'),
@@ -1554,8 +1610,10 @@ class TestInfraredControlLogic:
         ), "列表按键应该被序列化为 JSON"
 
     @pytest.mark.asyncio
-    async def test_send_ac_keys_api_default_values(self, mock_async_call_api, client):
-        """测试空调红外 API 的默认值设置。"""
+    async def test_send_ac_keys_api_fills_no_defaults(
+        self, mock_async_call_api, client
+    ):
+        """没给出的空调状态不代填，以免改掉用户空调的模式。"""
         options = {
             "agt": "hub1",
             "me": "spot1",
@@ -1565,14 +1623,7 @@ class TestInfraredControlLogic:
 
         await client._send_ac_keys_api(options)
 
-        # 验证所有参数都使用了默认值
-        call_args = mock_async_call_api.call_args[0][1]
-        assert call_args["key"] == "power", "默认按键应该是 power"
-        assert call_args["power"] == 1, "默认电源状态应该是 1"
-        assert call_args["mode"] == 1, "默认模式应该是 1"
-        assert call_args["temp"] == 25, "默认温度应该是 25"
-        assert call_args["wind"] == 0, "默认风速应该是 0"
-        assert call_args["swing"] == 0, "默认摆风应该是 0"
+        assert mock_async_call_api.call_args[0][1] == options
 
 
 class TestRawInfraredCodeSending:

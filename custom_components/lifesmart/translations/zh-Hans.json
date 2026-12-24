@@ -1039,6 +1039,9 @@
     "setting_locked_by_device": {
       "message": "设备只允许用拨码开关修改 {entity_id}，设置没有下发。"
     },
+    "ac_state_unknown": {
+      "message": "不知道空调遥控器 {name} 当前的模式、温度等状态，命令没有下发。请改用 lifesmart.send_ackeys 服务并给出完整状态；按键型空调用 lifesmart.send_ir_keys 服务。"
+    },
     "capability_unsupported": {
       "message": "当前连接方式不支持功能 {capability}。"
     },
