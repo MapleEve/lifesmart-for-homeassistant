@@ -1273,7 +1273,7 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
             "idx": idx,
             "name": name,
         }
-        normalized_ext_loc = self._normalize_optional_json_object_param(ext_loc)
+        normalized_ext_loc = self._normalize_optional_ext_loc_param(ext_loc)
         if normalized_ext_loc is not None:
             params["ext_loc"] = normalized_ext_loc
         response = await self._async_call_api("AddRemote", params, api_path="/irapi")
@@ -1305,7 +1305,7 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         normalized_name = (
             name if isinstance(name, str) and name.strip() else None
         )
-        normalized_ext_loc = self._normalize_optional_json_object_param(ext_loc)
+        normalized_ext_loc = self._normalize_optional_ext_loc_param(ext_loc)
         if normalized_name is None and normalized_ext_loc is None:
             raise ValueError("必须提供 name 或 ext_loc 参数")
         params: dict[str, Any] = {HUB_ID_KEY: agt, "id": remote_id}
@@ -1566,6 +1566,28 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         if isinstance(value, str) and not value.strip():
             return None
         return cls._dump_json_object_param(value)
+
+    @classmethod
+    def _normalize_optional_ext_loc_param(
+        cls, value: Mapping[str, Any] | str | None
+    ) -> str | None:
+        """归一化可选 ext_loc：None、空白、空字典 {} 与空对象串 '{}' 均返回 None。"""
+        if value is None:
+            return None
+        if isinstance(value, Mapping):
+            return cls._dump_json_param(dict(value)) if value else None
+        if isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return None
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError:
+                return value
+            if isinstance(parsed, dict) and not parsed:
+                return None
+            return value
+        raise ValueError("ext_loc 必须是字典或字符串")
 
     @staticmethod
     def _resolve_zigbee_optarg_timeout(

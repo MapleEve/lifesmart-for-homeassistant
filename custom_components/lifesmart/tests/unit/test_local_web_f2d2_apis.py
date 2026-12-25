@@ -633,6 +633,87 @@ class TestLocalWebDefedKeypadAPIs:
             },
         )
 
+    @pytest.mark.asyncio
+    async def test_df_keypad_oper_user_modify_guards_and_none_stripping(self, hass):
+        """Modify 须含至少一项可改字段、拒绝纯空白 kp/pl，且剥离 None 可选子键。"""
+        client = _make_local_client(hass)
+        session_bad, patched_bad = _patch_session(10)
+
+        with patched_bad:
+            for bad_args in (
+                {"id": 10},
+                {"id": 10, "st": None, "kp": None, "pl": None, "mn": None},
+                {"id": 10, "kp": "   "},
+                {"id": 10, "pl": " \t "},
+            ):
+                with pytest.raises(ValueError):
+                    await client.async_operate_keypad_user(
+                        PUBLIC_GATEWAY, "Modify", bad_args
+                    )
+            for bad_add in (
+                {"ty": "key", "tk": "654310", "kp": "   "},
+                {"ty": "key", "tk": "654310", "pl": "\n"},
+            ):
+                with pytest.raises(ValueError):
+                    await client.async_operate_keypad_user(
+                        PUBLIC_GATEWAY, "Add", bad_add
+                    )
+        assert session_bad.requests == []
+
+        # 显式空串 "" 清空 kp/pl 允许下发，显式 None 子键不序列化为 null
+        session_clr, patched_clr = _patch_session(10)
+        with patched_clr:
+            assert (
+                await client.async_operate_keypad_user(
+                    PUBLIC_GATEWAY,
+                    "Modify",
+                    {"id": 10, "kp": "", "pl": None, "mn": None},
+                )
+                == 10
+            )
+            assert (
+                await client.async_operate_keypad_user(
+                    PUBLIC_GATEWAY,
+                    "Add",
+                    {
+                        "id": None,
+                        "st": None,
+                        "ty": "key",
+                        "tk": "654310",
+                        "kp": None,
+                        "pl": None,
+                        "mn": None,
+                    },
+                )
+                == 10
+            )
+            assert (
+                await client.async_operate_keypad_user(
+                    PUBLIC_GATEWAY,
+                    "Delete",
+                    {"ids": [10], "tks": None},
+                )
+                == 10
+            )
+        _assert_local_request(
+            session_clr,
+            method="DfKeypadOperUser",
+            params={"act": "Modify", "actargs": '{"id":10,"kp":""}'},
+            index=0,
+        )
+        _assert_local_request(
+            session_clr,
+            method="DfKeypadOperUser",
+            params={"act": "Add", "actargs": '{"ty":"key","tk":"654310"}'},
+            index=1,
+        )
+        _assert_local_request(
+            session_clr,
+            method="DfKeypadOperUser",
+            params={"act": "Delete", "actargs": '{"ids":[10]}'},
+            index=2,
+        )
+
 
 class TestLocalWebRf4ceAPIs:
     """《LifeSmart 智慧中心本地web服务接口 - RF4CEAPI.pdf》p5-13 核对。"""
@@ -1169,6 +1250,118 @@ class TestLocalWebDoorLockAPIs:
             )
         client._request.assert_not_awaited()
 
+    @pytest.mark.asyncio
+    async def test_door_lock_methods_strip_explicit_none_optional_subkeys(self, hass):
+        """门锁 args/actargs 校验后剔除显式 None 子键，绝不序列化出 null。"""
+        client = _make_local_client(hass)
+
+        s_pw, p_pw = _patch_session("1")
+        with p_pw:
+            await client.async_set_door_lock_temp_password(
+                PUBLIC_GATEWAY,
+                "2d77",
+                {
+                    "oper": "create",
+                    "name": "Guest",
+                    "pw": "222222",
+                    "cnt": None,
+                    "sts": None,
+                    "ets": None,
+                    "sprd": None,
+                    "eprd": None,
+                },
+            )
+            await client.async_set_door_lock_temp_password(
+                PUBLIC_GATEWAY,
+                "2d77",
+                {"oper": "delete", "sn": "1", "cnt": None},
+            )
+        _assert_local_request(
+            s_pw,
+            method="SetDoorLockTempPwUser",
+            params={
+                "me": "2d77",
+                "args": '{"oper":"create","name":"Guest","pw":"222222"}',
+            },
+            index=0,
+        )
+        _assert_local_request(
+            s_pw,
+            method="SetDoorLockTempPwUser",
+            params={"me": "2d77", "args": '{"oper":"delete","sn":"1"}'},
+            index=1,
+        )
+
+        s_v3, p_v3 = _patch_session({"users": []})
+        with p_v3:
+            await client.async_control_door_lock_v3(
+                PUBLIC_GATEWAY,
+                "a072",
+                "GetUsers",
+                {"fromAID": 0, "maxcnt": None},
+            )
+        _assert_local_request(
+            s_v3,
+            method="CtlDoorLockV3",
+            params={"me": "a072", "act": "GetUsers", "actargs": '{"fromAID":0}'},
+        )
+
+        s_sw, p_sw = _patch_session("success")
+        with p_sw:
+            await client.async_control_door_lock_swifte(
+                PUBLIC_GATEWAY,
+                "8cb0",
+                "GetUsers",
+                {"fromAID": 0, "maxcnt": None},
+            )
+            await client.async_control_door_lock_swifte(
+                PUBLIC_GATEWAY,
+                "8cb0",
+                "AddUser",
+                {
+                    "userid": 10,
+                    "userpwdRaw": [17, 34, 51, 68],
+                    "userpwd": None,
+                    "userTimeLimitRaw": None,
+                    "update": None,
+                },
+            )
+            await client.async_control_door_lock_swifte(
+                PUBLIC_GATEWAY,
+                "8cb0",
+                "SetMode",
+                {"volume": 3, "bleSetting": None},
+            )
+            with pytest.raises(ValueError, match="SetMode"):
+                await client.async_control_door_lock_swifte(
+                    PUBLIC_GATEWAY,
+                    "8cb0",
+                    "SetMode",
+                    {"volume": None},
+                )
+        _assert_local_request(
+            s_sw,
+            method="CtlDoorLockSwifte",
+            params={"me": "8cb0", "act": "GetUsers", "actargs": '{"fromAID":0}'},
+            index=0,
+        )
+        _assert_local_request(
+            s_sw,
+            method="CtlDoorLockSwifte",
+            params={
+                "me": "8cb0",
+                "act": "AddUser",
+                "actargs": '{"userid":10,"userpwdRaw":[17,34,51,68]}',
+            },
+            index=1,
+        )
+        _assert_local_request(
+            s_sw,
+            method="CtlDoorLockSwifte",
+            params={"me": "8cb0", "act": "SetMode", "actargs": '{"volume":3}'},
+            index=2,
+        )
+
 
 class TestLocalWebF2d2IsolationAndGuards:
     """跨网关拦截、通道隔离、§7.2 源码守卫与三方服务元数据同步。"""
@@ -1562,17 +1755,19 @@ class TestF2d2CredentialRedactionAndZeroLeak:
             assert secret_tk not in str(exc_info.value)
             assert secret_tk not in caplog.text
 
-        # 2. 恶意非整数 code 含密码明文时输出 unknown，不回显 code 原文
-        _, p_bad_code = _patch_session("err", code=f"BAD_{secret_pw}")
-        with p_bad_code, pytest.raises(LifeSmartAPIError) as bad_code_exc:
-            await client.async_set_door_lock_temp_password(
-                PUBLIC_GATEWAY,
-                "2d77",
-                {"oper": "create", "name": "Temp", "pw": secret_pw},
-            )
-        assert secret_pw not in str(bad_code_exc.value)
-        assert "unknown" in str(bad_code_exc.value)
-        assert secret_pw not in caplog.text
+        # 2. 恶意非整数 code 含密码明文时输出 unknown，不回显 code 原文；bool code 严禁判成功
+        for bad_code in (f"BAD_{secret_pw}", False, True):
+            _, p_bad_code = _patch_session("err", code=bad_code)
+            with p_bad_code, pytest.raises(LifeSmartAPIError) as bad_code_exc:
+                await client.async_set_door_lock_temp_password(
+                    PUBLIC_GATEWAY,
+                    "2d77",
+                    {"oper": "create", "name": "Temp", "pw": secret_pw},
+                )
+            assert bad_code_exc.value.code is None
+            assert secret_pw not in str(bad_code_exc.value)
+            assert "unknown" in str(bad_code_exc.value)
+            assert secret_pw not in caplog.text
 
         # 3. 底层网络异常文案含密码明文时，必须剥离 __cause__（防止回溯链泄露）
         failing_session = MagicMock()

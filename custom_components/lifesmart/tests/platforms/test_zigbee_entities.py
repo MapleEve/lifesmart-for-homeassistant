@@ -450,6 +450,15 @@ async def test_zigbee_rgb_ww_color_temp_mode_invariants(hass: HomeAssistant) -> 
         assert hass.states.get(rgb_ww).attributes[ATTR_COLOR_MODE] == (
             ColorMode.COLOR_TEMP
         )
+        # 缺失 type 或不可解析 type 的异常推送不得误清 _prefer_color_temp
+        await _push(hass, bulb, "RGB1", {"val": 0x00112233})
+        assert hass.states.get(rgb_ww).attributes[ATTR_COLOR_MODE] == (
+            ColorMode.COLOR_TEMP
+        )
+        await _push(hass, bulb, "RGB1", {"type": "invalid", "val": 0x00445566})
+        assert hass.states.get(rgb_ww).attributes[ATTR_COLOR_MODE] == (
+            ColorMode.COLOR_TEMP
+        )
         await _push(hass, bulb, "RGB1", {"type": 0xFF, "val": 0x00FF00FF})
         st = hass.states.get(rgb_ww)
         assert st.attributes[ATTR_COLOR_MODE] == ColorMode.RGB

@@ -985,7 +985,7 @@ class LifeSmartZigBeeRGBWWLight(LifeSmartBaseLight):
     def _is_color_change_push(self, io: Mapping[str, Any]) -> bool:
         """判断主 IO 推送是否显式设置或改变了颜色/动态值（排除纯开关回执）。"""
         io_type = normalize_io_type(io.get("type"))
-        if io_type is not None and is_invalid_io_type(io_type):
+        if io_type is None or is_invalid_io_type(io_type):
             return False
         new_val = io.get("val")
         if io_type == CMD_TYPE_SET_RAW_ON:

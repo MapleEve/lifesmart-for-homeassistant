@@ -2275,14 +2275,18 @@ class TestLegacyUrlConfigFlows:
     ):
         """未迁移的 v25.05.01 条目在选项里更新令牌时，按 url 换算地区连接正确服务器。"""
         entry = self._legacy_entry(hass, "https://api.jp.ilifesmart.com/app")
-        result = await _submit_options_auth(
-            hass, entry, "token", {CONF_LIFESMART_USERTOKEN: "fresh"}
-        )
-        await hass.async_block_till_done()
+        with patch.object(
+            hass.config_entries, "async_schedule_reload"
+        ) as schedule_reload:
+            result = await _submit_options_auth(
+                hass, entry, "token", {CONF_LIFESMART_USERTOKEN: "fresh"}
+            )
+            await hass.async_block_till_done()
 
         assert result["type"] == FlowResultType.CREATE_ENTRY
         assert mock_client.call_args.args[1] == "jp"
         assert entry.data[CONF_LIFESMART_USERTOKEN] == "fresh"
+        schedule_reload.assert_called_once_with(entry.entry_id)
 
 
 class TestReauthAccountAndGatewayGuard:

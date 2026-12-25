@@ -35,7 +35,6 @@ from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
     CONF_PORT,
-    CONF_REGION,
     CONF_TYPE,
     CONF_USERNAME,
     Platform,

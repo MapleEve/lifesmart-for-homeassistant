@@ -132,6 +132,19 @@ def _validate_optional_json_object(value: Any) -> dict[str, Any] | str | None:
     return _validate_json_object(normalized)
 
 
+def _validate_optional_non_empty_json_object(
+    value: Any,
+) -> dict[str, Any] | str | None:
+    """可选 JSON 对象：None、空白、空字典 {} 与空对象串 '{}' 归一化为 None。"""
+    normalized = _validate_optional_json_object(value)
+    if normalized is None:
+        return None
+    if isinstance(normalized, dict):
+        return normalized if normalized else None
+    parsed = json.loads(normalized)
+    return normalized if parsed else None
+
+
 _NON_EMPTY_STRING = vol.All(cv.string, _non_empty_str)
 _ENTRY_ONLY_FIELDS = {
     vol.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
@@ -336,7 +349,7 @@ ADD_IR_REMOTE_SCHEMA = vol.Schema(
         vol.Required("brand"): _NON_EMPTY_STRING,
         vol.Required("idx"): _NON_EMPTY_STRING,
         vol.Required("name"): _NON_EMPTY_STRING,
-        vol.Optional("ext_loc"): _validate_optional_json_object,
+        vol.Optional("ext_loc"): _validate_optional_non_empty_json_object,
     }
 )
 
@@ -353,7 +366,7 @@ RENAME_IR_REMOTE_SCHEMA = vol.All(
             **_STRICT_HUB_FIELDS,
             vol.Required("id"): _NON_EMPTY_STRING,
             vol.Optional("name"): _optional_non_empty_str,
-            vol.Optional("ext_loc"): _validate_optional_json_object,
+            vol.Optional("ext_loc"): _validate_optional_non_empty_json_object,
         }
     ),
     _require_non_empty("name", "ext_loc"),
@@ -470,19 +483,6 @@ def _validate_non_empty_json_object(value: Any) -> dict[str, Any] | str:
     if not parsed:
         raise vol.Invalid("JSON object must not be empty")
     return validated
-
-
-def _validate_optional_non_empty_json_object(
-    value: Any,
-) -> dict[str, Any] | str | None:
-    """可选 JSON 对象：None、空白、空字典 {} 与空对象串 '{}' 归一化为 None。"""
-    normalized = _validate_optional_json_object(value)
-    if normalized is None:
-        return None
-    if isinstance(normalized, dict):
-        return normalized if normalized else None
-    parsed = json.loads(normalized)
-    return normalized if parsed else None
 
 
 def _validate_optional_ext_loc(value: Any) -> dict[str, Any] | str | None:
@@ -1036,6 +1036,14 @@ def _validate_redacted_optional_json_object(value: Any) -> dict[str, Any] | None
     return parsed if parsed else None
 
 
+_KEYPAD_MODIFY_FIELDS = ("st", "ty", "tk", "kp", "pl", "mn")
+
+
+def _strip_none_values(data: dict[str, Any]) -> dict[str, Any]:
+    """剔除值为 None 的可选子键，避免序列化出 null。"""
+    return {key: val for key, val in data.items() if val is not None}
+
+
 def _validate_keypad_oper_payload(data: dict[str, Any]) -> dict[str, Any]:
     """按 DEFED_Keypad PDF p10-12 校验操作参数；绝不回显密钥原文。"""
     act = data["act"]
@@ -1047,9 +1055,9 @@ def _validate_keypad_oper_payload(data: dict[str, Any]) -> dict[str, Any]:
             if "id" not in parsed:
                 raise vol.Invalid("Modify requires user 'id'") from None
             parsed["id"] = _parse_redacted_int_range(parsed["id"], "id", 1, 2000)
-        elif "id" in parsed:
+        elif parsed.get("id") is not None:
             parsed["id"] = _parse_redacted_int_range(parsed["id"], "id", 1, 2000)
-        if "st" in parsed:
+        if parsed.get("st") is not None:
             parsed["st"] = _parse_redacted_int_range(parsed["st"], "st", 0, 3)
         if act == "Add":
             if parsed.get("ty") not in _KEYPAD_USER_TYPES:
@@ -1059,21 +1067,36 @@ def _validate_keypad_oper_payload(data: dict[str, Any]) -> dict[str, Any]:
             if not _is_non_empty_str(parsed.get("tk")):
                 raise vol.Invalid("Add requires non-empty credential 'tk'") from None
         else:
-            if "ty" in parsed and parsed["ty"] not in _KEYPAD_USER_TYPES:
+            if (
+                parsed.get("ty") is not None
+                and parsed["ty"] not in _KEYPAD_USER_TYPES
+            ):
                 raise vol.Invalid(
                     "'ty' must be in ('key', 'km5', 'nfc')"
                 ) from None
-            if "tk" in parsed and not _is_non_empty_str(parsed["tk"]):
+            if parsed.get("tk") is not None and not _is_non_empty_str(parsed["tk"]):
                 raise vol.Invalid(
                     "'tk' must be a non-empty string when provided"
                 ) from None
-        if "kp" in parsed and not isinstance(parsed["kp"], str):
-            raise vol.Invalid("'kp' must be a string") from None
-        if "pl" in parsed and not isinstance(parsed["pl"], str):
-            raise vol.Invalid("'pl' must be a string") from None
-        if "mn" in parsed:
+        for field in ("kp", "pl"):
+            if parsed.get(field) is not None:
+                raw_val = parsed[field]
+                if not isinstance(raw_val, str):
+                    raise vol.Invalid(f"'{field}' must be a string") from None
+                if raw_val != "" and not raw_val.strip():
+                    raise vol.Invalid(
+                        f"'{field}' must not be whitespace-only"
+                    ) from None
+        if parsed.get("mn") is not None:
             parsed["mn"] = _parse_redacted_int_range(parsed["mn"], "mn", 0)
-        return {**data, "actargs": parsed}
+        cleaned = _strip_none_values(parsed)
+        if act == "Modify" and not any(
+            key in cleaned for key in _KEYPAD_MODIFY_FIELDS
+        ):
+            raise vol.Invalid(
+                "Modify requires at least one of st, ty, tk, kp, pl, mn"
+            ) from None
+        return {**data, "actargs": cleaned}
 
     has_ids = False
     has_tks = False
@@ -1098,7 +1121,7 @@ def _validate_keypad_oper_payload(data: dict[str, Any]) -> dict[str, Any]:
         raise vol.Invalid(
             "Delete requires non-empty 'ids' or 'tks'"
         ) from None
-    return {**data, "actargs": parsed}
+    return {**data, "actargs": _strip_none_values(parsed)}
 
 
 def _validate_door_lock_temp_pw_args(value: Any) -> dict[str, Any]:
@@ -1112,7 +1135,7 @@ def _validate_door_lock_temp_pw_args(value: Any) -> dict[str, Any]:
     if oper == "delete":
         if not _is_non_empty_str(parsed.get("sn")):
             raise vol.Invalid("delete requires non-empty string 'sn'") from None
-        return parsed
+        return _strip_none_values(parsed)
     if oper == "modify":
         if not _is_non_empty_str(parsed.get("sn")):
             raise vol.Invalid("modify requires non-empty string 'sn'") from None
@@ -1141,7 +1164,7 @@ def _validate_door_lock_temp_pw_args(value: Any) -> dict[str, Any]:
                 raise vol.Invalid(
                     f"'{cron_key}' must be a non-empty string"
                 ) from None
-    return parsed
+    return _strip_none_values(parsed)
 
 
 def _validate_door_lock_v3_payload(data: dict[str, Any]) -> dict[str, Any]:
@@ -1172,7 +1195,7 @@ def _validate_door_lock_v3_payload(data: dict[str, Any]) -> dict[str, Any]:
         if "userid" not in args:
             raise vol.Invalid("DelUser requires 'userid'") from None
         args["userid"] = _parse_redacted_int_range(args["userid"], "userid", 0)
-    return {**data, "actargs": args}
+    return {**data, "actargs": _strip_none_values(args)}
 
 
 def _validate_door_lock_swifte_payload(data: dict[str, Any]) -> dict[str, Any]:
@@ -1229,13 +1252,15 @@ def _validate_door_lock_swifte_payload(data: dict[str, Any]) -> dict[str, Any]:
             args["userid"], "userid", 0, 0xFFFF
         )
     elif act == "SetMode":
-        if not args:
+        cleaned = _strip_none_values(args)
+        if not cleaned:
             raise vol.Invalid("SetMode 'actargs' must not be empty") from None
+        return {**data, "actargs": cleaned}
     elif args.get("operType") not in _DOOR_LOCK_SWIFTE_OPER_TYPES:
         raise vol.Invalid(
             "Oper requires 'operType' in ('Open', 'Close', 'KeepOpen')"
         ) from None
-    return {**data, "actargs": args}
+    return {**data, "actargs": _strip_none_values(args)}
 
 
 GET_SECURITY_AREA_SCHEMA = vol.Schema(

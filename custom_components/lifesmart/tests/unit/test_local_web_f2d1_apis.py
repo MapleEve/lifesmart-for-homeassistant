@@ -1028,8 +1028,25 @@ class TestLocalWebAIAPIs:
                 )
                 == 0
             )
+            assert (
+                await client.async_modify_ai(
+                    PUBLIC_GATEWAY,
+                    "AI1535517960",
+                    config={
+                        "items": (
+                            {
+                                "act": "SET",
+                                "agt": PUBLIC_GATEWAY,
+                                "me": "2cd6",
+                                "nested": ({"agt": PUBLIC_GATEWAY},),
+                            },
+                        )
+                    },
+                )
+                == 0
+            )
 
-        assert len(session.requests) == 2
+        assert len(session.requests) == 3
         _assert_local_request(
             session,
             method="ModifyAI",
@@ -1049,6 +1066,21 @@ class TestLocalWebAIAPIs:
             method="ModifyAI",
             params={"id": "AI1535517960", "name": "OnlyName"},
             index=1,
+        )
+        _assert_local_request(
+            session,
+            method="ModifyAI",
+            params={
+                "id": "AI1535517960",
+                "config": (
+                    '{"items":[{"act":"SET","agt":"'
+                    + GATEWAY
+                    + '","me":"2cd6","nested":[{"agt":"'
+                    + GATEWAY
+                    + '"}]}]}'
+                ),
+            },
+            index=2,
         )
 
     @pytest.mark.asyncio
@@ -1232,10 +1264,24 @@ class TestLocalWebFavAPIs:
                 )
                 == 0
             )
+            assert (
+                await client.async_modify_favorite(
+                    PUBLIC_GATEWAY,
+                    "ugrp7",
+                    items=(
+                        {
+                            "cgy": "ep",
+                            "agt": PUBLIC_GATEWAY,
+                            "children": ({"agt": PUBLIC_GATEWAY, "me": "2f2b"},),
+                        },
+                    ),
+                )
+                == 0
+            )
             with pytest.raises(ValueError, match="name"):
                 await client.async_modify_favorite(PUBLIC_GATEWAY, "ugrp7", name="  ")
 
-        assert len(session.requests) == 2
+        assert len(session.requests) == 3
         _assert_local_request(
             session,
             method="FavSetOne",
@@ -1251,6 +1297,21 @@ class TestLocalWebFavAPIs:
             method="FavSetOne",
             params={"favId": "ugrp7", "index": 0, "items": "[]"},
             index=1,
+        )
+        _assert_local_request(
+            session,
+            method="FavSetOne",
+            params={
+                "favId": "ugrp7",
+                "items": (
+                    '[{"cgy":"ep","agt":"'
+                    + GATEWAY
+                    + '","children":[{"agt":"'
+                    + GATEWAY
+                    + '","me":"2f2b"}]}]'
+                ),
+            },
+            index=2,
         )
 
     @pytest.mark.asyncio
@@ -1307,8 +1368,25 @@ class TestLocalWebSuperBowlAPIs:
                 await client.async_set_ir_remote_name(
                     PUBLIC_GATEWAY, "AI_IR_2718_1470028017", "  ", ext_loc="  "
                 )
+            for empty_ext in ({}, "{}", " { } "):
+                with pytest.raises(ValueError, match="name 或 ext_loc"):
+                    await client.async_set_ir_remote_name(
+                        PUBLIC_GATEWAY,
+                        "AI_IR_2718_1470028017",
+                        ext_loc=empty_ext,
+                    )
+            for empty_ext in ({}, "{}", " { } "):
+                assert (
+                    await client.async_set_ir_remote_name(
+                        PUBLIC_GATEWAY,
+                        "AI_IR_2718_1470028017",
+                        "ONLY_NAME",
+                        ext_loc=empty_ext,
+                    )
+                    == 0
+                )
 
-        assert len(session.requests) == 1
+        assert len(session.requests) == 4
         _assert_local_request(
             session,
             method="SetRemoteName",
@@ -1317,7 +1395,15 @@ class TestLocalWebSuperBowlAPIs:
                 "name": "REMOTE_CONTROLLER",
                 "ext_loc": '{"key":"LS","location":"HangZhou"}',
             },
+            index=0,
         )
+        for idx in (1, 2, 3):
+            _assert_local_request(
+                session,
+                method="SetRemoteName",
+                params={"id": "AI_IR_2718_1470028017", "name": "ONLY_NAME"},
+                index=idx,
+            )
 
     @pytest.mark.asyncio
     async def test_get_custom_keys(self, hass):
