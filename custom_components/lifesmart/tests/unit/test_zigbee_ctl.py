@@ -24,6 +24,7 @@ import logging
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+from aiohttp import ClientTimeout
 import pytest
 from homeassistant.exceptions import HomeAssistantError
 
@@ -37,7 +38,11 @@ from custom_components.lifesmart.core.client.openapi_client import (
     LifeSmartOpenAPIClient,
 )
 from custom_components.lifesmart.core.client_base import ClientCapability
-from custom_components.lifesmart.core.const import DOMAIN, LOCAL_WEB_GATEWAY_SUFFIX
+from custom_components.lifesmart.core.const import (
+    DOMAIN,
+    HTTP_TIMEOUT,
+    LOCAL_WEB_GATEWAY_SUFFIX,
+)
 from custom_components.lifesmart.core.exceptions import LifeSmartAPIError
 from custom_components.lifesmart.core.log_redaction import (
     REDACTED,
@@ -116,7 +121,13 @@ def _patch_cloud_wire(
 ):
     requests: list[tuple[str, dict]] = []
 
-    async def fake_post(url: str, data: str, headers: dict) -> str:
+    async def fake_post(
+        url: str,
+        data: str,
+        headers: dict,
+        *,
+        timeout: float = HTTP_TIMEOUT,
+    ) -> str:
         requests.append((url, json.loads(data)))
         return json.dumps({"id": tick, "code": code, "message": response_message})
 
@@ -238,7 +249,11 @@ class TestCloudZigBeeCtl:
     async def test_execute_door_lock_get_and_delete_rfid_by_idx(self, hass):
         """ExecuteDoorLockCommand（云端 ZigBee PDF p20-22）：按 idx 查/删门卡用户。"""
         client = _make_cloud_client(hass)
-        reply = {"cmd": 0x17, "data_len": 9, "data": [0xF4, 0, 1, 0, 4, 255, 255, 255, 255]}
+        reply = {
+            "cmd": 0x17,
+            "data_len": 9,
+            "data": [0xF4, 0, 1, 0, 4, 255, 255, 255, 255],
+        }
         requests, p_post, p_time = _patch_cloud_wire(client, reply)
 
         with p_post, p_time:
@@ -510,6 +525,140 @@ class TestCloudEpAddEpRemoveZigBeeOptarg:
                 f"optarg:{expected_str}" + _USER_SUFFIX
             ),
         )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("optarg", "expected_timeout"),
+        [
+            ({"cls": "ZG"}, 75),
+            ({"cls": "ZG", "exarg": {"period": 60}}, 75),
+            ({"cls": "ZG", "exarg": {"period": 254}}, 269),
+            ({"cls": "ZG", "exarg": {"period": 9999}}, 269),
+            ('{"cls":"zg","exarg":{"period":0}}', 75),
+            ({"cls": "SL_SC_BM", "exarg": {"warning_duration": 60}}, HTTP_TIMEOUT),
+            (None, HTTP_TIMEOUT),
+        ],
+        ids=[
+            "zg_default_60",
+            "zg_period_60",
+            "zg_period_254",
+            "zg_period_clamped_254",
+            "zg_json_str_non_positive",
+            "non_zigbee_cls",
+            "no_optarg",
+        ],
+    )
+    async def test_ep_add_http_timeout_matches_zigbee_pdf_p31(
+        self, hass, optarg, expected_timeout
+    ):
+        """EpAdd 按 ZigBeeAPI PDF v2.4 p31 放宽 ClientTimeout，非 ZigBee 维持默认。"""
+        client = _make_cloud_client(hass)
+        captured_timeouts: list[ClientTimeout] = []
+
+        class _FakeResponse:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+            def raise_for_status(self) -> None:
+                return None
+
+            async def text(self) -> str:
+                return json.dumps({"code": 0, "message": {"me": "6df0"}})
+
+        class _FakeSession:
+            def post(self, url, *, data=None, headers=None, timeout=None):
+                captured_timeouts.append(timeout)
+                return _FakeResponse()
+
+        with patch(
+            "custom_components.lifesmart.core.client.openapi_client."
+            "async_get_clientsession",
+            return_value=_FakeSession(),
+        ):
+            result = await client.async_add_device("AGT_1", optarg)
+
+        assert result == {"me": "6df0"}
+        assert captured_timeouts == [ClientTimeout(total=expected_timeout)]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("optarg", "expected_timeout"),
+        [
+            ({"cls": "ZG"}, 45),
+            ({"cls": "ZG", "exarg": {"period": 60}}, 75),
+            ({"cls": "ZG", "exarg": {"period": 999}}, 75),
+            ('{"cls":"ZG","exarg":{"period":5}}', HTTP_TIMEOUT),
+            (None, HTTP_TIMEOUT),
+        ],
+        ids=[
+            "zg_default_30",
+            "zg_period_60",
+            "zg_period_clamped_60",
+            "zg_short_period_floor_http_timeout",
+            "no_optarg",
+        ],
+    )
+    async def test_ep_remove_http_timeout_matches_zigbee_pdf_p34(
+        self, hass, optarg, expected_timeout
+    ):
+        """EpRemove 按 ZigBeeAPI PDF v2.4 p34 放宽 ClientTimeout，无 optarg 维持默认。"""
+        client = _make_cloud_client(hass)
+        captured_timeouts: list[ClientTimeout] = []
+
+        class _FakeResponse:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+            def raise_for_status(self) -> None:
+                return None
+
+            async def text(self) -> str:
+                return json.dumps({"code": 0, "message": "success"})
+
+        class _FakeSession:
+            def post(self, url, *, data=None, headers=None, timeout=None):
+                captured_timeouts.append(timeout)
+                return _FakeResponse()
+
+        with patch(
+            "custom_components.lifesmart.core.client.openapi_client."
+            "async_get_clientsession",
+            return_value=_FakeSession(),
+        ):
+            if optarg is None:
+                result = await client.async_remove_device("AGT_1", "6df0")
+            else:
+                result = await client.async_remove_device("AGT_1", "6df0", optarg)
+
+        assert result == 0
+        assert captured_timeouts == [ClientTimeout(total=expected_timeout)]
+
+    @pytest.mark.asyncio
+    async def test_ep_add_zigbee_timeout_error_reports_actual_timeout(self, hass):
+        """ZigBee EpAdd 发生 TimeoutError 时，错误提示输出实际超时秒数而非固定 30 秒。"""
+        client = _make_cloud_client(hass)
+
+        class _TimeoutSession:
+            def post(self, url, *, data=None, headers=None, timeout=None):
+                raise TimeoutError
+
+        with (
+            patch(
+                "custom_components.lifesmart.core.client.openapi_client."
+                "async_get_clientsession",
+                return_value=_TimeoutSession(),
+            ),
+            pytest.raises(LifeSmartAPIError, match="75 秒"),
+        ):
+            await client.async_add_device(
+                "AGT_1", {"cls": "ZG", "exarg": {"period": 60}}
+            )
 
 
 class TestLocalWebZigBeeCtl:
@@ -804,9 +953,33 @@ class TestDoorLockCredentialSecurity:
                 command=0x6061,
                 command_data=[0x29, 0x00, 0x0B],
             )
+        assert len(requests2) == 1
         assert result == fuki_reply
         assert "55, 51, 57, 49" not in caplog.text
         assert "55,51,57,49" not in caplog.text
+        assert REDACTED in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_sensitive_payload_redacts_all_params_not_only_actargs(
+        self, hass, caplog
+    ):
+        """_async_call_api(sensitive_payload=True) 统一遮蔽全部 params 敏感载荷。"""
+        client = _make_cloud_client(hass)
+        caplog.set_level(logging.DEBUG, logger="custom_components.lifesmart")
+        caplog.clear()
+
+        requests, p_post, p_time = _patch_cloud_wire(client, {"secret": "RESP_999"})
+        with p_post, p_time:
+            await client._async_call_api(
+                "CustomSecretOp",
+                {"custom_secret": "TOP_SECRET_999", "extra": "PLAIN_LEAK_888"},
+                sensitive_payload=True,
+            )
+
+        assert len(requests) == 1
+        assert "TOP_SECRET_999" not in caplog.text
+        assert "PLAIN_LEAK_888" not in caplog.text
+        assert "RESP_999" not in caplog.text
         assert REDACTED in caplog.text
 
     @pytest.mark.asyncio
@@ -919,6 +1092,10 @@ class TestZigBeeValidationEdgeCases:
         with pytest.raises(ValueError, match="idx"):
             await cloud.async_zigbee_refresh_node_info("AGT_1", idx=-1)
         with pytest.raises(ValueError, match="idx"):
+            await cloud.async_zigbee_refresh_node_info("AGT_1", idx=65536)
+        with pytest.raises(ValueError, match="idx"):
+            await cloud.async_zigbee_refresh_node_info("AGT_1", idx=70000)
+        with pytest.raises(ValueError, match="idx"):
             await cloud.async_zigbee_refresh_node_info("AGT_1", idx=True)
         with pytest.raises(ValueError, match="command_data 不能为空"):
             await cloud.async_zigbee_set_command(
@@ -933,3 +1110,19 @@ class TestZigBeeValidationEdgeCases:
                 "AGT_1", me="6e04", zcl=0x0101, endpoint=256, command=5
             )
         cloud._post_async.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_idx_16bit_boundaries_accepted(self, hass):
+        """16 位 ZigBee 短地址边界 0 与 65535（0xFFFF）均应放行。"""
+        cloud = _make_cloud_client(hass)
+        for boundary_idx in (0, 0xFFFF):
+            requests, p_post, p_time = _patch_cloud_wire(cloud, "success")
+            with p_post, p_time:
+                res = await cloud.async_zigbee_refresh_node_info(
+                    "AGT_1", idx=boundary_idx
+                )
+            assert res == 0
+            assert len(requests) == 1
+            assert json.loads(requests[0][1]["params"]["actargs"]) == {
+                "idx": boundary_idx
+            }

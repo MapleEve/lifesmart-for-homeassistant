@@ -8,6 +8,7 @@
 from collections.abc import Collection, Mapping, Sequence
 import hashlib
 import json
+import math
 import re
 import time
 from typing import Any, Optional
@@ -59,6 +60,13 @@ _CLOUD_ZIGBEE_ALLOWED_ACTS = frozenset(
         "RefreshNodeInfo",
     }
 )
+
+# 云端 ZigBeeAPI PDF v2.4 p31（EpAdd）/ p34（EpRemove）配对/移除超时配置与 HTTP 余量
+_ZIGBEE_EP_ADD_DEFAULT_PERIOD = 60
+_ZIGBEE_EP_ADD_MAX_PERIOD = 254
+_ZIGBEE_EP_REMOVE_DEFAULT_PERIOD = 30
+_ZIGBEE_EP_REMOVE_MAX_PERIOD = 60
+_ZIGBEE_OPTARG_TIMEOUT_BUFFER = 15
 
 # 服务代号对应的主机（云平台服务接口 PDF p117、p141）；欧洲区在这两页写作 EUROPE，
 # 在附录 1（p137-140）写作 EUR。
@@ -149,6 +157,7 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         *,
         exclude_sign_keys: Collection[str] | None = None,
         sensitive_payload: bool = False,
+        timeout: float = HTTP_TIMEOUT,
     ) -> dict[str, Any]:
         """一个集中的方法，用于构建、签名和发送 API 请求。
 
@@ -161,6 +170,7 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
                 对应字段仍保留在请求体 ``params`` 中正常发送。
             sensitive_payload: 为 True 时表示请求参数或响应载荷可能包含门锁
                 PIN/卡密等高敏凭据，调试日志与错误日志均脱敏不写出原始载荷。
+            timeout: 本次 HTTP 请求超时（秒），默认 HTTP_TIMEOUT。
 
         Returns:
             API 响应中的 "message" 部分，或整个响应字典。
@@ -226,17 +236,19 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
             send_values["params"] = params
 
         if sensitive_payload:
-            logged_params = {
-                key: (REDACTED if key == "actargs" else value)
-                for key, value in params.items()
-            }
             logged_request = (
-                {**send_values, "params": logged_params} if params else send_values
+                {**send_values, "params": REDACTED} if params else send_values
             )
             _LOGGER.debug("通用API 请求 -> %s: %s", method, logged_request)
         else:
             _LOGGER.debug("通用API 请求 -> %s: %s", method, send_values)
-        response = await self._post_and_parse(url, send_values, self._generate_header())
+        headers = self._generate_header()
+        if timeout != HTTP_TIMEOUT:
+            response = await self._post_and_parse(
+                url, send_values, headers, timeout=timeout
+            )
+        else:
+            response = await self._post_and_parse(url, send_values, headers)
         if sensitive_payload:
             logged_response = {
                 key: (REDACTED if key == "message" else value)
@@ -1061,7 +1073,17 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         normalized_optarg = self._normalize_optional_json_object_param(optarg)
         if normalized_optarg is not None:
             params["optarg"] = normalized_optarg
-        response = await self._async_call_api("EpAdd", params, api_path="/api")
+        timeout = self._resolve_zigbee_optarg_timeout(
+            optarg,
+            default_period=_ZIGBEE_EP_ADD_DEFAULT_PERIOD,
+            max_period=_ZIGBEE_EP_ADD_MAX_PERIOD,
+        )
+        if timeout != HTTP_TIMEOUT:
+            response = await self._async_call_api(
+                "EpAdd", params, api_path="/api", timeout=timeout
+            )
+        else:
+            response = await self._async_call_api("EpAdd", params, api_path="/api")
         message = response.get("message")
         return message if isinstance(message, dict) else {}
 
@@ -1076,7 +1098,17 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         normalized_optarg = self._normalize_optional_json_object_param(optarg)
         if normalized_optarg is not None:
             params["optarg"] = normalized_optarg
-        response = await self._async_call_api("EpRemove", params, api_path="/api")
+        timeout = self._resolve_zigbee_optarg_timeout(
+            optarg,
+            default_period=_ZIGBEE_EP_REMOVE_DEFAULT_PERIOD,
+            max_period=_ZIGBEE_EP_REMOVE_MAX_PERIOD,
+        )
+        if timeout != HTTP_TIMEOUT:
+            response = await self._async_call_api(
+                "EpRemove", params, api_path="/api", timeout=timeout
+            )
+        else:
+            response = await self._async_call_api("EpRemove", params, api_path="/api")
         return self._get_code_from_response(response, "EpRemove")
 
     async def _async_search_smart(
@@ -1437,14 +1469,27 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
     # 内部工具方法
     # ====================================================================
 
-    async def _post_and_parse(self, url: str, data: dict, headers: dict) -> dict:
+    async def _post_and_parse(
+        self,
+        url: str,
+        data: dict,
+        headers: dict,
+        *,
+        timeout: float = HTTP_TIMEOUT,
+    ) -> dict:
         """一个辅助函数，用于发送POST请求并解析JSON响应。"""
         try:
-            response_text = await self._post_async(url, json.dumps(data), headers)
+            payload = json.dumps(data)
+            if timeout != HTTP_TIMEOUT:
+                response_text = await self._post_async(
+                    url, payload, headers, timeout=timeout
+                )
+            else:
+                response_text = await self._post_async(url, payload, headers)
             return json.loads(response_text)
         except TimeoutError as e:
-            _LOGGER.error("POST请求到 %s 超时（%d 秒）", url, HTTP_TIMEOUT)
-            raise LifeSmartAPIError(f"请求超时（{HTTP_TIMEOUT} 秒）") from e
+            _LOGGER.error("POST请求到 %s 超时（%g 秒）", url, timeout)
+            raise LifeSmartAPIError(f"请求超时（{timeout:g} 秒）") from e
         except ClientError as e:
             _LOGGER.error("POST请求到 %s 时发生网络错误: %s", url, e)
             raise LifeSmartAPIError(f"网络请求失败: {e}") from e
@@ -1452,14 +1497,21 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
             _LOGGER.error("解析来自 %s 的响应时发生JSON错误: %s", url, e)
             raise LifeSmartAPIError(f"JSON解析失败: {e}") from e
 
-    async def _post_async(self, url: str, data: str, headers: dict) -> str:
+    async def _post_async(
+        self,
+        url: str,
+        data: str,
+        headers: dict,
+        *,
+        timeout: float = HTTP_TIMEOUT,
+    ) -> str:
         """使用 Home Assistant 的共享客户端会话发送 POST 请求。"""
         session = async_get_clientsession(self.hass)
         async with session.post(
             url,
             data=data,
             headers=headers,
-            timeout=ClientTimeout(total=HTTP_TIMEOUT),
+            timeout=ClientTimeout(total=timeout),
         ) as response:
             response.raise_for_status()
             return await response.text()
@@ -1514,6 +1566,49 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         if isinstance(value, str) and not value.strip():
             return None
         return cls._dump_json_object_param(value)
+
+    @staticmethod
+    def _resolve_zigbee_optarg_timeout(
+        optarg: Mapping[str, Any] | str | None,
+        *,
+        default_period: int,
+        max_period: int,
+    ) -> float:
+        """按云端 ZigBeeAPI PDF v2.4 p31/p34 计算 EpAdd/EpRemove 请求超时。"""
+        if optarg is None:
+            return HTTP_TIMEOUT
+        parsed: Any
+        if isinstance(optarg, Mapping):
+            parsed = optarg
+        elif isinstance(optarg, str):
+            text = optarg.strip()
+            if not text:
+                return HTTP_TIMEOUT
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError:
+                return HTTP_TIMEOUT
+            if not isinstance(parsed, Mapping):
+                return HTTP_TIMEOUT
+        else:
+            return HTTP_TIMEOUT
+
+        cls_value = parsed.get("cls")
+        if not isinstance(cls_value, str) or cls_value.strip().upper() != "ZG":
+            return HTTP_TIMEOUT
+
+        exarg = parsed.get("exarg")
+        raw_period = exarg.get("period") if isinstance(exarg, Mapping) else None
+        if (
+            isinstance(raw_period, (int, float))
+            and not isinstance(raw_period, bool)
+            and math.isfinite(raw_period)
+            and raw_period > 0
+        ):
+            period: float = min(raw_period, max_period)
+        else:
+            period = default_period
+        return max(HTTP_TIMEOUT, period + _ZIGBEE_OPTARG_TIMEOUT_BUFFER)
 
     @classmethod
     def _dump_ir_keys(cls, keys: str | list[str]) -> str:
