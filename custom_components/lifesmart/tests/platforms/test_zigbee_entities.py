@@ -301,7 +301,8 @@ async def test_zigbee_rgb_ww_color_temp_mode_invariants(hass: HomeAssistant) -> 
         assert st.state == STATE_ON
         assert st.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
         assert st.attributes[ATTR_COLOR_TEMP_KELVIN] == 3000
-        assert st.attributes.get(ATTR_RGB_COLOR) is None
+        # HA LightEntity 在 COLOR_TEMP 模式下会按色温自动派生 rgb_color，确认未回退到旧红
+        assert st.attributes.get(ATTR_RGB_COLOR) != (255, 0, 0)
         assert st.attributes.get(ATTR_EFFECT) is None
 
         # 2. 色温模式下仅传 brightness=128（灯已开）-> 绝不下发 0xFF 旧红，保持 COLOR_TEMP
@@ -318,7 +319,7 @@ async def test_zigbee_rgb_ww_color_temp_mode_invariants(hass: HomeAssistant) -> 
         st = hass.states.get(rgb_ww)
         assert st.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
         assert st.attributes[ATTR_COLOR_TEMP_KELVIN] == 3000
-        assert st.attributes.get(ATTR_RGB_COLOR) is None
+        assert st.attributes.get(ATTR_RGB_COLOR) != (255, 0, 0)
 
         # 3. 色温模式下 turn_off() 下发 0x80/0（非 0xFE 旧红），回推及下次裸开保持 COLOR_TEMP
         client.async_send_single_command.reset_mock()
