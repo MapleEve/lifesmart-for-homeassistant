@@ -43,6 +43,7 @@ from homeassistant.const import (
     SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
+    STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -450,15 +451,18 @@ async def test_zigbee_rgb_ww_color_temp_mode_invariants(hass: HomeAssistant) -> 
         assert hass.states.get(rgb_ww).attributes[ATTR_COLOR_MODE] == (
             ColorMode.COLOR_TEMP
         )
-        # 缺失 type 或不可解析 type 的异常推送不得误清 _prefer_color_temp
-        await _push(hass, bulb, "RGB1", {"val": 0x00112233})
-        assert hass.states.get(rgb_ww).attributes[ATTR_COLOR_MODE] == (
-            ColorMode.COLOR_TEMP
-        )
-        await _push(hass, bulb, "RGB1", {"type": "invalid", "val": 0x00445566})
-        assert hass.states.get(rgb_ww).attributes[ATTR_COLOR_MODE] == (
-            ColorMode.COLOR_TEMP
-        )
+        # 缺失或不可解析 type 的异常推送：电源态变为 unknown，且不得误清 _prefer_color_temp
+        for bad_payload in (
+            {"val": 0x00112233},
+            {"type": "invalid", "val": 0x00445566},
+            {"type": True, "val": 0x00778899},
+        ):
+            await _push(hass, bulb, "RGB1", bad_payload)
+            assert hass.states.get(rgb_ww).state == STATE_UNKNOWN
+            await _push(hass, bulb, "RGB1", {"type": 0x81, "val": bad_payload["val"]})
+            st = hass.states.get(rgb_ww)
+            assert st.state == STATE_ON
+            assert st.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
         await _push(hass, bulb, "RGB1", {"type": 0xFF, "val": 0x00FF00FF})
         st = hass.states.get(rgb_ww)
         assert st.attributes[ATTR_COLOR_MODE] == ColorMode.RGB
