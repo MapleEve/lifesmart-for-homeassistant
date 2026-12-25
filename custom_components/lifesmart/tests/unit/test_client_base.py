@@ -14,12 +14,16 @@ import pytest
 from homeassistant.components.climate import HVACMode
 from homeassistant.exceptions import HomeAssistantError
 
-from custom_components.lifesmart.core.client_base import LifeSmartClientBase
+from custom_components.lifesmart.core.client_base import (
+    ClientCapability,
+    LifeSmartClientBase,
+)
 from custom_components.lifesmart.core.const import (
     CMD_TYPE_ON,
     CMD_TYPE_SET_VAL,
     CMD_TYPE_SET_CONFIG,
     CMD_TYPE_SET_TEMP_DECIMAL,
+    DOMAIN,
 )
 from ..utils.constants import (
     CLIENT_BASE_TEST_VALUES,
@@ -435,3 +439,29 @@ class TestLifeSmartClientBase:
                 )
 
         mock_client._send_single_command.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_async_set_scene_with_args_requires_capability(self, mock_client):
+        """未覆盖 _async_set_scene_with_args 的通道在传入 type/rgbw 时报不支持。"""
+        assert not mock_client.supports(ClientCapability.SCENE_SET_ARGS)
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await mock_client.async_set_scene("hub1", "scene1", scene_type=0x81)
+        assert exc_info.value.translation_domain == DOMAIN
+        assert exc_info.value.translation_key == "capability_unsupported"
+        assert exc_info.value.translation_placeholders == {
+            "capability": ClientCapability.SCENE_SET_ARGS.value
+        }
+
+        with patch.object(
+            mock_client, "_async_set_scene_with_args", new_callable=AsyncMock
+        ) as mock_with_args:
+            mock_with_args.return_value = 0
+            assert (
+                await mock_client.async_set_scene(
+                    "hub1", "scene1", scene_type=0xFF, rgbw=0x00FF0000
+                )
+                == 0
+            )
+            mock_with_args.assert_awaited_once_with(
+                "hub1", "scene1", scene_type=0xFF, rgbw=0x00FF0000
+            )

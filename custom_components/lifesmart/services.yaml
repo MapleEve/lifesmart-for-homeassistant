@@ -270,6 +270,26 @@ trigger_scene:
       required: false
       selector:
         text:
+    type:
+      name: "场景控制类型"
+      description: "可选（云端彩灯组/一键开关场景）。0x81(129)=打开, 0x80(128)=关闭, 0xff(255)=设置颜色并开灯, 0xfe(254)=设置颜色并关灯。"
+      example: 129
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 255
+          mode: box
+    rgbw:
+      name: "RGBW 颜色值"
+      description: "可选（云端彩灯组场景）。4 字节 WRGB 颜色整数，配合 type=255 或 254 下发。"
+      example: 16711680
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 4294967295
+          mode: box
 
 press_switch:
   name: "点动开关"
@@ -291,3 +311,696 @@ press_switch:
           max: 214748364700
           unit_of_measurement: "ms"
           mode: box
+
+batch_set:
+  name: "批量设置设备属性"
+  description: "通过云端 EpBatchSet 批量快速设置同一智慧中心下多个设备的 IO 属性，可选返回失败项列表。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    io_items:
+      name: "IO 属性列表"
+      description: "要批量设置的 IO 项数组，每项包含 me、idx、type、val。"
+      example: '[{"me": "2f14", "idx": "L1", "type": 129, "val": 1}]'
+      required: true
+      selector:
+        object:
+    speed:
+      name: "速度等级"
+      description: "执行速度等级。0=正常(normal), 1=快速(fast), 2=极速(extreme)。"
+      example: 1
+      required: false
+      selector:
+        select:
+          options:
+            - label: "正常 (0)"
+              value: "0"
+            - label: "快速 (1)"
+              value: "1"
+            - label: "极速 (2)"
+              value: "2"
+    retry:
+      name: "重试次数"
+      description: "在 normal/fast 模式下的超时重试次数（0-5，缺省为 2）。"
+      example: 2
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 5
+          mode: box
+    check_io_stat:
+      name: "检查当前 IO 状态"
+      description: "等于 1 时若子设备当前值与目标值一致则忽略下发（仅 normal/fast 生效）。"
+      example: 0
+      required: false
+      selector:
+        select:
+          options:
+            - label: "不检查 (0)"
+              value: "0"
+            - label: "检查 (1)"
+              value: "1"
+    uid:
+      name: "命令唯一标识"
+      description: "可选的操作防重标识；短时间内重复提交相同 uid 将被服务端忽略。"
+      example: "batch_001"
+      required: false
+      selector:
+        text:
+
+ep_cmd:
+  name: "发送设备高级命令"
+  description: "通过云端 EpCmd 向指定设备发送复合高级指令（如智慧中心/摄像头语音与声光警报）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "智慧中心的 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    me:
+      name: "设备 ID"
+      description: "目标设备的 me 标识符。"
+      example: "2e97"
+      required: true
+      selector:
+        text:
+    cmd:
+      name: "指令名"
+      description: "高级指令名称，例如 audio。"
+      example: "audio"
+      required: true
+      selector:
+        text:
+    cmdargs:
+      name: "指令参数"
+      description: "可选的指令参数对象（dict 或 JSON 对象字符串）。"
+      example: '{"adcmd": "play", "id": 5, "opt": {"vol": 95, "loop": 2, "clear": true}}'
+      required: false
+      selector:
+        object:
+
+get_device_attrs:
+  name: "获取设备扩展属性"
+  description: "通过云端 EpGetAttrs 查询设备的扩展属性（如射频对码配置 PairCfg）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "智慧中心的 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    me:
+      name: "设备 ID"
+      description: "目标设备的 me 标识符。"
+      example: "2e97"
+      required: true
+      selector:
+        text:
+    attr_names:
+      name: "属性名称列表"
+      description: "要查询的扩展属性名（字符串或字符串数组），例如 PairCfg。"
+      example: '["PairCfg"]'
+      required: true
+      selector:
+        object:
+
+nature_control:
+  name: "Nature 面板配置控制"
+  description: "通过云端 NatureCtl 查询或设置 Nature 面板首页按键、快捷页与主题配置。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "Nature 面板对应的智慧中心 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    act:
+      name: "操作指令"
+      description: "NatureCtl 操作指令：QueryFavs、QueryFavsOnAgt 或 SetFavs。"
+      example: "QueryFavs"
+      required: true
+      selector:
+        select:
+          options:
+            - label: "从云端查询 Favs (QueryFavs)"
+              value: "QueryFavs"
+            - label: "从面板实时查询 Favs (QueryFavsOnAgt)"
+              value: "QueryFavsOnAgt"
+            - label: "设置面板 Favs (SetFavs)"
+              value: "SetFavs"
+          custom_value: true
+    actargs:
+      name: "指令参数"
+      description: "可选的操作指令参数对象（SetFavs 时传入 favId 与 items）。"
+      example: '{"favId": "NM_HOME", "items": {"FAV_theme": "black"}}'
+      required: false
+      selector:
+        object:
+
+get_gateways:
+  name: "获取智慧中心列表"
+  description: "通过云端 EpGetAllAgts 查询账号下所有智慧中心（网关）列表。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+
+get_gateway_state:
+  name: "获取智慧中心状态"
+  description: "通过云端 EpGetAgtState 查询指定智慧中心的在线状态、固件版本与名称。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "要查询的智慧中心 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+
+add_gateway:
+  name: "添加智慧中心"
+  description: "通过云端 EpAddAgt 将指定条码/发现序列号的智慧中心绑定到当前账号。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    sn:
+      name: "序列号 / 条码"
+      description: "智慧中心背部条码或发现协议获取的 AGT 标识。"
+      example: "xxxxxxxx"
+      required: true
+      selector:
+        text:
+    name:
+      name: "智慧中心名称"
+      description: "为新添加的智慧中心设置的名称。"
+      example: "我的智慧中心"
+      required: true
+      selector:
+        text:
+
+add_device:
+  name: "添加射频子设备"
+  description: "通过云端 EpAdd 触发智慧中心对码以添加射频子设备，可选返回新设备 me。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABdADQQXXXXXXXXXX"
+      required: true
+      selector:
+        text:
+    optarg:
+      name: "配对扩展参数"
+      description: "可选的对码扩展参数对象（如 cls 与 exarg）。"
+      example: '{"cls": "SL_SW_ND1"}'
+      required: false
+      selector:
+        object:
+
+remove_device:
+  name: "删除设备"
+  description: "通过云端 EpRemove 从指定智慧中心删除子设备。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "智慧中心的 agt 标识符。"
+      example: "A3EAAABdADQQXXXXXXXXXX"
+      required: true
+      selector:
+        text:
+    me:
+      name: "设备 ID"
+      description: "要删除设备的 me 标识符。"
+      example: "2832"
+      required: true
+      selector:
+        text:
+
+search_smart_devices:
+  name: "搜索附近智慧设备"
+  description: "通过云端 EpSearchSmart 获取智慧中心在局域网内搜索到的附近 Wi-Fi 智慧设备。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "智慧中心的 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    mode:
+      name: "查询模式"
+      description: "notexist 仅返回未添加的设备，auto 返回所有搜索到的设备。"
+      example: "notexist"
+      default: "notexist"
+      required: false
+      selector:
+        select:
+          options:
+            - label: "仅未添加 (notexist)"
+              value: "notexist"
+            - label: "全部设备 (auto)"
+              value: "auto"
+
+add_smart_device:
+  name: "添加附近智慧设备"
+  description: "通过云端 EpAddSmart 将搜索到的附近 Wi-Fi 智慧设备添加到智慧中心。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    lsid:
+      name: "设备 UUID (lsid)"
+      description: "由 search_smart_devices 返回的智慧设备 LifeSmart UUID。"
+      example: "A9IAAEJDMzQwMDJGMUY3QQ"
+      required: true
+      selector:
+        text:
+    ip:
+      name: "设备 IP"
+      description: "智慧设备的局域网 IP 地址。"
+      example: "192.168.1.145"
+      required: true
+      selector:
+        text:
+    name:
+      name: "设备名称"
+      description: "添加到智慧中心后的设备名称。"
+      example: "CameraByOpenApi"
+      required: true
+      selector:
+        text:
+
+search_idev:
+  name: "搜索附近 IP 网络设备"
+  description: "通过云端 EpSearchIDev 获取智慧中心搜索到的附近 IP 网络设备（如 IP 摄像头）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "智慧中心的 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    mode:
+      name: "查询模式"
+      description: "notexist 仅返回未添加的设备，auto 返回所有搜索到的设备。"
+      example: "notexist"
+      default: "notexist"
+      required: false
+      selector:
+        select:
+          options:
+            - label: "仅未添加 (notexist)"
+              value: "notexist"
+            - label: "全部设备 (auto)"
+              value: "auto"
+
+add_idev:
+  name: "添加附近 IP 网络设备"
+  description: "通过云端 EpAddIDev 将搜索到的附近 IP 网络设备添加到智慧中心。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    uuid:
+      name: "设备 UUID"
+      description: "由 search_idev 返回的网络设备 UUID。"
+      example: "4d756c74-694d-xxxx-xxxx-xxxxxxxxxxxx"
+      required: true
+      selector:
+        text:
+    dev_type:
+      name: "设备类型"
+      description: "由 search_idev 返回的 devType 设备类型。"
+      example: "iControl:iCamera2"
+      required: true
+      selector:
+        text:
+    host:
+      name: "主机地址"
+      description: "网络设备的 Host 地址。"
+      example: "192.168.1.222"
+      required: true
+      selector:
+        text:
+    port:
+      name: "端口号"
+      description: "网络设备的主机端口号（1-65535）。"
+      example: 443
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 65535
+          mode: box
+    name:
+      name: "设备名称"
+      description: "为添加后的网络设备指定的名称。"
+      example: "iCamera2"
+      required: true
+      selector:
+        text:
+    user:
+      name: "登录账号"
+      description: "可选的网络设备登录账号（未修改时可使用缺省账号 defUser）。"
+      example: "administrator"
+      required: false
+      selector:
+        text:
+    pwd:
+      name: "登录密码"
+      description: "可选的网络设备登录密码（敏感凭据不记录明文日志）。"
+      required: false
+      selector:
+        text:
+          type: password
+
+add_ir_remote:
+  name: "添加超级碗红外遥控器"
+  description: "通过云端 AddRemote 在超级碗上创建遥控器，可选返回新创建的遥控器 ai。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "超级碗所属智慧中心的 agt 标识符。"
+      example: "_3MAAG1nYTAwMDA"
+      required: true
+      selector:
+        text:
+    me:
+      name: "超级碗设备 ID"
+      description: "超级碗设备的 me 标识符。"
+      example: "2718"
+      required: true
+      selector:
+        text:
+    category:
+      name: "遥控器类别"
+      description: "遥控器设备类别（如 tv、ac、fan、stb 等）。"
+      example: "tv"
+      required: true
+      selector:
+        text:
+    brand:
+      name: "品牌"
+      description: "遥控器品牌名称。"
+      example: "tcl"
+      required: true
+      selector:
+        text:
+    idx:
+      name: "码库索引"
+      description: "通用码库中的遥控器索引。"
+      example: "005.irxs"
+      required: true
+      selector:
+        text:
+    name:
+      name: "遥控器名称"
+      description: "新遥控器的显示名称。"
+      example: "TCLRemote"
+      required: true
+      selector:
+        text:
+    ext_loc:
+      name: "扩展位置配置"
+      description: "可选的遥控器 ext_loc 扩展配置（dict 或字符串）。"
+      example: '{"key": "LS", "location": "HangZhou"}'
+      required: false
+      selector:
+        object:
+
+delete_ir_remote:
+  name: "删除超级碗红外遥控器"
+  description: "通过云端 DelRemote 从超级碗删除已创建的红外遥控器。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "超级碗所属智慧中心的 agt 标识符。"
+      example: "_3MAAG1nYTAwMDA"
+      required: true
+      selector:
+        text:
+    id:
+      name: "遥控器 ID"
+      description: "要删除的遥控器 ID（来自 GetRemoteList）。"
+      example: "AI_IR_2718_1470028017"
+      required: true
+      selector:
+        text:
+
+rename_ir_remote:
+  name: "重命名超级碗红外遥控器"
+  description: "通过云端 SetRemoteName 修改超级碗上遥控器的名称或 ext_loc 扩展配置。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "超级碗所属智慧中心的 agt 标识符。"
+      example: "_3MAAG1nYTAwMDA"
+      required: true
+      selector:
+        text:
+    id:
+      name: "遥控器 ID"
+      description: "要修改的遥控器 ID（来自 GetRemoteList）。"
+      example: "AI_IR_2718_1470028017"
+      required: true
+      selector:
+        text:
+    name:
+      name: "新名称"
+      description: "要设置的遥控器名称（与 ext_loc 至少提供其一）。"
+      example: "REMOTE_CONTROLLER"
+      required: false
+      selector:
+        text:
+    ext_loc:
+      name: "扩展位置配置"
+      description: "要设置的遥控器 ext_loc 扩展配置（与 name 至少提供其一）。"
+      example: '{"key": "LS", "location": "HangZhou"}'
+      required: false
+      selector:
+        object:
+
+send_multi_ir_keys:
+  name: "多遥控器批量发送红外按键"
+  description: "通过云端 SendRemotesKeys 一次向超级碗下发多个遥控器的多按键或空调指令。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "超级碗所属智慧中心的 agt 标识符。"
+      example: "_3MAAG1nYTAwMDA"
+      required: true
+      selector:
+        text:
+    me:
+      name: "超级碗设备 ID"
+      description: "超级碗设备的 me 标识符。"
+      example: "2735"
+      required: true
+      selector:
+        text:
+    keys:
+      name: "多遥控器指令列表"
+      description: "遥控器与按键指令数组；每项含 category、brand、ai，空调含 key/power/mode/temp/wind/swing，其余含 keys，可选 delay。"
+      example: '[{"category": "tv", "brand": "changhong", "ai": "AI_IR_2735_1503631196", "delay": 1, "keys": ["POWER", "MENU"]}]'
+      required: true
+      selector:
+        object:
+
+get_ir_remote:
+  name: "获取超级碗红外遥控器信息"
+  description: "通过云端 GetRemote 查询超级碗上指定遥控器的信息及可选按键/红外码。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "超级碗所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX"
+      required: true
+      selector:
+        text:
+    ai:
+      name: "遥控器 ID"
+      description: "要查询的遥控器 ai 标识符。"
+      example: "AI_IR_2d14_1537154656"
+      required: true
+      selector:
+        text:
+    need_keys:
+      name: "返回键值级别"
+      description: "0=不返回键值，1=返回键名称数组，2=返回键名称数组及对应红外码与名称。"
+      example: 0
+      required: false
+      selector:
+        select:
+          options:
+            - label: "不返回键值 (0)"
+              value: "0"
+            - label: "返回键名称 (1)"
+              value: "1"
+            - label: "返回键名称与红外码 (2)"
+              value: "2"
+
+get_ac_remote_state:
+  name: "获取空调遥控器当前设置"
+  description: "通过云端 GetACRemoteState 查询超级碗上指定空调遥控器当前的模式、温度、风速等状态。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "超级碗所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX"
+      required: true
+      selector:
+        text:
+    ai:
+      name: "遥控器 ID"
+      description: "要查询的空调遥控器 ai 标识符。"
+      example: "AI_IR_2d14_1537154656"
+      required: true
+      selector:
+        text:

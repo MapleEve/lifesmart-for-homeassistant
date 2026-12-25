@@ -15,12 +15,22 @@ import pytest
 import voluptuous as vol
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import ATTR_CONFIG_ENTRY_ID
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.core import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    HomeAssistant,
+    SupportsResponse,
+)
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.lifesmart.core.client.local_tcp_client import (
+    LifeSmartTCPClient,
+)
+from custom_components.lifesmart.core.client.local_web_client import (
+    LifeSmartLocalWebClient,
+)
 from custom_components.lifesmart.core.client.openapi_client import (
     LifeSmartOpenAPIClient,
 )
@@ -49,7 +59,31 @@ from ..utils.typed_factories import (
     create_mock_lifesmart_devices,
 )
 
-SERVICES = ("send_ir_keys", "send_ackeys", "trigger_scene", "press_switch")
+SERVICES = (
+    "send_ir_keys",
+    "send_ackeys",
+    "trigger_scene",
+    "press_switch",
+    "batch_set",
+    "ep_cmd",
+    "get_device_attrs",
+    "nature_control",
+    "get_gateways",
+    "get_gateway_state",
+    "add_gateway",
+    "add_device",
+    "remove_device",
+    "search_smart_devices",
+    "add_smart_device",
+    "search_idev",
+    "add_idev",
+    "add_ir_remote",
+    "delete_ir_remote",
+    "rename_ir_remote",
+    "send_multi_ir_keys",
+    "get_ir_remote",
+    "get_ac_remote_state",
+)
 EXCEPTION_KEYS = {
     "command_not_supported": ("entity_id", "command"),
     "api_error": ("error",),
@@ -1496,3 +1530,474 @@ class TestPressSwitch:
             client.async_send_single_command.assert_called_once_with(
                 *_expected_press_args(device, "P1", 30)
             )
+
+
+class TestF2bCloudServices:
+    """F2b 新增云端服务：SupportsResponse、真实云端客户端出站、非云端不支持与鉴权。"""
+
+    @pytest.fixture
+    def client(self, hass: HomeAssistant):
+        client = LifeSmartOpenAPIClient(hass, "cn2", "app", "apptok", "usertok", "uid")
+        client._post_and_parse = AsyncMock(return_value={"code": 0, "message": "ok"})
+        return client
+
+    @pytest.fixture
+    def cloud_entry(self, hass: HomeAssistant, setup_services, client):
+        return _attach_cloud_entry(hass, 0, client)
+
+    async def test_supports_response_modes_registered(
+        self, hass: HomeAssistant, setup_services
+    ):
+        """查询服务为 ONLY，带返回载荷的写服务为 OPTIONAL，纯写服务为 NONE。"""
+        expected_modes = {
+            "send_ir_keys": SupportsResponse.NONE,
+            "send_ackeys": SupportsResponse.NONE,
+            "trigger_scene": SupportsResponse.NONE,
+            "press_switch": SupportsResponse.NONE,
+            "ep_cmd": SupportsResponse.NONE,
+            "remove_device": SupportsResponse.NONE,
+            "delete_ir_remote": SupportsResponse.NONE,
+            "rename_ir_remote": SupportsResponse.NONE,
+            "send_multi_ir_keys": SupportsResponse.NONE,
+            "batch_set": SupportsResponse.OPTIONAL,
+            "nature_control": SupportsResponse.OPTIONAL,
+            "add_gateway": SupportsResponse.OPTIONAL,
+            "add_device": SupportsResponse.OPTIONAL,
+            "add_smart_device": SupportsResponse.OPTIONAL,
+            "add_idev": SupportsResponse.OPTIONAL,
+            "add_ir_remote": SupportsResponse.OPTIONAL,
+            "get_device_attrs": SupportsResponse.ONLY,
+            "get_gateways": SupportsResponse.ONLY,
+            "get_gateway_state": SupportsResponse.ONLY,
+            "search_smart_devices": SupportsResponse.ONLY,
+            "search_idev": SupportsResponse.ONLY,
+            "get_ir_remote": SupportsResponse.ONLY,
+            "get_ac_remote_state": SupportsResponse.ONLY,
+        }
+        assert set(expected_modes) == set(SERVICES)
+        for svc, expected in expected_modes.items():
+            assert hass.services.supports_response(DOMAIN, svc) is expected, svc
+
+    async def test_query_service_requires_return_response_and_returns_data(
+        self, hass: HomeAssistant, cloud_entry, client
+    ):
+        """SupportsResponse.ONLY 服务不带 return_response 被拒，带时返回 dict 载荷。"""
+        gateways = [{"agt": "A1", "name": "Hub1", "stat": 1}]
+        client._post_and_parse.return_value = {"code": 0, "message": gateways}
+
+        with pytest.raises(ServiceValidationError):
+            await hass.services.async_call(
+                DOMAIN,
+                "get_gateways",
+                {ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id},
+                blocking=True,
+                return_response=False,
+            )
+
+        response = await hass.services.async_call(
+            DOMAIN,
+            "get_gateways",
+            {ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id},
+            blocking=True,
+            return_response=True,
+        )
+        assert response == {"gateways": gateways}
+        assert client._post_and_parse.await_args.args[1]["method"] == "EpGetAllAgts"
+
+    async def test_optional_response_service_works_with_and_without_response(
+        self, hass: HomeAssistant, cloud_entry, client
+    ):
+        """SupportsResponse.OPTIONAL 服务两种调用模式均可成功。"""
+        payload = {"failedIoItems": []}
+        client._post_and_parse.return_value = {"code": 0, "message": payload}
+        call_data = {
+            ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+            HUB_ID_KEY: "AGT1",
+            "io_items": [{"me": "2f14", "idx": "L1", "type": "0x81", "val": 1}],
+            "speed": "1",
+            "retry": 2,
+            "check_io_stat": "1",
+            "uid": "batch-1",
+        }
+
+        no_resp = await hass.services.async_call(
+            DOMAIN, "batch_set", call_data, blocking=True, return_response=False
+        )
+        assert no_resp is None
+
+        with_resp = await hass.services.async_call(
+            DOMAIN, "batch_set", call_data, blocking=True, return_response=True
+        )
+        assert with_resp == payload
+        sent = client._post_and_parse.await_args.args[1]
+        assert sent["method"] == "EpBatchSet"
+        assert sent["params"]["speed"] == 1
+        assert sent["params"]["checkIoStat"] == 1
+        assert json.loads(sent["params"]["ioItems"]) == [
+            {"me": "2f14", "idx": "L1", "type": 129, "val": 1}
+        ]
+
+    async def test_trigger_scene_with_type_and_rgbw(
+        self, hass: HomeAssistant, cloud_entry, client
+    ):
+        """trigger_scene 支持可选 type 与 rgbw（含十六进制字符串）并透传 SceneSet。"""
+        client._post_and_parse.side_effect = [
+            {"code": 0, "message": [{"id": "s1", "name": "RGB"}]},
+            {"code": 0, "message": "success"},
+        ]
+
+        await hass.services.async_call(
+            DOMAIN,
+            "trigger_scene",
+            {
+                ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                HUB_ID_KEY: "AGT1",
+                "id": "s1",
+                "type": "0xff",
+                "rgbw": "0x00FF0000",
+            },
+            blocking=True,
+        )
+
+        sent = client._post_and_parse.await_args_list[1].args[1]
+        assert sent["method"] == "SceneSet"
+        assert sent["params"] == {
+            "agt": "AGT1",
+            "id": "s1",
+            "type": 255,
+            "RGBW": 16711680,
+        }
+
+    @pytest.mark.parametrize(
+        ("svc", "data", "server_msg", "expected_resp", "expected_method"),
+        [
+            (
+                "get_gateway_state",
+                {HUB_ID_KEY: "AGT1"},
+                {"state": 2, "agt_ver": "1.0.68p8", "name": "Mini"},
+                {"state": 2, "agt_ver": "1.0.68p8", "name": "Mini"},
+                "EpGetAgtState",
+            ),
+            (
+                "add_gateway",
+                {"sn": "SN123", "name": "MyHub"},
+                [{"agt": "AGT1", "name": "MyHub"}],
+                {"gateways": [{"agt": "AGT1", "name": "MyHub"}]},
+                "EpAddAgt",
+            ),
+            (
+                "add_device",
+                {HUB_ID_KEY: "AGT1", "optarg": {"cls": "SL_SW_ND1"}},
+                {"me": "271c"},
+                {"me": "271c"},
+                "EpAdd",
+            ),
+            (
+                "search_smart_devices",
+                {HUB_ID_KEY: "AGT1", "mode": "auto"},
+                [{"lsid": "L1", "ip": "192.168.1.5"}],
+                {"devices": [{"lsid": "L1", "ip": "192.168.1.5"}]},
+                "EpSearchSmart",
+            ),
+            (
+                "add_smart_device",
+                {
+                    HUB_ID_KEY: "AGT1",
+                    "lsid": "L1",
+                    "ip": "192.168.1.5",
+                    "name": "Spot",
+                },
+                "2d3a",
+                {"me": "2d3a"},
+                "EpAddSmart",
+            ),
+            (
+                "search_idev",
+                {HUB_ID_KEY: "AGT1"},
+                [{"uuid": "u1", "devType": "iControl:iCamera2"}],
+                {"devices": [{"uuid": "u1", "devType": "iControl:iCamera2"}]},
+                "EpSearchIDev",
+            ),
+            (
+                "add_idev",
+                {
+                    HUB_ID_KEY: "AGT1",
+                    "uuid": "u1",
+                    "dev_type": "iControl:iCamera2",
+                    "host": "192.168.1.222",
+                    "port": 443,
+                    "name": "Cam",
+                    "user": "admin",
+                    "pwd": "secret",
+                },
+                "2d3b",
+                {"me": "2d3b"},
+                "EpAddIDev",
+            ),
+            (
+                "get_device_attrs",
+                {HUB_ID_KEY: "AGT1", DEVICE_ID_KEY: "2e97", "attr_names": ["PairCfg"]},
+                {"PairCfg": {"warning_duration": 62}},
+                {"attrs": {"PairCfg": {"warning_duration": 62}}},
+                "EpGetAttrs",
+            ),
+            (
+                "nature_control",
+                {HUB_ID_KEY: "AGT1", "act": "QueryFavs"},
+                {"NM_HOME": {"FAV_theme": "black"}},
+                {"result": {"NM_HOME": {"FAV_theme": "black"}}},
+                "NatureCtl",
+            ),
+            (
+                "add_ir_remote",
+                {
+                    HUB_ID_KEY: "AGT1",
+                    DEVICE_ID_KEY: "2718",
+                    "category": "tv",
+                    "brand": "tcl",
+                    "idx": "005.irxs",
+                    "name": "TV",
+                },
+                "AI_IR_2718_1",
+                {"ai": "AI_IR_2718_1"},
+                "AddRemote",
+            ),
+            (
+                "get_ir_remote",
+                {HUB_ID_KEY: "AGT1", "ai": "AI_IR_1", "need_keys": "2"},
+                {"name": "TV", "keys": ["POWER"]},
+                {"name": "TV", "keys": ["POWER"]},
+                "GetRemote",
+            ),
+            (
+                "get_ac_remote_state",
+                {HUB_ID_KEY: "AGT1", "ai": "AI_IR_AC"},
+                {"power": 1, "mode": 1, "temp": 25},
+                {"power": 1, "mode": 1, "temp": 25},
+                "GetACRemoteState",
+            ),
+        ],
+    )
+    async def test_f2b_response_services_end_to_end(
+        self,
+        hass: HomeAssistant,
+        cloud_entry,
+        client,
+        svc,
+        data,
+        server_msg,
+        expected_resp,
+        expected_method,
+    ):
+        """所有带返回载荷的新服务都经真实云端客户端返回 dict。"""
+        client._post_and_parse.return_value = {"code": 0, "message": server_msg}
+        resp = await hass.services.async_call(
+            DOMAIN,
+            svc,
+            {ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id, **data},
+            blocking=True,
+            return_response=True,
+        )
+        assert resp == expected_resp
+        assert client._post_and_parse.await_args.args[1]["method"] == expected_method
+
+    @pytest.mark.parametrize(
+        ("svc", "data", "expected_method"),
+        [
+            (
+                "ep_cmd",
+                {
+                    HUB_ID_KEY: "AGT1",
+                    DEVICE_ID_KEY: "2e97",
+                    "cmd": "audio",
+                    "cmdargs": {"adcmd": "stop"},
+                },
+                "EpCmd",
+            ),
+            (
+                "remove_device",
+                {HUB_ID_KEY: "AGT1", DEVICE_ID_KEY: "2832"},
+                "EpRemove",
+            ),
+            (
+                "delete_ir_remote",
+                {HUB_ID_KEY: "AGT1", "id": "AI_IR_1"},
+                "DelRemote",
+            ),
+            (
+                "rename_ir_remote",
+                {HUB_ID_KEY: "AGT1", "id": "AI_IR_1", "name": "LivingTV"},
+                "SetRemoteName",
+            ),
+            (
+                "send_multi_ir_keys",
+                {
+                    HUB_ID_KEY: "AGT1",
+                    DEVICE_ID_KEY: "2735",
+                    "keys": [
+                        {
+                            "category": "tv",
+                            "brand": "tcl",
+                            "ai": "AI_IR_1",
+                            "keys": ["POWER"],
+                        },
+                        {
+                            "category": "ac",
+                            "brand": "daikin",
+                            "ai": "AI_IR_2",
+                            "delay": 1.2,
+                            "key": "power",
+                            "power": 1,
+                            "mode": 1,
+                            "temp": 26,
+                            "wind": 2,
+                            "swing": 0,
+                        },
+                    ],
+                },
+                "SendRemotesKeys",
+            ),
+        ],
+    )
+    async def test_f2b_command_services_end_to_end(
+        self, hass: HomeAssistant, cloud_entry, client, svc, data, expected_method
+    ):
+        """纯控制类新服务经真实云端客户端下发对应接口。"""
+        await hass.services.async_call(
+            DOMAIN,
+            svc,
+            {ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id, **data},
+            blocking=True,
+        )
+        assert client._post_and_parse.await_args.args[1]["method"] == expected_method
+
+    @pytest.mark.parametrize("client_kind", ["tcp", "local_web"])
+    async def test_non_cloud_entry_raises_capability_unsupported(
+        self, hass: HomeAssistant, setup_services, client_kind
+    ):
+        """非云端条目（8888 / 本地 Web）调用 F2b 服务抛出 capability_unsupported。"""
+        non_cloud_client = (
+            LifeSmartTCPClient("192.0.2.1", 8888, "admin", "admin")
+            if client_kind == "tcp"
+            else LifeSmartLocalWebClient(hass, "192.0.2.2", 8008, "admin", "admin")
+        )
+        entry = _attach_entry(hass, 0, non_cloud_client)
+
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await hass.services.async_call(
+                DOMAIN,
+                "get_gateways",
+                {ATTR_CONFIG_ENTRY_ID: entry.entry_id},
+                blocking=True,
+                return_response=True,
+            )
+        _assert_translated(
+            exc_info.value, "capability_unsupported", {"capability": "get_all_agts"}
+        )
+
+    @pytest.mark.parametrize(
+        ("code", "expected_key", "expect_reauth"),
+        [
+            (10005, "auth_error", True),
+            (10006, "auth_error", True),
+            (10004, "api_error", False),
+        ],
+        ids=["10005_reauth", "10006_reauth", "10004_no_reauth"],
+    )
+    async def test_query_service_auth_error_reauth_policy(
+        self,
+        hass: HomeAssistant,
+        cloud_entry,
+        client,
+        code,
+        expected_key,
+        expect_reauth,
+    ):
+        """查询服务遵循既定鉴权策略：10005/10006 发起 reauth，10004 不发起 reauth。"""
+        client._post_and_parse.return_value = {"code": code, "message": "rejected"}
+
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await hass.services.async_call(
+                DOMAIN,
+                "get_gateways",
+                {ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id},
+                blocking=True,
+                return_response=True,
+            )
+        assert exc_info.value.translation_domain == DOMAIN
+        assert exc_info.value.translation_key == expected_key
+        await hass.async_block_till_done()
+        assert bool(_reauth_flows(hass, cloud_entry)) is expect_reauth
+
+    @pytest.mark.parametrize(
+        ("svc", "bad_data"),
+        [
+            ("batch_set", {HUB_ID_KEY: "AGT1", "io_items": []}),
+            (
+                "batch_set",
+                {
+                    HUB_ID_KEY: "AGT1",
+                    "io_items": [{"me": "m1", "idx": "L1", "type": 129, "val": 1}],
+                    "speed": 9,
+                },
+            ),
+            (
+                "ep_cmd",
+                {
+                    HUB_ID_KEY: "AGT1",
+                    DEVICE_ID_KEY: "m1",
+                    "cmd": "audio",
+                    "cmdargs": "not-json",
+                },
+            ),
+            ("rename_ir_remote", {HUB_ID_KEY: "AGT1", "id": "AI_1"}),
+            (
+                "send_multi_ir_keys",
+                {
+                    HUB_ID_KEY: "AGT1",
+                    DEVICE_ID_KEY: "2735",
+                    "keys": [
+                        {
+                            "category": "ac",
+                            "brand": "daikin",
+                            "ai": "AI_1",
+                            "keys": ["POWER"],
+                        }
+                    ],
+                },
+            ),
+            (
+                "add_idev",
+                {
+                    HUB_ID_KEY: "AGT1",
+                    "uuid": "u1",
+                    "dev_type": "cam",
+                    "host": "192.168.1.2",
+                    "port": 70000,
+                    "name": "Cam",
+                },
+            ),
+        ],
+        ids=[
+            "empty_io_items",
+            "bad_speed",
+            "bad_cmdargs_json",
+            "rename_missing_name_and_ext_loc",
+            "multi_ir_ac_missing_state_fields",
+            "add_idev_invalid_port",
+        ],
+    )
+    async def test_f2b_schema_rejects_invalid_inputs(
+        self, hass: HomeAssistant, cloud_entry, client, svc, bad_data
+    ):
+        """非法入参由 schema 在下发前拦截。"""
+        with pytest.raises(vol.Invalid):
+            await hass.services.async_call(
+                DOMAIN,
+                svc,
+                {ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id, **bad_data},
+                blocking=True,
+                return_response=hass.services.supports_response(DOMAIN, svc)
+                is SupportsResponse.ONLY,
+            )
+        client._post_and_parse.assert_not_awaited()

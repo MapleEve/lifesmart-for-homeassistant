@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -16,6 +16,8 @@ from .hub import is_credential_error
 if TYPE_CHECKING:
     from .hub import LifeSmartConfigEntry
 
+_T = TypeVar("_T")
+
 
 def resolve_command_type(command_type: Any) -> int:
     if isinstance(command_type, int):
@@ -27,12 +29,17 @@ def resolve_command_type(command_type: Any) -> int:
     raise HomeAssistantError(f"Invalid command type: {command_type!r}")
 
 
-async def _raise_for_command(
-    hass: HomeAssistant, entry: LifeSmartConfigEntry, command: Awaitable[int]
-) -> int:
-    """等待客户端命令并映射错误；正常返回时返回码为 0（int）。"""
+async def async_run_query(
+    hass: HomeAssistant, entry: LifeSmartConfigEntry, query: Awaitable[_T]
+) -> _T:
+    """执行返回结构化载荷的客户端调用，共享与命令下发一致的异常映射。
+
+    凭据错误（10005、10006）触发目标 entry 的 reauth 并转为 auth_error；
+    10004 与其余 LifeSmartAPIError 转为 api_error（不触发 reauth）；
+    OSError 转为 communication_error；其余异常（含 HomeAssistantError）原样上抛。
+    """
     try:
-        result = await command
+        return await query
     except LifeSmartAPIError as err:
         if is_credential_error(err):
             entry.async_start_reauth(hass)
@@ -52,6 +59,13 @@ async def _raise_for_command(
             translation_key="communication_error",
             translation_placeholders={"error": str(err)},
         ) from err
+
+
+async def _raise_for_command(
+    hass: HomeAssistant, entry: LifeSmartConfigEntry, command: Awaitable[int]
+) -> int:
+    """等待客户端命令并映射错误；正常返回时返回码为 0（int）。"""
+    result = await async_run_query(hass, entry, command)
     if result != 0:
         raise HomeAssistantError(
             translation_domain=DOMAIN,
