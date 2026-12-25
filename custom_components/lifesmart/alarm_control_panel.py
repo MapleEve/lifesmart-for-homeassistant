@@ -101,7 +101,7 @@ class LifeSmartAreas:
         self._urgent_refresh = False
         self._failures = 0
         self._alarm_counter = 0
-        # 取数按发起顺序编号：已采用的最新结果，以及命令前发起、须丢弃的
+        # 取数按发起顺序编号：已采用的最新结果，以及命令或模式切换前发起、须丢弃的
         self._started = 0
         self._applied = 0
         self._outdated = 0
@@ -167,6 +167,12 @@ class LifeSmartAreas:
             and self.hub.gateway_device_id(area[HUB_ID_KEY]) is not None
         }
         self.areas = table
+        self.alarm_hold.intersection_update(table)
+        for key in self._quiet_modes.keys() - table:
+            del self._quiet_modes[key]
+        for key in self.latched.keys() - table:
+            if number > self.latched[key][1]:
+                self.unlatch(key)
         for key, area in table.items():
             mode = area.get("mode")
             if mode == "alarm":
@@ -243,6 +249,7 @@ class LifeSmartAreas:
         ):
             self.unlatch(key)
             self._quiet_modes[key] = cls
+            self._outdated = self._started
             urgent = True
         self._schedule_refresh(urgent=urgent)
 
