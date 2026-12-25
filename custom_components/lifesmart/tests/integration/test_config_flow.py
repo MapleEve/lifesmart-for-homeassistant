@@ -28,6 +28,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
 from homeassistant.exceptions import (
     ConfigEntryNotReady,
     ConfigEntryAuthFailed,
@@ -1930,3 +1931,162 @@ def test_manifest_has_no_diagnostics_key():
         (INTEGRATION_DIR / "manifest.json").read_text(encoding="utf-8")
     )
     assert "diagnostics" not in manifest
+
+
+# ==================== 重新配置 ====================
+
+
+async def _start_reconfigure(hass: HomeAssistant, entry: MockConfigEntry):
+    return await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_RECONFIGURE,
+            "entry_id": entry.entry_id,
+        },
+    )
+
+
+async def _submit_reconfigure(
+    hass: HomeAssistant, entry: MockConfigEntry, user_input: dict, secret: dict
+):
+    """走完云端重新配置，返回提交凭据后的结果。"""
+    result = await _start_reconfigure(hass, entry)
+    assert result["step_id"] == "cloud"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**MOCK_CLOUD_CREDENTIALS, **user_input}
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], secret)
+    await hass.async_block_till_done()
+    return result
+
+
+class TestReconfigureCloud:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("method, secret", AUTH_METHOD_CASES)
+    async def test_same_account_updates_entry_and_reloads_once(
+        self, hass: HomeAssistant, mock_client, method, secret
+    ):
+        """历史条目的唯一标识是 appkey：按用户 ID 认账号，唯一标识不改写。"""
+        entry = _add_cloud_entry(hass)
+        hass.config_entries.async_update_entry(entry, unique_id="historic_appkey")
+
+        with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+            result = await _submit_reconfigure(
+                hass,
+                entry,
+                {
+                    CONF_LIFESMART_APPTOKEN: "new-apptoken",
+                    CONF_LIFESMART_AUTH_METHOD: method,
+                },
+                secret,
+            )
+
+        assert result["reason"] == "reconfigure_successful"
+        assert entry.data[CONF_LIFESMART_APPTOKEN] == "new-apptoken"
+        assert entry.data[CONF_LIFESMART_AUTH_METHOD] == method
+        assert entry.unique_id == "historic_appkey"
+        reload.assert_called_once_with(entry.entry_id)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("method, secret", AUTH_METHOD_CASES)
+    async def test_other_account_is_rejected(
+        self, hass: HomeAssistant, mock_client, method, secret
+    ):
+        mock_client.return_value.login_async.return_value = {
+            **LOGIN_RESPONSE,
+            "userid": "other-user",
+        }
+        entry = _add_cloud_entry(hass)
+        before = dict(entry.data)
+
+        result = await _submit_reconfigure(
+            hass,
+            entry,
+            {
+                CONF_LIFESMART_USERID: "other-user",
+                CONF_LIFESMART_AUTH_METHOD: method,
+            },
+            secret,
+        )
+
+        assert result["reason"] == "wrong_account"
+        assert entry.data == before
+
+
+class TestReconfigureLocal:
+    """8888：按登录回包的网关标识认网关。"""
+
+    INPUT = {
+        CONF_HOST: "192.0.2.9",
+        CONF_PORT: 9999,
+        CONF_USERNAME: "admin",
+        CONF_PASSWORD: "new-secret",
+    }
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "gateway, reason",
+        [("BASE1", "reconfigure_successful"), ("BASE2", "wrong_gateway")],
+    )
+    async def test_gateway_identity(
+        self, hass: HomeAssistant, caplog, gateway, reason
+    ):
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={
+                **MOCK_LOCAL_CREDENTIALS,
+                CONF_TYPE: config_entries.CONN_CLASS_LOCAL_PUSH,
+            },
+        )
+        entry.add_to_hass(hass)
+        dr.async_get(hass).async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={(DOMAIN, "BASE1/me")}
+        )
+        before = dict(entry.data)
+
+        async def login(client):
+            client._own_gateways = {gateway}
+            return True
+
+        result = await _start_reconfigure(hass, entry)
+        assert result["step_id"] == "reconfigure_local"
+        with patch(
+            "custom_components.lifesmart.core.client.local_tcp_client"
+            ".LifeSmartTCPClient.check_login",
+            autospec=True,
+            side_effect=login,
+        ):
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], self.INPUT
+            )
+        await hass.async_block_till_done()
+
+        assert result["reason"] == reason
+        expected = {**before, **self.INPUT} if gateway == "BASE1" else before
+        assert entry.data == expected
+        assert "new-secret" not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_failed_login_keeps_entry(self, hass: HomeAssistant):
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={
+                **MOCK_LOCAL_CREDENTIALS,
+                CONF_TYPE: config_entries.CONN_CLASS_LOCAL_PUSH,
+            },
+        )
+        entry.add_to_hass(hass)
+        before = dict(entry.data)
+
+        result = await _start_reconfigure(hass, entry)
+        with patch(
+            "custom_components.lifesmart.core.client.local_tcp_client"
+            ".LifeSmartTCPClient.check_login",
+            side_effect=OSError("unreachable"),
+        ):
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], self.INPUT
+            )
+
+        assert result["errors"] == {"base": "cannot_connect"}
+        assert entry.data == before

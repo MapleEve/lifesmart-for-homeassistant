@@ -11,6 +11,7 @@ import pytest
 from aiohttp import ClientConnectionError
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
+    SOURCE_RECONFIGURE,
     SOURCE_USER,
     ConfigEntryState,
 )
@@ -263,6 +264,33 @@ async def test_reauth_updates_credentials(hass: HomeAssistant, fake):
     result = await _submit(hass, result, login)
     assert result["reason"] == "reauth_successful"
     assert entry.data == {**ENTRY_DATA, **login}
+
+
+@pytest.mark.parametrize(
+    "old_gateway, reason",
+    [(WEB_GATEWAY, "reconfigure_successful"), ("OTHER_web", "wrong_gateway")],
+)
+async def test_reconfigure(hass: HomeAssistant, fake, old_gateway, reason):
+    """改地址与账号；网关集合与原来没有交集时拒绝。"""
+    before = {**ENTRY_DATA, "gateways": [old_gateway]}
+    entry = MockConfigEntry(domain=DOMAIN, data=before, unique_id="local_web_old")
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
+    )
+    assert result["step_id"] == "reconfigure_local_web"
+
+    changed = {**USER_INPUT, CONF_HOST: "192.0.2.2", CONF_PASSWORD: "new-pass"}
+    result = await _submit(hass, result, changed)
+
+    assert result["reason"] == reason
+    assert entry.unique_id == "local_web_old"
+    if reason == "reconfigure_successful":
+        assert entry.data == {**before, **changed}
+        assert entry.state is ConfigEntryState.LOADED
+    else:
+        assert entry.data == before
 
 
 class TestRemotes:
