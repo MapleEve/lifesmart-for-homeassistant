@@ -15,7 +15,12 @@ from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.typing import ConfigType
 
 from .core.client_base import ClientCapability
-from .core.const import DOMAIN, HUB_ID_KEY, SUPPORTED_PLATFORMS
+from .core.const import (
+    CONN_TYPE_LOCAL_WEB,
+    DOMAIN,
+    HUB_ID_KEY,
+    SUPPORTED_PLATFORMS,
+)
 from .core.helpers import get_supported_platforms
 from .core.hub import LifeSmartConfigEntry, LifeSmartHub
 from .core.log_redaction import get_logger
@@ -71,6 +76,9 @@ async def async_setup_entry(
         scenes_supported=hub.get_client().supports(ClientCapability.SCENE_LIST),
         options=config_entry.options,
     )
+    # 防区不是设备表里的设备，只按通道决定是否装载
+    if hub.connection_type == CONN_TYPE_LOCAL_WEB:
+        hub.platforms.append(Platform.ALARM_CONTROL_PANEL)
     config_entry.runtime_data = hub
     config_entry.async_on_unload(
         config_entry.add_update_listener(_async_update_listener)

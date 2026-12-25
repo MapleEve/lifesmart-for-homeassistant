@@ -257,6 +257,8 @@ class ClientCapability(StrEnum):
     IR_RAW_CONTROL = "ir_raw_control"
     SEND_IR_CODE = "send_ir_code"
     IR_REMOTE_LIST = "get_ir_remote_list"
+    AREA_LIST = "get_area_list"
+    SWITCH_AREA_MODE = "switch_area_mode"
 
 
 class _SentUnconfirmed(int):
@@ -769,6 +771,16 @@ class LifeSmartClientBase(ABC):
         """获取智慧中心列表的公共接口"""
         return await self._async_get_hub_list()
 
+    async def async_get_area_list(self) -> list[dict[str, Any]]:
+        """安防防区表；每项的 agt 是对外网关标识。"""
+        return await self._async_get_area_list()
+
+    async def async_switch_area_mode(
+        self, agt: str, area_type: str, area_id: str, mode: str
+    ) -> int:
+        """切换一个安防防区的模式。"""
+        return await self._async_switch_area_mode(agt, area_type, area_id, mode)
+
     async def async_change_device_icon(self, device_id: str, icon: str) -> int:
         """修改设备图标的公共接口"""
         return await self._async_change_device_icon(device_id, icon)
@@ -1082,6 +1094,14 @@ class LifeSmartClientBase(ABC):
     async def _async_get_hub_list(self) -> list[dict[str, Any]]:
         """[可选能力] 获取中枢列表。"""
         raise self._unsupported(ClientCapability.HUB_LIST)
+
+    async def _async_get_area_list(self) -> list[dict[str, Any]]:
+        raise self._unsupported(ClientCapability.AREA_LIST)
+
+    async def _async_switch_area_mode(
+        self, agt: str, area_type: str, area_id: str, mode: str
+    ) -> int:
+        raise self._unsupported(ClientCapability.SWITCH_AREA_MODE)
 
     async def _async_change_device_icon(self, device_id: str, icon: str) -> int:
         """[可选能力] 修改设备图标。"""

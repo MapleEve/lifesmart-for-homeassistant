@@ -4,7 +4,8 @@
 - 主文档《智慧中心本地 web 服务接口》：请求与应答格式 p4-6、错误码 p7、EpGetAll
   p15-16、EpSet p19-20、EpsSet p22-23、状态推送 p60-75；
 - 超级碗分册：GetRemoteList p3-4、SendKeys p6-7；
-- AIAPI 分册：GetAllAIs p17-18、ControlAI p24-25。
+- AIAPI 分册：GetAllAIs p17-18、ControlAI p24-25；
+- DEFED 分册：DfGetAreas p17-19、DfSwitchAreaMode p24。
 
 待真机确认：账号或密码错误时返回哪个错误码（这里按 10005、10006）；推送认证应答的
 正文（这里认 ``code`` 为 0，或没有 ``code`` 时 ``message`` 为 success）；收到事件
@@ -239,6 +240,29 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
                 "control": json.dumps({"command": "runOnce"}),
                 "nonResp": 1,
             },
+        )
+        return 0
+
+    # ------------------------------------------------------------------ 安防
+
+    async def _async_get_area_list(self) -> list[dict[str, Any]]:
+        """DfGetAreas（DEFED 分册 p17-19）；记录原样保留，只改网关标识。"""
+        message = await self._request("DfGetAreas", {"detailed": 1})
+        if not isinstance(message, list):
+            raise LifeSmartAPIError("DfGetAreas 的应答里没有防区表")
+        return [
+            {**area, HUB_ID_KEY: self._public_gateway(area[HUB_ID_KEY])}
+            for area in message
+            if isinstance(area, dict) and area.get(HUB_ID_KEY) and area.get("id")
+        ]
+
+    async def _async_switch_area_mode(
+        self, agt: str, area_type: str, area_id: str, mode: str
+    ) -> int:
+        """DfSwitchAreaMode（DEFED 分册 p24）；不带 includeSubs，即缺省 0。"""
+        self._real_gateway(agt)
+        await self._request(
+            "DfSwitchAreaMode", {"ty": area_type, "id": area_id, "mode": mode}
         )
         return 0
 
