@@ -1737,7 +1737,7 @@ class TestF2d2CredentialRedactionAndZeroLeak:
     async def test_api_error_non_int_code_and_network_error_strip_secrets(
         self, hass, caplog
     ):
-        """错误码、非整数恶意 code 与底层网络异常均不回显明文且剥离 __cause__。"""
+        """错误码、非整数恶意 code 与底层网络异常均不回显明文且仅保留脱敏 __cause__。"""
         client = _make_local_client(hass)
         caplog.set_level(logging.DEBUG, logger="custom_components.lifesmart")
         caplog.clear()
@@ -1769,7 +1769,7 @@ class TestF2d2CredentialRedactionAndZeroLeak:
             assert "unknown" in str(bad_code_exc.value)
             assert secret_pw not in caplog.text
 
-        # 3. 底层网络异常文案含密码明文时，必须剥离 __cause__（防止回溯链泄露）
+        # 3. 底层网络异常文案含密码明文时，仅保留脱敏后的传输异常 __cause__（防止回溯链泄露）
         failing_session = MagicMock()
         failing_session.post.side_effect = OSError(
             f"transport failed payload={secret_tk} {secret_pw}"
@@ -1788,7 +1788,10 @@ class TestF2d2CredentialRedactionAndZeroLeak:
                 {"userid": 10, "userpwd": secret_pw},
             )
         rendered_tb = "".join(traceback.format_exception(net_exc.value))
-        assert net_exc.value.__cause__ is None
+        assert isinstance(net_exc.value.__cause__, OSError)
+        assert net_exc.value.__cause__.args == ("OSError",)
+        assert net_exc.value.__cause__.__cause__ is None
+        assert net_exc.value.__cause__.__context__ is None
         assert secret_tk not in str(net_exc.value)
         assert secret_pw not in str(net_exc.value)
         assert secret_tk not in rendered_tb

@@ -173,25 +173,29 @@ async def test_options_flow_current_config_entry_and_remote_paths(hass, cloud_en
     )
     assert auth_menu["step_id"] == "auth_token"
 
-    with patch(
-        "custom_components.lifesmart.config_flow.validate_input",
-        new=AsyncMock(return_value={"title": "ok", "data": options.temp_data}),
-    ):
-        token_result = await options.async_step_auth_token(
-            {CONF_LIFESMART_USERTOKEN: "fresh"}
-        )
-    assert token_result == {"type": "create_entry", "title": "", "data": {}}
-    assert cloud_entry.data[CONF_LIFESMART_USERTOKEN] == "fresh"
+    with patch.object(
+        hass.config_entries, "async_schedule_reload"
+    ) as schedule_reload:
+        with patch(
+            "custom_components.lifesmart.config_flow.validate_input",
+            new=AsyncMock(return_value={"title": "ok", "data": options.temp_data}),
+        ):
+            token_result = await options.async_step_auth_token(
+                {CONF_LIFESMART_USERTOKEN: "fresh"}
+            )
+        assert token_result == {"type": "create_entry", "title": "", "data": {}}
+        assert cloud_entry.data[CONF_LIFESMART_USERTOKEN] == "fresh"
 
-    options.temp_data = cloud_entry.data.copy()
-    with patch(
-        "custom_components.lifesmart.config_flow.validate_input",
-        new=AsyncMock(return_value={"title": "ok", "data": options.temp_data}),
-    ):
-        password_result = await options.async_step_auth_password(
-            {CONF_LIFESMART_USERPASSWORD: "pw"}
-        )
-    assert password_result == {"type": "create_entry", "title": "", "data": {}}
+        options.temp_data = cloud_entry.data.copy()
+        with patch(
+            "custom_components.lifesmart.config_flow.validate_input",
+            new=AsyncMock(return_value={"title": "ok", "data": options.temp_data}),
+        ):
+            password_result = await options.async_step_auth_password(
+                {CONF_LIFESMART_USERPASSWORD: "pw"}
+            )
+        assert password_result == {"type": "create_entry", "title": "", "data": {}}
+    assert schedule_reload.call_count == 2
 
     local_entry = MockConfigEntry(
         domain=DOMAIN,
