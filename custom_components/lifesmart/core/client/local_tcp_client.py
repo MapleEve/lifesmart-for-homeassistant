@@ -74,6 +74,12 @@ def gateway_id(agt: str) -> str:
     return agt.removesuffix("/me").rsplit("/", 1)[-1]
 
 
+def _login_gateways(node_info: Any) -> set[str]:
+    """登录回包 node 段给出的本网关标识。"""
+    values = (safe_get(node_info, key, 1, default="") for key in ("base", "agt"))
+    return {gateway_id(value) for value in values if value}
+
+
 def _with_sn(packet: bytes, sn: int) -> bytes | None:
     """把控制包头部的 sn 换成给定值；包里没有可替换的 sn（压缩包）时返回 None。"""
     at = packet.find(_SN_FIELD, 0, _HEADER_SEARCH_END)
@@ -181,6 +187,11 @@ class LifeSmartTCPClient(LifeSmartClientBase):
         if self._connect_task and not self._connect_task.done():
             self._connect_task.cancel()
 
+    @property
+    def gateway_ids(self) -> set[str]:
+        """登录回包给出的本网关标识；没有登录成功过时为空。"""
+        return self._own_gateways
+
     async def check_login(self):
         """检查登录凭据是否有效。"""
         self.reader, self.writer = await asyncio.wait_for(
@@ -225,6 +236,9 @@ class LifeSmartTCPClient(LifeSmartClientBase):
                             "Login failed with error response."
                         )
                     answered = True  # 成功解码并验证
+                    if decoded:
+                        node_info = safe_get(decoded[1], "ret", 4)
+                        self._own_gateways = _login_gateways(node_info)
             return True
         finally:
             if self.writer:
@@ -471,9 +485,7 @@ class LifeSmartTCPClient(LifeSmartClientBase):
             raise ConnectionError("登录响应缺少 node 信息")
         self.node = safe_get(node_info, "base", 1, default="")
         self.node_agt = safe_get(node_info, "agt", 1, default="")
-        self._own_gateways = {
-            gateway_id(value) for value in (self.node, self.node_agt) if value
-        }
+        self._own_gateways = _login_gateways(node_info)
         _LOGGER.info("本地登录成功，Node: %s, Agt: %s", self.node, self.node_agt)
         self._factory.node = self.node
         self._factory.node_agt = self.node_agt

@@ -62,6 +62,26 @@
           "username": "Local username",
           "password": "Local password"
         }
+      },
+      "reconfigure_local": {
+        "title": "Reconfigure the local hub",
+        "description": "Change the hub address or login. You will be refused if the new address belongs to another gateway.",
+        "data": {
+          "host": "Hub LAN IP address",
+          "port": "Port (default 8888)",
+          "username": "Local username",
+          "password": "Local password"
+        }
+      },
+      "reconfigure_local_web": {
+        "title": "Reconfigure the local Web gateway",
+        "description": "Change the gateway address or login. You will be refused if the new address belongs to another gateway.",
+        "data": {
+          "host": "Gateway LAN IP",
+          "port": "Port (default 8008)",
+          "username": "Local username",
+          "password": "Local password"
+        }
       }
     },
     "abort": {
@@ -69,6 +89,9 @@
       "reauth_successful": "Re-authentication was successful. Please reload the integration.",
       "local_web_updated": "This gateway was already added. Its address and account have been updated.",
       "already_configured": "This device is already configured.",
+      "reconfigure_successful": "Reconfiguration was successful.",
+      "wrong_account": "These credentials belong to a different account. To use another account, add a new integration entry.",
+      "wrong_gateway": "This address belongs to a different gateway. To use another gateway, add a new integration entry.",
       "reauth_entry_not_found": "Re-authentication failed: the config entry was not found.",
       "local_no_auth_params": "Local TCP mode does not support changing authentication parameters.",
       "unknown_error": "An unknown error occurred. Please check the logs."
