@@ -30,7 +30,7 @@ def valid_static_config(**overrides):
     return config
 
 
-def test_static_validator_valid_invalid_and_report_paths():
+def test_static_validator_valid_and_invalid_paths():
     validator = StaticConfigValidator()
     configs = {
         "GOOD": valid_static_config(),
@@ -76,17 +76,11 @@ def test_static_validator_valid_invalid_and_report_paths():
     assert any("platforms 必须是字典" in error for error in result.errors)
     assert str(result).startswith("❌ 验证失败")
 
-    report = validator.generate_validation_report(result)
-    assert "静态配置验证报告" in report
-    assert "🔥 错误详情:" in report
-    assert "🛠️  请修复上述问题后重新验证。" in report
-
     success = ValidationResult(True, [], [], 1)
     assert str(success) == "✅ 验证通过 (1 个设备)"
-    assert "🎉 所有配置已准备就绪" in validator.generate_validation_report(success)
 
 
-def test_static_validator_mode_resolution_and_condition_edges():
+def test_static_validator_versioned_dynamic_config_is_accepted():
     validator = StaticConfigValidator()
     static_config = valid_static_config(
         _features={
@@ -130,35 +124,6 @@ def test_static_validator_mode_resolution_and_condition_edges():
     errors, warnings = validator._validate_device_config("SL_P_V2", static_config)
     assert errors == []
     assert not any("版本化设备建议" in warning for warning in warnings)
-
-    ok, resolution_errors = validator.validate_device_resolution(
-        {"P1": {"val": 1}, "P1_bit0": {"val": 0}, "P2": {"val": 10}},
-        static_config,
-    )
-    assert ok is True
-    assert resolution_errors == []
-
-    ok, resolution_errors = validator.validate_device_resolution(
-        {"P1": {"val": 9}, "P1_bit0": {"val": 0}},
-        static_config,
-    )
-    assert ok is False
-    assert "配置中的IO口 P2 在设备数据中不存在" in resolution_errors
-    assert "设备数据不匹配任何动态模式条件" in resolution_errors
-
-    duplicated_modes = dict(static_config)
-    duplicated_modes["_mode_configs"] = {
-        "mode_a": {"condition": {}, "platforms": {"switch": {}}},
-        "mode_b": {"condition": {}, "platforms": {"sensor": {}}},
-    }
-    ok, resolution_errors = validator.validate_device_resolution(
-        {"P1_bit0": {"val": 0}, "P2": {"val": 10}}, duplicated_modes
-    )
-    assert ok is False
-    assert "设备数据匹配多个模式: ['mode_a', 'mode_b']" in resolution_errors
-
-    assert validator._check_mode_condition({}, {}) is True
-    assert validator._check_mode_condition({"P1": [1]}, {"P1": {"val": 2}}) is False
 
 
 def test_static_validator_empty_dynamic_modes_and_missing_required_fields():

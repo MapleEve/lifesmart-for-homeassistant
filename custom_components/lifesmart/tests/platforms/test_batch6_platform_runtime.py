@@ -481,7 +481,7 @@ class TestBatch6NumberAndSwitchRuntimeBranches:
         entry = attach_hub(hass, hub, entry_id="entry")
         resolver = get_device_resolver()
         config = resolver.resolve_device_config(switch_device).device_config
-        io_config = resolver.get_io_config(switch_device, "switch", "P1")
+        io_config = (resolver.get_platform_config(switch_device, "switch") or {}).get("P1")
         switch = LifeSmartSwitch(
             entry,
             switch_device,

@@ -145,31 +145,13 @@ def test_static_device_resolver_all_status_paths_and_native_helpers():
     assert resolver._check_static_condition({"type": "expression", "field": "P1", "value": "on"}, {"P1": "on"}) is True
     assert resolver._find_matching_mode({}, {}) is None
 
-    batch = resolver.resolve_batch_devices([{"devtype": "PLAIN"}, {"devtype": "UNKNOWN"}])
-    assert [item.status for item in batch] == [ResolutionStatus.SUCCESS, ResolutionStatus.ERROR]
-    assert resolver.get_device_features("PLAIN")["model"] == "P"
-    assert resolver.get_device_features("MISSING") is None
-    assert resolver.check_device_capability("PLAIN", "has_light") is True
-    assert resolver.check_device_capability("MISSING", "has_light") is False
-    assert resolver.get_available_modes("DYN") == ["switch_mode", "cover_mode"]
-    assert resolver.get_available_modes("PLAIN") == []
-    coverage = resolver.validate_configuration_coverage()
-    assert coverage["total_devices"] >= 6
-    assert coverage["dynamic_devices"] == 1
-    assert coverage["versioned_devices"] == 2
-    assert coverage["special_devices"] == 1
-    assert resolver.get_resolver_stats()["total_requests"] >= 10
-    resolver.reset_stats()
-    assert resolver.get_resolver_stats()["total_requests"] == 0
-
     assert resolver.get_platform_config({"devtype": "PLAIN"}, "switch") == {"P1": {"data_type": "binary_switch"}}
     assert resolver.get_platform_config({"devtype": "UNKNOWN"}, "switch") is None
-    assert resolver.validate_device_support({"devtype": "PLAIN"}, "switch") is True
-    assert resolver.validate_device_support({"devtype": "UNKNOWN"}, "switch") is False
-    assert resolver.get_io_config({"devtype": "PLAIN"}, "switch", "P1") == {"data_type": "binary_switch"}
-    assert resolver.get_supported_platforms({"devtype": "PLAIN"}) == ["switch"]
+    assert (resolver.get_platform_config({"devtype": "PLAIN"}, "switch") or {}).get("P1") == {"data_type": "binary_switch"}
+    assert list(
+        resolver.resolve_device_config({"devtype": "PLAIN"}).device_config.platforms
+    ) == ["switch"]
 
-    assert ResolutionResult.warning_result(DeviceConfig("W", "Warn", {}, {}), "note").status is ResolutionStatus.WARNING
     assert ResolutionResult.error_result("bad").error_message == "bad"
     assert ResolutionResult.success_result(DeviceConfig("S", "Success", {}, {})).warnings == []
 
@@ -180,31 +162,20 @@ def test_strict_specs_without_fan_valve_siren_blocks_do_not_claim_support():
 
     resolver = get_device_resolver()
     cases = [
-        (
-            "OD_MFRESH_M8088",
-            "fan",
-            pd.is_fan,
-            pd.get_fan_subdevices,
-            {"O": {"type": 1}, "RM": {"val": 1}},
-        ),
-        (
-            "SL_CP_AIR",
-            "valve",
-            pd.is_valve,
-            pd.get_valve_subdevices,
-            {"P1": {"val": 1}, "P2": {"type": 1}},
-        ),
+        ("OD_MFRESH_M8088", "fan", {"O": {"type": 1}, "RM": {"val": 1}}),
+        ("SL_CP_AIR", "valve", {"P1": {"val": 1}, "P2": {"type": 1}}),
     ]
 
-    for devtype, platform, is_helper, subdevice_helper, data in cases:
+    for devtype, platform, data in cases:
         device = {"agt": "hub", "me": devtype.lower(), "devtype": devtype, "data": data}
         result = resolver.resolve_device_config(device)
         assert result.device_config is not None
         assert platform not in result.device_config.platforms
         assert resolver.get_platform_config(device, platform) is None
-        assert resolver.get_io_config(device, platform, next(iter(data))) is None
-        assert is_helper(device) is False
-        assert subdevice_helper(device) == []
+        assert (resolver.get_platform_config(device, platform) or {}).get(
+            next(iter(data))
+        ) is None
+        assert platform not in pd.get_device_platform_mapping(device)
 
     siren = {
         "agt": "hub",
@@ -216,8 +187,8 @@ def test_strict_specs_without_fan_valve_siren_blocks_do_not_claim_support():
     assert result.device_config is not None
     assert list(result.device_config.platforms["siren"]) == ["P1"]
     assert resolver.get_platform_config(siren, "siren")["P1"]["data_type"] == "alarm_playback"
-    assert resolver.get_io_config(siren, "siren", "P1")["rw"] == "RW"
-    assert pd.is_siren(siren) is True
+    assert (resolver.get_platform_config(siren, "siren") or {}).get("P1")["rw"] == "RW"
+    assert "siren" in pd.get_device_platform_mapping(siren)
     assert pd.get_siren_subdevices(siren) == ["P1"]
 
 
@@ -244,7 +215,7 @@ def test_production_gen2_lock_alm_bitmask_expands_from_resolver_schema():
     assert platform_config is not None
     assert platform_config["ALM"]["data_type"] == "alarm_status"
 
-    assert pd.get_binary_sensor_subdevices(device) == ["EVTLO", "ALM"]
+    assert pd.get_device_platform_mapping(device)["binary_sensor"] == ["EVTLO", "ALM"]
 
 
 def test_platform_detection_mapping_subdevices_and_io_config(monkeypatch):
@@ -287,48 +258,34 @@ def test_platform_detection_mapping_subdevices_and_io_config(monkeypatch):
     assert resolver.resolved_devices[0]["devtype"] == "123"
 
     device = {"devtype": "ANY", "fullCls": "abc.ANY_V2", "data": {"P1": {}, "ALM": {"val": 7}}}
-    assert pd.is_switch(device) is True
-    assert pd.is_binary_sensor(device) is True
-    assert pd.is_climate(device) is True
-    assert pd.is_cover(device) is True
-    assert pd.is_light(device) is True
-    assert pd.is_sensor(device) is True
-    assert pd.is_camera(device) is True
-    assert pd.is_air_quality(device) is True
-    assert pd.is_siren(device) is True
-    assert pd.is_scene(device) is True
-    assert pd.is_valve(device) is True
-    assert pd.is_button(device) is True
-    assert pd.is_fan(device) is True
+    mapping_of_device = pd.get_device_platform_mapping(device)
+    assert "switch" in mapping_of_device
+    assert "binary_sensor" in mapping_of_device
+    assert "climate" in mapping_of_device
+    assert "cover" in mapping_of_device
+    assert "light" in mapping_of_device
+    assert "sensor" in mapping_of_device
+    assert "camera" in mapping_of_device
+    assert "air_quality" in mapping_of_device
+    assert "siren" in mapping_of_device
+    assert "scene" in mapping_of_device
+    assert "valve" in mapping_of_device
+    assert "button" in mapping_of_device
+    assert "fan" in mapping_of_device
 
-    assert pd.get_switch_subdevices(device) == ["P1", "P2", "P3"]
-    assert pd.get_binary_sensor_subdevices(device) == ["B1"]
-    assert pd.get_climate_subdevices(device) == ["T"]
+    assert mapping_of_device.get("switch", []) == ["P1", "P2", "P3"]
+    assert mapping_of_device.get("binary_sensor", []) == ["B1"]
+    assert mapping_of_device.get("climate", []) == ["T"]
     assert pd.get_cover_subdevices(device) == ["O"]
     assert pd.get_light_subdevices(device) == ["L1", "L4"]
     assert pd.get_sensor_subdevices(device) == ["S1"]
-    assert pd.get_camera_subdevices(device) == ["CAM"]
-    assert pd.get_air_quality_subdevices(device) == ["AQI"]
+    assert mapping_of_device.get("camera", []) == ["CAM"]
+    assert mapping_of_device.get("air_quality", []) == ["AQI"]
     assert pd.get_siren_subdevices(device) == ["SIR"]
-    assert pd.get_scene_subdevices(device) == ["SCN"]
-    assert pd.get_valve_subdevices(device) == ["VAL"]
+    assert mapping_of_device.get("scene", []) == ["SCN"]
+    assert mapping_of_device.get("valve", []) == ["VAL"]
     assert pd.get_button_subdevices(device) == ["BTN"]
-    assert pd.get_fan_subdevices(device) == ["FAN"]
-
-    assert pd.is_momentary_button_device("ANY", "B1") is True
-    assert pd.is_momentary_button_device("ANY", "BAD") is False
-    assert pd.is_momentary_button_device("ANY", "MISS") is False
-    io_config = pd.get_binary_sensor_io_config({"devtype": "ANY", "data": {}}, "B1")
-    assert io_config["description"] == "desc"
-    assert io_config["data_type"] == "motion_status"
-    assert pd.get_binary_sensor_io_config({"devtype": "ANY", "data": {}}, "BAD") == {}
-    assert pd.get_binary_sensor_io_config({"devtype": "ANY", "data": {}}, "MISS") == {}
-
-    assert pd.is_switch_subdevice("ANY", "P1") is True
-    assert pd.is_binary_sensor_subdevice("ANY", "B1") is True
-    assert pd.is_cover_subdevice("ANY", "C") is True
-    assert pd.is_light_subdevice("ANY", "L1") is True
-    assert pd.is_sensor_subdevice("ANY", "S1") is True
+    assert mapping_of_device.get("fan", []) == ["FAN"]
 
 
 def test_platform_detection_edge_cases_and_bitmask_helpers(monkeypatch):
@@ -366,11 +323,6 @@ def test_platform_detection_edge_cases_and_bitmask_helpers(monkeypatch):
     )
     monkeypatch.setattr(pd, "get_device_resolver", lambda: non_composite)
     assert pd.get_light_subdevices({"devtype": "LIGHT", "data": {}}) == ["L5"]
-
-    invalid_binary = DummyResolver(platform_configs={"binary_sensor": None})
-    monkeypatch.setattr(pd, "get_device_resolver", lambda: invalid_binary)
-    assert pd.is_momentary_button_device("ANY", "B1") is False
-    assert pd.get_binary_sensor_io_config({"devtype": "ANY", "data": {}}, "B1") == {}
 
 
 def test_extended_preprocessor_rich_embedded_configs_and_validation_errors():
@@ -522,7 +474,7 @@ def test_batch5_remaining_pure_branch_edges(monkeypatch):
 
     resolver = DummyResolver(platforms={"cover": {"O": {}}}, source_mapping={"cover_features": {}})
     monkeypatch.setattr(pd, "get_device_resolver", lambda: resolver)
-    assert pd.is_cover_subdevice("COVER", "O") is True
+    assert pd.get_cover_subdevices({"devtype": "COVER", "data": {"O": {}}}) == ["O"]
 
     processor = DeviceSpecProcessor()
     platforms = {}

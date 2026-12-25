@@ -69,7 +69,7 @@ async def test_sl_p_sw_button_p1_press_uses_resolved_command_metadata(hass):
     entry = attach_hub(hass, create_mock_hub([device], client), entry_id="entry-p0-5")
     resolver = get_device_resolver()
     config = resolver.resolve_device_config(device).device_config
-    io_config = resolver.get_io_config(device, "button", "P1")
+    io_config = (resolver.get_platform_config(device, "button") or {}).get("P1")
     button = LifeSmartButton(
         entry, device, config.model, build_button_description("P1", io_config)
     )
@@ -93,7 +93,7 @@ def _build_p1_switch(hass, device, client) -> LifeSmartSwitch:
     entry = attach_hub(hass, create_mock_hub([device], client), entry_id="entry-p0-5")
     resolver = get_device_resolver()
     config = resolver.resolve_device_config(device).device_config
-    io_config = resolver.get_io_config(device, "switch", "P1")
+    io_config = (resolver.get_platform_config(device, "switch") or {}).get("P1")
     switch = LifeSmartSwitch(
         entry, device, config.model, build_switch_description("P1", io_config)
     )

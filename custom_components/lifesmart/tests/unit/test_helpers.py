@@ -21,28 +21,78 @@ from custom_components.lifesmart.core.helpers import (
     generate_unique_id,
 )
 from custom_components.lifesmart.core.platform.platform_detection import (
-    get_switch_subdevices,
-    get_binary_sensor_subdevices,
+    _get_cover_control_mapping,
     get_cover_subdevices,
-    get_sensor_subdevices,
+    get_device_platform_mapping,
     get_light_subdevices,
-    is_binary_sensor,
-    is_climate,
+    get_sensor_subdevices,
     is_cover,
-    is_light,
-    is_sensor,
-    is_switch,
-    is_switch_subdevice,
-    is_binary_sensor_subdevice,
-    is_cover_subdevice,
-    is_light_subdevice,
-    is_sensor_subdevice,
     safe_get,
 )
 from ..utils.helpers import find_test_device, find_test_device_by_type
 from ..utils.typed_factories import (
     create_gen2_devices,
 )
+
+
+def is_switch(device):
+    return "switch" in get_device_platform_mapping(device)
+
+
+def is_light(device):
+    return "light" in get_device_platform_mapping(device)
+
+
+def is_binary_sensor(device):
+    return "binary_sensor" in get_device_platform_mapping(device)
+
+
+def is_sensor(device):
+    return "sensor" in get_device_platform_mapping(device)
+
+
+def is_climate(device):
+    return "climate" in get_device_platform_mapping(device)
+
+
+def get_switch_subdevices(device):
+    return get_device_platform_mapping(device).get("switch", [])
+
+
+def get_binary_sensor_subdevices(device):
+    return get_device_platform_mapping(device).get("binary_sensor", [])
+
+
+def _has_io(devtype, sub_key, subdevices):
+    """按型号与单个 IO 构造设备，检查生产子设备列表是否含该 IO。"""
+    io_key = sub_key.upper() if sub_key.lower() == "o" else sub_key
+    return io_key in subdevices({"devtype": devtype, "data": {io_key: {"val": 1}}})
+
+
+def is_switch_subdevice(devtype, sub_key):
+    return _has_io(devtype, sub_key, get_switch_subdevices)
+
+
+def is_binary_sensor_subdevice(devtype, sub_key):
+    return _has_io(devtype, sub_key, get_binary_sensor_subdevices)
+
+
+def is_light_subdevice(devtype, sub_key):
+    return _has_io(devtype, sub_key, get_light_subdevices)
+
+
+def is_sensor_subdevice(devtype, sub_key):
+    return _has_io(devtype, sub_key, get_sensor_subdevices)
+
+
+def is_cover_subdevice(devtype, sub_key):
+    """控制映射里的 IO，或主控实体对应的 IO。"""
+    io_key = sub_key.upper() if sub_key.lower() == "o" else sub_key
+    control_mapping = _get_cover_control_mapping({"devtype": devtype, "data": {}})
+    if io_key in control_mapping.values():
+        return True
+    return _has_io(devtype, sub_key, get_cover_subdevices)
+
 
 
 class TestSafeGet:
@@ -678,10 +728,6 @@ class TestSubdeviceLogicParametrized:
     )
     def test_switch_subdevice_logic(self, device_type, sub_key, expected):
         """测试开关子设备判断逻辑。"""
-        from custom_components.lifesmart.core.platform.platform_detection import (
-            is_switch_subdevice,
-        )
-
         result = is_switch_subdevice(device_type, sub_key)
         assert (
             result == expected
@@ -2336,15 +2382,6 @@ class TestDeviceTypeClassificationComprehensive:
         - 复合设备（如计量插座、智能锁）的多重分类
         - 特殊设备（如超能面板、通用控制器）的条件分类
         """
-        from custom_components.lifesmart.core.platform.platform_detection import (
-            is_switch,
-            is_light,
-            is_cover,
-            is_binary_sensor,
-            is_sensor,
-            is_climate,
-        )
-
         assert (
             is_switch(device_data) == expected_switch
         ), f"is_switch failed for {device_data['devtype']}"

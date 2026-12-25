@@ -393,7 +393,7 @@ async def test_multi_io_set_config_from_production_resolver(
     resolver = get_device_resolver()
     ios = {}
     for io_key in ("P6", "P7", "P9"):
-        io_config = resolver.get_io_config(device, "climate", io_key)
+        io_config = (resolver.get_platform_config(device, "climate") or {}).get(io_key)
         ios[io_key] = LifeSmartIO(
             key=io_key,
             processor_type=io_config["processor_type"],

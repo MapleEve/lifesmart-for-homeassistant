@@ -56,7 +56,6 @@ from custom_components.lifesmart.core.const import (
     CMD_TYPE_SET_CONFIG,
     CMD_TYPE_SET_TEMP_DECIMAL,
     CMD_TYPE_SET_TEMP_FCU,
-    DATA_TYPE_SENSOR,
     DOMAIN,
 )
 from custom_components.lifesmart.core.data.conversion import normalize_device_names
@@ -1060,7 +1059,7 @@ class TestDeviceControlMethods:
                 "O": {"type": CMD_TYPE_OFF, "val": 0},  # V_AIR_P的开关端口
                 "P1": {"type": CMD_TYPE_ON, "val": 0},  # 通用开关端口
                 "P5": {
-                    "type": DATA_TYPE_SENSOR,
+                    "type": 1,
                     "val": 3,
                 },  # SL_NATURE climate模式判断 (P5&0xFF in [3,6])
                 "P7": {

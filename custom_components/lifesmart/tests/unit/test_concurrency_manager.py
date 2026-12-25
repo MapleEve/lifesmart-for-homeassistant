@@ -42,7 +42,7 @@ async def test_safe_wrappers_return_values_track_stats_and_clear_active_operatio
     assert stats["operations"] == []
     assert stats["held_locks"] == {}
     assert stats["lock_stats"]["token_refresh"]["acquired"] == 1
-    assert stats["queue_size"] == 0
+    assert "queue_size" not in stats
 
 
 @pytest.mark.asyncio
@@ -66,18 +66,8 @@ async def test_safe_wrappers_raise_and_cleanup_active_state():
 
 
 @pytest.mark.asyncio
-async def test_message_queue_get_timeout_and_shutdown_cleanup(monkeypatch):
+async def test_shutdown_waits_for_active_operations(monkeypatch):
     manager = ConcurrencyManager()
-
-    await manager.add_message_to_queue("payload")
-    assert manager.get_concurrency_stats()["queue_size"] == 1
-    assert await manager.get_message_from_queue() == "payload"
-
-    monkeypatch.setattr("custom_components.lifesmart.core.concurrency_manager.CONCURRENCY_QUEUE_TIMEOUT", 0.001)
-    assert await manager.get_message_from_queue() is None
-
-    await manager.add_message_to_queue("leftover-1")
-    await manager.add_message_to_queue("leftover-2")
     manager._active_operations.add("stuck")
 
     sleep_calls = []
@@ -90,48 +80,4 @@ async def test_message_queue_get_timeout_and_shutdown_cleanup(monkeypatch):
     await manager.shutdown()
 
     assert sleep_calls == [1]
-    assert manager._message_queue.empty()
     assert manager._held_locks == {}
-
-
-@pytest.mark.asyncio
-async def test_device_locks_serialize_operations_and_cleanup(monkeypatch):
-    manager = ConcurrencyManager()
-    events = []
-
-    # Avoid recursively calling the monkeypatched sleep inside the replacement.
-    original_sleep = asyncio.sleep
-
-    async def fake_rate_limit(delay):
-        events.append(("sleep", delay))
-        await original_sleep(0)
-
-    monkeypatch.setattr(asyncio, "sleep", fake_rate_limit)
-
-    async def async_operation(value):
-        events.append(("async", value))
-        return value * 2
-
-    def sync_operation(value):
-        events.append(("sync", value))
-        return value + 1
-
-    first_lock = manager.get_device_lock("agt/me")
-    assert manager.get_device_lock("agt/me") is first_lock
-
-    assert await manager.execute_device_operation("agt/me", async_operation, 3) == 6
-    assert await manager.execute_device_operation("agt/me", sync_operation, 4) == 5
-    assert events == [("sleep", 0.01), ("async", 3), ("sleep", 0.01), ("sync", 4)]
-
-    with pytest.raises(RuntimeError, match="device failure"):
-        await manager.execute_device_operation(
-            "agt/me",
-            lambda: (_ for _ in ()).throw(RuntimeError("device failure")),
-        )
-
-    manager.get_device_lock("other")
-    assert set(manager._device_locks) == {"agt/me", "other"}
-    manager.cleanup_device_locks({"agt/me", "missing"})
-    assert set(manager._device_locks) == {"other"}
-    manager.cleanup_device_locks()
-    assert manager._device_locks == {}

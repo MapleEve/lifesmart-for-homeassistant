@@ -23,6 +23,13 @@ BANNED_IMPORT_PREFIXES = (
     "custom_components.lifesmart.core.data.processors.dynamic_runtime_manager",
     "custom_components.lifesmart.core.entity",
     "custom_components.lifesmart.core.error_handling",
+    "custom_components.lifesmart.core.config.mapping",
+    "custom_components.lifesmart.core.config.bitmask_platform_configs",
+    "custom_components.lifesmart.core.config.bitmask_platform_mapping_registry",
+    "custom_components.lifesmart.core.config.lock_event_config",
+    "custom_components.lifesmart.core.data.processors.data_processors",
+    "custom_components.lifesmart.core.data.validators",
+    "custom_components.lifesmart.core.resolver.types",
 )
 
 REMOVED_PRODUCTION_PATHS = (
@@ -34,6 +41,13 @@ REMOVED_PRODUCTION_PATHS = (
     Path("core/data/processors/dynamic_runtime_manager.py"),
     Path("core/entity.py"),
     Path("core/error_handling.py"),
+    Path("core/config/mapping.py"),
+    Path("core/config/bitmask_platform_configs.py"),
+    Path("core/config/bitmask_platform_mapping_registry.py"),
+    Path("core/config/lock_event_config.py"),
+    Path("core/data/processors/data_processors.py"),
+    Path("core/data/validators.py"),
+    Path("core/resolver/types.py"),
 )
 
 REMOVED_PRODUCTION_MODULES = (
@@ -46,6 +60,13 @@ REMOVED_PRODUCTION_MODULES = (
     "custom_components.lifesmart.core.data.processors.dynamic_runtime_manager",
     "custom_components.lifesmart.core.entity",
     "custom_components.lifesmart.core.error_handling",
+    "custom_components.lifesmart.core.config.mapping",
+    "custom_components.lifesmart.core.config.bitmask_platform_configs",
+    "custom_components.lifesmart.core.config.bitmask_platform_mapping_registry",
+    "custom_components.lifesmart.core.config.lock_event_config",
+    "custom_components.lifesmart.core.data.processors.data_processors",
+    "custom_components.lifesmart.core.data.validators",
+    "custom_components.lifesmart.core.resolver.types",
 )
 
 EXCLUDED_DIR_PARTS = {"tests", "tmp"}

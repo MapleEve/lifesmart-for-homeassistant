@@ -466,9 +466,7 @@ def resolve_test_io_command(
     异常:
         AssertionError: 规格里没有该 IO 或命令的元数据，或固定值命令缺少 val
     """
-    io_config = core_resolver.get_device_resolver().get_io_config(
-        device, platform, io_key
-    )
+    io_config = (core_resolver.get_device_resolver().get_platform_config(device, platform) or {}).get(io_key)
     assert isinstance(io_config, dict), f"{platform} IO {io_key} 没有配置元数据"
     commands = io_config.get("commands")
     assert (
