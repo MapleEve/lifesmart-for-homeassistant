@@ -94,15 +94,6 @@ class ResolutionResult:
             error_message=error_message,
         )
 
-    @classmethod
-    def warning_result(cls, device_config: DeviceConfig, warning_message: str):
-        """创建警告结果"""
-        return cls(
-            status=ResolutionStatus.WARNING,
-            device_config=device_config,
-            warnings=[warning_message],
-        )
-
 
 class StaticDeviceResolver:
     """纯静态设备解析器 - O(1)性能"""
@@ -115,13 +106,6 @@ class StaticDeviceResolver:
             static_configs: 由ExtendedStaticConfigPreprocessor生成的静态配置
         """
         self.configs = dict(static_configs)
-        self._stats = {
-            "total_requests": 0,
-            "successful_resolutions": 0,
-            "cache_hits": 0,
-            "cache_misses": 0,
-            "mode_switches": 0,
-        }
 
         _LOGGER.info(
             f"StaticDeviceResolver initialized with {len(static_configs)} "
@@ -138,8 +122,6 @@ class StaticDeviceResolver:
         Returns:
             解析结果，包含配置或错误信息
         """
-        self._stats["total_requests"] += 1
-
         device_type = device.get("devtype")
         if not device_type:
             return ResolutionResult.error_result("Missing device type")
@@ -149,12 +131,9 @@ class StaticDeviceResolver:
         # 规格码只用于选 IO 表，不写回设备字典；标识型号仍是 devtype
         identified = identify_spec_model(device, self.configs)
         if identified is None:
-            self._stats["cache_misses"] += 1
             return ResolutionResult.error_result(f"Unknown device type: {device_type}")
         device_type, version = identified
         config = self.configs[device_type]
-
-        self._stats["cache_hits"] += 1
 
         # 检查是否为多模式设备
         features = config["_features"]
@@ -165,7 +144,6 @@ class StaticDeviceResolver:
             return self._resolve_dynamic_device_static(config, device_data, device_type)
 
         # 直接返回静态配置
-        self._stats["successful_resolutions"] += 1
         return ResolutionResult.success_result(
             DeviceConfig(
                 device_type=device_type,
@@ -196,9 +174,6 @@ class StaticDeviceResolver:
         matched_mode = self._find_matching_mode(mode_configs, device_data)
 
         if matched_mode:
-            self._stats["mode_switches"] += 1
-            self._stats["successful_resolutions"] += 1
-
             mode_config = mode_configs[matched_mode]
             return ResolutionResult.success_result(
                 DeviceConfig(
@@ -243,7 +218,6 @@ class StaticDeviceResolver:
                 f"No strict configuration found for {device_type} version {version}"
             )
 
-        self._stats["successful_resolutions"] += 1
         selected_config = version_configs[selected_key]
         selected_features = dict(features)
         selected_features["resolved_version"] = str(selected_key).upper()
@@ -272,7 +246,6 @@ class StaticDeviceResolver:
             if default_version is None
             else config["_version_configs"][default_version]["platforms"]
         )
-        self._stats["successful_resolutions"] += 1
         return ResolutionResult.success_result(
             DeviceConfig(
                 device_type=device_type,
@@ -379,25 +352,6 @@ class StaticDeviceResolver:
 
         return True
 
-    def resolve_batch_devices(
-        self, devices: List[Dict[str, Any]]
-    ) -> List[ResolutionResult]:
-        """
-        批量解析设备配置
-
-        Args:
-            devices: 设备列表
-
-        Returns:
-            解析结果列表
-        """
-        results = []
-        for device in devices:
-            result = self.resolve_device_config(device)
-            results.append(result)
-
-        return results
-
     def get_platform_config(
         self, device: Dict[str, Any], platform_type: str
     ) -> Optional[Dict[str, Any]]:
@@ -407,22 +361,6 @@ class StaticDeviceResolver:
             return None
         platform_config = result.device_config.get_platform_config(platform_type)
         return platform_config if isinstance(platform_config, dict) else None
-
-    def get_io_config(
-        self, device: Dict[str, Any], platform_type: str, io_key: str
-    ) -> Optional[Dict[str, Any]]:
-        """解析设备并返回 IO 映射。"""
-        platform_config = self.get_platform_config(device, platform_type)
-        if not isinstance(platform_config, dict):
-            return None
-        io_config = platform_config.get(io_key)
-        return io_config if isinstance(io_config, dict) else None
-
-    def validate_device_support(
-        self, device: Dict[str, Any], platform_type: str
-    ) -> bool:
-        """返回严格原生配置是否包含请求的平台。"""
-        return bool(self.get_platform_config(device, platform_type))
 
     def get_supported_platforms(self, device: Dict[str, Any]) -> List[str]:
         """从解析结果中返回平台名称。"""
@@ -434,121 +372,3 @@ class StaticDeviceResolver:
             for platform, config in result.device_config.platforms.items()
             if isinstance(config, dict) and config
         ]
-
-    def get_device_features(self, device_type: str) -> Optional[Dict[str, Any]]:
-        """
-        O(1)获取设备特性
-
-        Args:
-            device_type: 设备类型
-
-        Returns:
-            设备特性字典或None
-        """
-        config = self.configs.get(device_type)
-        if config:
-            return config.get("_features", {})
-        return None
-
-    def check_device_capability(self, device_type: str, capability: str) -> bool:
-        """
-        检查设备是否具有特定能力
-
-        Args:
-            device_type: 设备类型
-            capability: 能力名称
-
-        Returns:
-            是否具有该能力
-        """
-        features = self.get_device_features(device_type)
-        if features:
-            return features.get(capability, False)
-        return False
-
-    def get_available_modes(self, device_type: str) -> List[str]:
-        """
-        获取设备可用模式列表
-
-        Args:
-            device_type: 设备类型
-
-        Returns:
-            模式名称列表
-        """
-        config = self.configs.get(device_type)
-        if config and config.get("_features", {}).get("is_dynamic"):
-            mode_configs = config.get("_mode_configs", {})
-            return list(mode_configs.keys())
-        return []
-
-    def get_resolver_stats(self) -> Dict[str, Any]:
-        """
-        获取解析器性能统计
-
-        Returns:
-            统计信息字典
-        """
-        total_requests = self._stats["total_requests"]
-        hit_rate = (
-            self._stats["cache_hits"] / total_requests if total_requests > 0 else 0
-        )
-        success_rate = (
-            self._stats["successful_resolutions"] / total_requests
-            if total_requests > 0
-            else 0
-        )
-
-        return {
-            "total_requests": total_requests,
-            "successful_resolutions": self._stats["successful_resolutions"],
-            "cache_hit_rate": f"{hit_rate:.2%}",
-            "success_rate": f"{success_rate:.2%}",
-            "cache_misses": self._stats["cache_misses"],
-            "mode_switches": self._stats["mode_switches"],
-            "average_resolution_time": "~0.1ms (O(1) static lookup)",
-        }
-
-    def reset_stats(self):
-        """重置统计计数器"""
-        for key in self._stats:
-            self._stats[key] = 0
-        _LOGGER.info("Resolver statistics reset")
-
-    def validate_configuration_coverage(self) -> Dict[str, Any]:
-        """
-        验证配置覆盖率
-
-        Returns:
-            覆盖率统计
-        """
-        total_devices = len(self.configs)
-        dynamic_devices = sum(
-            1
-            for config in self.configs.values()
-            if config.get("_features", {}).get("is_dynamic")
-        )
-        versioned_devices = sum(
-            1
-            for config in self.configs.values()
-            if config.get("_features", {}).get("is_versioned")
-        )
-        special_devices = sum(
-            1
-            for config in self.configs.values()
-            if any(
-                feature.startswith(("cover_", "light_", "virtual_"))
-                for feature in config.get("_features", {}).keys()
-            )
-        )
-
-        return {
-            "total_devices": total_devices,
-            "dynamic_devices": dynamic_devices,
-            "versioned_devices": versioned_devices,
-            "special_devices": special_devices,
-            "static_devices": total_devices - dynamic_devices,
-            "dynamic_percentage": (
-                f"{dynamic_devices / total_devices:.1%}" if total_devices > 0 else "0%"
-            ),
-        }

@@ -765,10 +765,6 @@ class ProcessorRegistry:
         """O(1)处理器获取 - 单次字典查找"""
         return self._processors.get(processor_type)
 
-    def list_processors(self) -> dict[str, DirectProcessor]:
-        """获取所有已注册的处理器"""
-        return dict(self._processors)
-
 
 # ================= O(1)统一处理接口 =================
 

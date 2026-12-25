@@ -119,9 +119,6 @@ CONF_WS_MAX_RECONNECT_ATTEMPTS = (
     "ws_max_reconnect_attempts"  # Custom maximum reconnection attempts
 )
 
-# ================= AI 类型常量 (AI Type Constants) =================
-CON_AI_TYPE_SCENE = "scene"
-CON_AI_TYPE_AIB = "aib"
 
 # ================= IO数据类型常量 (IO Data Type Constants) =================
 # 用于判断和处理不同类型的IO数据，如浮点数、异常数据等
@@ -170,23 +167,11 @@ CMD_TYPE_SET_SENSITIVITY = 0xDF  # 感应器告警门限/参数设置（SL_SC_CP
 # 注意: CMD_TYPE_UNKNOWN_144 (0x90) 和 CMD_TYPE_UNKNOWN_999 (0x3E7) 已删除
 # 原因: 基于ZEN专家评审，这些不是有效的命令码
 
-# 数据类型常量 (Data Type Constants)
-DATA_TYPE_BASE = 0  # 基础数据类型（用于RGBW处理器等）
-DATA_TYPE_STATE_ON = 1  # 状态开启标识
-DATA_TYPE_SENSOR = 1  # 传感器数据类型
 
 # ================= 红外码API类型常量 (IR Code API Type Constants) =================
 # 用于超级碗红外码API的数据类型标识
 IR_CODE_TYPE_STANDARD = 1  # 标准红外码数据类型 (用于SendCodes API的type字段)
 
-# ================= 服务调用相关常量 (Service Call Constants) =================
-SERVICE_SEND_KEYS = "send_keys"  # 发送按键命令服务
-SERVICE_SET_STATE = "set_state"  # 设置设备状态服务
-
-ATTR_TYPE = "type"  # 命令类型属性
-ATTR_VAL = "val"  # 命令值属性
-ATTR_INDEX = "idx"  # 子设备索引属性
-ATTR_AZ = "az"  # 区域属性（用于部分第三方设备）
 
 # ================= 认证配置常量 (Authentication Configuration Constants) =================
 # 默认配置值
@@ -241,14 +226,10 @@ WS_HEARTBEAT_CONFIG = {
     "slow_network": 40,  # Slow network heartbeat interval (seconds)
 }
 
-# Network quality detection configuration
-WS_CONNECTION_QUALITY_CHECK_INTERVAL = 30  # Quality check interval (seconds)
-WS_LATENCY_THRESHOLD_GOOD = 100  # Good latency threshold (ms)
-WS_LATENCY_THRESHOLD_POOR = 500  # Poor latency threshold (ms)
 
 # HTTP请求配置
 HTTP_TIMEOUT = 30  # HTTP请求超时时间(秒)
-HTTP_MAX_RETRIES = 3  # HTTP请求最大重试次数
+
 
 # TCP连接配置
 TCP_CONNECT_TIMEOUT = 5  # TCP连接超时(秒)
@@ -265,9 +246,6 @@ LOCAL_WEB_HEARTBEAT_INTERVAL = 60  # 推送心跳间隔(秒)，文档要求不�
 # 接在网关标识后，使本通道的实体、设备标识与云端、8888 分开
 LOCAL_WEB_GATEWAY_SUFFIX = "_web"
 
-# 平台实体相关超时
-BINARY_SENSOR_BUTTON_RESET_DELAY = 0.5  # 二进制传感器按钮重置延迟(秒)
-CONCURRENCY_QUEUE_TIMEOUT = 0.1  # 并发管理队列超时(秒)
 
 # ================= Home Assistant 平台支持 (HA Platform Support) =================
 # Home Assistant 支持的平台列表；设备平台判定仍由 Gen2 mapping 驱动。
@@ -290,41 +268,12 @@ SUPPORTED_PLATFORMS: set[Platform] = {
 
 # ================= 新增平台相关常量 (New Platform Constants) =================
 
-# 按钮平台相关
-BUTTON_PRESS_TIME = 0.1  # 按钮按下持续时间(秒)
-BUTTON_DEBOUNCE_TIME = 0.5  # 按钮去抖时间(秒)
-
-# 门锁平台相关
-LOCK_TIMEOUT = 30  # 门锁操作超时时间(秒)
-LOCK_STATE_LOCKED = 1
-LOCK_STATE_UNLOCKED = 0
-
-# 事件平台相关
-EVENT_TYPES = {
-    "button_press": "按钮按下",
-    "motion_detected": "检测到移动",
-    "door_opened": "门已打开",
-    "door_closed": "门已关闭",
-    "alarm_triggered": "警报触发",
-}
 
 # 数值平台相关
 NUMBER_MIN_VALUE = 0
 NUMBER_MAX_VALUE = 100
 NUMBER_STEP = 1
 
-# 气候平台相关
-CLIMATE_DEFAULT_MIN_TEMP = 5  # 默认最低温度(摄氏度)
-CLIMATE_DEFAULT_MAX_TEMP = 35  # 默认最高温度(摄氏度)
-CLIMATE_HVAC_MIN_TEMP = 10  # HVAC最低温度(摄氏度)
-CLIMATE_HVAC_MAX_TEMP = 35  # HVAC最高温度(摄氏度)
-
-# 灯光平台相关
-LIGHT_DEFAULT_MIN_KELVIN = 2700  # 默认最低色温(K)
-LIGHT_DEFAULT_MAX_KELVIN = 6500  # 默认最高色温(K)
-
-# 场景平台相关
-SCENE_ACTIVATION_TIME = 2  # 场景激活时间(秒)
 
 # Cover平台相关配置已迁移到新架构
 # 车库门类型和杜亚类型配置现在位于: core/config/device_specs.py

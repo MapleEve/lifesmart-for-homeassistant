@@ -1205,7 +1205,6 @@ class LifeSmartStateManager:
 
         # 网络质量相关状态
         self._current_network_quality = "normal"
-        self._last_quality_check = 0
 
         # 获取用户自定义配置
         self._custom_heartbeat_interval = config_entry.options.get(
@@ -1604,24 +1603,6 @@ class LifeSmartStateManager:
                 _LOGGER.warning("任务取消超时，仍有 %d 个任务未完成", len(pending))
 
         _LOGGER.info("LifeSmart 状态管理器已完全停止。")
-
-    async def _update_network_quality(self):
-        """更新网络质量检测。"""
-        try:
-            new_quality = await self._network_detector.detect_network_quality(
-                self.ws_url
-            )
-            if new_quality != self._current_network_quality:
-                _LOGGER.info(
-                    "网络质量变化: %s -> %s, 调整连接参数",
-                    self._current_network_quality,
-                    new_quality,
-                )
-                self._current_network_quality = new_quality
-                # 重置重试计数器，给新的网络环境更多机会
-                self._retry_count = max(0, self._retry_count - 5)
-        except Exception as e:
-            _LOGGER.warning("网络质量检测失败: %s", e)
 
     def _get_max_reconnect_attempts(self) -> int:
         """获取最大重连次数（考虑用户自定义配置）。"""

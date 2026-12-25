@@ -62,14 +62,6 @@ def _after_truncated_stream(data: bytes) -> bytes | None:
     return None
 
 
-class LSEncoder(json.JSONEncoder):
-    """自定义的 JSON 编码器，用于处理 LifeSmart 特殊数据类型。"""
-
-    def default(self, obj):
-        """重写默认编码方法。"""
-        return list(obj) if isinstance(obj, bytes) else super().default(obj)
-
-
 class LifeSmartProtocol:
     """LifeSmart 二进制协议的编码器和解码器。
 
