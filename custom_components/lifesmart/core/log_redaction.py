@@ -41,8 +41,8 @@ REDACTED = "**REDACTED**"
 VENDOR_DEFAULT_PASSWORD = "admin"
 
 # 凭据键名（小写），整体相等才算；sign 由凭据算出；
-# 门锁 ZigBeeCtl.ExecuteDoorLockCommand 的 command_data 携带 PIN/IC 卡 ASCII 字节，
-# 另覆盖常见门锁 PIN 键名（绝不加入通用返回码键 code 或通用设备数据键 data）
+# 覆盖 ZigBee 门锁 command_data、本地门锁临时密码 pw、DEFED 键盘明文密钥 tk/tks，
+# 以及常见门锁 PIN 键名（绝不加入通用返回码键 code 或通用设备数据键 data）
 _CREDENTIAL_KEYS = frozenset(
     {
         "usertoken",
@@ -52,8 +52,11 @@ _CREDENTIAL_KEYS = frozenset(
         "password",
         "userpassword",
         "pwd",
+        "pw",
         "userpwd",
         "userpwdraw",
+        "tk",
+        "tks",
         "command_data",
         "pin",
         "pin_code",
@@ -67,7 +70,7 @@ _KEY_RE = re.compile(
     r"(?<![A-Za-z0-9_])(?<![A-Za-z0-9_]-)([A-Za-z0-9_]++(?:-[A-Za-z0-9_]++)*+)"
     r"[\\\"')\]]*+\s*+(?:->|<-|=>|[:=：])\s*+"
 )
-_OPEN_QUOTE_RE = re.compile(r"[bB]?(\\*+)([\"'])")
+_OPEN_QUOTE_RE = re.compile(r"(?:[rR][bB]|[bB][rR]|[bB])?(\\*+)([\"'])")
 _CLOSE_QUOTE_RES = {quote: re.compile(rf"(?<!\\)(\\*+){quote}") for quote in "\"'"}
 _ASCII_WORD_RE = re.compile(r"[A-Za-z0-9_]")
 _VALUE_FOLLOW_RE = re.compile(r"\s*+(?:[,}\])]|$)")

@@ -1263,6 +1263,338 @@
           "description": "Mapping of key names to code objects (data/type/duty/optional name) or 'NULL' to delete a key."
         }
       }
+    },
+    "get_security_area": {
+      "name": "Get security area",
+      "description": "Query status and member devices of a specific DEFED main or sub security area via local Web DfGetArea.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "area_type": {
+          "name": "Area type",
+          "description": "Security area type: 'main' or 'sub'."
+        },
+        "area_id": {
+          "name": "Area ID",
+          "description": "Identifier of the security area to query (for example 'main' or 'area1')."
+        },
+        "detailed": {
+          "name": "Return detailed info",
+          "description": "1 to return detailed area info and device list (default 1); 0 for summary only."
+        }
+      }
+    },
+    "create_security_sub_area": {
+      "name": "Create security sub-area",
+      "description": "Create a new DEFED security sub-area with member devices via local Web DfCreateSubArea.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "area_id": {
+          "name": "Sub-area ID",
+          "description": "Unique identifier for the new security sub-area."
+        },
+        "name": {
+          "name": "Sub-area name",
+          "description": "Display name for the new security sub-area."
+        },
+        "devices": {
+          "name": "Member devices",
+          "description": "List of member device objects (or JSON array string), each with 'me' and optional 'idx'."
+        }
+      }
+    },
+    "modify_security_area": {
+      "name": "Modify security area",
+      "description": "Update the display name or member device list of a DEFED security area via local Web DfModifyArea.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "area_type": {
+          "name": "Area type",
+          "description": "Security area type to modify: 'main' or 'sub'."
+        },
+        "area_id": {
+          "name": "Area ID",
+          "description": "Identifier of the security area to modify."
+        },
+        "name": {
+          "name": "New area name",
+          "description": "Optional new display name (provide at least one of name or devices)."
+        },
+        "devices": {
+          "name": "New member devices",
+          "description": "Optional replacement list of member device objects (omitted or blank leaves current list unchanged)."
+        }
+      }
+    },
+    "delete_security_sub_area": {
+      "name": "Delete security sub-area",
+      "description": "Delete an existing DEFED security sub-area via local Web DfDeleteSubArea.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "area_id": {
+          "name": "Sub-area ID",
+          "description": "Identifier of the security sub-area to delete."
+        }
+      }
+    },
+    "set_device_attrs": {
+      "name": "Set device P attributes",
+      "description": "Set or delete (using 'NULL') device P extended attributes via local Web EpSetAttrs.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub owning the device."
+        },
+        "me": {
+          "name": "Device ID",
+          "description": "The 'me' identifier of the target device."
+        },
+        "attrs": {
+          "name": "P attributes",
+          "description": "Non-empty mapping (or JSON object string) of P attributes to set, or 'NULL' to delete an attribute."
+        }
+      }
+    },
+    "query_keypad_users": {
+      "name": "Query DEFED keypad users",
+      "description": "Query DEFED keypad users with pagination and filtering via local Web DfKeypadQueryUsers (response contains credentials and is never logged).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "page": {
+          "name": "Page number",
+          "description": "Optional 1-based page index (hub default 1)."
+        },
+        "page_size": {
+          "name": "Page size",
+          "description": "Optional maximum records per page (1-200, hub default 50)."
+        },
+        "column_mode": {
+          "name": "Data layout mode",
+          "description": "Optional layout mode: 0 for row mode (default), 1 for column mode."
+        },
+        "where_cond": {
+          "name": "Filter condition",
+          "description": "Optional whereCond filter object supporting exact, range, and pattern matches."
+        },
+        "sort_column": {
+          "name": "Sort column",
+          "description": "Optional column name to sort by (such as id, st, ty, tk, kp, ts_cr)."
+        },
+        "sort_descending": {
+          "name": "Sort descending",
+          "description": "Optional sort direction: 0 for ascending (default), 1 for descending."
+        }
+      }
+    },
+    "operate_keypad_user": {
+      "name": "Operate DEFED keypad user",
+      "description": "Add, modify, or delete DEFED keypad users via local Web DfKeypadOperUser.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "act": {
+          "name": "Operation",
+          "description": "Operation type: 'Add', 'Modify', or 'Delete'."
+        },
+        "actargs": {
+          "name": "Operation arguments",
+          "description": "Mapping or JSON object string: Add/Modify use id/st/ty/tk/kp/pl/mn; Delete uses ids and/or tks arrays."
+        }
+      }
+    },
+    "rf4ce_shutter_command": {
+      "name": "Control RF4CE shutter",
+      "description": "Send user-facing open, close, stop, or favorite position commands to an RF4CE shutter via local Web RF4CECtl.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "me": {
+          "name": "Shutter device ID",
+          "description": "The 'me' identifier of the RF4CE shutter device."
+        },
+        "command": {
+          "name": "Shutter command",
+          "description": "Allowed shutter action: open, close, stop, setFavorite1, setFavorite2, favorite1, or favorite2."
+        }
+      }
+    },
+    "rf4ce_cancel_command": {
+      "name": "Cancel RF4CE command",
+      "description": "Cancel an in-progress RF4CE pairing or removal command on the hub via local Web RF4CECtl.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        }
+      }
+    },
+    "get_door_lock_users": {
+      "name": "Get local door lock users",
+      "description": "Fetch configured fingerprint, password, NFC, and temporary password users of a door lock via local Web GetDoorLockUsers.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub owning the lock."
+        },
+        "me": {
+          "name": "Door lock device ID",
+          "description": "The 'me' identifier of the door lock device."
+        }
+      }
+    },
+    "unlock_door": {
+      "name": "Unlock local door lock",
+      "description": "Remotely unlock a door lock module via local Web UnlockDoor (not applicable to video door locks).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub owning the lock."
+        },
+        "me": {
+          "name": "Door lock device ID",
+          "description": "The 'me' identifier of the door lock device."
+        },
+        "tag": {
+          "name": "Operation tag",
+          "description": "Optional operation tag (for example 'm' or omit)."
+        }
+      }
+    },
+    "set_door_lock_temp_password": {
+      "name": "Set door lock temporary password user",
+      "description": "Create, fully modify, or delete a temporary password user on a door lock via local Web SetDoorLockTempPwUser.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub owning the lock."
+        },
+        "me": {
+          "name": "Door lock device ID",
+          "description": "The 'me' identifier of the door lock device."
+        },
+        "args": {
+          "name": "Temporary password arguments",
+          "description": "Mapping or JSON object string containing 'oper' (create/modify/delete) and its attributes (sn, name, 6-12 digit pw, en, cnt, sts/ets, sprd/eprd)."
+        }
+      }
+    },
+    "control_door_lock_v3": {
+      "name": "Control V3 door lock",
+      "description": "Query statistics, list users, or add/delete password users on a LifeSmart V3 door lock via local Web CtlDoorLockV3.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub owning the lock."
+        },
+        "me": {
+          "name": "Door lock device ID",
+          "description": "The 'me' identifier of the V3 door lock device."
+        },
+        "act": {
+          "name": "Action",
+          "description": "Allowed action: Info, GetUsers, AddUser, or DelUser."
+        },
+        "actargs": {
+          "name": "Action arguments",
+          "description": "Optional action arguments object (fromAID/maxcnt for GetUsers; userid and 6-24 digit userpwd for AddUser; userid for DelUser)."
+        }
+      }
+    },
+    "control_door_lock_swifte": {
+      "name": "Control SWIFTE door lock",
+      "description": "Execute user-facing queries, user management, settings, or open/close operations on a SL_LK_SWIFTE lock via local Web CtlDoorLockSwifte (firmware upgrade excluded).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub owning the lock."
+        },
+        "me": {
+          "name": "Door lock device ID",
+          "description": "The 'me' identifier of the SWIFTE door lock device."
+        },
+        "act": {
+          "name": "Action",
+          "description": "Allowlisted action: Sync, Info, GetUsers, AddUser, DelUser, GetUser, SetMode, GetMode, Oper, or HwInfo."
+        },
+        "actargs": {
+          "name": "Action arguments",
+          "description": "Optional action arguments object (for example operType for Oper, userid and userpwd/userpwdRaw for AddUser)."
+        }
+      }
     }
   },
   "selector": {

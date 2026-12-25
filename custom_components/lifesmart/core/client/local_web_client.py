@@ -13,15 +13,22 @@
   p6-7、GetCustomKeys p7-8、SendRemotesKeys p8-9、SendCodes p9-10、GetRemote
   p11-12、GetACRemoteState p12、GetRemoteFeature p13-16、LearnCode p17、
   AddCustomRemote p18-19、SetRemoteCodes p19-20；
-- DEFED 分册：DfGetAreas p17-19、DfSwitchAreaMode p24。
+- DEFED 分册：DfGetAreas p17-19、DfGetArea p19-20、DfCreateSubArea p20-21、
+  DfDeleteSubArea p21-22、DfModifyArea p22-23、DfSwitchAreaMode p24、
+  EpSetAttrs p25-26；
+- DEFED_Keypad 分册：DfKeypadQueryUsers p7-9、DfKeypadOperUser p10-12；
+- RF4CEAPI 分册：RF4CECtl（仅限 ShutterCmd 开/关/停/常用位与 CancelCommand）p5-9、
+  EpAdd/EpRemove RF4CE 扩展超时 p10-12；
+- 门锁分册：GetDoorLockUsers p3-5、UnlockDoor p5-6、SetDoorLockTempPwUser p6-9、
+  CtlDoorLockV3 p9-14、CtlDoorLockSwifte（不含固件升级）p14-23。
 
 网关标识转换规则：
 - 所有发往本网关的请求均先经 ``self._real_gateway(agt)`` 校验防跨网关误操作；
   写入网关载荷中的 ``agt``（含 EpsSet、CreateAI、ModifyAI、FavAddOne、FavSetOne
   内嵌条目的 ``agt``）一律剥离 ``LOCAL_WEB_GATEWAY_SUFFIX``；
-- 返回结果中的网关 ``agt``（含 EpGetAll、EpGet、DfGetAreas、GetAllAIs、GetAI、
-  FavGetAll、FavGetOne 内嵌条目的 ``agt``）统一经 ``self._public_gateway(...)``
-  转为本通道公开标识。
+- 返回结果中的网关 ``agt``（含 EpGetAll、EpGet、DfGetAreas、DfGetArea、
+  GetAllAIs、GetAI、FavGetAll、FavGetOne 内嵌条目的 ``agt``）统一经
+  ``self._public_gateway(...)`` 转为本通道公开标识。
 
 待真机确认：账号或密码错误时返回哪个错误码（这里按 10005、10006）；推送认证应答的
 正文（这里认 ``code`` 为 0，或没有 ``code`` 时 ``message`` 为 success）；收到事件
@@ -83,10 +90,12 @@ def _check_code(body: dict[str, Any], action: str) -> None:
     code = body.get("code")
     if code == 0:
         return
-    message = f"{action} 失败，错误码 {code}"
-    if code in _CREDENTIAL_CODES:
+    is_int_code = isinstance(code, int) and not isinstance(code, bool)
+    display_code = code if is_int_code else "unknown"
+    message = f"{action} 失败，错误码 {display_code}"
+    if is_int_code and code in _CREDENTIAL_CODES:
         raise LifeSmartAuthError(message, code)
-    raise LifeSmartAPIError(message, code if isinstance(code, int) else None)
+    raise LifeSmartAPIError(message, code if is_int_code else None)
 
 
 class LifeSmartLocalWebClient(LifeSmartClientBase):
@@ -148,7 +157,10 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
             ) as response:
                 text = await response.text(errors="replace")
         except (ClientError, TimeoutError, OSError) as err:
-            raise LifeSmartAPIError(f"{method} 请求失败: {type(err).__name__}") from err
+            # 剥离底层异常 __cause__，避免请求体中的密码或门锁凭据经回溯泄露
+            raise LifeSmartAPIError(
+                f"{method} 请求失败: {type(err).__name__}"
+            ) from None
         try:
             reply = json.loads(text)
         except ValueError:
@@ -250,6 +262,9 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
             return value
         raise ValueError("ext_loc 必须是字典或字符串")
 
+    # ZigBee（cls="ZG"）与 RF4CE（cls="RC"）配对/移除均需按 period 放宽 HTTP 超时
+    _LONG_OPTARG_CLASSES = frozenset({"ZG", "RC"})
+
     @classmethod
     def _optarg_timeout(
         cls,
@@ -257,7 +272,7 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
         default_zg_period: float = 60.0,
         max_zg_period: float = 254.0,
     ) -> float:
-        """计算 EpAdd/EpRemove 请求超时：仅 ZigBee(cls=ZG) 按 period + 15s 放宽。"""
+        """计算 EpAdd/EpRemove 请求超时：ZigBee(ZG) 与 RF4CE(RC) 按 period+15s 放宽。"""
         if optarg is None or (isinstance(optarg, str) and not optarg.strip()):
             return HTTP_TIMEOUT
         try:
@@ -265,7 +280,10 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
         except ValueError:
             return HTTP_TIMEOUT
         dev_cls = parsed.get("cls")
-        if not isinstance(dev_cls, str) or dev_cls.strip().upper() != "ZG":
+        if (
+            not isinstance(dev_cls, str)
+            or dev_cls.strip().upper() not in cls._LONG_OPTARG_CLASSES
+        ):
             return HTTP_TIMEOUT
         period_val: float | None = None
         exarg = parsed.get("exarg")
@@ -282,6 +300,110 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
             period_val if period_val is not None else float(default_zg_period)
         )
         return max(float(HTTP_TIMEOUT), effective_period + 15.0)
+
+    @staticmethod
+    def _parse_sensitive_json_object(value: Mapping[str, Any] | str) -> dict[str, Any]:
+        """解析含敏感凭据的 JSON 对象参数；报错绝不回显原文且剥离 __cause__。"""
+        if isinstance(value, Mapping):
+            return dict(value)
+        if isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+            except ValueError:
+                raise ValueError("参数不是合法 JSON 对象字符串") from None
+            if isinstance(parsed, dict):
+                return parsed
+        raise ValueError("参数必须是字典或合法 JSON 对象字符串") from None
+
+    @staticmethod
+    def _validate_non_empty_str(value: Any, name: str) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{name} 必须为非空字符串") from None
+        return value
+
+    @staticmethod
+    def _validate_int_range(
+        value: Any, name: str, min_value: int, max_value: int | None = None
+    ) -> int:
+        if type(value) is not int or value < min_value:
+            raise ValueError(f"{name} 超出允许整数范围") from None
+        if max_value is not None and value > max_value:
+            raise ValueError(f"{name} 超出允许整数范围") from None
+        return value
+
+    @staticmethod
+    def _validate_digits_secret(
+        value: Any, name: str, min_len: int, max_len: int
+    ) -> str:
+        """校验数字密码字符串；报错绝不回显密码明文。"""
+        if (
+            not isinstance(value, str)
+            or not value.isascii()
+            or not value.isdigit()
+            or not min_len <= len(value) <= max_len
+        ):
+            raise ValueError(
+                f"{name} 必须为 {min_len}-{max_len} 位数字字符串"
+            ) from None
+        return value
+
+    @staticmethod
+    def _validate_byte_list_secret(
+        value: Any,
+        name: str,
+        *,
+        allow_empty: bool = False,
+        exact_len: int | None = None,
+    ) -> list[int]:
+        """校验敏感字节数组（0-255）；报错绝不回显原始值。"""
+        if isinstance(value, (str, bytes, bytearray)) or not isinstance(
+            value, Sequence
+        ):
+            raise ValueError(f"{name} 必须为 0-255 字节整数列表") from None
+        items = list(value)
+        if not allow_empty and not items:
+            raise ValueError(f"{name} 不能为空") from None
+        if exact_len is not None and len(items) != exact_len:
+            raise ValueError(f"{name} 长度必须为 {exact_len} 字节") from None
+        for item in items:
+            if type(item) is not int or not 0 <= item <= 255:
+                raise ValueError(f"{name} 必须为 0-255 字节整数列表") from None
+        return items
+
+    @staticmethod
+    def _validate_area_devices(
+        devices: Sequence[Mapping[str, Any]] | str,
+    ) -> list[dict[str, str]]:
+        """解析并校验 DEFED 防区设备列表（[{me}, {me, idx}, ...]）。"""
+        if isinstance(devices, str):
+            try:
+                parsed = json.loads(devices)
+            except ValueError as err:
+                raise ValueError(f"devices 不是合法 JSON 数组: {err}") from err
+            if not isinstance(parsed, list):
+                raise ValueError("devices JSON 字符串必须解码为数组")
+            raw_list = parsed
+        elif isinstance(devices, Sequence) and not isinstance(
+            devices, (str, bytes, bytearray)
+        ):
+            raw_list = list(devices)
+        else:
+            raise ValueError("devices 必须是设备字典列表或 JSON 数组字符串")
+        normalized: list[dict[str, str]] = []
+        for item in raw_list:
+            if not isinstance(item, Mapping):
+                raise ValueError("devices 每项必须是包含 me 的字典")
+            me = item.get(DEVICE_ID_KEY)
+            if not isinstance(me, str) or not me.strip():
+                raise ValueError("devices 每项必须提供非空字符串 me")
+            entry: dict[str, str] = {DEVICE_ID_KEY: me}
+            if SUBDEVICE_INDEX_KEY in item and item[SUBDEVICE_INDEX_KEY] is not None:
+                idx = item[SUBDEVICE_INDEX_KEY]
+                if not isinstance(idx, str) or not idx.strip():
+                    raise ValueError("devices 项中的 idx 必须为非空字符串")
+                entry[SUBDEVICE_INDEX_KEY] = idx
+            normalized.append(entry)
+        return normalized
 
     @classmethod
     def _rewrite_nested_gateways(
@@ -812,6 +934,539 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
             params["includeSubs"] = 1
         await self._request("DfSwitchAreaMode", params)
         return 0
+
+    _AREA_TYPES = frozenset({"main", "sub"})
+
+    async def _async_get_security_area(
+        self,
+        agt: str,
+        area_type: str,
+        area_id: str,
+        *,
+        detailed: int | None = None,
+    ) -> dict[str, Any]:
+        """DfGetArea（DEFED 分册 p19-20）：查询单个防区并转换网关公开标识。"""
+        self._real_gateway(agt)
+        if area_type not in self._AREA_TYPES:
+            raise ValueError("area_type 必须为 'main' 或 'sub'")
+        self._validate_non_empty_str(area_id, "area_id")
+        params: dict[str, Any] = {"ty": area_type, "id": area_id}
+        if detailed is not None:
+            if type(detailed) is not int or detailed not in (0, 1):
+                raise ValueError("detailed 必须为 0 或 1")
+            params["detailed"] = detailed
+        message = await self._request("DfGetArea", params)
+        if not isinstance(message, Mapping):
+            return {}
+        return self._rewrite_nested_gateways(message, self._public_gateway)
+
+    async def _async_create_security_sub_area(
+        self,
+        agt: str,
+        area_id: str,
+        name: str,
+        devices: Sequence[Mapping[str, Any]] | str,
+    ) -> int:
+        """DfCreateSubArea（DEFED 分册 p20-21）：创建新子防区。"""
+        self._real_gateway(agt)
+        self._validate_non_empty_str(area_id, "area_id")
+        self._validate_non_empty_str(name, "name")
+        normalized_devices = self._validate_area_devices(devices)
+        await self._request(
+            "DfCreateSubArea",
+            {
+                "id": area_id,
+                "name": name,
+                "list": self._dump_json(normalized_devices),
+            },
+        )
+        return 0
+
+    async def _async_modify_security_area(
+        self,
+        agt: str,
+        area_type: str,
+        area_id: str,
+        *,
+        name: str | None = None,
+        devices: Sequence[Mapping[str, Any]] | str | None = None,
+    ) -> int:
+        """DfModifyArea（DEFED 分册 p22-23）：修改防区名称或成员设备列表。"""
+        self._real_gateway(agt)
+        if area_type not in self._AREA_TYPES:
+            raise ValueError("area_type 必须为 'main' 或 'sub'")
+        self._validate_non_empty_str(area_id, "area_id")
+        normalized_name = (
+            name if isinstance(name, str) and name.strip() else None
+        )
+        normalized_devices: str | None = None
+        if devices is not None and not (
+            isinstance(devices, str) and not devices.strip()
+        ):
+            normalized_devices = self._dump_json(
+                self._validate_area_devices(devices)
+            )
+        if normalized_name is None and normalized_devices is None:
+            raise ValueError("必须提供 name 或 devices 至少一个参数")
+        params: dict[str, Any] = {"ty": area_type, "id": area_id}
+        if normalized_name is not None:
+            params["name"] = normalized_name
+        if normalized_devices is not None:
+            params["list"] = normalized_devices
+        await self._request("DfModifyArea", params)
+        return 0
+
+    async def _async_delete_security_sub_area(
+        self, agt: str, area_id: str
+    ) -> int:
+        """DfDeleteSubArea（DEFED 分册 p21-22）：删除指定子防区。"""
+        self._real_gateway(agt)
+        self._validate_non_empty_str(area_id, "area_id")
+        await self._request("DfDeleteSubArea", {"id": area_id})
+        return 0
+
+    async def _async_set_device_attrs(
+        self, agt: str, me: str, attrs: Mapping[str, Any] | str
+    ) -> int:
+        """EpSetAttrs（DEFED 分册 p25-26）：设置或删除（值填 'NULL'）设备 P 属性。"""
+        self._real_gateway(agt)
+        self._validate_non_empty_str(me, "me")
+        parsed_attrs = self._parse_json_object(attrs)
+        if not parsed_attrs:
+            raise ValueError("attrs 不能为空对象")
+        await self._request(
+            "EpSetAttrs",
+            {DEVICE_ID_KEY: me, "attrs": self._dump_json(parsed_attrs)},
+        )
+        return 0
+
+    # ------------------------------------------------------------ DEFED_Keypad
+
+    _KEYPAD_ALLOWED_ACTS = frozenset({"Add", "Modify", "Delete"})
+    _KEYPAD_USER_TYPES = frozenset({"key", "km5", "nfc"})
+
+    async def _async_query_keypad_users(
+        self,
+        agt: str,
+        *,
+        page: int | None = None,
+        page_size: int | None = None,
+        column_mode: int | None = None,
+        where_cond: Mapping[str, Any] | str | None = None,
+        sort_column: str | None = None,
+        sort_descending: int | None = None,
+    ) -> dict[str, Any]:
+        """DfKeypadQueryUsers（DEFED_Keypad 分册 p7-9）：返回含明文密钥，绝不记日志。"""
+        self._real_gateway(agt)
+        params: dict[str, Any] = {}
+        if page is not None:
+            params["page"] = self._validate_int_range(page, "page", 1)
+        if page_size is not None:
+            params["pageSize"] = self._validate_int_range(
+                page_size, "page_size", 1, 200
+            )
+        if column_mode is not None:
+            params["columnMode"] = self._validate_int_range(
+                column_mode, "column_mode", 0, 1
+            )
+        if where_cond is not None and not (
+            isinstance(where_cond, str) and not where_cond.strip()
+        ):
+            parsed_where = self._parse_sensitive_json_object(where_cond)
+            if parsed_where:
+                params["whereCond"] = self._dump_json(parsed_where)
+        if isinstance(sort_column, str) and sort_column.strip():
+            params["sortColumn"] = sort_column
+        if sort_descending is not None:
+            params["sortDescending"] = self._validate_int_range(
+                sort_descending, "sort_descending", 0, 1
+            )
+        message = await self._request("DfKeypadQueryUsers", params)
+        return dict(message) if isinstance(message, Mapping) else {}
+
+    def _validate_keypad_oper_actargs(
+        self, act: str, parsed: dict[str, Any]
+    ) -> dict[str, Any]:
+        """按 DEFED_Keypad 分册 p10-12 校验操作参数；报错绝不回显密钥原文。"""
+        if not parsed:
+            raise ValueError("actargs 不能为空对象") from None
+        if act in ("Add", "Modify"):
+            if act == "Modify":
+                if "id" not in parsed:
+                    raise ValueError("Modify 操作必须提供用户 id") from None
+                self._validate_int_range(parsed["id"], "id", 1, 2000)
+            elif "id" in parsed:
+                self._validate_int_range(parsed["id"], "id", 1, 2000)
+            if "st" in parsed:
+                self._validate_int_range(parsed["st"], "st", 0, 3)
+            if act == "Add":
+                if parsed.get("ty") not in self._KEYPAD_USER_TYPES:
+                    raise ValueError(
+                        "Add 操作必须提供合法用户类型 ty（key/km5/nfc）"
+                    ) from None
+                if not isinstance(parsed.get("tk"), str) or not parsed["tk"].strip():
+                    raise ValueError("Add 操作必须提供非空密钥 tk") from None
+            else:
+                if "ty" in parsed and parsed["ty"] not in self._KEYPAD_USER_TYPES:
+                    raise ValueError("ty 必须为 key、km5 或 nfc") from None
+                if "tk" in parsed and (
+                    not isinstance(parsed["tk"], str) or not parsed["tk"].strip()
+                ):
+                    raise ValueError("tk 必须为非空字符串") from None
+            if "kp" in parsed and not isinstance(parsed["kp"], str):
+                raise ValueError("kp 必须为字符串") from None
+            if "pl" in parsed and not isinstance(parsed["pl"], str):
+                raise ValueError("pl 必须为字符串") from None
+            if "mn" in parsed:
+                self._validate_int_range(parsed["mn"], "mn", 0)
+            return parsed
+
+        # Delete: {ids, tks} 至少提供其一且非空
+        has_ids = False
+        has_tks = False
+        if "ids" in parsed and parsed["ids"] is not None:
+            raw_ids = parsed["ids"]
+            if not isinstance(raw_ids, list):
+                raise ValueError("ids 必须为整数数组") from None
+            for uid in raw_ids:
+                self._validate_int_range(uid, "ids", 1, 2000)
+            has_ids = bool(raw_ids)
+        if "tks" in parsed and parsed["tks"] is not None:
+            raw_tks = parsed["tks"]
+            if not isinstance(raw_tks, list):
+                raise ValueError("tks 必须为字符串数组") from None
+            for token in raw_tks:
+                if not isinstance(token, str) or not token.strip():
+                    raise ValueError("tks 每项必须为非空字符串") from None
+            has_tks = bool(raw_tks)
+        if not has_ids and not has_tks:
+            raise ValueError("Delete 操作必须提供非空 ids 或 tks") from None
+        return parsed
+
+    async def _async_operate_keypad_user(
+        self,
+        agt: str,
+        act: str,
+        actargs: Mapping[str, Any] | str,
+    ) -> int | list[int]:
+        """DfKeypadOperUser（DEFED_Keypad 分册 p10-12）：管理云防键盘用户。"""
+        if act not in self._KEYPAD_ALLOWED_ACTS:
+            raise ValueError("不允许的 DfKeypadOperUser 操作类型") from None
+        self._real_gateway(agt)
+        parsed = self._validate_keypad_oper_actargs(
+            act, self._parse_sensitive_json_object(actargs)
+        )
+        message = await self._request(
+            "DfKeypadOperUser",
+            {"act": act, "actargs": self._dump_json(parsed)},
+        )
+        if isinstance(message, list):
+            return list(message)
+        if isinstance(message, int) and not isinstance(message, bool):
+            return message
+        return 0
+
+    # -------------------------------------------------------------- RF4CE 控制
+
+    # RF4CEAPI 分册 p5-9 允许的用户态动作白名单（严禁运维、诊断、重置、升级与检验模式）
+    _RF4CE_ALLOWED_ACTS = frozenset({"ShutterCmd", "CancelCommand"})
+    _RF4CE_ALLOWED_SHUTTER_COMMANDS = frozenset(
+        {
+            "open",
+            "close",
+            "stop",
+            "setFavorite1",
+            "setFavorite2",
+            "favorite1",
+            "favorite2",
+        }
+    )
+
+    async def _async_rf4ce_ctl(
+        self,
+        agt: str,
+        act: str,
+        actargs: Mapping[str, Any] | None = None,
+    ) -> Any:
+        """受白名单保护的本地 Web RF4CECtl 内部调度（RF4CEAPI 分册 p5-9）。"""
+        if act not in self._RF4CE_ALLOWED_ACTS:
+            raise ValueError(f"不允许的本地 RF4CECtl 动作: {act!r}")
+        self._real_gateway(agt)
+        params: dict[str, Any] = {"act": act}
+        if actargs is not None:
+            params["actargs"] = self._dump_json(dict(actargs))
+        return await self._request("RF4CECtl", params)
+
+    async def _async_rf4ce_shutter_command(
+        self, agt: str, me: str, command: str
+    ) -> int:
+        """RF4CECtl ShutterCmd（RF4CEAPI 分册 p8-9）：仅允许开、关、停与常用位。"""
+        if command not in self._RF4CE_ALLOWED_SHUTTER_COMMANDS:
+            raise ValueError(f"不允许的 RF4CE 卷帘门子指令: {command!r}")
+        self._validate_non_empty_str(me, "me")
+        await self._async_rf4ce_ctl(
+            agt,
+            "ShutterCmd",
+            {DEVICE_ID_KEY: me, "command": command},
+        )
+        return 0
+
+    async def _async_rf4ce_cancel_command(self, agt: str) -> int:
+        """RF4CECtl CancelCommand（RF4CEAPI 分册 p6-7）：取消正在执行的 RF4CE 命令。"""
+        await self._async_rf4ce_ctl(agt, "CancelCommand")
+        return 0
+
+    # ---------------------------------------------------------------- 本地门锁
+
+    _TEMP_PW_ALLOWED_OPERS = frozenset({"create", "modify", "delete"})
+    _DOOR_LOCK_V3_ALLOWED_ACTS = frozenset(
+        {"Info", "GetUsers", "AddUser", "DelUser"}
+    )
+    # 门锁分册 p15-22 允许的 SWIFTE 用户态动作白名单（严禁固件升级指令）
+    _SWIFTE_ALLOWED_ACTS = frozenset(
+        {
+            "Sync",
+            "Info",
+            "GetUsers",
+            "AddUser",
+            "DelUser",
+            "GetUser",
+            "SetMode",
+            "GetMode",
+            "Oper",
+            "HwInfo",
+        }
+    )
+    _SWIFTE_NO_ARG_ACTS = frozenset({"Sync", "Info", "GetMode", "HwInfo"})
+    _SWIFTE_ALLOWED_OPER_TYPES = frozenset({"Open", "Close", "KeepOpen"})
+
+    async def _async_get_door_lock_users(
+        self, agt: str, me: str
+    ) -> list[dict[str, Any]]:
+        """GetDoorLockUsers（门锁分册 p3-5）：获取门锁用户列表。"""
+        self._real_gateway(agt)
+        self._validate_non_empty_str(me, "me")
+        message = await self._request("GetDoorLockUsers", {DEVICE_ID_KEY: me})
+        if not isinstance(message, list):
+            return []
+        return [dict(item) for item in message if isinstance(item, Mapping)]
+
+    async def _async_unlock_door(
+        self, agt: str, me: str, *, tag: str | None = None
+    ) -> int:
+        """UnlockDoor（门锁分册 p5-6）：远程打开门锁模块。"""
+        self._real_gateway(agt)
+        self._validate_non_empty_str(me, "me")
+        params: dict[str, Any] = {DEVICE_ID_KEY: me}
+        if isinstance(tag, str) and tag.strip():
+            params["tag"] = tag
+        await self._request("UnlockDoor", params)
+        return 0
+
+    def _validate_temp_pw_args(self, parsed: dict[str, Any]) -> dict[str, Any]:
+        """按门锁分册 p6-9 校验临时密码用户参数；报错绝不回显密码明文。"""
+        oper = parsed.get("oper")
+        if oper not in self._TEMP_PW_ALLOWED_OPERS:
+            raise ValueError(
+                "oper 必须为 'create'、'modify' 或 'delete'"
+            ) from None
+        if oper == "delete":
+            self._validate_non_empty_str(parsed.get("sn"), "sn")
+            return parsed
+        if oper == "modify":
+            self._validate_non_empty_str(parsed.get("sn"), "sn")
+            if "en" not in parsed:
+                raise ValueError("modify 操作必须提供 en（0 或 1）") from None
+            self._validate_int_range(parsed["en"], "en", 0, 1)
+        self._validate_non_empty_str(parsed.get("name"), "name")
+        self._validate_digits_secret(parsed.get("pw"), "pw", 6, 12)
+        if "cnt" in parsed and parsed["cnt"] is not None:
+            self._validate_int_range(parsed["cnt"], "cnt", 0)
+        has_sts = "sts" in parsed and parsed["sts"] is not None
+        has_ets = "ets" in parsed and parsed["ets"] is not None
+        if has_sts != has_ets:
+            raise ValueError("sts 与 ets 必须成对提供") from None
+        if has_sts and has_ets:
+            sts = self._validate_int_range(parsed["sts"], "sts", 0)
+            ets = self._validate_int_range(parsed["ets"], "ets", 0)
+            if ets <= sts:
+                raise ValueError("ets 必须大于 sts") from None
+        for cron_key in ("sprd", "eprd"):
+            if cron_key in parsed and parsed[cron_key] is not None:
+                self._validate_non_empty_str(parsed[cron_key], cron_key)
+        return parsed
+
+    async def _async_set_door_lock_temp_password(
+        self, agt: str, me: str, args: Mapping[str, Any] | str
+    ) -> str:
+        """SetDoorLockTempPwUser（门锁分册 p6-9）：创建、修改或删除临时密码用户。"""
+        self._real_gateway(agt)
+        self._validate_non_empty_str(me, "me")
+        parsed = self._validate_temp_pw_args(
+            self._parse_sensitive_json_object(args)
+        )
+        message = await self._request(
+            "SetDoorLockTempPwUser",
+            {DEVICE_ID_KEY: me, "args": self._dump_json(parsed)},
+        )
+        return str(message) if message is not None else ""
+
+    def _validate_door_lock_v3_actargs(
+        self, act: str, actargs: Mapping[str, Any] | str | None
+    ) -> dict[str, Any] | None:
+        """按门锁分册 p9-14 校验 CtlDoorLockV3 动作参数；报错绝不回显密码。"""
+        raw_present = actargs is not None and not (
+            isinstance(actargs, str) and not actargs.strip()
+        )
+        if act == "Info":
+            if not raw_present or actargs is None:
+                return None
+            parsed = self._parse_sensitive_json_object(actargs)
+            if parsed:
+                raise ValueError("Info 指令不接受 actargs 参数") from None
+            return None
+        if not raw_present or actargs is None:
+            raise ValueError(f"{act} 指令必须提供 actargs") from None
+        parsed = self._parse_sensitive_json_object(actargs)
+        if act == "GetUsers":
+            if "fromAID" not in parsed:
+                raise ValueError("GetUsers 必须提供 fromAID") from None
+            self._validate_int_range(parsed["fromAID"], "fromAID", 0)
+            if "maxcnt" in parsed and parsed["maxcnt"] is not None:
+                self._validate_int_range(parsed["maxcnt"], "maxcnt", 1, 10)
+            return parsed
+        if act == "AddUser":
+            if "userid" not in parsed:
+                raise ValueError("AddUser 必须提供 userid") from None
+            self._validate_int_range(parsed["userid"], "userid", 0)
+            self._validate_digits_secret(
+                parsed.get("userpwd"), "userpwd", 6, 24
+            )
+            return parsed
+        # DelUser
+        if "userid" not in parsed:
+            raise ValueError("DelUser 必须提供 userid") from None
+        self._validate_int_range(parsed["userid"], "userid", 0)
+        return parsed
+
+    async def _async_control_door_lock_v3(
+        self,
+        agt: str,
+        me: str,
+        act: str,
+        actargs: Mapping[str, Any] | str | None = None,
+    ) -> dict[str, Any] | str:
+        """CtlDoorLockV3（门锁分册 p9-14）：控制 LifeSmart V3 门锁。"""
+        if act not in self._DOOR_LOCK_V3_ALLOWED_ACTS:
+            raise ValueError(f"不允许的 CtlDoorLockV3 动作: {act!r}") from None
+        self._real_gateway(agt)
+        self._validate_non_empty_str(me, "me")
+        parsed = self._validate_door_lock_v3_actargs(act, actargs)
+        params: dict[str, Any] = {DEVICE_ID_KEY: me, "act": act}
+        if parsed is not None:
+            params["actargs"] = self._dump_json(parsed)
+        message = await self._request("CtlDoorLockV3", params)
+        if isinstance(message, Mapping):
+            return dict(message)
+        return str(message) if message is not None else ""
+
+    def _validate_door_lock_swifte_actargs(
+        self, act: str, actargs: Mapping[str, Any] | str | None
+    ) -> dict[str, Any] | None:
+        """按门锁分册 p15-22 校验 CtlDoorLockSwifte 参数；报错绝不回显密码。"""
+        raw_present = actargs is not None and not (
+            isinstance(actargs, str) and not actargs.strip()
+        )
+        if act in self._SWIFTE_NO_ARG_ACTS:
+            if not raw_present or actargs is None:
+                return None
+            parsed = self._parse_sensitive_json_object(actargs)
+            if parsed:
+                raise ValueError(f"{act} 指令不接受 actargs 参数") from None
+            return None
+        if not raw_present or actargs is None:
+            raise ValueError(f"{act} 指令必须提供 actargs") from None
+        parsed = self._parse_sensitive_json_object(actargs)
+        if act == "GetUsers":
+            if "fromAID" not in parsed:
+                raise ValueError("GetUsers 必须提供 fromAID") from None
+            self._validate_int_range(parsed["fromAID"], "fromAID", 0)
+            if "maxcnt" in parsed and parsed["maxcnt"] is not None:
+                self._validate_int_range(parsed["maxcnt"], "maxcnt", 1, 7)
+            return parsed
+        if act == "AddUser":
+            if "userid" not in parsed:
+                raise ValueError("AddUser 必须提供 userid") from None
+            self._validate_int_range(parsed["userid"], "userid", 0, 0xFFFF)
+            has_raw = (
+                "userpwdRaw" in parsed and parsed["userpwdRaw"] is not None
+            )
+            has_pwd = "userpwd" in parsed and parsed["userpwd"] is not None
+            if not has_raw and not has_pwd:
+                raise ValueError(
+                    "AddUser 必须提供 userpwd 或 userpwdRaw"
+                ) from None
+            if has_raw:
+                parsed["userpwdRaw"] = self._validate_byte_list_secret(
+                    parsed["userpwdRaw"], "userpwdRaw"
+                )
+            if has_pwd and not has_raw:
+                self._validate_digits_secret(
+                    parsed["userpwd"], "userpwd", 4, 12
+                )
+            elif has_pwd and not isinstance(parsed["userpwd"], str):
+                raise ValueError("userpwd 必须为字符串") from None
+            if (
+                "userTimeLimitRaw" in parsed
+                and parsed["userTimeLimitRaw"] is not None
+            ):
+                parsed["userTimeLimitRaw"] = self._validate_byte_list_secret(
+                    parsed["userTimeLimitRaw"],
+                    "userTimeLimitRaw",
+                    exact_len=10,
+                )
+            if "update" in parsed and parsed["update"] is not None:
+                self._validate_int_range(parsed["update"], "update", 0, 1)
+            return parsed
+        if act in ("DelUser", "GetUser"):
+            if "userid" not in parsed:
+                raise ValueError(f"{act} 必须提供 userid") from None
+            self._validate_int_range(parsed["userid"], "userid", 0, 0xFFFF)
+            return parsed
+        if act == "SetMode":
+            if not parsed:
+                raise ValueError("SetMode 的 actargs 不能为空对象") from None
+            return parsed
+        # Oper
+        oper_type = parsed.get("operType")
+        if oper_type not in self._SWIFTE_ALLOWED_OPER_TYPES:
+            raise ValueError(
+                "operType 必须为 'Open'、'Close' 或 'KeepOpen'"
+            ) from None
+        return parsed
+
+    async def _async_control_door_lock_swifte(
+        self,
+        agt: str,
+        me: str,
+        act: str,
+        actargs: Mapping[str, Any] | str | None = None,
+    ) -> dict[str, Any] | str:
+        """CtlDoorLockSwifte（门锁分册 p14-23）：白名单控制 SWIFTE 门锁（不含固件升级）。"""
+        if act not in self._SWIFTE_ALLOWED_ACTS:
+            raise ValueError(
+                f"不允许的 CtlDoorLockSwifte 动作: {act!r}"
+            ) from None
+        self._real_gateway(agt)
+        self._validate_non_empty_str(me, "me")
+        parsed = self._validate_door_lock_swifte_actargs(act, actargs)
+        params: dict[str, Any] = {DEVICE_ID_KEY: me, "act": act}
+        if parsed is not None:
+            params["actargs"] = self._dump_json(parsed)
+        message = await self._request("CtlDoorLockSwifte", params)
+        if isinstance(message, Mapping):
+            return dict(message)
+        return str(message) if message is not None else ""
 
     # ------------------------------------------------------------------ 红外
 
