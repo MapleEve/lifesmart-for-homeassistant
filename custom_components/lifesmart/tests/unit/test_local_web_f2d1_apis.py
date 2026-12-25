@@ -1955,11 +1955,12 @@ class TestLocalWebF2d1CapabilitiesAndGuards:
 
     @pytest.mark.asyncio
     async def test_cloud_optarg_and_smart_credentials_fallback_cleanly(self, hass):
-        """云端不支持 EpRemove optarg 与 EpAddSmart user/pwd 时报 capability_unsupported。"""
+        """8888 不支持 EpRemove optarg、云端不支持 EpAddSmart user/pwd 时报 capability_unsupported。"""
         cloud = _make_cloud_client(hass)
+        tcp = LifeSmartTCPClient("192.0.2.1", 8888, "admin", "admin")
 
         with pytest.raises(HomeAssistantError) as exc1:
-            await cloud.async_remove_device("AGT1", "6df0", optarg={"cls": "ZG"})
+            await tcp.async_remove_device("AGT1", "6df0", optarg={"cls": "ZG"})
         assert exc1.value.translation_key == "capability_unsupported"
         assert exc1.value.translation_placeholders == {
             "capability": ClientCapability.REMOVE_DEVICE.value
