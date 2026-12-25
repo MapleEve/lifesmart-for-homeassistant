@@ -4,7 +4,7 @@
 """
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import timedelta
 
 import pytest
@@ -12,14 +12,16 @@ from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelEntityFeature,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.lifesmart.core.const import DOMAIN
+from custom_components.lifesmart.core.helpers import area_event_signal
 
 from .test_local_web import (  # noqa: F401  fake、add_entry 是夹具
     AUTH_OK,
@@ -191,6 +193,22 @@ def _intercept_post(fake, method: str, on_call):
         return response()
 
     fake.post = post
+
+
+@contextmanager
+def _watch_area_events(hass: HomeAssistant, entry_id: str):
+    """监听已派发给防区平台的安防事件，用于在途请求阻塞时确认事件已处理。"""
+    events: list[dict] = []
+
+    @callback
+    def on_event(data: dict) -> None:
+        events.append(data)
+
+    unsub = async_dispatcher_connect(hass, area_event_signal(entry_id), on_event)
+    try:
+        yield events
+    finally:
+        unsub()
 
 
 @pytest.mark.parametrize("service", ["alarm_disarm", "alarm_arm_home"])
@@ -708,3 +726,262 @@ async def test_external_sys_event_single_refetch_failure_is_unknown(
     await _until(lambda: _state(hass, area1_id) == "unknown")
     assert _attrs(hass, area1_id)["mode"] is None
     assert _state(hass, area2_id) == "triggered"
+
+
+async def test_in_flight_poll_after_external_disarm_keeps_always_alarm(
+    hass: HomeAssistant, fake, add_entry
+):
+    """在途 60 秒轮询返回旧 arm 不倒灌静默模式，窗口内永远告警保持触发。"""
+    reader = fake.queue(AUTH_OK)
+    fake.messages["DfGetAreas"] = [_area("arm")]
+    entry = await add_entry()
+    entity_id = _panel(hass)
+    assert _state(hass, entity_id) == "armed_away"
+
+    poll_started = asyncio.Event()
+    release_poll = asyncio.Event()
+    urgent_started = asyncio.Event()
+    release_urgent = asyncio.Event()
+    calls = 0
+
+    async def on_fetch(_body):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            poll_started.set()
+            await release_poll.wait()
+            fake.messages["DfGetAreas"] = [_area("arm")]
+        elif calls == 2:
+            urgent_started.set()
+            await release_urgent.wait()
+            fake.messages["DfGetAreas"] = [_area("disarm")]
+        else:
+            fake.messages["DfGetAreas"] = [_area("disarm")]
+
+    _intercept_post(fake, "DfGetAreas", on_fetch)
+    before = len(fake.bodies("DfGetAreas"))
+
+    with _watch_area_events(hass, entry.entry_id) as events:
+        try:
+            await _tick(hass, 1)
+            await asyncio.wait_for(poll_started.wait(), timeout=5)
+
+            reader.feed_data(_sys("disarm", "area1"))
+            await _until(lambda: len(events) == 1)
+
+            release_poll.set()
+            await asyncio.wait_for(urgent_started.wait(), timeout=5)
+
+            reader.feed_data(_alm("area1", me="84d3", cls="A"))
+            await _until(lambda: _state(hass, entity_id) == "triggered")
+            await _until(lambda: len(events) == 2)
+
+            release_urgent.set()
+            await _until(lambda: len(fake.bodies("DfGetAreas")) >= before + 3)
+        finally:
+            release_poll.set()
+            release_urgent.set()
+
+    await _poll(hass, fake, 2)
+    assert _state(hass, entity_id) == "triggered"
+    assert _attrs(hass, entity_id)["alarm_device"] == "84d3"
+    assert _attrs(hass, entity_id)["alarm_io"] == "A"
+
+
+async def test_in_flight_alarm_poll_after_external_disarm_does_not_revive_hold(
+    hass: HomeAssistant, fake, add_entry
+):
+    """仅轮询 mode=alarm 下外部 sys 撤防，在途旧 alarm 轮询不复活保持。"""
+    reader = fake.queue(AUTH_OK)
+    fake.messages["DfGetAreas"] = [_area("alarm")]
+    entry = await add_entry()
+    entity_id = _panel(hass)
+    assert _state(hass, entity_id) == "triggered"
+
+    poll_started = asyncio.Event()
+    release_poll = asyncio.Event()
+    calls = 0
+
+    async def on_fetch(_body):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            poll_started.set()
+            await release_poll.wait()
+            fake.codes["DfGetAreas"] = 0
+            fake.messages["DfGetAreas"] = [_area("alarm")]
+        else:
+            fake.codes["DfGetAreas"] = 10008
+
+    _intercept_post(fake, "DfGetAreas", on_fetch)
+    before = len(fake.bodies("DfGetAreas"))
+
+    with _watch_area_events(hass, entry.entry_id) as events:
+        try:
+            await _tick(hass, 1)
+            await asyncio.wait_for(poll_started.wait(), timeout=5)
+
+            reader.feed_data(_sys("disarm", "area1"))
+            await _until(lambda: len(events) == 1)
+
+            release_poll.set()
+            await _until(lambda: len(fake.bodies("DfGetAreas")) >= before + 2)
+        finally:
+            release_poll.set()
+
+    await _until(lambda: _state(hass, entity_id) == "unknown")
+    assert _attrs(hass, entity_id)["mode"] is None
+
+
+async def test_stale_command_refetch_after_external_disarm_keeps_unknown(
+    hass: HomeAssistant, fake, add_entry
+):
+    """HA 布防后在途重取晚于外部撤防失败返回，不把 unknown 翻回 armed_away。"""
+    reader = fake.queue(AUTH_OK)
+    fake.messages["DfGetAreas"] = [_area("disarm")]
+    entry = await add_entry()
+    entity_id = _panel(hass)
+    assert _state(hass, entity_id) == "disarmed"
+
+    cmd_fetch_started = asyncio.Event()
+    release_cmd_fetch = asyncio.Event()
+    calls = 0
+
+    async def on_fetch(_body):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            cmd_fetch_started.set()
+            await release_cmd_fetch.wait()
+            fake.codes["DfGetAreas"] = 0
+            fake.messages["DfGetAreas"] = [_area("arm")]
+        else:
+            fake.codes["DfGetAreas"] = 10008
+
+    _intercept_post(fake, "DfGetAreas", on_fetch)
+    cmd_task = None
+
+    with _watch_area_events(hass, entry.entry_id) as events:
+        try:
+            cmd_task = asyncio.create_task(_call(hass, "alarm_arm_away", entity_id))
+            await asyncio.wait_for(cmd_fetch_started.wait(), timeout=5)
+
+            reader.feed_data(_sys("disarm", "area1"))
+            await _until(lambda: len(events) == 1)
+            await _until(lambda: _state(hass, entity_id) == "unknown")
+            assert _attrs(hass, entity_id)["mode"] is None
+
+            release_cmd_fetch.set()
+            await cmd_task
+        finally:
+            release_cmd_fetch.set()
+            if cmd_task is not None and not cmd_task.done():
+                await asyncio.gather(cmd_task, return_exceptions=True)
+
+    assert _state(hass, entity_id) == "unknown"
+    assert _attrs(hass, entity_id)["mode"] is None
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"), [("disarm", "disarmed"), ("arm", "armed_away")]
+)
+async def test_removed_area_clears_latch_and_sources_on_reappear(
+    hass: HomeAssistant, fake, add_entry, mode, expected
+):
+    """防区锁存告警后从 DfGetAreas 消失，同 Id 重现不残留幽灵 triggered 与来源。"""
+    reader = fake.queue(AUTH_OK)
+    fake.messages["DfGetAreas"] = [_area(mode)]
+    await add_entry()
+    entity_id = _panel(hass)
+
+    count = len(fake.bodies("DfGetAreas"))
+    reader.feed_data(_alm("area1", me="84d3", cls="A"))
+    await _until(lambda: _state(hass, entity_id) == "triggered")
+    await _until(lambda: len(fake.bodies("DfGetAreas")) > count)
+    await hass.async_block_till_done(wait_background_tasks=False)
+    assert _attrs(hass, entity_id)["alarm_device"] == "84d3"
+    assert _attrs(hass, entity_id)["alarm_io"] == "A"
+
+    fake.messages["DfGetAreas"] = []
+    await _poll(hass, fake, 1)
+    await _until(lambda: _state(hass, entity_id) == "unavailable")
+
+    fake.messages["DfGetAreas"] = [_area(mode)]
+    await _poll(hass, fake, 2)
+    await _until(lambda: _state(hass, entity_id) != "unavailable")
+    assert _state(hass, entity_id) == expected
+    assert "alarm_device" not in _attrs(hass, entity_id)
+    assert "alarm_io" not in _attrs(hass, entity_id)
+
+
+async def test_removed_armed_area_reappears_disarmed_keeps_early_always_alarm(
+    hass: HomeAssistant, fake, add_entry
+):
+    """防区原为 arm，消失后同 Id 以 disarm 恢复且首次轮询前触发永远告警保持触发。"""
+    reader = fake.queue(AUTH_OK)
+    fake.messages["DfGetAreas"] = [_area("arm")]
+    await add_entry()
+    entity_id = _panel(hass)
+    assert _state(hass, entity_id) == "armed_away"
+
+    fake.messages["DfGetAreas"] = []
+    await _poll(hass, fake, 1)
+    await _until(lambda: _state(hass, entity_id) == "unavailable")
+
+    fake.messages["DfGetAreas"] = [_area("disarm")]
+    count = len(fake.bodies("DfGetAreas"))
+    reader.feed_data(_alm("area1", me="84d3", cls="A"))
+    await _until(lambda: len(fake.bodies("DfGetAreas")) > count)
+    await _until(lambda: _state(hass, entity_id) != "unavailable")
+
+    await _poll(hass, fake, 2)
+    assert _state(hass, entity_id) == "triggered"
+    assert _attrs(hass, entity_id)["alarm_device"] == "84d3"
+    assert _attrs(hass, entity_id)["alarm_io"] == "A"
+
+
+async def test_in_flight_empty_poll_keeps_new_area_early_alarm(
+    hass: HomeAssistant, fake, add_entry
+):
+    """旧空表轮询在途期间新建防区提前收到告警，旧空表返回不误清锁存。"""
+    reader = fake.queue(AUTH_OK)
+    fake.messages["DfGetAreas"] = [_area("disarm", "area1")]
+    entry = await add_entry()
+
+    poll_started = asyncio.Event()
+    release_poll = asyncio.Event()
+    calls = 0
+
+    async def on_fetch(_body):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            poll_started.set()
+            await release_poll.wait()
+            fake.messages["DfGetAreas"] = []
+        else:
+            fake.messages["DfGetAreas"] = [_area("disarm", "area2")]
+
+    _intercept_post(fake, "DfGetAreas", on_fetch)
+    before = len(fake.bodies("DfGetAreas"))
+
+    with _watch_area_events(hass, entry.entry_id) as events:
+        try:
+            await _tick(hass, 1)
+            await asyncio.wait_for(poll_started.wait(), timeout=5)
+
+            reader.feed_data(_alm("area2", me="9999", cls="M"))
+            await _until(lambda: len(events) == 1)
+
+            release_poll.set()
+            await _until(lambda: len(fake.bodies("DfGetAreas")) >= before + 2)
+        finally:
+            release_poll.set()
+
+    await _until(lambda: _panel(hass, "area2") is not None)
+    area2_id = _panel(hass, "area2")
+    await _until(lambda: hass.states.get(area2_id) is not None)
+    await _poll(hass, fake, 2)
+    assert _state(hass, area2_id) == "triggered"
+    assert _attrs(hass, area2_id)["alarm_device"] == "9999"
+    assert _attrs(hass, area2_id)["alarm_io"] == "M"
