@@ -888,17 +888,21 @@ class TestZigBeeCapabilitiesAndWhitelistGuards:
         assert not hasattr(local_web, "async_zigbee_ctl")
 
         checked_files = (
-            PACKAGE_ROOT / "core" / "client" / "openapi_client.py",
-            PACKAGE_ROOT / "core" / "client" / "local_web_client.py",
+            *sorted((PACKAGE_ROOT / "core" / "client").rglob("*.py")),
             PACKAGE_ROOT / "core" / "client_base.py",
+            PACKAGE_ROOT / "core" / "client_capabilities.py",
+            PACKAGE_ROOT / "core" / "client_device_commands.py",
+            PACKAGE_ROOT / "core" / "client_optional_capabilities.py",
             *sorted((PACKAGE_ROOT / "services").rglob("*.py")),
             PACKAGE_ROOT / "services.yaml",
         )
         for path in checked_files:
             content = path.read_text(encoding="utf-8")
+            # Python 标准库异常名 ConnectionResetError 含 Reset 子串，剔除后仍严格拦截 Reset
+            scan_content = content.replace("ConnectionResetError", "")
             for forbidden in FORBIDDEN_ZIGBEE_ACTS:
                 assert (
-                    forbidden not in content
+                    forbidden not in scan_content
                 ), f"禁止动作 {forbidden} 不得出现在 {path.name}"
 
 

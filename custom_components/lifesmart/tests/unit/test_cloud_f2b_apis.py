@@ -1437,15 +1437,22 @@ class TestF2bCapabilitiesAndGuards:
 
     def test_forbidden_section_7_2_apis_not_implemented(self):
         """report.md §7.2 明确不做的运维/危险及账号注册注销接口绝不出现。"""
+        local_web_path = PACKAGE_ROOT / "core" / "client" / "local_web_client.py"
         checked_files = (
-            PACKAGE_ROOT / "core" / "client" / "openapi_client.py",
+            *sorted((PACKAGE_ROOT / "core" / "client").rglob("*.py")),
             PACKAGE_ROOT / "core" / "client_base.py",
+            PACKAGE_ROOT / "core" / "client_capabilities.py",
+            PACKAGE_ROOT / "core" / "client_device_commands.py",
+            PACKAGE_ROOT / "core" / "client_optional_capabilities.py",
             *sorted((PACKAGE_ROOT / "services").rglob("*.py")),
             PACKAGE_ROOT / "services.yaml",
         )
         for path in checked_files:
             content = path.read_text(encoding="utf-8")
             for forbidden in FORBIDDEN_CLOUD_METHODS:
+                if forbidden == "EpConfigAgt" and path == local_web_path:
+                    # 本地 Web 推送开启 notifyTcpCfg 专属例外，由 F2d-1 AST 守卫锁定
+                    continue
                 assert (
                     forbidden not in content
                 ), f"禁止接口 {forbidden} 不得出现在 {path.name}"
