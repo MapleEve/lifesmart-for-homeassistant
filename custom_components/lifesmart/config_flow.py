@@ -82,6 +82,15 @@ def _drop_server_address(data: dict[str, Any]) -> None:
     data.pop(CONF_LIFESMART_SVRRGNID, None)
 
 
+def _default_title(data: dict[str, Any]) -> str:
+    """按连接类型生成条目的默认标题；没有类型键的是云端条目。"""
+    if data.get(CONF_TYPE) == config_entries.CONN_CLASS_LOCAL_PUSH:
+        return f"Local Hub ({data.get(CONF_HOST)})"
+    if data.get(CONF_TYPE) == CONN_TYPE_LOCAL_WEB:
+        return f"Local Web ({data.get(CONF_HOST)})"
+    return f"LifeSmart ({data.get(CONF_LIFESMART_USERID)})"
+
+
 async def validate_input(hass: HomeAssistant, data: dict[str, Any]):
     """
     验证用户输入允许我们连接到LifeSmart服务。
@@ -147,7 +156,7 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]):
             _LOGGER.warning("No devices found for this user.")
 
         return {
-            "title": f"LifeSmart ({data.get(CONF_LIFESMART_USERID)})",
+            "title": _default_title(data),
             "data": data,
         }
     except ConfigEntryAuthFailed:
@@ -262,15 +271,22 @@ def _async_update_and_reload(
     hass: HomeAssistant,
     entry: config_entries.ConfigEntry,
     data: dict[str, Any],
+    *,
+    retitle: bool = False,
 ) -> None:
     """保存已验证的条目数据并使其生效，只重载一次。
+
+    retitle 时，仍是默认值的标题随新数据更新，用户改过的不动。
 
     条目已加载且数据有变化时由更新监听器重载。未加载时没有监听器；数据没有变化时
     监听器不触发，但推送可能因凭据失效暂停。这两种情况在这里重载。
     监听器在更新时就开始重载并改变条目状态，所以先记下更新前的状态。
     """
     was_loaded = entry.state is config_entries.ConfigEntryState.LOADED
-    changed = hass.config_entries.async_update_entry(entry, data=data)
+    changes: dict[str, Any] = {"data": data}
+    if retitle and entry.title == _default_title(entry.data):
+        changes["title"] = _default_title(data)
+    changed = hass.config_entries.async_update_entry(entry, **changes)
     if not (changed and was_loaded):
         hass.config_entries.async_schedule_reload(entry.entry_id)
 
@@ -331,7 +347,9 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         typed = self._state.config_data.get(CONF_LIFESMART_USERID)
         if old and old not in (typed, data.get(CONF_LIFESMART_USERID)):
             return self.async_abort(reason="wrong_account")
-        _async_update_and_reload(self.hass, self._reconfigure_entry, data)
+        _async_update_and_reload(
+            self.hass, self._reconfigure_entry, data, retitle=True
+        )
         return self.async_abort(reason="reconfigure_successful")
 
     def _cloud_input(self) -> dict[str, Any]:
@@ -393,7 +411,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 old = self._registered_gateways()
                 if old and gateways and not old & gateways:
                     return self.async_abort(reason="wrong_gateway")
-                _async_update_and_reload(self.hass, entry, data)
+                _async_update_and_reload(self.hass, entry, data, retitle=True)
                 return self.async_abort(reason="reconfigure_successful")
 
         return self.async_show_form(
@@ -421,7 +439,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 if old and not old & gateways:
                     return self.async_abort(reason="wrong_gateway")
                 data[CONF_LOCAL_WEB_GATEWAYS] = sorted(gateways)
-                _async_update_and_reload(self.hass, entry, data)
+                _async_update_and_reload(self.hass, entry, data, retitle=True)
                 return self.async_abort(reason="reconfigure_successful")
             errors["base"] = error
 
@@ -476,13 +494,11 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 await validate_local_input(self.hass, user_input)
                 if entry:
                     return await self._async_finish_flow({"data": user_input})
-                return self.async_create_entry(
-                    title=f"Local Hub ({user_input[CONF_HOST]})",
-                    data={
-                        **user_input,
-                        CONF_TYPE: config_entries.CONN_CLASS_LOCAL_PUSH,
-                    },
-                )
+                data = {
+                    **user_input,
+                    CONF_TYPE: config_entries.CONN_CLASS_LOCAL_PUSH,
+                }
+                return self.async_create_entry(title=_default_title(data), data=data)
             except (asyncio.TimeoutError, ConnectionRefusedError, ConfigEntryNotReady):
                 errors["base"] = "cannot_connect"
             except ConfigEntryAuthFailed:
@@ -586,14 +602,12 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
         await self.async_set_unique_id(f"{CONN_TYPE_LOCAL_WEB}_{gateways[0]}")
         self._abort_if_unique_id_configured()
-        return self.async_create_entry(
-            title=f"Local Web ({user_input[CONF_HOST]})",
-            data={
-                **user_input,
-                CONF_TYPE: CONN_TYPE_LOCAL_WEB,
-                CONF_LOCAL_WEB_GATEWAYS: gateways,
-            },
-        )
+        data = {
+            **user_input,
+            CONF_TYPE: CONN_TYPE_LOCAL_WEB,
+            CONF_LOCAL_WEB_GATEWAYS: gateways,
+        }
+        return self.async_create_entry(title=_default_title(data), data=data)
 
     async def async_step_local_web_reauth(
         self, user_input: dict[str, Any] | None = None
@@ -627,10 +641,16 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             # 使用状态管理器的统一状态管理
             entry = self._reauth_entry or self._reconfigure_entry
             base_config = entry.data.copy() if entry else {}
+            errors = {}
 
             if user_input is not None:
                 # 使用状态管理器更新配置，会自动验证
-                self._state.update_config(base_config, user_input)
+                try:
+                    self._state.update_config(base_config, user_input)
+                except vol.Invalid:
+                    errors["base"] = "invalid_auth"
+
+            if user_input is not None and not errors:
                 # 重新认证或重新配置时换了区域或账号，原账号的服务地址不再适用
                 if any(
                     self._state.config_data.get(key) != base_config.get(key)
@@ -683,10 +703,6 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     ),
                 }
             )
-            return self.async_show_form(step_id="cloud", data_schema=cloud_schema)
-        except vol.Invalid:
-            # 验证错误，显示错误信息并重新显示表单
-            errors = {"base": "invalid_auth"}
             return self.async_show_form(
                 step_id="cloud", data_schema=cloud_schema, errors=errors
             )

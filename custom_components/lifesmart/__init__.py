@@ -102,8 +102,9 @@ async def async_remove_config_entry_device(
 ) -> bool:
     """设备页的"删除"：返回 True 时由 HA 移除设备和它的实体。
 
-    遥控器连同它的选项配置一起删除。普通设备只有不在当前设备表里才能删，否则
-    重载后又会出现。网关下还有设备、或仍连着时不能删。
+    遥控器连同它的选项配置一起删除。其他设备在设备表为空时不能删；被选项排除的
+    可以删。普通设备只有不在当前设备表里才能删，否则重载后又会出现。网关下还有
+    设备、或仍连着时不能删。
     """
     identifier = next(
         (item for item in device_entry.identifiers if item[0] == DOMAIN), None
@@ -119,10 +120,17 @@ async def async_remove_config_entry_device(
     if config_entry.state is not ConfigEntryState.LOADED:
         return False
     hub = config_entry.runtime_data
+    # 云端偶发空表或网关临时离线时，不能据此认定设备已经不在
+    if not hub.get_devices():
+        return False
     if len(identifier) > 2:
-        return hub.get_device(identifier[1], identifier[2]) is None
+        agt, me = identifier[1], identifier[2]
+        return hub.should_filter_device(me, agt) or hub.get_device(agt, me) is None
 
     hub_id = identifier[1]
+    # 网关本身没有设备 ID，只按排除网关判断
+    if hub.should_filter_device("", hub_id):
+        return True
     registry = dr.async_get(hass)
     if any(d.get(HUB_ID_KEY) == hub_id for d in hub.get_devices()) or any(
         device.via_device_id == device_entry.id

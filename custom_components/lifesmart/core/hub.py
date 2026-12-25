@@ -600,7 +600,7 @@ class LifeSmartHub:
         return {
             (d.get(HUB_ID_KEY), d.get(DEVICE_ID_KEY), d.get(DEVICE_TYPE_KEY))
             for d in self.devices
-            if not self._should_filter_device(d.get(DEVICE_ID_KEY), d.get(HUB_ID_KEY))
+            if not self.should_filter_device(d.get(DEVICE_ID_KEY), d.get(HUB_ID_KEY))
         }
 
     @callback
@@ -936,7 +936,7 @@ class LifeSmartHub:
         idx = data.get(SUBDEVICE_INDEX_KEY)
         sub_device_key = "" if idx is None else str(idx).strip()
 
-        if self._should_filter_device(device_id, hub_id):
+        if self.should_filter_device(device_id, hub_id):
             return
 
         # 非 IO 事件：AI、上下线、增删等
@@ -1016,7 +1016,7 @@ class LifeSmartHub:
             self._event_refresh_wanted = False
             await self._async_periodic_refresh()
 
-    def _should_filter_device(self, device_id: str, hub_id: str) -> bool:
+    def should_filter_device(self, device_id: str, hub_id: str) -> bool:
         """检查设备是否应被过滤。
 
         Args:
