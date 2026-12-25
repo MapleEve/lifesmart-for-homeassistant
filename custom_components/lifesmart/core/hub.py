@@ -1079,7 +1079,7 @@ class LifeSmartHub:
 
     def device_available(self, agt: str, me: str) -> bool:
         """子设备实体是否可用；设备表没有 stat 时按在线。"""
-        if not self.gateway_available(agt):
+        if not self.available or agt in self._offline_hubs:
             return False
         device = self.get_device(agt, me)
         return device is not None and device.get(_STAT_KEY) != 0
