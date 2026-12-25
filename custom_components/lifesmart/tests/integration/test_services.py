@@ -45,6 +45,7 @@ from custom_components.lifesmart.core.exceptions import (
     LifeSmartAuthError,
 )
 from custom_components.lifesmart.core.helpers import generate_unique_id
+from custom_components.lifesmart.services import _coerce_int_or_hex
 from ..utils.helpers import (
     attach_hub,
     create_mock_hub,
@@ -997,6 +998,91 @@ class TestAgtServiceSchema:
             )
 
         mock_client.async_send_ir_key.assert_not_called()
+
+    async def test_whitespace_only_ai_and_scene_fields_normalized(
+        self, hass: HomeAssistant, loaded_entry, mock_client
+    ):
+        """纯空白的 ai/agt/id 视同未给：单独传被拒，配对传另一字段时不透传空白。"""
+        with pytest.raises(vol.Invalid, match="one of ai, idx must be non-empty"):
+            await hass.services.async_call(
+                DOMAIN,
+                "send_ir_keys",
+                {**_ir_keys_data(loaded_entry.entry_id), "ai": "   "},
+                blocking=True,
+            )
+        mock_client.async_send_ir_key.assert_not_called()
+
+        await hass.services.async_call(
+            DOMAIN,
+            "send_ir_keys",
+            {**_ir_keys_data(loaded_entry.entry_id), "ai": "   ", "idx": "x"},
+            blocking=True,
+        )
+        mock_client.async_send_ir_key.assert_called_once_with(
+            "test_hub",
+            "test_device",
+            "tv",
+            "samsung",
+            ["power", "volume_up"],
+            "",
+            "x",
+        )
+
+        with pytest.raises(vol.Invalid, match="one of ai, idx must be non-empty"):
+            await hass.services.async_call(
+                DOMAIN,
+                "send_ackeys",
+                {**_ackeys_data(loaded_entry.entry_id), "ai": "   "},
+                blocking=True,
+            )
+        mock_client.async_ir_control.assert_not_called()
+
+        await hass.services.async_call(
+            DOMAIN,
+            "send_ackeys",
+            {**_ackeys_data(loaded_entry.entry_id), "ai": "   ", "idx": "x"},
+            blocking=True,
+        )
+        ac_options = mock_client.async_ir_control.call_args.args[1]
+        assert "ai" not in ac_options
+        assert ac_options["idx"] == "x"
+
+        with pytest.raises(vol.Invalid, match="one of agt must be non-empty"):
+            await hass.services.async_call(
+                DOMAIN,
+                "trigger_scene",
+                _scene_data(loaded_entry.entry_id, agt="   "),
+                blocking=True,
+            )
+
+        with pytest.raises(vol.Invalid, match="one of name, id must be non-empty"):
+            await hass.services.async_call(
+                DOMAIN,
+                "trigger_scene",
+                {
+                    ATTR_CONFIG_ENTRY_ID: loaded_entry.entry_id,
+                    HUB_ID_KEY: "test_hub",
+                    "id": "   ",
+                },
+                blocking=True,
+            )
+
+        await hass.services.async_call(
+            DOMAIN,
+            "trigger_scene",
+            {
+                ATTR_CONFIG_ENTRY_ID: loaded_entry.entry_id,
+                HUB_ID_KEY: "test_hub",
+                "id": "   ",
+                "name": "Home",
+            },
+            blocking=True,
+        )
+        mock_client.async_resolve_scene_id.assert_not_awaited()
+        mock_client.async_get_scene_id.assert_awaited_once_with("test_hub", "Home")
+        mock_client.async_set_scene.assert_awaited_once_with(
+            "test_hub", "id_by_name"
+        )
 
     async def test_ackeys_key_and_keys_alias_send_same_options(
         self, hass: HomeAssistant, loaded_entry, mock_client
@@ -1952,6 +2038,51 @@ class TestF2bCloudServices:
             ),
             ("rename_ir_remote", {HUB_ID_KEY: "AGT1", "id": "AI_1"}),
             (
+                "rename_ir_remote",
+                {HUB_ID_KEY: "AGT1", "id": "AI_1", "name": "   "},
+            ),
+            (
+                "rename_ir_remote",
+                {
+                    HUB_ID_KEY: "AGT1",
+                    "id": "AI_1",
+                    "name": "   ",
+                    "ext_loc": "   ",
+                },
+            ),
+            (
+                "rename_ir_remote",
+                {HUB_ID_KEY: "AGT1", "id": "AI_1", "ext_loc": "not-json"},
+            ),
+            (
+                "rename_ir_remote",
+                {HUB_ID_KEY: "AGT1", "id": "AI_1", "ext_loc": "[1, 2]"},
+            ),
+            (
+                "add_ir_remote",
+                {
+                    HUB_ID_KEY: "AGT1",
+                    DEVICE_ID_KEY: "2718",
+                    "category": "tv",
+                    "brand": "tcl",
+                    "idx": "005.irxs",
+                    "name": "TV",
+                    "ext_loc": "not-json",
+                },
+            ),
+            (
+                "add_ir_remote",
+                {
+                    HUB_ID_KEY: "AGT1",
+                    DEVICE_ID_KEY: "2718",
+                    "category": "tv",
+                    "brand": "tcl",
+                    "idx": "005.irxs",
+                    "name": "TV",
+                    "ext_loc": "[1, 2]",
+                },
+            ),
+            (
                 "send_multi_ir_keys",
                 {
                     HUB_ID_KEY: "AGT1",
@@ -1977,14 +2108,44 @@ class TestF2bCloudServices:
                     "name": "Cam",
                 },
             ),
+            (
+                "add_idev",
+                {
+                    HUB_ID_KEY: "AGT1",
+                    "uuid": "u1",
+                    "dev_type": "cam",
+                    "host": "192.168.1.2",
+                    "port": 2.5,
+                    "name": "Cam",
+                },
+            ),
+            (
+                "add_idev",
+                {
+                    HUB_ID_KEY: "AGT1",
+                    "uuid": "u1",
+                    "dev_type": "cam",
+                    "host": "192.168.1.2",
+                    "port": True,
+                    "name": "Cam",
+                },
+            ),
         ],
         ids=[
             "empty_io_items",
             "bad_speed",
             "bad_cmdargs_json",
             "rename_missing_name_and_ext_loc",
+            "rename_blank_name_only",
+            "rename_blank_name_and_ext_loc",
+            "rename_invalid_ext_loc_json",
+            "rename_non_object_ext_loc_json",
+            "add_ir_remote_invalid_ext_loc_json",
+            "add_ir_remote_non_object_ext_loc_json",
             "multi_ir_ac_missing_state_fields",
             "add_idev_invalid_port",
+            "add_idev_non_integer_float_port",
+            "add_idev_bool_port",
         ],
     )
     async def test_f2b_schema_rejects_invalid_inputs(
@@ -2001,3 +2162,184 @@ class TestF2bCloudServices:
                 is SupportsResponse.ONLY,
             )
         client._post_and_parse.assert_not_awaited()
+
+    async def test_rename_ir_remote_omits_empty_name_or_ext_loc_from_params(
+        self, hass: HomeAssistant, cloud_entry, client
+    ):
+        """rename_ir_remote 空串/纯空白字段不写入 SetRemoteName 出站 params。"""
+        await hass.services.async_call(
+            DOMAIN,
+            "rename_ir_remote",
+            {
+                ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                HUB_ID_KEY: "AGT1",
+                "id": "AI_IR_1",
+                "name": "",
+                "ext_loc": {"key": "LS", "location": "HangZhou"},
+            },
+            blocking=True,
+        )
+        sent_ext_only = client._post_and_parse.await_args.args[1]
+        assert sent_ext_only["method"] == "SetRemoteName"
+        assert sent_ext_only["params"] == {
+            "agt": "AGT1",
+            "id": "AI_IR_1",
+            "ext_loc": '{"key":"LS","location":"HangZhou"}',
+        }
+        assert "name" not in sent_ext_only["params"]
+
+        await hass.services.async_call(
+            DOMAIN,
+            "rename_ir_remote",
+            {
+                ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                HUB_ID_KEY: "AGT1",
+                "id": "AI_IR_1",
+                "name": "LivingTV",
+                "ext_loc": "",
+            },
+            blocking=True,
+        )
+        sent_name_only = client._post_and_parse.await_args.args[1]
+        assert sent_name_only["method"] == "SetRemoteName"
+        assert sent_name_only["params"] == {
+            "agt": "AGT1",
+            "id": "AI_IR_1",
+            "name": "LivingTV",
+        }
+        assert "ext_loc" not in sent_name_only["params"]
+
+    async def test_add_ir_remote_ext_loc_normalization_and_serialization(
+        self, hass: HomeAssistant, cloud_entry, client
+    ):
+        """add_ir_remote 空串 ext_loc 不下发，dict 与合法 JSON 字符串正常序列化。"""
+        client._post_and_parse.return_value = {"code": 0, "message": "AI_IR_2718_1"}
+        base_data = {
+            ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+            HUB_ID_KEY: "AGT1",
+            DEVICE_ID_KEY: "2718",
+            "category": "tv",
+            "brand": "tcl",
+            "idx": "005.irxs",
+            "name": "TV",
+        }
+
+        await hass.services.async_call(
+            DOMAIN,
+            "add_ir_remote",
+            {**base_data, "ext_loc": ""},
+            blocking=True,
+            return_response=True,
+        )
+        sent_empty = client._post_and_parse.await_args.args[1]
+        assert sent_empty["method"] == "AddRemote"
+        assert "ext_loc" not in sent_empty["params"]
+
+        ext_json = '{"key":"LS","location":"HangZhou"}'
+        await hass.services.async_call(
+            DOMAIN,
+            "add_ir_remote",
+            {**base_data, "ext_loc": ext_json},
+            blocking=True,
+            return_response=True,
+        )
+        sent_str = client._post_and_parse.await_args.args[1]
+        assert sent_str["params"]["ext_loc"] == ext_json
+
+        await hass.services.async_call(
+            DOMAIN,
+            "add_ir_remote",
+            {**base_data, "ext_loc": {"key": "LS", "location": "HangZhou"}},
+            blocking=True,
+            return_response=True,
+        )
+        sent_dict = client._post_and_parse.await_args.args[1]
+        assert sent_dict["params"]["ext_loc"] == ext_json
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [(443.0, 443), (2.0, 2), (129.0, 129), (0.0, 0)],
+    )
+    def test_coerce_int_or_hex_accepts_whole_floats(self, raw, expected):
+        """_coerce_int_or_hex 接受整值 float 并转为 int。"""
+        coerced = _coerce_int_or_hex(raw)
+        assert coerced == expected
+        assert type(coerced) is int
+
+    @pytest.mark.parametrize(
+        "bad_value",
+        [2.5, float("inf"), float("-inf"), float("nan"), True, False],
+    )
+    def test_coerce_int_or_hex_rejects_non_integer_floats_and_bools(self, bad_value):
+        """_coerce_int_or_hex 拒绝非整浮点、inf/nan 与 bool。"""
+        with pytest.raises(vol.Invalid):
+            _coerce_int_or_hex(bad_value)
+
+    async def test_f2b_services_coerce_whole_float_fields_to_int(
+        self, hass: HomeAssistant, cloud_entry, client
+    ):
+        """HA input_number/模板输出的整值 float（443.0/2.0/129.0）在服务入参中转为 int。"""
+        client._post_and_parse.return_value = {"code": 0, "message": "2d3b"}
+        await hass.services.async_call(
+            DOMAIN,
+            "add_idev",
+            {
+                ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                HUB_ID_KEY: "AGT1",
+                "uuid": "u1",
+                "dev_type": "iControl:iCamera2",
+                "host": "192.168.1.222",
+                "port": 443.0,
+                "name": "Cam",
+            },
+            blocking=True,
+            return_response=True,
+        )
+        add_idev_params = client._post_and_parse.await_args.args[1]["params"]
+        assert add_idev_params["port"] == 443
+        assert type(add_idev_params["port"]) is int
+
+        client._post_and_parse.return_value = {
+            "code": 0,
+            "message": {"name": "TV", "keys": ["POWER"]},
+        }
+        await hass.services.async_call(
+            DOMAIN,
+            "get_ir_remote",
+            {
+                ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                HUB_ID_KEY: "AGT1",
+                "ai": "AI_IR_1",
+                "need_keys": 2.0,
+            },
+            blocking=True,
+            return_response=True,
+        )
+        get_remote_params = client._post_and_parse.await_args.args[1]["params"]
+        assert get_remote_params["needKeys"] == 2
+        assert type(get_remote_params["needKeys"]) is int
+
+        client._post_and_parse.return_value = {
+            "code": 0,
+            "message": {"failedIoItems": []},
+        }
+        await hass.services.async_call(
+            DOMAIN,
+            "batch_set",
+            {
+                ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                HUB_ID_KEY: "AGT1",
+                "io_items": [
+                    {"me": "2f14", "idx": "L1", "type": 129.0, "val": 1}
+                ],
+                "speed": 2.0,
+            },
+            blocking=True,
+            return_response=True,
+        )
+        batch_params = client._post_and_parse.await_args.args[1]["params"]
+        assert batch_params["speed"] == 2
+        assert type(batch_params["speed"]) is int
+        io_items = json.loads(batch_params["ioItems"])
+        assert io_items == [{"me": "2f14", "idx": "L1", "type": 129, "val": 1}]
+        assert type(io_items[0]["type"]) is int
