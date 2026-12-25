@@ -2365,7 +2365,9 @@ class TestF2c2ZigBeeServices:
     @pytest.fixture
     def cloud_client(self, hass: HomeAssistant):
         client = LifeSmartOpenAPIClient(hass, "cn2", "app", "apptok", "usertok", "uid")
-        client._post_and_parse = AsyncMock(return_value={"code": 0, "message": "success"})
+        client._post_and_parse = AsyncMock(
+            return_value={"code": 0, "message": "success"}
+        )
         return client
 
     @pytest.fixture
@@ -2387,7 +2389,11 @@ class TestF2c2ZigBeeServices:
         self, hass: HomeAssistant, cloud_entry, cloud_client
     ):
         """云端条目调通 4 个 ZigBeeCtl 服务与 remove_device/add_device ZigBee optarg。"""
-        lock_reply = {"cmd": 6, "data_len": 9, "data": [5, 0, 1, 0, 4, 255, 255, 255, 255]}
+        lock_reply = {
+            "cmd": 6,
+            "data_len": 9,
+            "data": [5, 0, 1, 0, 4, 255, 255, 255, 255],
+        }
         cloud_client._post_and_parse.return_value = {"code": 0, "message": lock_reply}
         resp = await hass.services.async_call(
             DOMAIN,
@@ -2500,6 +2506,48 @@ class TestF2c2ZigBeeServices:
         )
         rm_blank = cloud_client._post_and_parse.await_args.args[1]
         assert rm_blank["params"] == {"agt": "AGT1", "me": "6df0"}
+
+        # zigbee_door_lock_command 接受显式 command_data=None 并归一化为 []
+        cloud_client._post_and_parse.return_value = {"code": 0, "message": lock_reply}
+        resp_none = await hass.services.async_call(
+            DOMAIN,
+            "zigbee_door_lock_command",
+            {
+                ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                HUB_ID_KEY: "AGT1",
+                "idx": 0,
+                "zcl": "0x0fa0",
+                "endpoint": 1,
+                "command": "0x6071",
+                "command_data": None,
+            },
+            blocking=True,
+            return_response=True,
+        )
+        assert resp_none == lock_reply
+        none_sent = cloud_client._post_and_parse.await_args.args[1]
+        assert json.loads(none_sent["params"]["actargs"]) == {
+            "idx": 0,
+            "zcl": 4000,
+            "endpoint": 1,
+            "command": 24689,
+            "command_data": [],
+        }
+
+        # idx 上界 65535 (0xFFFF) 合法
+        cloud_client._post_and_parse.return_value = {"code": 0, "message": "success"}
+        await hass.services.async_call(
+            DOMAIN,
+            "zigbee_refresh_node_info",
+            {
+                ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                HUB_ID_KEY: "AGT1",
+                "idx": 65535,
+            },
+            blocking=True,
+        )
+        max_idx_sent = cloud_client._post_and_parse.await_args.args[1]
+        assert max_idx_sent["params"]["actargs"] == '{"idx":65535}'
 
     async def test_local_web_zigbee_services_and_set_command_unsupported(
         self, hass: HomeAssistant, local_web_entry, local_web_client
@@ -2652,8 +2700,20 @@ class TestF2c2ZigBeeServices:
                     "command_data": [],
                 },
             ),
+            (
+                "zigbee_set_command",
+                {
+                    HUB_ID_KEY: "AGT1",
+                    DEVICE_ID_KEY: "59ff",
+                    "zcl": "0xef00",
+                    "endpoint": 1,
+                    "command_data": None,
+                },
+            ),
             ("zigbee_refresh_node_info", {HUB_ID_KEY: "AGT1"}),
             ("zigbee_refresh_node_info", {HUB_ID_KEY: "AGT1", "idx": -1}),
+            ("zigbee_refresh_node_info", {HUB_ID_KEY: "AGT1", "idx": 65536}),
+            ("zigbee_refresh_node_info", {HUB_ID_KEY: "AGT1", "idx": 70000}),
             (
                 "remove_device",
                 {
@@ -2667,8 +2727,11 @@ class TestF2c2ZigBeeServices:
             "door_lock_missing_target",
             "door_lock_bad_command_data_no_echo",
             "set_command_empty_data",
+            "set_command_none_data",
             "refresh_missing_target",
             "refresh_negative_idx",
+            "refresh_idx_65536_overflow",
+            "refresh_idx_70000_overflow",
             "remove_device_bad_optarg",
         ],
     )

@@ -1601,8 +1601,8 @@ class LifeSmartClientBase(ABC):
         if normalized_me is not None:
             return {lifesmart_const.DEVICE_ID_KEY: normalized_me}
         if idx is not None:
-            if type(idx) is not int or idx < 0:
-                raise ValueError("idx 必须为非负整数")
+            if type(idx) is not int or not 0 <= idx <= 0xFFFF:
+                raise ValueError("idx 必须为 0-65535 范围内的整数")
             return {"idx": idx}
         raise ValueError("me 和 idx 参数必须提供其中一个")
 

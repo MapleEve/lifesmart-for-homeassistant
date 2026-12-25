@@ -67,7 +67,7 @@ _KEY_RE = re.compile(
     r"(?<![A-Za-z0-9_])(?<![A-Za-z0-9_]-)([A-Za-z0-9_]++(?:-[A-Za-z0-9_]++)*+)"
     r"[\\\"')\]]*+\s*+(?:->|<-|=>|[:=：])\s*+"
 )
-_OPEN_QUOTE_RE = re.compile(r"(\\*+)([\"'])")
+_OPEN_QUOTE_RE = re.compile(r"[bB]?(\\*+)([\"'])")
 _CLOSE_QUOTE_RES = {quote: re.compile(rf"(?<!\\)(\\*+){quote}") for quote in "\"'"}
 _ASCII_WORD_RE = re.compile(r"[A-Za-z0-9_]")
 _VALUE_FOLLOW_RE = re.compile(r"\s*+(?:[,}\])]|$)")
@@ -133,6 +133,10 @@ def _value_span(text: str, pos: int) -> tuple[int, int]:
     end = pos
     if text.startswith(("{", "[", "("), pos):
         end = _bracketed_end(text, pos)
+        if _VALUE_FOLLOW_RE.match(text, end):
+            return pos, end
+    elif text.startswith("bytearray(", pos):
+        end = _bracketed_end(text, pos + len("bytearray"))
         if _VALUE_FOLLOW_RE.match(text, end):
             return pos, end
     match = _NEXT_KEY_RE.search(text, end)

@@ -401,6 +401,35 @@ def test_structured_args_are_redacted_on_a_copy(probe):
         # 自由文本；无引号密码可含空格与逗号
         ("password: FAKE one, two", f"password: {REDACTED}"),
         ("usertoken -> FAKE", f"usertoken -> {REDACTED}"),
+        # 原生 bytes / bytearray 字面量含 ,5: 或 = 时不得提前截断
+        (
+            "{'command_data': b'),5:7391', 'code': 0}",
+            f"{{'command_data': b'{REDACTED}', 'code': 0}}",
+        ),
+        (
+            'pin: B"a=1,5:7391", code: 0',
+            f'pin: B"{REDACTED}", code: 0',
+        ),
+        (
+            "command_data=b'a=1,5:7391'&code=0",
+            f"command_data=b'{REDACTED}'&code=0",
+        ),
+        (
+            "{'command_data': bytearray(b'),5:7391'), 'code': 0}",
+            f"{{'command_data': {REDACTED}, 'code': 0}}",
+        ),
+        (
+            "pin=bytearray(b'a=1,5:7391')&code=0",
+            f"pin={REDACTED}&code=0",
+        ),
+        (
+            '{"command_data": bytearray(b"a=1,5:7391"), "code": 0}',
+            f'{{"command_data": {REDACTED}, "code": 0}}',
+        ),
+        (
+            "command_data: bytearray(b'),5:7391",
+            f"command_data: {REDACTED}",
+        ),
     ],
 )
 def test_text_forms_are_redacted(text, expected):

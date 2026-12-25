@@ -418,13 +418,13 @@ GET_AC_REMOTE_STATE_SCHEMA = vol.Schema(
 
 
 def _optional_zigbee_idx(value: Any) -> int | None:
-    """可选 ZigBee 节点 idx：None/空串归一化为 None，其余为非负整数。"""
+    """可选 ZigBee 节点 idx：None/空串归一化为 None，其余为 0-65535 整数。"""
     normalized = _blank_str_to_none(value)
     if normalized is None:
         return None
     parsed = _coerce_int_or_hex(normalized)
-    if parsed < 0:
-        raise vol.Invalid("idx must be >= 0")
+    if not 0 <= parsed <= 0xFFFF:
+        raise vol.Invalid("idx must be between 0 and 65535")
     return parsed
 
 
@@ -464,6 +464,12 @@ def _validate_zigbee_bytes(*, allow_empty: bool) -> Callable[[Any], list[int]]:
     """校验 ZigBee 字节数组（列表或 JSON 数组字符串）；错误绝不回显原始值。"""
 
     def validate(value: Any) -> list[int]:
+        if value is None:
+            if allow_empty:
+                return []
+            raise vol.Invalid(
+                "command_data must be a list of byte integers (0-255)"
+            )
         items = value
         if isinstance(value, str):
             text = value.strip()
