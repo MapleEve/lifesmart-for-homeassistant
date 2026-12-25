@@ -22,10 +22,17 @@ from homeassistant.core import (
     SupportsResponse,
     callback,
 )
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv, service
 
+from .core.client_base import ClientCapability
 from .core.command_dispatch import async_run_command, async_run_query
-from .core.const import DEVICE_ID_KEY, DOMAIN, HUB_ID_KEY
+from .core.const import (
+    DEVICE_ID_KEY,
+    DOMAIN,
+    HUB_ID_KEY,
+    IR_CODE_TYPE_STANDARD,
+)
 
 
 def _is_non_empty(value: Any) -> bool:
@@ -33,6 +40,11 @@ def _is_non_empty(value: Any) -> bool:
     if isinstance(value, str):
         return bool(value.strip())
     return bool(value)
+
+
+def _is_non_empty_str(value: Any) -> bool:
+    """严格判断是否为非空字符串（拒绝 int/bool/非字符串与纯空白）。"""
+    return isinstance(value, str) and bool(value.strip())
 
 
 def _blank_str_to_none(value: Any) -> Any:
@@ -290,6 +302,8 @@ ADD_SMART_DEVICE_SCHEMA = vol.Schema(
         vol.Required("lsid"): _NON_EMPTY_STRING,
         vol.Required("ip"): _NON_EMPTY_STRING,
         vol.Required("name"): _NON_EMPTY_STRING,
+        vol.Optional("user"): cv.string,
+        vol.Optional("pwd"): cv.string,
     }
 )
 
@@ -347,13 +361,13 @@ RENAME_IR_REMOTE_SCHEMA = vol.All(
 
 _MULTI_IR_BASE_ITEM_FIELDS = {
     vol.Required("category"): _NON_EMPTY_STRING,
-    vol.Required("brand"): _NON_EMPTY_STRING,
     vol.Required("ai"): _NON_EMPTY_STRING,
     vol.Optional("delay"): _validate_non_negative_number,
 }
 _MULTI_IR_AC_ITEM_SCHEMA = vol.Schema(
     {
         **_MULTI_IR_BASE_ITEM_FIELDS,
+        vol.Required("brand"): _NON_EMPTY_STRING,
         vol.Required("key"): _NON_EMPTY_STRING,
         vol.Optional("keyDetail"): cv.string,
         vol.Required("power"): _coerce_int_or_hex,
@@ -366,6 +380,7 @@ _MULTI_IR_AC_ITEM_SCHEMA = vol.Schema(
 _MULTI_IR_NORMAL_ITEM_SCHEMA = vol.Schema(
     {
         **_MULTI_IR_BASE_ITEM_FIELDS,
+        vol.Optional("brand"): _NON_EMPTY_STRING,
         vol.Required("keys"): vol.All(
             cv.ensure_list,
             vol.Length(min=1),
@@ -410,6 +425,337 @@ GET_AC_REMOTE_STATE_SCHEMA = vol.Schema(
     {
         **_STRICT_HUB_FIELDS,
         vol.Required("ai"): _NON_EMPTY_STRING,
+    }
+)
+
+# --- Local Web Core / AI / Fav / Spot ---
+
+
+def _require_any_provided(*keys: str) -> Callable[[dict], dict]:
+    """校验 keys 中至少一个取值不为 None（允许 0 与空列表）。"""
+
+    def validate(data: dict) -> dict:
+        if not any(data.get(key) is not None for key in keys):
+            raise vol.Invalid(f"at least one of {', '.join(keys)} must be provided")
+        return data
+
+    return validate
+
+
+def _validate_dd_idx(value: Any) -> int | str:
+    """校验 EpGetDD 的可选 idx：接受整数、整值浮点、整数字符串或非空 IO 名称。"""
+    if isinstance(value, bool):
+        raise vol.Invalid("expected int or string idx, not bool")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if value.is_integer():
+            return int(value)
+        raise vol.Invalid(f"expected integer idx: {value!r}")
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            raise vol.Invalid("idx must be non-empty")
+        try:
+            return int(text, 0)
+        except ValueError:
+            return text
+    raise vol.Invalid(f"invalid idx: {value!r}")
+
+
+def _validate_non_empty_json_object(value: Any) -> dict[str, Any] | str:
+    """接受非空字典或解码为非空对象的合法 JSON 字符串。"""
+    validated = _validate_json_object(value)
+    parsed = json.loads(validated) if isinstance(validated, str) else validated
+    if not parsed:
+        raise vol.Invalid("JSON object must not be empty")
+    return validated
+
+
+def _validate_optional_non_empty_json_object(
+    value: Any,
+) -> dict[str, Any] | str | None:
+    """可选 JSON 对象：None、空白、空字典 {} 与空对象串 '{}' 归一化为 None。"""
+    normalized = _validate_optional_json_object(value)
+    if normalized is None:
+        return None
+    if isinstance(normalized, dict):
+        return normalized if normalized else None
+    parsed = json.loads(normalized)
+    return normalized if parsed else None
+
+
+def _validate_optional_ext_loc(value: Any) -> dict[str, Any] | str | None:
+    """接受字典或非空字符串（含 JSON 串），None/空白/{}/'{}' 归一化为 None。"""
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        return value if value else None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            return value
+        if isinstance(parsed, dict) and not parsed:
+            return None
+        return value
+    raise vol.Invalid("expected mapping or string")
+
+
+def _validate_optional_json_array_of_objects(
+    value: Any,
+) -> list[dict[str, Any]] | str | None:
+    """接受字典列表或合法 JSON 对象数组字符串，None/空白归一化为 None。"""
+    normalized = _blank_str_to_none(value)
+    if normalized is None:
+        return None
+    if isinstance(normalized, list):
+        if not all(isinstance(item, dict) for item in normalized):
+            raise vol.Invalid("every item must be a mapping")
+        return normalized
+    if isinstance(normalized, str):
+        try:
+            parsed = json.loads(normalized)
+        except json.JSONDecodeError as err:
+            raise vol.Invalid(f"invalid JSON array: {err}") from err
+        if not isinstance(parsed, list) or not all(
+            isinstance(item, dict) for item in parsed
+        ):
+            raise vol.Invalid("JSON string must decode to an array of objects")
+        return normalized
+    raise vol.Invalid("expected list of mappings or JSON array string")
+
+
+def _validate_control_ai_payload(value: Any) -> dict[str, Any] | str:
+    """校验 ControlAI 的 control 对象，要求含非空 command 字段。"""
+    validated = _validate_json_object(value)
+    parsed = json.loads(validated) if isinstance(validated, str) else validated
+    command = parsed.get("command")
+    if not isinstance(command, str) or not command.strip():
+        raise vol.Invalid("control must contain a non-empty 'command' string")
+    return validated
+
+
+def _validate_send_codes_keys(value: Any) -> list[dict[str, Any]]:
+    """校验 SendCodes 的 keys 数组，接受 param 包装格式或直接键码字典。"""
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError as err:
+            raise vol.Invalid(f"invalid JSON array: {err}") from err
+        raw_items = parsed
+    else:
+        raw_items = value
+    if not isinstance(raw_items, list) or not raw_items:
+        raise vol.Invalid("keys must be a non-empty list of IR code mappings")
+    normalized: list[dict[str, Any]] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            raise vol.Invalid("each IR code item must be a mapping")
+        if "param" in item:
+            param = item["param"]
+            if not isinstance(param, dict) or not _is_non_empty_str(
+                param.get("data")
+            ):
+                raise vol.Invalid(
+                    "each param entry must contain non-empty string 'data'"
+                )
+            param_copy = dict(param)
+            param_copy.setdefault("type", IR_CODE_TYPE_STANDARD)
+            normalized.append({**dict(item), "param": param_copy})
+        elif _is_non_empty_str(item.get("data")):
+            param_copy = dict(item)
+            param_copy.setdefault("type", IR_CODE_TYPE_STANDARD)
+            normalized.append({"param": param_copy})
+        else:
+            raise vol.Invalid(
+                "each IR code item must contain 'param' or non-empty string 'data'"
+            )
+    return normalized
+
+
+def _validate_custom_remote_keys(value: Any) -> dict[str, Any]:
+    """校验 AddCustomRemote 的 keys 键码映射。"""
+    validated = _validate_json_object(value)
+    parsed = json.loads(validated) if isinstance(validated, str) else validated
+    if not parsed:
+        raise vol.Invalid("keys must be a non-empty mapping")
+    for key_name, code_cfg in parsed.items():
+        if not isinstance(key_name, str) or not key_name.strip():
+            raise vol.Invalid("key name must be a non-empty string")
+        if not isinstance(code_cfg, dict) or not _is_non_empty_str(
+            code_cfg.get("data")
+        ):
+            raise vol.Invalid(
+                f"IR code entry for {key_name!r} must be a mapping with "
+                "non-empty string 'data'"
+            )
+    return parsed
+
+
+def _validate_remote_codes_map(value: Any) -> dict[str, Any] | str:
+    """校验 SetRemoteCodes 的 codes 映射（允许 'NULL' 删除或键码对象）。"""
+    validated = _validate_json_object(value)
+    parsed = json.loads(validated) if isinstance(validated, str) else validated
+    if not parsed:
+        raise vol.Invalid("codes must be a non-empty mapping")
+    for key_name, code_cfg in parsed.items():
+        if not isinstance(key_name, str) or not key_name.strip():
+            raise vol.Invalid("key name must be a non-empty string")
+        if code_cfg == "NULL":
+            continue
+        if not isinstance(code_cfg, dict) or not _is_non_empty_str(
+            code_cfg.get("data")
+        ):
+            raise vol.Invalid(
+                f"codes entry for {key_name!r} must be 'NULL' or a mapping with "
+                "non-empty string 'data'"
+            )
+    return validated
+
+
+GET_DEVICE_SCHEMA = vol.Schema(_STRICT_DEVICE_FIELDS)
+
+GET_DEVICE_DD_SCHEMA = vol.Schema(
+    {
+        **_STRICT_DEVICE_FIELDS,
+        vol.Optional("idx"): _validate_dd_idx,
+    }
+)
+
+GET_ALL_AIS_SCHEMA = vol.Schema(_STRICT_HUB_FIELDS)
+
+GET_AI_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        vol.Required("id"): _NON_EMPTY_STRING,
+        vol.Optional("lang"): _optional_non_empty_str,
+    }
+)
+
+CREATE_AI_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        vol.Required("ai"): _validate_non_empty_json_object,
+    }
+)
+
+MODIFY_AI_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            **_STRICT_HUB_FIELDS,
+            vol.Required("id"): _NON_EMPTY_STRING,
+            vol.Optional("name"): _optional_non_empty_str,
+            vol.Optional("ext_loc"): _validate_optional_ext_loc,
+            vol.Optional("config"): _validate_optional_non_empty_json_object,
+        }
+    ),
+    _require_any_provided("name", "ext_loc", "config"),
+)
+
+DELETE_AI_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        vol.Required("id"): _NON_EMPTY_STRING,
+    }
+)
+
+CONTROL_AI_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        vol.Required("id"): _NON_EMPTY_STRING,
+        vol.Required("control"): _validate_control_ai_payload,
+        vol.Optional("non_resp", default=False): cv.boolean,
+    }
+)
+
+GET_ALL_FAVORITES_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        vol.Optional("degree", default=2): vol.All(
+            _coerce_int_or_hex, vol.In((1, 2))
+        ),
+    }
+)
+
+GET_FAVORITE_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        vol.Required("fav_id"): _NON_EMPTY_STRING,
+    }
+)
+
+CREATE_FAVORITE_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        vol.Required("name"): _NON_EMPTY_STRING,
+        vol.Optional("loc"): _optional_non_empty_str,
+        vol.Optional("index"): _coerce_int_or_hex,
+        vol.Optional("items"): _validate_optional_json_array_of_objects,
+    }
+)
+
+MODIFY_FAVORITE_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            **_STRICT_HUB_FIELDS,
+            vol.Required("fav_id"): _NON_EMPTY_STRING,
+            vol.Optional("name"): _optional_non_empty_str,
+            vol.Optional("loc"): _optional_non_empty_str,
+            vol.Optional("index"): _coerce_int_or_hex,
+            vol.Optional("items"): _validate_optional_json_array_of_objects,
+        }
+    ),
+    _require_any_provided("name", "loc", "index", "items"),
+)
+
+DELETE_FAVORITE_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        vol.Required("fav_id"): _NON_EMPTY_STRING,
+    }
+)
+
+GET_CUSTOM_IR_KEYS_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        vol.Required("ai"): _NON_EMPTY_STRING,
+    }
+)
+
+GET_IR_REMOTE_FEATURE_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        vol.Required("category"): _NON_EMPTY_STRING,
+        vol.Required("ai"): _NON_EMPTY_STRING,
+    }
+)
+
+SEND_IR_CODES_SCHEMA = vol.Schema(
+    {
+        **_STRICT_DEVICE_FIELDS,
+        vol.Required("keys"): _validate_send_codes_keys,
+    }
+)
+
+LEARN_IR_CODE_SCHEMA = vol.Schema(_STRICT_DEVICE_FIELDS)
+
+ADD_CUSTOM_IR_REMOTE_SCHEMA = vol.Schema(
+    {
+        **_STRICT_DEVICE_FIELDS,
+        vol.Required("name"): _NON_EMPTY_STRING,
+        vol.Required("keys"): _validate_custom_remote_keys,
+    }
+)
+
+SET_IR_REMOTE_CODES_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        vol.Required("ai"): _NON_EMPTY_STRING,
+        vol.Required("codes"): _validate_remote_codes_map,
     }
 )
 
@@ -717,6 +1063,133 @@ def async_setup_services(hass: HomeAssistant) -> None:
         _async_zigbee_refresh_node_info,
         schema=ZIGBEE_REFRESH_NODE_INFO_SCHEMA,
     )
+    # --- Local Web Core / AI / Fav / Spot ---
+    hass.services.async_register(
+        DOMAIN,
+        "get_device",
+        _async_get_device,
+        schema=GET_DEVICE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "get_device_dd",
+        _async_get_device_dd,
+        schema=GET_DEVICE_DD_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "get_all_ais",
+        _async_get_all_ais,
+        schema=GET_ALL_AIS_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "get_ai",
+        _async_get_ai,
+        schema=GET_AI_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "create_ai",
+        _async_create_ai,
+        schema=CREATE_AI_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "modify_ai",
+        _async_modify_ai,
+        schema=MODIFY_AI_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "delete_ai",
+        _async_delete_ai,
+        schema=DELETE_AI_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "control_ai",
+        _async_control_ai,
+        schema=CONTROL_AI_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "get_all_favorites",
+        _async_get_all_favorites,
+        schema=GET_ALL_FAVORITES_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "get_favorite",
+        _async_get_favorite,
+        schema=GET_FAVORITE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "create_favorite",
+        _async_create_favorite,
+        schema=CREATE_FAVORITE_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "modify_favorite",
+        _async_modify_favorite,
+        schema=MODIFY_FAVORITE_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "delete_favorite",
+        _async_delete_favorite,
+        schema=DELETE_FAVORITE_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "get_custom_ir_keys",
+        _async_get_custom_ir_keys,
+        schema=GET_CUSTOM_IR_KEYS_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "get_ir_remote_feature",
+        _async_get_ir_remote_feature,
+        schema=GET_IR_REMOTE_FEATURE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "send_ir_codes",
+        _async_send_ir_codes,
+        schema=SEND_IR_CODES_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "learn_ir_code",
+        _async_learn_ir_code,
+        schema=LEARN_IR_CODE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "add_custom_ir_remote",
+        _async_add_custom_ir_remote,
+        schema=ADD_CUSTOM_IR_REMOTE_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "set_ir_remote_codes",
+        _async_set_ir_remote_codes,
+        schema=SET_IR_REMOTE_CODES_SCHEMA,
+    )
 
 
 async def _async_send_ir_keys(call: ServiceCall) -> None:
@@ -976,6 +1449,18 @@ async def _async_add_smart_device(call: ServiceCall) -> ServiceResponse:
     entry = service.async_get_config_entry(
         call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
     )
+    raw_user = data.get("user")
+    raw_pwd = data.get("pwd")
+    has_user = isinstance(raw_user, str) and bool(raw_user.strip())
+    has_pwd = isinstance(raw_pwd, str) and bool(raw_pwd.strip())
+    if not has_user and not has_pwd:
+        norm_user = None
+        norm_pwd = None
+    else:
+        norm_user = raw_user if has_user else None
+        norm_pwd = (
+            raw_pwd if (has_pwd or (has_user and raw_pwd is not None)) else None
+        )
     result = await async_run_query(
         call.hass,
         entry,
@@ -984,6 +1469,8 @@ async def _async_add_smart_device(call: ServiceCall) -> ServiceResponse:
             data["lsid"],
             data["ip"],
             data["name"],
+            user=norm_user,
+            pwd=norm_pwd,
         ),
     )
     return {"me": result}
@@ -1089,10 +1576,21 @@ async def _async_send_multi_ir_keys(call: ServiceCall) -> None:
     entry = service.async_get_config_entry(
         call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
     )
+    client = entry.runtime_data.get_client()
+    if (
+        client.supports(ClientCapability.SEND_REMOTES_KEYS)
+        and getattr(client, "_send_remotes_keys_requires_brand", True)
+        and any(
+            not _is_non_empty_str(item.get("brand")) for item in data["keys"]
+        )
+    ):
+        raise ServiceValidationError(
+            "Cloud SendRemotesKeys requires a non-empty 'brand' in every item"
+        )
     await async_run_command(
         call.hass,
         entry,
-        entry.runtime_data.get_client().async_send_remotes_keys(
+        client.async_send_remotes_keys(
             data[HUB_ID_KEY], data[DEVICE_ID_KEY], data["keys"]
         ),
     )
@@ -1203,5 +1701,332 @@ async def _async_zigbee_refresh_node_info(call: ServiceCall) -> None:
             data[HUB_ID_KEY],
             me=_blank_str_to_none(data.get(DEVICE_ID_KEY)),
             idx=data.get("idx"),
+        ),
+    )
+
+
+# --- Local Web Core / AI / Fav / Spot ---
+
+
+async def _async_get_device(call: ServiceCall) -> ServiceResponse:
+    """获取指定子设备信息。(API: EpGet)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_get_device(
+            data[HUB_ID_KEY], data[DEVICE_ID_KEY]
+        ),
+    )
+    return result if isinstance(result, dict) else {"result": result}
+
+
+async def _async_get_device_dd(call: ServiceCall) -> ServiceResponse:
+    """从指定子设备自身直接获取 IO 状态。(API: EpGetDD)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_get_device_dd(
+            data[HUB_ID_KEY], data[DEVICE_ID_KEY], data.get("idx")
+        ),
+    )
+    return {"ios": result}
+
+
+async def _async_get_all_ais(call: ServiceCall) -> ServiceResponse:
+    """获取智慧中心上所有 AI 配置列表。(API: GetAllAIs)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_get_all_ais(data[HUB_ID_KEY]),
+    )
+    return {"ais": result}
+
+
+async def _async_get_ai(call: ServiceCall) -> ServiceResponse:
+    """获取指定 AI 的详细配置。(API: GetAI)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_get_ai(
+            data[HUB_ID_KEY],
+            data["id"],
+            lang=_blank_str_to_none(data.get("lang")),
+        ),
+    )
+    return result if isinstance(result, dict) else {"result": result}
+
+
+async def _async_create_ai(call: ServiceCall) -> ServiceResponse:
+    """在智慧中心上创建 AI 实例。(API: CreateAI)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_create_ai(
+            data[HUB_ID_KEY], data["ai"]
+        ),
+    )
+    return result if isinstance(result, dict) else {"result": result}
+
+
+async def _async_modify_ai(call: ServiceCall) -> None:
+    """修改指定 AI 的名称、扩展属性或配置。(API: ModifyAI)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    await async_run_command(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_modify_ai(
+            data[HUB_ID_KEY],
+            data["id"],
+            name=_blank_str_to_none(data.get("name")),
+            ext_loc=_blank_str_to_none(data.get("ext_loc")),
+            config=_blank_str_to_none(data.get("config")),
+        ),
+    )
+
+
+async def _async_delete_ai(call: ServiceCall) -> None:
+    """删除指定 AI 实例。(API: DeleteAI)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    await async_run_command(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_delete_ai(
+            data[HUB_ID_KEY], data["id"]
+        ),
+    )
+
+
+async def _async_control_ai(call: ServiceCall) -> None:
+    """向指定 AI 发送控制指令。(API: ControlAI)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    await async_run_command(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_control_ai(
+            data[HUB_ID_KEY],
+            data["id"],
+            data["control"],
+            non_resp=data["non_resp"],
+        ),
+    )
+
+
+async def _async_get_all_favorites(call: ServiceCall) -> ServiceResponse:
+    """获取所有 Favorite 区域组配置。(API: FavGetAll)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_get_all_favorites(
+            data[HUB_ID_KEY], data["degree"]
+        ),
+    )
+    return result if isinstance(result, dict) else {"result": result}
+
+
+async def _async_get_favorite(call: ServiceCall) -> ServiceResponse:
+    """获取单个 Favorite 区域组配置。(API: FavGetOne)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_get_favorite(
+            data[HUB_ID_KEY], data["fav_id"]
+        ),
+    )
+    return result if isinstance(result, dict) else {"result": result}
+
+
+async def _async_create_favorite(call: ServiceCall) -> ServiceResponse:
+    """创建新的 Favorite 区域组。(API: FavAddOne)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_create_favorite(
+            data[HUB_ID_KEY],
+            data["name"],
+            loc=_blank_str_to_none(data.get("loc")),
+            index=data.get("index"),
+            items=_blank_str_to_none(data.get("items")),
+        ),
+    )
+    return result if isinstance(result, dict) else {"result": result}
+
+
+async def _async_modify_favorite(call: ServiceCall) -> None:
+    """修改已存在 Favorite 区域组配置。(API: FavSetOne)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    await async_run_command(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_modify_favorite(
+            data[HUB_ID_KEY],
+            data["fav_id"],
+            name=_blank_str_to_none(data.get("name")),
+            loc=_blank_str_to_none(data.get("loc")),
+            index=data.get("index"),
+            items=_blank_str_to_none(data.get("items")),
+        ),
+    )
+
+
+async def _async_delete_favorite(call: ServiceCall) -> None:
+    """删除已存在 Favorite 区域组。(API: FavRemoveOne)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    await async_run_command(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_delete_favorite(
+            data[HUB_ID_KEY], data["fav_id"]
+        ),
+    )
+
+
+async def _async_get_custom_ir_keys(call: ServiceCall) -> ServiceResponse:
+    """获取超级碗自定义遥控器按键列表。(API: GetCustomKeys)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_get_custom_ir_keys(
+            data[HUB_ID_KEY], data["ai"]
+        ),
+    )
+    return {"keys": result}
+
+
+async def _async_get_ir_remote_feature(call: ServiceCall) -> ServiceResponse:
+    """获取超级碗已创建遥控器特性。(API: GetRemoteFeature)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_get_ir_remote_feature(
+            data[HUB_ID_KEY], data["category"], data["ai"]
+        ),
+    )
+    return result if isinstance(result, dict) else {"result": result}
+
+
+async def _async_send_ir_codes(call: ServiceCall) -> None:
+    """通过超级碗直接发射原始红外码。(API: SendCodes)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    compact_keys = json.dumps(
+        data["keys"], separators=(",", ":"), ensure_ascii=False
+    )
+    await async_run_command(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_send_ir_code(
+            data[DEVICE_ID_KEY],
+            {
+                HUB_ID_KEY: data[HUB_ID_KEY],
+                DEVICE_ID_KEY: data[DEVICE_ID_KEY],
+                "keys": compact_keys,
+            },
+        ),
+    )
+
+
+async def _async_learn_ir_code(call: ServiceCall) -> ServiceResponse:
+    """通过超级碗学习一条红外键码。(API: LearnCode)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_learn_ir_code(
+            data[HUB_ID_KEY], data[DEVICE_ID_KEY]
+        ),
+    )
+    return result if isinstance(result, dict) else {"result": result}
+
+
+async def _async_add_custom_ir_remote(call: ServiceCall) -> ServiceResponse:
+    """在超级碗上创建自定义红外遥控器。(API: AddCustomRemote)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_add_custom_ir_remote(
+            data[HUB_ID_KEY],
+            data[DEVICE_ID_KEY],
+            data["name"],
+            data["keys"],
+        ),
+    )
+    return {"ai": result}
+
+
+async def _async_set_ir_remote_codes(call: ServiceCall) -> None:
+    """新增、修改或删除超级碗遥控器键红外码。(API: SetRemoteCodes)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    await async_run_command(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_set_ir_remote_codes(
+            data[HUB_ID_KEY], data["ai"], data["codes"]
         ),
     )

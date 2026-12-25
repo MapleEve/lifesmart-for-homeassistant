@@ -802,9 +802,9 @@ class TestZigBeeCapabilitiesAndWhitelistGuards:
         for cap in LOCAL_ZIGBEE_CAPABILITIES:
             assert local_web.supports(cap), f"本地 Web 应支持 {cap}"
         assert not local_web.supports(ClientCapability.ZIGBEE_SET_COMMAND)
-        # 并行隔离：本批不在本地 Web 实现 EpAdd / EpRemove（留给 F2d-1）
-        assert not local_web.supports(ClientCapability.ADD_DEVICE)
-        assert not local_web.supports(ClientCapability.REMOVE_DEVICE)
+        # F2d-1 已接通本地 Web 的 EpAdd / EpRemove（含 ZigBee optarg）
+        assert local_web.supports(ClientCapability.ADD_DEVICE)
+        assert local_web.supports(ClientCapability.REMOVE_DEVICE)
 
     @pytest.mark.asyncio
     async def test_tcp_client_raises_capability_unsupported_for_all_zigbee_ops(self):

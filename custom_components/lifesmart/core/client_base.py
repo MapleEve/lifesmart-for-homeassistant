@@ -150,6 +150,7 @@ LifeSmart 客户端抽象基类模块 (Abstract Base Class Module)
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from enum import StrEnum
+import inspect
 from typing import Any
 
 from homeassistant.components.climate import HVACMode
@@ -283,6 +284,25 @@ class ClientCapability(StrEnum):
     ZIGBEE_SET_COMMAND = "zigbee_set_command"
     ZIGBEE_CANCEL_COMMAND = "zigbee_cancel_command"
     ZIGBEE_REFRESH_NODE_INFO = "zigbee_refresh_node_info"
+    # --- Local Web Core / AI / Fav / Spot ---
+    GET_DEVICE = "get_device"
+    GET_DEVICE_DD = "get_device_dd"
+    GET_ALL_AIS = "get_all_ais"
+    GET_AI = "get_ai"
+    CREATE_AI = "create_ai"
+    MODIFY_AI = "modify_ai"
+    DELETE_AI = "delete_ai"
+    CONTROL_AI = "control_ai"
+    GET_ALL_FAVORITES = "get_all_favorites"
+    GET_FAVORITE = "get_favorite"
+    CREATE_FAVORITE = "create_favorite"
+    MODIFY_FAVORITE = "modify_favorite"
+    DELETE_FAVORITE = "delete_favorite"
+    GET_CUSTOM_IR_KEYS = "get_custom_ir_keys"
+    GET_IR_REMOTE_FEATURE = "get_ir_remote_feature"
+    LEARN_IR_CODE = "learn_ir_code"
+    ADD_CUSTOM_IR_REMOTE = "add_custom_ir_remote"
+    SET_IR_REMOTE_CODES = "set_ir_remote_codes"
 
 
 class _SentUnconfirmed(int):
@@ -431,6 +451,8 @@ class LifeSmartClientBase(ABC):
     def foreign_devices(self, gateway: str) -> dict[str, dict[str, Any]]:
         """设备表里属于其他网关、因此没有计入本机的设备：{设备号: 设备}。"""
         return {}
+
+    _send_remotes_keys_requires_brand: bool = True
 
     def supports(self, capability: ClientCapability) -> bool:
         """本通道是否实现了某项可选能力。"""
@@ -838,8 +860,14 @@ class LifeSmartClientBase(ABC):
         """通过场景控制红外设备的公共接口"""
         return await self._async_ir_control(device_id, options)
 
-    async def async_send_ir_code(self, device_id: str, ir_data: list | bytes) -> int:
+    async def async_send_ir_code(
+        self, device_id: str, ir_data: list | bytes | Mapping[str, Any] | str
+    ) -> int:
         """发送原始红外码的公共接口"""
+        if isinstance(ir_data, Mapping) and not self.supports(
+            ClientCapability.IR_REMOTE_LIST
+        ):
+            raise self._unsupported(ClientCapability.SEND_IR_CODE)
         return await self._async_send_ir_code(device_id, ir_data)
 
     async def async_ir_raw_control(self, device_id: str, raw_data: str) -> int:
@@ -877,7 +905,10 @@ class LifeSmartClientBase(ABC):
         """从指定智慧中心删除子设备。(API: EpRemove)"""
         if optarg is None:
             return await self._async_remove_device(agt, me)
-        return await self._async_remove_device(agt, me, optarg)
+        sig = inspect.signature(self._async_remove_device)
+        if "optarg" not in sig.parameters:
+            raise self._unsupported(ClientCapability.REMOVE_DEVICE)
+        return await self._async_remove_device(agt, me, optarg=optarg)
 
     async def async_search_smart(
         self, agt: str, mode: str = "notexist"
@@ -886,10 +917,30 @@ class LifeSmartClientBase(ABC):
         return await self._async_search_smart(agt, mode)
 
     async def async_add_smart(
-        self, agt: str, lsid: str, ip: str, name: str
+        self,
+        agt: str,
+        lsid: str,
+        ip: str,
+        name: str,
+        *,
+        user: str | None = None,
+        pwd: str | None = None,
     ) -> str:
         """将附近智慧设备添加到智慧中心。(API: EpAddSmart)"""
-        return await self._async_add_smart(agt, lsid, ip, name)
+        has_user = isinstance(user, str) and bool(user.strip())
+        has_pwd = isinstance(pwd, str) and bool(pwd.strip())
+        if not has_user and not has_pwd:
+            return await self._async_add_smart(agt, lsid, ip, name)
+        sig = inspect.signature(self._async_add_smart)
+        if "user" not in sig.parameters or "pwd" not in sig.parameters:
+            raise self._unsupported(ClientCapability.ADD_SMART)
+        effective_user = user if has_user else None
+        effective_pwd = (
+            pwd if (has_pwd or (has_user and pwd is not None)) else None
+        )
+        return await self._async_add_smart(
+            agt, lsid, ip, name, user=effective_user, pwd=effective_pwd
+        )
 
     async def async_search_idev(
         self, agt: str, mode: str = "notexist"
@@ -999,6 +1050,15 @@ class LifeSmartClientBase(ABC):
         keys: Sequence[Mapping[str, Any]],
     ) -> int:
         """一次下发多个遥控器的多按键指令。(API: SendRemotesKeys)"""
+        if not self.supports(ClientCapability.SEND_REMOTES_KEYS):
+            raise self._unsupported(ClientCapability.SEND_REMOTES_KEYS)
+        if self._send_remotes_keys_requires_brand:
+            for item in keys:
+                brand = item.get("brand") if isinstance(item, Mapping) else None
+                if not isinstance(brand, str) or not brand.strip():
+                    raise ValueError(
+                        "SendRemotesKeys 云端通道要求每项必须包含非空 brand 字段"
+                    )
         return await self._async_send_remotes_keys(agt, me, keys)
 
     async def async_get_ir_remote(
@@ -1068,6 +1128,142 @@ class LifeSmartClientBase(ABC):
     ) -> int:
         """刷新 ZigBee 设备簇属性。(API: ZigBeeCtl.RefreshNodeInfo)"""
         return await self._async_zigbee_refresh_node_info(agt, me=me, idx=idx)
+
+    # --- Local Web Core / AI / Fav / Spot ---
+
+    async def async_get_device(self, agt: str, me: str) -> dict[str, Any]:
+        """获取指定子设备信息。(API: EpGet)"""
+        return await self._async_get_device(agt, me)
+
+    async def async_get_device_dd(
+        self, agt: str, me: str, idx: int | str | None = None
+    ) -> list[dict[str, Any]]:
+        """从指定子设备自身直接获取 IO 状态。(API: EpGetDD)"""
+        return await self._async_get_device_dd(agt, me, idx)
+
+    async def async_get_all_ais(self, agt: str) -> list[dict[str, Any]]:
+        """获取智慧中心上所有 AI 配置列表。(API: GetAllAIs)"""
+        return await self._async_get_all_ais(agt)
+
+    async def async_get_ai(
+        self, agt: str, ai_id: str, *, lang: str | None = None
+    ) -> dict[str, Any]:
+        """获取指定 AI 的详细配置。(API: GetAI)"""
+        return await self._async_get_ai(agt, ai_id, lang=lang)
+
+    async def async_create_ai(
+        self, agt: str, ai: Mapping[str, Any] | str
+    ) -> dict[str, Any]:
+        """在智慧中心上创建 AI 实例。(API: CreateAI)"""
+        return await self._async_create_ai(agt, ai)
+
+    async def async_modify_ai(
+        self,
+        agt: str,
+        ai_id: str,
+        *,
+        name: str | None = None,
+        ext_loc: Mapping[str, Any] | str | None = None,
+        config: Mapping[str, Any] | str | None = None,
+    ) -> int:
+        """修改指定 AI 的名称、扩展属性或配置。(API: ModifyAI)"""
+        return await self._async_modify_ai(
+            agt, ai_id, name=name, ext_loc=ext_loc, config=config
+        )
+
+    async def async_delete_ai(self, agt: str, ai_id: str) -> int:
+        """删除指定 AI 实例。(API: DeleteAI)"""
+        return await self._async_delete_ai(agt, ai_id)
+
+    async def async_control_ai(
+        self,
+        agt: str,
+        ai_id: str,
+        control: Mapping[str, Any] | str,
+        *,
+        non_resp: bool = False,
+    ) -> int:
+        """向指定 AI 发送控制指令。(API: ControlAI)"""
+        return await self._async_control_ai(
+            agt, ai_id, control, non_resp=non_resp
+        )
+
+    async def async_get_all_favorites(
+        self, agt: str, degree: int = 2
+    ) -> dict[str, Any]:
+        """获取所有 Favorite 区域组配置。(API: FavGetAll)"""
+        return await self._async_get_all_favorites(agt, degree)
+
+    async def async_get_favorite(
+        self, agt: str, fav_id: str
+    ) -> dict[str, Any]:
+        """获取单个 Favorite 区域组配置。(API: FavGetOne)"""
+        return await self._async_get_favorite(agt, fav_id)
+
+    async def async_create_favorite(
+        self,
+        agt: str,
+        name: str,
+        *,
+        loc: str | None = None,
+        index: int | None = None,
+        items: Sequence[Mapping[str, Any]] | str | None = None,
+    ) -> dict[str, Any]:
+        """创建新的 Favorite 区域组。(API: FavAddOne)"""
+        return await self._async_create_favorite(
+            agt, name, loc=loc, index=index, items=items
+        )
+
+    async def async_modify_favorite(
+        self,
+        agt: str,
+        fav_id: str,
+        *,
+        name: str | None = None,
+        loc: str | None = None,
+        index: int | None = None,
+        items: Sequence[Mapping[str, Any]] | str | None = None,
+    ) -> int:
+        """修改已存在 Favorite 区域组配置。(API: FavSetOne)"""
+        return await self._async_modify_favorite(
+            agt, fav_id, name=name, loc=loc, index=index, items=items
+        )
+
+    async def async_delete_favorite(self, agt: str, fav_id: str) -> int:
+        """删除已存在 Favorite 区域组。(API: FavRemoveOne)"""
+        return await self._async_delete_favorite(agt, fav_id)
+
+    async def async_get_custom_ir_keys(
+        self, agt: str, ai: str
+    ) -> dict[str, str]:
+        """获取超级碗自定义遥控器按键列表。(API: GetCustomKeys)"""
+        return await self._async_get_custom_ir_keys(agt, ai)
+
+    async def async_get_ir_remote_feature(
+        self, agt: str, category: str, ai: str
+    ) -> dict[str, Any]:
+        """获取超级碗已创建遥控器特性。(API: GetRemoteFeature)"""
+        return await self._async_get_ir_remote_feature(agt, category, ai)
+
+    async def async_learn_ir_code(self, agt: str, me: str) -> dict[str, Any]:
+        """通过超级碗学习一条红外键码。(API: LearnCode)"""
+        return await self._async_learn_ir_code(agt, me)
+
+    async def async_add_custom_ir_remote(
+        self,
+        agt: str,
+        me: str,
+        name: str,
+        keys: Mapping[str, Any] | str,
+    ) -> str:
+        """在超级碗上创建自定义红外遥控器。(API: AddCustomRemote)"""
+        return await self._async_add_custom_ir_remote(agt, me, name, keys)
+
+    async def async_set_ir_remote_codes(
+        self, agt: str, ai: str, codes: Mapping[str, Any] | str
+    ) -> int:
+        """新增、修改或删除超级碗遥控器键红外码。(API: SetRemoteCodes)"""
+        return await self._async_set_ir_remote_codes(agt, ai, codes)
 
     # ==========================================================================
     # 受保护的抽象方法 (Protected Abstract Methods)
@@ -1380,7 +1576,9 @@ class LifeSmartClientBase(ABC):
         """[抽象方法] 通过场景控制红外设备。"""
         pass
 
-    async def _async_send_ir_code(self, device_id: str, ir_data: list | bytes) -> int:
+    async def _async_send_ir_code(
+        self, device_id: str, ir_data: list | bytes | Mapping[str, Any] | str
+    ) -> int:
         """[可选能力] 发送原始红外码。"""
         raise self._unsupported(ClientCapability.SEND_IR_CODE)
 
@@ -1437,7 +1635,14 @@ class LifeSmartClientBase(ABC):
         raise self._unsupported(ClientCapability.SEARCH_SMART)
 
     async def _async_add_smart(
-        self, agt: str, lsid: str, ip: str, name: str
+        self,
+        agt: str,
+        lsid: str,
+        ip: str,
+        name: str,
+        *,
+        user: str | None = None,
+        pwd: str | None = None,
     ) -> str:
         """[可选能力] 添加搜索到的智慧设备。"""
         raise self._unsupported(ClientCapability.ADD_SMART)
@@ -1630,6 +1835,134 @@ class LifeSmartClientBase(ABC):
                 raise ValueError("command_data 必须为 0-255 字节整数列表")
             result.append(item)
         return result
+
+    # --- Local Web Core / AI / Fav / Spot ---
+
+    async def _async_get_device(self, agt: str, me: str) -> dict[str, Any]:
+        """[可选能力] 获取指定子设备信息。"""
+        raise self._unsupported(ClientCapability.GET_DEVICE)
+
+    async def _async_get_device_dd(
+        self, agt: str, me: str, idx: int | str | None = None
+    ) -> list[dict[str, Any]]:
+        """[可选能力] 从指定子设备自身直接获取 IO 状态。"""
+        raise self._unsupported(ClientCapability.GET_DEVICE_DD)
+
+    async def _async_get_all_ais(self, agt: str) -> list[dict[str, Any]]:
+        """[可选能力] 获取智慧中心上所有 AI 配置列表。"""
+        raise self._unsupported(ClientCapability.GET_ALL_AIS)
+
+    async def _async_get_ai(
+        self, agt: str, ai_id: str, *, lang: str | None = None
+    ) -> dict[str, Any]:
+        """[可选能力] 获取指定 AI 的详细配置。"""
+        raise self._unsupported(ClientCapability.GET_AI)
+
+    async def _async_create_ai(
+        self, agt: str, ai: Mapping[str, Any] | str
+    ) -> dict[str, Any]:
+        """[可选能力] 创建 AI 实例。"""
+        raise self._unsupported(ClientCapability.CREATE_AI)
+
+    async def _async_modify_ai(
+        self,
+        agt: str,
+        ai_id: str,
+        *,
+        name: str | None = None,
+        ext_loc: Mapping[str, Any] | str | None = None,
+        config: Mapping[str, Any] | str | None = None,
+    ) -> int:
+        """[可选能力] 修改 AI 名称、扩展属性或配置。"""
+        raise self._unsupported(ClientCapability.MODIFY_AI)
+
+    async def _async_delete_ai(self, agt: str, ai_id: str) -> int:
+        """[可选能力] 删除指定 AI 实例。"""
+        raise self._unsupported(ClientCapability.DELETE_AI)
+
+    async def _async_control_ai(
+        self,
+        agt: str,
+        ai_id: str,
+        control: Mapping[str, Any] | str,
+        *,
+        non_resp: bool = False,
+    ) -> int:
+        """[可选能力] 向指定 AI 发送控制指令。"""
+        raise self._unsupported(ClientCapability.CONTROL_AI)
+
+    async def _async_get_all_favorites(
+        self, agt: str, degree: int = 2
+    ) -> dict[str, Any]:
+        """[可选能力] 获取所有 Favorite 区域组配置。"""
+        raise self._unsupported(ClientCapability.GET_ALL_FAVORITES)
+
+    async def _async_get_favorite(
+        self, agt: str, fav_id: str
+    ) -> dict[str, Any]:
+        """[可选能力] 获取单个 Favorite 区域组配置。"""
+        raise self._unsupported(ClientCapability.GET_FAVORITE)
+
+    async def _async_create_favorite(
+        self,
+        agt: str,
+        name: str,
+        *,
+        loc: str | None = None,
+        index: int | None = None,
+        items: Sequence[Mapping[str, Any]] | str | None = None,
+    ) -> dict[str, Any]:
+        """[可选能力] 创建 Favorite 区域组。"""
+        raise self._unsupported(ClientCapability.CREATE_FAVORITE)
+
+    async def _async_modify_favorite(
+        self,
+        agt: str,
+        fav_id: str,
+        *,
+        name: str | None = None,
+        loc: str | None = None,
+        index: int | None = None,
+        items: Sequence[Mapping[str, Any]] | str | None = None,
+    ) -> int:
+        """[可选能力] 修改 Favorite 区域组配置。"""
+        raise self._unsupported(ClientCapability.MODIFY_FAVORITE)
+
+    async def _async_delete_favorite(self, agt: str, fav_id: str) -> int:
+        """[可选能力] 删除 Favorite 区域组。"""
+        raise self._unsupported(ClientCapability.DELETE_FAVORITE)
+
+    async def _async_get_custom_ir_keys(
+        self, agt: str, ai: str
+    ) -> dict[str, str]:
+        """[可选能力] 获取超级碗自定义遥控器按键列表。"""
+        raise self._unsupported(ClientCapability.GET_CUSTOM_IR_KEYS)
+
+    async def _async_get_ir_remote_feature(
+        self, agt: str, category: str, ai: str
+    ) -> dict[str, Any]:
+        """[可选能力] 获取超级碗已创建遥控器特性。"""
+        raise self._unsupported(ClientCapability.GET_IR_REMOTE_FEATURE)
+
+    async def _async_learn_ir_code(self, agt: str, me: str) -> dict[str, Any]:
+        """[可选能力] 通过超级碗学习红外键码。"""
+        raise self._unsupported(ClientCapability.LEARN_IR_CODE)
+
+    async def _async_add_custom_ir_remote(
+        self,
+        agt: str,
+        me: str,
+        name: str,
+        keys: Mapping[str, Any] | str,
+    ) -> str:
+        """[可选能力] 在超级碗上创建自定义红外遥控器。"""
+        raise self._unsupported(ClientCapability.ADD_CUSTOM_IR_REMOTE)
+
+    async def _async_set_ir_remote_codes(
+        self, agt: str, ai: str, codes: Mapping[str, Any] | str
+    ) -> int:
+        """[可选能力] 修改超级碗遥控器键红外码。"""
+        raise self._unsupported(ClientCapability.SET_IR_REMOTE_CODES)
 
     # ==========================================================================
     # 设备控制业务逻辑层 (Device Control Business Logic Layer)
