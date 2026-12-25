@@ -259,11 +259,15 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
     async def _async_switch_area_mode(
         self, agt: str, area_type: str, area_id: str, mode: str
     ) -> int:
-        """DfSwitchAreaMode（DEFED 分册 p24）；不带 includeSubs，即缺省 0。"""
+        """DfSwitchAreaMode（DEFED 分册 p24）。
+
+        主防区带 includeSubs:1，同 p24 的主防区范例；子防区不带，即缺省 0。
+        """
         self._real_gateway(agt)
-        await self._request(
-            "DfSwitchAreaMode", {"ty": area_type, "id": area_id, "mode": mode}
-        )
+        params = {"ty": area_type, "id": area_id, "mode": mode}
+        if area_type == "main":
+            params["includeSubs"] = 1
+        await self._request("DfSwitchAreaMode", params)
         return 0
 
     # ------------------------------------------------------------------ 红外
