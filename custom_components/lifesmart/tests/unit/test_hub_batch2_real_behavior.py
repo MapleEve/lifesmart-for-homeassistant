@@ -339,7 +339,7 @@ async def test_state_manager_message_consumer_process_text_and_retry(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_state_manager_stop_closes_ws_cancels_tasks_and_updates_quality(
+async def test_state_manager_stop_closes_ws_and_cancels_tasks(
     monkeypatch, hass, cloud_entry, caplog
 ):
     cloud_entry.add_to_hass(hass)
@@ -354,17 +354,6 @@ async def test_state_manager_stop_closes_ws_cancels_tasks_and_updates_quality(
     assert ws.close_calls == [1000]
     # aiohttp 的 ClientWebSocketResponse 没有 wait_for_close，替身也不提供
     assert "WebSocket关闭异常" not in caplog.text
-
-    manager._retry_count = 9
-
-    async def fake_detect(url):
-        assert url == "wss://example.invalid/ws"
-        return "poor"
-
-    manager._network_detector.detect_network_quality = fake_detect
-    await manager._update_network_quality()
-    assert manager._current_network_quality == "poor"
-    assert manager._retry_count == 4
 
 
 @pytest.mark.asyncio
@@ -709,12 +698,6 @@ async def test_state_manager_misc_error_edges(monkeypatch, hass, cloud_entry, ca
     assert manager._retry_count == 100
     mock_sleep.assert_awaited_once()
     assert mock_sleep.await_args.args[0] > 0
-
-    async def bad_quality(url):
-        raise RuntimeError("quality")
-
-    manager._network_detector.detect_network_quality = bad_quality
-    await manager._update_network_quality()
 
     manager, _client = make_manager(hass, cloud_entry)
     manager._ws = FakeWebSocket(SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data="{}"))

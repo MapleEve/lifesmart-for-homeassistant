@@ -361,14 +361,3 @@ class StaticDeviceResolver:
             return None
         platform_config = result.device_config.get_platform_config(platform_type)
         return platform_config if isinstance(platform_config, dict) else None
-
-    def get_supported_platforms(self, device: Dict[str, Any]) -> List[str]:
-        """从解析结果中返回平台名称。"""
-        result = self.resolve_device_config(device)
-        if result.status == ResolutionStatus.ERROR or result.device_config is None:
-            return []
-        return [
-            platform
-            for platform, config in result.device_config.platforms.items()
-            if isinstance(config, dict) and config
-        ]

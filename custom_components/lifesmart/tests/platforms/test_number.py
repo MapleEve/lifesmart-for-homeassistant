@@ -483,7 +483,7 @@ class TestBuildNumberDescription:
             ("P5_min_brightness", "P5", 255),
             ("P6_lock_time", "P6", 1022),
         ):
-            io_config = resolver.get_io_config(device, "number", key)
+            io_config = (resolver.get_platform_config(device, "number") or {}).get(key)
             description = build_number_description(key, io_config)
             command = description.ios[io_key].commands["set_value"]
 

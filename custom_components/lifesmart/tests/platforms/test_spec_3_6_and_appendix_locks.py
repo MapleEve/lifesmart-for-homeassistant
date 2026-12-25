@@ -65,9 +65,6 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from custom_components.lifesmart.core.config.bitmask_platform_configs import (
-    EVTLO_BITMASK_CONFIG,
-)
 from custom_components.lifesmart.core.config.specs import section_2_8_1
 from custom_components.lifesmart.core.const import (
     DOMAIN,
@@ -589,15 +586,6 @@ class TestUnlockMethodSpecData:
         assert _spec_unlock_mapping(spec["lock_features"]) == PDF_UNLOCK_METHOD
         assert definition["extraction_params"]["start_bit"] == 12
         assert definition["extraction_params"]["end_bit"] == 15
-
-    def test_s3_evtlo_bitmask_config_mapping_matches_pdf(self):
-        """S3 EVTLO_BITMASK_CONFIG 的 unlock_method 映射恰为 p50 的 0-9 与 15，位段
-        为 bit12-15。〔基线〕p50 EVTLO 开锁方式取值。"""
-        definition = EVTLO_BITMASK_CONFIG["data_definitions"]["unlock_method"]
-        params = definition["extraction_params"]
-
-        assert params["mapping"] == PDF_UNLOCK_METHOD
-        assert (params["start_bit"], params["end_bit"]) == (12, 15)
 
     @pytest.mark.parametrize("devtype", LOCK_DEVTYPES, ids=LOCK_IDS)
     def test_s4_appendix_lock_names_match_pdf(self, devtype: str):

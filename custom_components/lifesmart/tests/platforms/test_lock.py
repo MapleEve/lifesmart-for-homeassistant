@@ -49,7 +49,6 @@ from custom_components.lifesmart.core.helpers import (
 )
 from custom_components.lifesmart.core.resolver import (
     get_device_resolver,
-    validate_device_support,
 )
 from ..utils.typed_factories import create_gen2_devices, create_mock_config_data
 from ..utils.helpers import (
@@ -59,6 +58,10 @@ from ..utils.helpers import (
     get_loaded_entry_id,
     patched_hub_setup,
 )
+
+
+def validate_device_support(device, platform):
+    return bool(get_device_resolver().get_platform_config(device, platform))
 
 
 # ==================== 内联 Fixture ====================

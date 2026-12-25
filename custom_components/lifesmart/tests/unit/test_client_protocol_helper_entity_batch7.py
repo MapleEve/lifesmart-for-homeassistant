@@ -34,17 +34,8 @@ from custom_components.lifesmart.core.exceptions import (
     LifeSmartAuthError,
 )
 from custom_components.lifesmart.core.helpers import (
-    clean_device_name,
     generate_unique_id,
-    get_device_version,
-    get_entity_name,
     get_supported_platforms,
-    has_io_data,
-    is_device_online,
-    is_multi_platform_device,
-    is_versioned_device_type,
-    should_create_entity,
-    validate_device_data,
 )
 
 
@@ -588,38 +579,6 @@ def test_helpers_business_logic(monkeypatch):
     assert (
         generate_unique_id("SL-SW/IF1", "agt-1", "me/2", "L1") == "slswif1_agt1_me2_l1"
     )
-    assert clean_device_name("  Kitchen\x00  （Main）  ") == "Kitchen (Main)"
-    assert clean_device_name(123) == ""
-
-    monkeypatch.setattr(
-        "custom_components.lifesmart.core.helpers.is_versioned_device",
-        lambda devtype: devtype == "SL_SW_DM1",
-    )
-    assert (
-        is_versioned_device_type({"devtype": "SL_SW_DM1", "fullCls": "SL_SW_DM1_V2"})
-        is True
-    )
-    assert (
-        is_versioned_device_type(
-            {"devtype": "SL_SW_DM1", "fullCls": "SL_SW_DM1_V2"}, "V2"
-        )
-        is True
-    )
-    assert (
-        is_versioned_device_type(
-            {"devtype": "SL_SW_DM1", "fullCls": "SL_SW_DM1_V2"}, "V1"
-        )
-        is False
-    )
-    assert (
-        is_versioned_device_type({"devtype": "SL_SW_IF1", "fullCls": "SL_SW_IF1"})
-        is False
-    )
-    assert (
-        get_device_version({"devtype": "SL_SW_DM1", "fullCls": "SL_SW_DM1_V3"}) == "V3"
-    )
-    assert get_device_version({"devtype": "SL_SW_DM1", "fullCls": "SL_SW_DM1"}) == ""
-    assert get_device_version({"devtype": "SL_SW_IF1", "fullCls": "SL_SW_IF1_V1"}) == ""
 
     valid = {
         "devtype": "SL_SW_IF1",
@@ -627,46 +586,8 @@ def test_helpers_business_logic(monkeypatch):
         "agt": "agt",
         "data": {"L1": {"val": 1}},
     }
-    assert validate_device_data(valid) is True
-    assert validate_device_data("not dict") is False
-    assert validate_device_data({"devtype": "x", "me": "me", "data": {}}) is False
-    assert (
-        validate_device_data({"devtype": "x", "me": "me", "agt": "agt", "data": []})
-        is False
-    )
-    assert is_device_online(valid) is True
-    assert is_device_online({"data": {}}) is False
-    assert has_io_data(valid, "L1") is True
-    assert has_io_data({"data": {"L1": None}}, "L1") is False
-
     monkeypatch.setattr(
         "custom_components.lifesmart.core.helpers.get_device_platform_mapping",
         lambda dev: {"switch": {}, "sensor": {}, "not_a_platform": {}},
     )
     assert get_supported_platforms(valid) == {Platform.SWITCH, Platform.SENSOR}
-    assert is_multi_platform_device(valid) is True
-    assert should_create_entity(valid, Platform.SWITCH) is True
-    assert should_create_entity(valid, Platform.LIGHT) is False
-    assert should_create_entity(valid, Platform.SWITCH, "L1") is True
-    assert should_create_entity(valid, Platform.SWITCH, "L2") is False
-    assert should_create_entity({"devtype": "x"}, Platform.SWITCH) is False
-
-    assert (
-        get_entity_name(
-            {
-                "name": "  My  Device  ",
-                "devtype": "SL_SW_IF1",
-                "me": "me",
-                "agt": "agt",
-                "data": {},
-            },
-            "L1",
-            Platform.SWITCH,
-        )
-        == "My Device L1 (Switch)"
-    )
-    monkeypatch.setattr(
-        "custom_components.lifesmart.core.helpers.get_device_platform_mapping",
-        lambda dev: {"switch": {}},
-    )
-    assert get_entity_name({"name": "Solo"}, None, Platform.SWITCH) == "Solo"

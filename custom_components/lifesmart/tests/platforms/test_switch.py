@@ -54,8 +54,6 @@ from custom_components.lifesmart.switch import (
 # Gen2-only static resolver imports
 from custom_components.lifesmart.core.resolver import (
     get_device_resolver,
-    get_platform_config,
-    validate_device_support,
 )
 from ..utils.constants import (
     FRIENDLY_DEVICE_NAMES,
@@ -82,6 +80,14 @@ from ..utils.helpers import (
     validate_device_data,
     verify_platform_entity_count,
 )
+
+
+def get_platform_config(device, platform):
+    return get_device_resolver().get_platform_config(device, platform)
+
+
+def validate_device_support(device, platform):
+    return bool(get_device_resolver().get_platform_config(device, platform))
 
 
 def _assert_last_switch_command_matches_metadata(
@@ -932,9 +938,7 @@ class TestBuildSwitchDescriptionEntityCategory:
 
     def test_dimmer_spec_p2_declares_config_category(self):
         """规格里 SL_SW_DM1 的 switch.P2 声明 entity_category=config。"""
-        io_config = get_device_resolver().get_io_config(
-            create_dimmer_motion_controller_v1(), "switch", "P2"
-        )
+        io_config = (get_device_resolver().get_platform_config(create_dimmer_motion_controller_v1(), "switch") or {}).get("P2")
 
         assert io_config["entity_category"] == "config"
         assert (

@@ -41,12 +41,7 @@ from custom_components.lifesmart.core.resolver import (
 )
 from custom_components.lifesmart.core.platform.platform_detection import (
     get_device_platform_mapping,
-    get_fan_subdevices,
     get_siren_subdevices,
-    get_valve_subdevices,
-    is_fan,
-    is_siren,
-    is_valve,
 )
 
 PRESERVED_IO_FIELDS = (
@@ -369,10 +364,11 @@ def test_unimplemented_fan_valve_platforms_are_not_claimed_by_category_or_io_nam
         device = _device(device_type)
         mapping = get_device_platform_mapping(device)
         assert unsupported_platforms.isdisjoint(mapping), device_type
-        assert get_fan_subdevices(device) == []
-        assert get_valve_subdevices(device) == []
-        assert is_fan(device) is False
-        assert is_valve(device) is False
+        platforms = get_device_platform_mapping(device)
+        assert platforms.get("fan", []) == []
+        assert platforms.get("valve", []) == []
+        assert "fan" not in platforms
+        assert "valve" not in platforms
 
 
 def test_official_sl_df_sr_p1_is_production_siren_not_switch():
@@ -399,7 +395,7 @@ def test_official_sl_df_sr_p1_is_production_siren_not_switch():
 
     device = _device("SL_DF_SR")
     assert get_siren_subdevices(device) == ["P1"]
-    assert is_siren(device) is True
+    assert "siren" in get_device_platform_mapping(device)
 
 
 def test_production_resolver_excludes_raw_test_and_appendix_examples_but_test_resolver_keeps_virtual_test(monkeypatch):

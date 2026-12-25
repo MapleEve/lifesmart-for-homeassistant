@@ -17,9 +17,7 @@ from custom_components.lifesmart.core.config.device_specs import DEVICE_SPECS_DA
 from custom_components.lifesmart.core.data.processors.logic_processors import (
     process_io_data,
 )
-from custom_components.lifesmart.core.platform.platform_detection import (
-    get_binary_sensor_io_config,
-)
+from custom_components.lifesmart.core.resolver import get_device_resolver
 
 from ..utils.typed_factories import create_dimmer_motion_controller_v1
 
@@ -78,7 +76,9 @@ def test_v1_number_p6_dynamic_config(dm1_version_configs):
 
 def test_v1_fullcls_binary_sensor_p3_config_lookup():
     """p14/p6：fullCls=SL_SW_DM1_V1 的设备按 V1 取 P3 配置（LR7-13）。"""
-    io_config = get_binary_sensor_io_config(create_dimmer_motion_controller_v1(), "P3")
+    io_config = get_device_resolver().get_platform_config(
+        create_dimmer_motion_controller_v1(), "binary_sensor"
+    )["P3"]
 
     assert io_config["processor_type"] == "motion_sensor"
     assert io_config["device_class"] == "motion"

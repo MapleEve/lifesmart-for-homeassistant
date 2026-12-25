@@ -1,77 +1,18 @@
-"""Focused source-only coverage for LifeSmart data conversion and validation."""
+"""Focused source-only coverage for LifeSmart data conversion."""
 
 import pytest
 
-from homeassistant.components.climate.const import (
-    FAN_AUTO,
-    FAN_HIGH,
-    FAN_LOW,
-    FAN_MEDIUM,
-)
-
 from custom_components.lifesmart.core.const import IO_TYPE_EXCEPTION
 from custom_components.lifesmart.core.data.conversion import (
-    convert_binary_sensor_state,
-    convert_fan_speed_to_mode,
     convert_ieee754_float,
-    convert_percentage_value,
-    convert_temperature_decimal,
-    get_binary_sensor_attributes,
-    get_f_fan_mode,
     get_io_friendly_val,
     get_io_friendly_val_spec,
     get_io_precision,
-    get_tf_fan_mode,
     is_ieee754_float_type,
     is_invalid_io_type,
     normalize_device_names,
     normalize_io_type,
 )
-from custom_components.lifesmart.core.data.validators import (
-    validate_device_data,
-    validate_hub_data,
-    validate_io_data,
-)
-
-
-def test_validate_io_data_requires_dict_type_and_value_fields():
-    """IO validation accepts real IO payload shape and rejects malformed input."""
-    assert validate_io_data({"type": 1, "val": 0}) is True
-
-    assert validate_io_data(None) is False
-    assert validate_io_data({"type": 1}) is False
-    assert validate_io_data({"val": 0}) is False
-    assert validate_io_data({"type": "1", "val": 0}) is False
-
-
-def test_validate_device_data_requires_runtime_payload_contract(caplog):
-    """Device validation checks required runtime keys and data dict shape."""
-    valid_device = {
-        "devtype": "SL_SC_THL",
-        "me": "sensor_1",
-        "agt": "hub_1",
-        "data": {"T": {"type": 1, "val": 235}},
-    }
-    assert validate_device_data(valid_device) is True
-
-    assert validate_device_data(None) is False
-    assert validate_device_data({**valid_device, "data": []}) is False
-    assert "Device data field is not a dictionary" in caplog.text
-
-    caplog.clear()
-    missing_devtype = valid_device.copy()
-    missing_devtype.pop("devtype")
-    assert validate_device_data(missing_devtype) is False
-    assert "Device missing required field: devtype" in caplog.text
-
-
-def test_validate_hub_data_requires_hub_id_and_devices(caplog):
-    """Hub validation keeps the expected agt/devices envelope explicit."""
-    assert validate_hub_data({"agt": "hub_1", "devices": []}) is True
-
-    assert validate_hub_data("not-a-hub") is False
-    assert validate_hub_data({"agt": "hub_1"}) is False
-    assert "Hub missing required field: devices" in caplog.text
 
 
 def test_io_precision_and_friendly_value_cover_float_exception_and_scaled_ints():
@@ -168,29 +109,6 @@ def test_io_friendly_val_spec_follows_appendix_3_5_1_java_sample():
         )
 
 
-def test_fan_mode_conversions_cover_boundaries():
-    """Fan conversion helpers preserve documented value boundaries."""
-    assert get_f_fan_mode(29) == FAN_LOW
-    assert get_f_fan_mode(30) == FAN_MEDIUM
-    assert get_f_fan_mode(64) == FAN_MEDIUM
-    assert get_f_fan_mode(65) == FAN_HIGH
-
-    assert get_tf_fan_mode(0) == FAN_MEDIUM
-    assert get_tf_fan_mode(1) == FAN_LOW
-    assert get_tf_fan_mode(30) == FAN_LOW
-    assert get_tf_fan_mode(65) == FAN_MEDIUM
-    assert get_tf_fan_mode(100) == FAN_HIGH
-    assert get_tf_fan_mode(101) == FAN_AUTO
-    assert get_tf_fan_mode(102) is None
-
-    assert convert_fan_speed_to_mode(0) == "off"
-    assert convert_fan_speed_to_mode(30) == FAN_LOW
-    assert convert_fan_speed_to_mode(65) == FAN_MEDIUM
-    assert convert_fan_speed_to_mode(100) == FAN_HIGH
-    assert convert_fan_speed_to_mode(101) == FAN_AUTO
-    assert convert_fan_speed_to_mode(150) == FAN_AUTO
-
-
 def test_normalize_device_names_replaces_placeholders_without_mutating_input():
     """Name normalization trims parent names and expands child placeholders."""
     source = {
@@ -218,23 +136,3 @@ def test_normalize_device_names_replaces_placeholders_without_mutating_input():
     assert source["name"] == "  Parent （ Room ）  "
     assert source["_chd"]["m"]["_chd"]["P1"]["name"] == "{$EPN}  {P1}"
     assert normalize_device_names(["not", "dict"]) == ["not", "dict"]
-
-
-def test_simple_value_conversions_and_binary_sensor_helpers():
-    """Small conversion helpers expose real runtime semantics."""
-    assert convert_temperature_decimal(235) == 23.5
-
-    assert convert_percentage_value(50, 200) == 25
-    assert convert_percentage_value(-5, 100) == 0
-    assert convert_percentage_value(150, 100) == 100
-    assert convert_percentage_value(10, 0) == 0
-
-    assert convert_binary_sensor_state({"type": 1}) is True
-    assert convert_binary_sensor_state({"type": 2}) is False
-    assert convert_binary_sensor_state({}) is False
-
-    assert get_binary_sensor_attributes({"type": 3, "val": 99}) == {
-        "raw_value": 99,
-        "raw_type": 3,
-    }
-    assert get_binary_sensor_attributes({}) == {}

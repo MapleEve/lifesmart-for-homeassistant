@@ -6,9 +6,7 @@ import pytest
 
 from custom_components.lifesmart.core.data.processors import io_processors as io_mod
 from custom_components.lifesmart.core.data.processors import logic_processors as logic
-from custom_components.lifesmart.core import resolver as resolver_mod
 from custom_components.lifesmart.core.config.device_specs import _RAW_DEVICE_DATA
-from custom_components.lifesmart.core.resolver import types as resolver_types
 
 
 class ExplodingProcessor(logic.DirectProcessor):
@@ -29,7 +27,7 @@ class ExplodingAttributeGenerator(io_mod.AttributeGenerator):
 
 def test_logic_processors_cover_registered_processor_values_and_types(monkeypatch):
     registry = logic.get_processor_registry()
-    processors = registry.list_processors()
+    processors = registry._processors
 
     assert processors["type_bit_0_switch"].process_value(None, 1) is True
 
@@ -217,8 +215,8 @@ def test_native_scalar_processor_types_cover_success_and_invalid_inputs():
 
 
 def test_io_attribute_generators_and_light_state(monkeypatch):
-    registry = io_mod.get_attribute_generator_registry()
-    assert set(registry.list_generators()) >= {
+    registry = io_mod._attribute_registry
+    assert set(registry._generators) >= {
         "default",
         "door_lock_attributes",
         "door_lock_alarm_attributes",
@@ -340,107 +338,6 @@ def test_io_attribute_generators_and_light_state(monkeypatch):
             {"attribute_generator": "exploding_attributes"}, {"val": 10}, False
         )
 
-    off_light = io_mod.process_light_state(
-        {
-            "has_brightness": True,
-            "has_color": False,
-            "has_color_temp": False,
-            "switch_processor": "type_bit_0_switch",
-            "brightness_processor": "direct_value",
-        },
-        {"val": 200, "type": 0},
-    )
-    assert off_light["is_on"] is False
-    assert off_light["brightness"] == 0
-    on_light = io_mod.process_light_state(
-        {
-            "has_brightness": True,
-            "switch_processor": "type_bit_0_switch",
-            "brightness_processor": "direct_value",
-            "has_color": True,
-            "color_processor": "rgbw_color",
-            "dynamic_effect_name": "rainbow",
-            "has_color_temp": True,
-            "temp_processor": "direct_value",
-        },
-        {"val": 0x10112233, "type": 1},
-    )
-    assert on_light["is_on"] is True
-    assert on_light["brightness"] == 0x10112233
-    assert on_light["effect"] == "rainbow"
-    assert on_light["color_temp"] == 0x10112233
-
-    assert (
-        io_mod.get_friendly_value({"processor_type": "direct_value"}, {"val": 6}) == 6
-    )
-    processor = io_mod.EnhancedIOProcessor()
-    assert (
-        processor.process_io_value({"processor_type": "direct_value"}, {"val": 7}) == 7
-    )
-    assert (
-        processor.get_enhanced_value({"processor_type": "direct_value"}, {"val": 8})
-        == 8
-    )
-
-
-def test_process_light_state_requires_explicit_processor_config():
-    base_config = {
-        "has_brightness": True,
-        "has_color": False,
-        "has_color_temp": False,
-        "switch_processor": "type_bit_0_switch",
-        "brightness_processor": "direct_value",
-    }
-
-    for missing_field in ("has_brightness", "has_color", "has_color_temp"):
-        bad_config = base_config.copy()
-        bad_config.pop(missing_field)
-        with pytest.raises(
-            RuntimeError,
-            match=f"Missing light state processor config field: {missing_field}",
-        ):
-            io_mod.process_light_state(bad_config, {"val": 1, "type": 1})
-
-    bad_config = base_config.copy()
-    bad_config.pop("switch_processor")
-    with pytest.raises(
-        RuntimeError,
-        match="Missing light state processor config field: switch_processor",
-    ):
-        io_mod.process_light_state(bad_config, {"val": 1, "type": 1})
-
-    bad_config = base_config.copy()
-    bad_config.pop("brightness_processor")
-    with pytest.raises(
-        RuntimeError,
-        match="Missing light state processor config field: brightness_processor",
-    ):
-        io_mod.process_light_state(bad_config, {"val": 1, "type": 1})
-
-    bad_color_config = {
-        "has_brightness": False,
-        "has_color": True,
-        "has_color_temp": False,
-        "switch_processor": "type_bit_0_switch",
-    }
-    with pytest.raises(
-        RuntimeError,
-        match="Missing light state processor config field: color_processor",
-    ):
-        io_mod.process_light_state(bad_color_config, {"val": 1, "type": 1})
-
-    bad_temp_config = {
-        "has_brightness": False,
-        "has_color": False,
-        "has_color_temp": True,
-        "switch_processor": "type_bit_0_switch",
-    }
-    with pytest.raises(
-        RuntimeError,
-        match="Missing light state processor config field: temp_processor",
-    ):
-        io_mod.process_light_state(bad_temp_config, {"val": 1, "type": 1})
-
 
 def test_production_light_io_configs_are_explicit_and_processable():
     light_configs = []
@@ -470,89 +367,6 @@ def test_production_light_io_configs_are_explicit_and_processable():
         if io_config["has_color_temp"]:
             assert "temp_processor" in io_config, f"{location} missing temp_processor"
 
-        light_state = io_mod.process_light_state(
-            io_config, {"val": 0x10112233, "type": 1}
-        )
-        assert light_state["is_on"] is True, location
-
-
-def test_resolver_types_dataclass_helpers_cover_partial_and_warning_paths():
-    valid_io = resolver_types.IOConfig(description="valid", io_id="P1")
-    invalid_io = resolver_types.IOConfig(
-        description="bad",
-        validation_status=resolver_types.ValidationStatus.INVALID,
-        validation_errors=["missing cmd"],
-    )
-    assert valid_io.is_valid() is True
-    assert invalid_io.is_valid() is False
-
-    partial_platform = resolver_types.PlatformConfig(
-        platform_type="sensor",
-        supported=True,
-        ios={"P1": valid_io, "P2": invalid_io},
-    )
-    assert partial_platform.supported is True
-    assert partial_platform.support_level is resolver_types.SupportLevel.PARTIAL
-    assert partial_platform.io_count == 2
-    assert partial_platform.valid_io_count == 1
-    assert partial_platform.get_valid_ios() == {"P1": valid_io}
-    assert partial_platform.has_io("P1") is True
-    assert partial_platform.has_io("P2") is False
-
-    none_platform = resolver_types.PlatformConfig(
-        platform_type="switch",
-        supported=True,
-        ios={"L1": invalid_io},
-    )
-    assert none_platform.supported is False
-    assert none_platform.support_level is resolver_types.SupportLevel.NONE
-
-    full_platform = resolver_types.PlatformConfig(
-        platform_type="light",
-        supported=False,
-        ios={"L1": valid_io},
-    )
-    assert full_platform.supported is True
-    assert full_platform.support_level is resolver_types.SupportLevel.FULL
-
-    device = resolver_types.DeviceConfig(
-        device_type="SL_TEST",
-        name="Test",
-        platforms={"sensor": partial_platform, "switch": none_platform},
-        source_mapping={"raw": True},
-    )
-    assert device.supported_platforms == ["sensor"]
-    assert device.primary_platform == "sensor"
-    assert device.is_supported("sensor") is True
-    assert device.is_supported("switch") is False
-    assert device.get_platform_config("missing") is None
-    assert device.get_io_config("sensor", "P1") is valid_io
-    assert device.get_io_config("missing", "P1") is None
-    assert device.is_valid() is True
-
-    invalid_device = resolver_types.DeviceConfig(
-        device_type="SL_BAD",
-        name="Bad",
-        validation_errors=["no platforms"],
-    )
-    assert invalid_device.is_valid() is False
-
-    success = resolver_types.ResolutionResult.success_result(device)
-    assert success.success is True
-    assert success.source_mapping == {"raw": True}
-    assert resolver_types.ResolutionResult.error_result("bad").source_mapping is None
-    warning = resolver_types.ResolutionResult.warning_result(device, "partial support")
-    assert warning.success is True
-    assert warning.warnings == ["partial support"]
-    warning.add_warning("second")
-    assert warning.warnings == ["partial support", "second"]
-
-
-def test_validate_device_support_propagates_resolver_errors(monkeypatch):
-    def boom(_device, _platform):
-        raise RuntimeError("resolver validation failed")
-
-    monkeypatch.setattr(resolver_mod, "get_platform_config", boom)
-
-    with pytest.raises(RuntimeError, match="resolver validation failed"):
-        resolver_mod.validate_device_support({"me": "dev"}, "switch")
+        switch_config = {**io_config, "processor_type": io_config["switch_processor"]}
+        state = logic.process_io_data(switch_config, {"val": 0x10112233, "type": 1})
+        assert state is True, location

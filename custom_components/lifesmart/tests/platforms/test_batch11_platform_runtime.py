@@ -390,7 +390,7 @@ class TestBatch11ButtonFanLockRuntime:
                 siren_device,
                 "SL_DF_SR",
                 build_siren_description(
-                    "P1", resolver.get_io_config(siren_device, "siren", "P1")
+                    "P1", (resolver.get_platform_config(siren_device, "siren") or {}).get("P1")
                 ),
             ),
             hass,
@@ -405,7 +405,7 @@ class TestBatch11ButtonFanLockRuntime:
         siren.async_write_ha_state.assert_not_called()
 
         number_device = _device("SL_SC_CN", data={"P2": {"val": 5}}, name="Real Noise")
-        number_cfg = resolver.get_io_config(number_device, "number", "P2_threshold")
+        number_cfg = (resolver.get_platform_config(number_device, "number") or {}).get("P2_threshold")
         number_client = SimpleNamespace(
             async_send_single_command=AsyncMock(return_value=1)
         )
@@ -467,7 +467,7 @@ class TestBatch11ButtonFanLockRuntime:
                 "SL_LK_LS",
                 build_lock_description(
                     "EVTLO",
-                    resolver.get_io_config(_device("SL_LK_LS"), "lock", "EVTLO"),
+                    (resolver.get_platform_config(_device("SL_LK_LS"), "lock") or {}).get("EVTLO"),
                 ),
             ),
             hass,

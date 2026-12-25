@@ -12,7 +12,6 @@
 遵循单一职责原则，仅定义纯常量。符合万人协作级别的代码规范。
 
 📁 功能模块迁移路径:
-- 设备映射和辅助函数 -> core/config/mapping.py（设备配置映射和辅助函数）
 - 工具函数 -> utils/ 目录（实用工具函数模块）
 - 设备规格定义 -> core/config/device_specs.py（基于官方文档的设备规格）
 - 平台检测逻辑 -> core/platform/platform_detection.py（动态平台检测）

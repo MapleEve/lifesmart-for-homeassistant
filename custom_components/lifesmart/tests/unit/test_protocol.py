@@ -13,7 +13,6 @@ LifeSmart 协议层测试套件。
 """
 
 import gzip
-import json
 from datetime import datetime, timezone
 from io import BytesIO
 
@@ -23,7 +22,6 @@ from custom_components.lifesmart.core.client.protocol import (
     CorruptFrameError,
     LifeSmartProtocol,
     LifeSmartPacketFactory,
-    LSEncoder,
 )
 from custom_components.lifesmart.tests.utils.constants import PROTOCOL_TEST_VALUES
 
@@ -328,17 +326,6 @@ class TestProtocolSpecialTypes:
             _, decoded_message = protocol.decode(encoded_packet)
 
             assert decoded_message == original_message, f"特殊NULL值处理: {test_case}"
-
-    def test_ls_encoder_custom_types(self):
-        """测试自定义JSON编码器对特殊类型的处理。"""
-        encoder = LSEncoder()
-
-        # 测试普通类型保持不变
-        normal_data = {"string": "test", "number": 42, "boolean": True, "null": None}
-        normal_json = encoder.encode(normal_data)
-        decoded_normal = json.loads(normal_json)
-
-        assert decoded_normal == normal_data, "普通数据类型应该保持不变"
 
 
 # ==================== 数据包处理测试类 ====================
