@@ -3,6 +3,8 @@
 页码出处：DEFED 分册；主文档《智慧中心本地 web 服务接口》另行注明。标识为合成值。
 """
 
+import asyncio
+from contextlib import asynccontextmanager
 from datetime import timedelta
 
 import pytest
@@ -133,9 +135,10 @@ async def test_action_sends_switch_area_mode(
 async def test_rejected_command_keeps_state(
     hass: HomeAssistant, fake, add_entry, caplog
 ):
-    """网关拒绝布防时报错，状态不变（错误码见主文档 p7）。"""
+    """网关拒绝布防时报错，重取后保持真实状态（错误码见主文档 p7）。"""
     fake.messages["DfGetAreas"] = [_area()]
     await add_entry()
+    before = len(fake.bodies("DfGetAreas"))
     fake.codes["DfSwitchAreaMode"] = 10013
 
     with pytest.raises(HomeAssistantError) as err:
@@ -143,6 +146,7 @@ async def test_rejected_command_keeps_state(
 
     assert err.value.translation_key == "api_error"
     assert "10013" in err.value.translation_placeholders["error"]
+    assert len(fake.bodies("DfGetAreas")) == before + 1
     assert _state(hass, _panel(hass)) == "disarmed"
     assert PASSWORD not in caplog.text
 
@@ -160,14 +164,33 @@ async def _poll(hass: HomeAssistant, fake, minutes: int = 1) -> None:
     await hass.async_block_till_done(wait_background_tasks=False)
 
 
-def _sys(cls: str, area_id: str = "area1") -> bytes:
+def _sys(cls: str, area_id: str = "area1", info: str = "0") -> bytes:
     lc = f"{GATEWAY}/me/lc" + ("" if area_id == "main" else f"/sub/{area_id}")
-    return _elog(cgy="sys", cls=cls, lvl=0, obj="7722454", lc=lc)
+    return _elog(cgy="sys", cls=cls, info=info, lvl=0, obj="7722454", lc=lc)
 
 
-def _alm(area_id: str = "area1", me: str = "84d3") -> bytes:
-    lc = f"{GATEWAY}/me/lc/sub/{area_id}"
-    return _elog(cgy="alm", cls="A", lvl=3, obj=f"{GATEWAY}/me/ep/{me}", lc=lc)
+def _alm(area_id: str = "area1", me: str = "84d3", cls: str = "A") -> bytes:
+    lc = f"{GATEWAY}/me/lc" + ("" if area_id == "main" else f"/sub/{area_id}")
+    return _elog(cgy="alm", cls=cls, lvl=3, obj=f"{GATEWAY}/me/ep/{me}", lc=lc)
+
+
+def _intercept_post(fake, method: str, on_call):
+    """拦截指定方法的 HTTP 请求，可在应答前阻塞、推送事件或抛错。"""
+    original = fake.post
+
+    def post(url, *, json, **kwargs):
+        if url.rsplit("api.", 1)[1] != method:
+            return original(url, json=json, **kwargs)
+
+        @asynccontextmanager
+        async def response():
+            await on_call(json)
+            async with original(url, json=json, **kwargs) as resp:
+                yield resp
+
+        return response()
+
+    fake.post = post
 
 
 @pytest.mark.parametrize("service", ["alarm_disarm", "alarm_arm_home"])
@@ -376,3 +399,312 @@ async def test_no_areas_or_query_failure(
     assert entry.state is ConfigEntryState.LOADED
     assert hass.states.async_entity_ids(PANEL) == []
     assert _state(hass, _switch(hass, WEB_GATEWAY)) == "on"
+
+
+@pytest.mark.parametrize(
+    ("target", "alarm_area"),
+    [("area1", "area1"), ("main", "area1"), ("main", "main")],
+)
+async def test_alarm_during_arm_command_stays_triggered(
+    hass: HomeAssistant, fake, add_entry, target, alarm_area
+):
+    """布防（含主防区级联）请求途中到达告警：保持触发与告警来源。"""
+    reader = fake.queue(AUTH_OK)
+    fake.messages["DfGetAreas"] = [_main_area(), _area()]
+    await add_entry()
+    target_id = _panel(hass, target)
+    alarm_id = _panel(hass, alarm_area)
+
+    async def on_switch(_body):
+        reader.feed_data(_alm(alarm_area, me="84d3", cls="TR"))
+        await _until(lambda: _state(hass, alarm_id) == "triggered")
+        fake.messages["DfGetAreas"] = [_main_area("arm"), _area("arm")]
+
+    _intercept_post(fake, "DfSwitchAreaMode", on_switch)
+    await _call(hass, "alarm_arm_away", target_id)
+    await _poll(hass, fake, 1)
+
+    assert _state(hass, alarm_id) == "triggered"
+    assert _attrs(hass, alarm_id)["alarm_device"] == "84d3"
+    assert _attrs(hass, alarm_id)["alarm_io"] == "TR"
+    if target != alarm_area:
+        assert _state(hass, target_id) == "armed_away"
+
+
+async def test_pre_command_latch_clears_but_in_flight_alarm_stays(
+    hass: HomeAssistant, fake, add_entry
+):
+    """命令前已有锁存正常解除，同一次主防区命令途中新到的子防区告警保留。"""
+    reader = fake.queue(AUTH_OK)
+    fake.messages["DfGetAreas"] = [
+        _main_area(),
+        _area("disarm", "area1"),
+        _area("disarm", "area2"),
+    ]
+    await add_entry()
+    area1_id, area2_id = _panel(hass, "area1"), _panel(hass, "area2")
+
+    reader.feed_data(_alm("area1", me="1111", cls="A"))
+    await _until(lambda: _state(hass, area1_id) == "triggered")
+
+    async def on_switch(_body):
+        reader.feed_data(_alm("area2", me="2222", cls="M"))
+        await _until(lambda: _state(hass, area2_id) == "triggered")
+        fake.messages["DfGetAreas"] = [
+            _main_area("arm"),
+            _area("arm", "area1"),
+            _area("arm", "area2"),
+        ]
+
+    _intercept_post(fake, "DfSwitchAreaMode", on_switch)
+    await _call(hass, "alarm_arm_away", _panel(hass, "main"))
+
+    assert _state(hass, _panel(hass, "main")) == "armed_away"
+    assert _state(hass, area1_id) == "armed_away"
+    assert "alarm_device" not in _attrs(hass, area1_id)
+    assert _state(hass, area2_id) == "triggered"
+    assert _attrs(hass, area2_id)["alarm_device"] == "2222"
+    assert _attrs(hass, area2_id)["alarm_io"] == "M"
+
+
+@pytest.mark.parametrize(
+    ("initial_mode", "expected_state"),
+    [("arm", "disarmed"), ("disarm", "triggered")],
+)
+async def test_alarm_during_disarm_armed_clears_but_disarmed_stays(
+    hass: HomeAssistant, fake, add_entry, initial_mode, expected_state
+):
+    """撤防途中到达布防期迟到告警重取 disarm 后解除，撤防期永远告警不解除。"""
+    reader = fake.queue(AUTH_OK)
+    fake.messages["DfGetAreas"] = [_area(initial_mode)]
+    await add_entry()
+    entity_id = _panel(hass)
+
+    async def on_switch(_body):
+        reader.feed_data(_alm("area1", me="84d3", cls="A"))
+        await _until(lambda: _state(hass, entity_id) == "triggered")
+        fake.messages["DfGetAreas"] = [_area("disarm")]
+
+    _intercept_post(fake, "DfSwitchAreaMode", on_switch)
+    await _call(hass, "alarm_disarm", entity_id)
+    await _poll(hass, fake, 1)
+
+    assert _state(hass, entity_id) == expected_state
+    if expected_state == "triggered":
+        assert _attrs(hass, entity_id)["alarm_device"] == "84d3"
+        assert _attrs(hass, entity_id)["alarm_io"] == "A"
+    else:
+        assert "alarm_device" not in _attrs(hass, entity_id)
+
+
+@pytest.mark.parametrize("trigger", ["sys_event", "ha_command", "ha_main_command"])
+async def test_always_alarm_in_disarm_refetch_window_stays_triggered(
+    hass: HomeAssistant, fake, add_entry, trigger
+):
+    """撤防后、重取未返回前到达永远告警，随后重取到 disarm 仍保持触发。"""
+    reader = fake.queue(AUTH_OK)
+    fake.messages["DfGetAreas"] = [_main_area("arm"), _area("arm")]
+    await add_entry()
+    area1_id = _panel(hass, "area1")
+
+    fetch_started = asyncio.Event()
+    release_fetch = asyncio.Event()
+
+    async def on_fetch(_body):
+        fetch_started.set()
+        await release_fetch.wait()
+
+    _intercept_post(fake, "DfGetAreas", on_fetch)
+    before = len(fake.bodies("DfGetAreas"))
+    cmd_task = None
+    try:
+        if trigger == "sys_event":
+            reader.feed_data(_sys("disarm", "area1"))
+        elif trigger == "ha_command":
+            cmd_task = asyncio.create_task(_call(hass, "alarm_disarm", area1_id))
+        else:
+            cmd_task = asyncio.create_task(
+                _call(hass, "alarm_disarm", _panel(hass, "main"))
+            )
+        await asyncio.wait_for(fetch_started.wait(), timeout=5)
+
+        reader.feed_data(_alm("area1", me="84d3", cls="A"))
+        await _until(lambda: _state(hass, area1_id) == "triggered")
+
+        fake.messages["DfGetAreas"] = [_main_area("disarm"), _area("disarm")]
+        release_fetch.set()
+        if cmd_task is not None:
+            await cmd_task
+        await _until(lambda: len(fake.bodies("DfGetAreas")) >= before + 2)
+    finally:
+        release_fetch.set()
+
+    await _poll(hass, fake, 1)
+    assert _state(hass, area1_id) == "triggered"
+    assert _attrs(hass, area1_id)["alarm_device"] == "84d3"
+    assert _attrs(hass, area1_id)["alarm_io"] == "A"
+    if trigger == "ha_main_command":
+        assert _state(hass, _panel(hass, "main")) == "disarmed"
+
+
+async def test_failed_sys_event_keeps_latch_sources_and_quiet_mode(
+    hass: HomeAssistant, fake, add_entry
+):
+    """info=1 的失败撤防事件不解除锁存、不清来源、不改静默模式、不立即未知。"""
+    reader = fake.queue(AUTH_OK)
+    fake.messages["DfGetAreas"] = [_area("arm", "area1"), _area("arm", "area2")]
+    await add_entry()
+    area1_id, area2_id = _panel(hass, "area1"), _panel(hass, "area2")
+
+    count = len(fake.bodies("DfGetAreas"))
+    reader.feed_data(_alm("area1", me="84d3", cls="A"))
+    await _until(lambda: _state(hass, area1_id) == "triggered")
+    await _until(lambda: len(fake.bodies("DfGetAreas")) > count)
+    await hass.async_block_till_done(wait_background_tasks=False)
+
+    count = len(fake.bodies("DfGetAreas"))
+    reader.feed_data(_sys("disarm", "area1", info="1"))
+    await _until(lambda: len(fake.bodies("DfGetAreas")) > count)
+    await hass.async_block_till_done(wait_background_tasks=False)
+
+    assert _state(hass, area1_id) == "triggered"
+    assert _attrs(hass, area1_id)["alarm_device"] == "84d3"
+    assert _attrs(hass, area1_id)["alarm_io"] == "A"
+
+    fake.codes["DfGetAreas"] = 10008
+    count = len(fake.bodies("DfGetAreas"))
+    reader.feed_data(_sys("disarm", "area2", info="1"))
+    await _until(lambda: len(fake.bodies("DfGetAreas")) > count)
+    await hass.async_block_till_done(wait_background_tasks=False)
+    assert _state(hass, area2_id) == "armed_away"
+
+    fake.codes["DfGetAreas"] = 0
+    count = len(fake.bodies("DfGetAreas"))
+    reader.feed_data(_alm("area2", me="9999", cls="M"))
+    await _until(lambda: _state(hass, area2_id) == "triggered")
+    await _until(lambda: len(fake.bodies("DfGetAreas")) > count)
+    await hass.async_block_till_done(wait_background_tasks=False)
+
+    fake.messages["DfGetAreas"] = [_area("arm", "area1"), _area("disarm", "area2")]
+    await _poll(hass, fake, 1)
+
+    assert _state(hass, area2_id) == "disarmed"
+    assert "alarm_device" not in _attrs(hass, area2_id)
+    assert _state(hass, area1_id) == "triggered"
+    assert _attrs(hass, area1_id)["alarm_device"] == "84d3"
+
+
+@pytest.mark.parametrize(
+    ("recovered", "expected"), [("disarm", "disarmed"), ("arm", "armed_away")]
+)
+async def test_polled_alarm_holds_while_stale_and_recovers(
+    hass: HomeAssistant, fake, add_entry, recovered, expected
+):
+    """仅靠轮询读到的 mode=alarm 断网后保持触发，恢复读到其他模式后切换。"""
+    fake.messages["DfGetAreas"] = [_area("alarm")]
+    await add_entry()
+    entity_id = _panel(hass)
+    assert _state(hass, entity_id) == "triggered"
+
+    fake.codes["DfGetAreas"] = 10008
+    await _poll(hass, fake, 1)
+    assert _state(hass, entity_id) == "triggered"
+    await _poll(hass, fake, 2)
+    assert _state(hass, entity_id) == "triggered"
+    assert _attrs(hass, entity_id)["mode"] is None
+
+    fake.codes["DfGetAreas"] = 0
+    fake.messages["DfGetAreas"] = [_area(recovered)]
+    await _poll(hass, fake, 3)
+    assert _state(hass, entity_id) == expected
+    assert _attrs(hass, entity_id)["mode"] == recovered
+
+
+async def test_polled_alarm_disarm_with_failed_refetch_is_unknown(
+    hass: HomeAssistant, fake, add_entry
+):
+    """轮询得到的 mode=alarm 在 HA 撤防成功但重取失败时显示未知。"""
+    fake.messages["DfGetAreas"] = [_area("alarm")]
+    await add_entry()
+    entity_id = _panel(hass)
+    assert _state(hass, entity_id) == "triggered"
+
+    fake.codes["DfGetAreas"] = 10008
+    await _call(hass, "alarm_disarm", entity_id)
+
+    assert _state(hass, entity_id) == "unknown"
+    assert _attrs(hass, entity_id)["mode"] is None
+
+
+async def test_command_timeout_with_failed_refetch_is_unknown(
+    hass: HomeAssistant, fake, add_entry
+):
+    """命令超时且紧接着重取失败：抛错并立即显示未知。"""
+    fake.messages["DfGetAreas"] = [_area("arm")]
+    await add_entry()
+    entity_id = _panel(hass)
+
+    async def on_timeout(_body):
+        raise TimeoutError("timed out")
+
+    _intercept_post(fake, "DfSwitchAreaMode", on_timeout)
+    fake.codes["DfGetAreas"] = 10008
+
+    with pytest.raises(HomeAssistantError):
+        await _call(hass, "alarm_disarm", entity_id)
+
+    assert _state(hass, entity_id) == "unknown"
+    assert _attrs(hass, entity_id)["mode"] is None
+
+
+async def test_command_timeout_updates_when_gateway_switched(
+    hass: HomeAssistant, fake, add_entry
+):
+    """命令超时但网关实际已切换：抛错且面板重取后更新为新模式。"""
+    fake.messages["DfGetAreas"] = [_area("disarm")]
+    await add_entry()
+    entity_id = _panel(hass)
+
+    async def on_timeout(_body):
+        fake.messages["DfGetAreas"] = [_area("arm")]
+        raise TimeoutError("timed out")
+
+    _intercept_post(fake, "DfSwitchAreaMode", on_timeout)
+
+    with pytest.raises(HomeAssistantError):
+        await _call(hass, "alarm_arm_away", entity_id)
+
+    assert _state(hass, entity_id) == "armed_away"
+
+
+async def test_external_sys_event_single_refetch_failure_is_unknown(
+    hass: HomeAssistant, fake, add_entry
+):
+    """外部有效 sys 撤防后重取首次失败立即未知；平时单次失败保持，锁存优先。"""
+    reader = fake.queue(AUTH_OK)
+    fake.messages["DfGetAreas"] = [_area("arm", "area1"), _area("arm", "area2")]
+    await add_entry()
+    area1_id, area2_id = _panel(hass, "area1"), _panel(hass, "area2")
+
+    count = len(fake.bodies("DfGetAreas"))
+    reader.feed_data(_alm("area2", me="84d3"))
+    await _until(lambda: _state(hass, area2_id) == "triggered")
+    await _until(lambda: len(fake.bodies("DfGetAreas")) > count)
+    await hass.async_block_till_done(wait_background_tasks=False)
+
+    fake.codes["DfGetAreas"] = 10008
+    await _poll(hass, fake, 1)
+    assert _state(hass, area1_id) == "armed_away"
+    assert _state(hass, area2_id) == "triggered"
+
+    fake.codes["DfGetAreas"] = 0
+    await _poll(hass, fake, 2)
+    assert _state(hass, area1_id) == "armed_away"
+
+    fake.codes["DfGetAreas"] = 10008
+    count = len(fake.bodies("DfGetAreas"))
+    reader.feed_data(_sys("disarm", "area1"))
+    await _until(lambda: len(fake.bodies("DfGetAreas")) > count)
+    await _until(lambda: _state(hass, area1_id) == "unknown")
+    assert _attrs(hass, area1_id)["mode"] is None
+    assert _state(hass, area2_id) == "triggered"
