@@ -303,6 +303,21 @@ class ClientCapability(StrEnum):
     LEARN_IR_CODE = "learn_ir_code"
     ADD_CUSTOM_IR_REMOTE = "add_custom_ir_remote"
     SET_IR_REMOTE_CODES = "set_ir_remote_codes"
+    # --- Local Web DEFED / Keypad / RF4CE / DoorLock ---
+    GET_SECURITY_AREA = "get_security_area"
+    CREATE_SECURITY_SUB_AREA = "create_security_sub_area"
+    MODIFY_SECURITY_AREA = "modify_security_area"
+    DELETE_SECURITY_SUB_AREA = "delete_security_sub_area"
+    SET_DEVICE_ATTRS = "set_device_attrs"
+    QUERY_KEYPAD_USERS = "query_keypad_users"
+    OPERATE_KEYPAD_USER = "operate_keypad_user"
+    RF4CE_SHUTTER_COMMAND = "rf4ce_shutter_command"
+    RF4CE_CANCEL_COMMAND = "rf4ce_cancel_command"
+    GET_DOOR_LOCK_USERS = "get_door_lock_users"
+    UNLOCK_DOOR = "unlock_door"
+    SET_DOOR_LOCK_TEMP_PASSWORD = "set_door_lock_temp_password"
+    CONTROL_DOOR_LOCK_V3 = "control_door_lock_v3"
+    CONTROL_DOOR_LOCK_SWIFTE = "control_door_lock_swifte"
 
 
 class _SentUnconfirmed(int):
@@ -1265,6 +1280,142 @@ class LifeSmartClientBase(ABC):
         """新增、修改或删除超级碗遥控器键红外码。(API: SetRemoteCodes)"""
         return await self._async_set_ir_remote_codes(agt, ai, codes)
 
+    # --- Local Web DEFED / Keypad / RF4CE / DoorLock ---
+
+    async def async_get_security_area(
+        self,
+        agt: str,
+        area_type: str,
+        area_id: str,
+        *,
+        detailed: int | None = None,
+    ) -> dict[str, Any]:
+        """获取指定安防防区详细信息。(API: DfGetArea)"""
+        return await self._async_get_security_area(
+            agt, area_type, area_id, detailed=detailed
+        )
+
+    async def async_create_security_sub_area(
+        self,
+        agt: str,
+        area_id: str,
+        name: str,
+        devices: Sequence[Mapping[str, Any]] | str,
+    ) -> int:
+        """创建新的安防子防区。(API: DfCreateSubArea)"""
+        return await self._async_create_security_sub_area(
+            agt, area_id, name, devices
+        )
+
+    async def async_modify_security_area(
+        self,
+        agt: str,
+        area_type: str,
+        area_id: str,
+        *,
+        name: str | None = None,
+        devices: Sequence[Mapping[str, Any]] | str | None = None,
+    ) -> int:
+        """修改指定安防防区的名称或成员设备列表。(API: DfModifyArea)"""
+        return await self._async_modify_security_area(
+            agt, area_type, area_id, name=name, devices=devices
+        )
+
+    async def async_delete_security_sub_area(
+        self, agt: str, area_id: str
+    ) -> int:
+        """删除指定的安防子防区。(API: DfDeleteSubArea)"""
+        return await self._async_delete_security_sub_area(agt, area_id)
+
+    async def async_set_device_attrs(
+        self, agt: str, me: str, attrs: Mapping[str, Any] | str
+    ) -> int:
+        """设置或删除设备的 P 扩展属性。(API: EpSetAttrs)"""
+        return await self._async_set_device_attrs(agt, me, attrs)
+
+    async def async_query_keypad_users(
+        self,
+        agt: str,
+        *,
+        page: int | None = None,
+        page_size: int | None = None,
+        column_mode: int | None = None,
+        where_cond: Mapping[str, Any] | str | None = None,
+        sort_column: str | None = None,
+        sort_descending: int | None = None,
+    ) -> dict[str, Any]:
+        """查询云防键盘用户列表（返回值含敏感密钥，禁止写入日志）。(API: DfKeypadQueryUsers)"""
+        return await self._async_query_keypad_users(
+            agt,
+            page=page,
+            page_size=page_size,
+            column_mode=column_mode,
+            where_cond=where_cond,
+            sort_column=sort_column,
+            sort_descending=sort_descending,
+        )
+
+    async def async_operate_keypad_user(
+        self,
+        agt: str,
+        act: str,
+        actargs: Mapping[str, Any] | str,
+    ) -> int | list[int]:
+        """新增、修改或删除云防键盘用户。(API: DfKeypadOperUser)"""
+        return await self._async_operate_keypad_user(agt, act, actargs)
+
+    async def async_rf4ce_shutter_command(
+        self, agt: str, me: str, command: str
+    ) -> int:
+        """发送 RF4CE 卷帘门用户态控制指令。(API: RF4CECtl.ShutterCmd)"""
+        return await self._async_rf4ce_shutter_command(agt, me, command)
+
+    async def async_rf4ce_cancel_command(self, agt: str) -> int:
+        """取消正在执行的 RF4CE 命令。(API: RF4CECtl.CancelCommand)"""
+        return await self._async_rf4ce_cancel_command(agt)
+
+    async def async_get_door_lock_users(
+        self, agt: str, me: str
+    ) -> list[dict[str, Any]]:
+        """获取本地门锁配置的用户列表。(API: GetDoorLockUsers)"""
+        return await self._async_get_door_lock_users(agt, me)
+
+    async def async_unlock_door(
+        self, agt: str, me: str, *, tag: str | None = None
+    ) -> int:
+        """远程打开本地门锁模块。(API: UnlockDoor)"""
+        return await self._async_unlock_door(agt, me, tag=tag)
+
+    async def async_set_door_lock_temp_password(
+        self, agt: str, me: str, args: Mapping[str, Any] | str
+    ) -> str:
+        """创建、修改或删除本地门锁临时密码用户。(API: SetDoorLockTempPwUser)"""
+        return await self._async_set_door_lock_temp_password(agt, me, args)
+
+    async def async_control_door_lock_v3(
+        self,
+        agt: str,
+        me: str,
+        act: str,
+        actargs: Mapping[str, Any] | str | None = None,
+    ) -> dict[str, Any] | str:
+        """查询或管理 LifeSmart V3 门锁用户。(API: CtlDoorLockV3)"""
+        return await self._async_control_door_lock_v3(
+            agt, me, act, actargs=actargs
+        )
+
+    async def async_control_door_lock_swifte(
+        self,
+        agt: str,
+        me: str,
+        act: str,
+        actargs: Mapping[str, Any] | str | None = None,
+    ) -> dict[str, Any] | str:
+        """查询、设置或控制 SWIFTE 门锁模块（不含固件升级）。(API: CtlDoorLockSwifte)"""
+        return await self._async_control_door_lock_swifte(
+            agt, me, act, actargs=actargs
+        )
+
     # ==========================================================================
     # 受保护的抽象方法 (Protected Abstract Methods)
     # ==========================================================================
@@ -1963,6 +2114,124 @@ class LifeSmartClientBase(ABC):
     ) -> int:
         """[可选能力] 修改超级碗遥控器键红外码。"""
         raise self._unsupported(ClientCapability.SET_IR_REMOTE_CODES)
+
+    # --- Local Web DEFED / Keypad / RF4CE / DoorLock ---
+
+    async def _async_get_security_area(
+        self,
+        agt: str,
+        area_type: str,
+        area_id: str,
+        *,
+        detailed: int | None = None,
+    ) -> dict[str, Any]:
+        """[可选能力] 获取指定安防防区信息。"""
+        raise self._unsupported(ClientCapability.GET_SECURITY_AREA)
+
+    async def _async_create_security_sub_area(
+        self,
+        agt: str,
+        area_id: str,
+        name: str,
+        devices: Sequence[Mapping[str, Any]] | str,
+    ) -> int:
+        """[可选能力] 创建安防子防区。"""
+        raise self._unsupported(ClientCapability.CREATE_SECURITY_SUB_AREA)
+
+    async def _async_modify_security_area(
+        self,
+        agt: str,
+        area_type: str,
+        area_id: str,
+        *,
+        name: str | None = None,
+        devices: Sequence[Mapping[str, Any]] | str | None = None,
+    ) -> int:
+        """[可选能力] 修改安防防区。"""
+        raise self._unsupported(ClientCapability.MODIFY_SECURITY_AREA)
+
+    async def _async_delete_security_sub_area(
+        self, agt: str, area_id: str
+    ) -> int:
+        """[可选能力] 删除安防子防区。"""
+        raise self._unsupported(ClientCapability.DELETE_SECURITY_SUB_AREA)
+
+    async def _async_set_device_attrs(
+        self, agt: str, me: str, attrs: Mapping[str, Any] | str
+    ) -> int:
+        """[可选能力] 设置设备 P 属性。"""
+        raise self._unsupported(ClientCapability.SET_DEVICE_ATTRS)
+
+    async def _async_query_keypad_users(
+        self,
+        agt: str,
+        *,
+        page: int | None = None,
+        page_size: int | None = None,
+        column_mode: int | None = None,
+        where_cond: Mapping[str, Any] | str | None = None,
+        sort_column: str | None = None,
+        sort_descending: int | None = None,
+    ) -> dict[str, Any]:
+        """[可选能力] 查询云防键盘用户集合。"""
+        raise self._unsupported(ClientCapability.QUERY_KEYPAD_USERS)
+
+    async def _async_operate_keypad_user(
+        self,
+        agt: str,
+        act: str,
+        actargs: Mapping[str, Any] | str,
+    ) -> int | list[int]:
+        """[可选能力] 新增、修改或删除云防键盘用户。"""
+        raise self._unsupported(ClientCapability.OPERATE_KEYPAD_USER)
+
+    async def _async_rf4ce_shutter_command(
+        self, agt: str, me: str, command: str
+    ) -> int:
+        """[可选能力] 控制 RF4CE 卷帘门（开、关、停与常用位）。"""
+        raise self._unsupported(ClientCapability.RF4CE_SHUTTER_COMMAND)
+
+    async def _async_rf4ce_cancel_command(self, agt: str) -> int:
+        """[可选能力] 取消正在执行的 RF4CE 命令。"""
+        raise self._unsupported(ClientCapability.RF4CE_CANCEL_COMMAND)
+
+    async def _async_get_door_lock_users(
+        self, agt: str, me: str
+    ) -> list[dict[str, Any]]:
+        """[可选能力] 获取本地门锁用户列表。"""
+        raise self._unsupported(ClientCapability.GET_DOOR_LOCK_USERS)
+
+    async def _async_unlock_door(
+        self, agt: str, me: str, *, tag: str | None = None
+    ) -> int:
+        """[可选能力] 远程打开本地门锁。"""
+        raise self._unsupported(ClientCapability.UNLOCK_DOOR)
+
+    async def _async_set_door_lock_temp_password(
+        self, agt: str, me: str, args: Mapping[str, Any] | str
+    ) -> str:
+        """[可选能力] 设置本地门锁临时密码用户。"""
+        raise self._unsupported(ClientCapability.SET_DOOR_LOCK_TEMP_PASSWORD)
+
+    async def _async_control_door_lock_v3(
+        self,
+        agt: str,
+        me: str,
+        act: str,
+        actargs: Mapping[str, Any] | str | None = None,
+    ) -> dict[str, Any] | str:
+        """[可选能力] 控制 LifeSmart V3 门锁。"""
+        raise self._unsupported(ClientCapability.CONTROL_DOOR_LOCK_V3)
+
+    async def _async_control_door_lock_swifte(
+        self,
+        agt: str,
+        me: str,
+        act: str,
+        actargs: Mapping[str, Any] | str | None = None,
+    ) -> dict[str, Any] | str:
+        """[可选能力] 控制 SWIFTE 门锁模块。"""
+        raise self._unsupported(ClientCapability.CONTROL_DOOR_LOCK_SWIFTE)
 
     # ==========================================================================
     # 设备控制业务逻辑层 (Device Control Business Logic Layer)

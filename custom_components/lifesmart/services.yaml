@@ -1845,3 +1845,591 @@ set_ir_remote_codes:
       required: true
       selector:
         object:
+
+get_security_area:
+  name: "获取指定安防防区信息"
+  description: "通过本地 Web DfGetArea 查询指定主防区或子防区的详细状态与成员设备列表。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    area_type:
+      name: "防区类型"
+      description: "防区类型：main（主防区）或 sub（子防区）。"
+      example: "sub"
+      required: true
+      selector:
+        select:
+          options:
+            - label: "主防区 (main)"
+              value: "main"
+            - label: "子防区 (sub)"
+              value: "sub"
+    area_id:
+      name: "防区 ID"
+      description: "要查询的防区 ID（主防区为 main，子防区如 area1）。"
+      example: "area1"
+      required: true
+      selector:
+        text:
+    detailed:
+      name: "返回详细信息"
+      description: "1=返回完整防区信息与成员列表（默认 1），0=基本信息。"
+      example: 1
+      default: 1
+      required: false
+      selector:
+        select:
+          options:
+            - label: "基本信息 (0)"
+              value: "0"
+            - label: "详细信息 (1)"
+              value: "1"
+
+create_security_sub_area:
+  name: "创建安防子防区"
+  description: "通过本地 Web DfCreateSubArea 创建新的安防子防区并绑定成员设备。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    area_id:
+      name: "子防区 ID"
+      description: "新建子防区的唯一标识符（若已存在会返回错误）。"
+      example: "area4"
+      required: true
+      selector:
+        text:
+    name:
+      name: "子防区名称"
+      description: "新建子防区的显示名称。"
+      example: "AREA4"
+      required: true
+      selector:
+        text:
+    devices:
+      name: "防区设备列表"
+      description: "防区成员设备数组（list 或 JSON 数组字符串），每项包含 me 及可选 idx。"
+      example: '[{"me": "5401"}, {"me": "5403"}]'
+      required: true
+      selector:
+        object:
+
+modify_security_area:
+  name: "修改安防防区"
+  description: "通过本地 Web DfModifyArea 修改主防区或子防区的名称或成员设备列表。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    area_type:
+      name: "防区类型"
+      description: "要修改的防区类型：main（主防区）或 sub（子防区）。"
+      example: "main"
+      required: true
+      selector:
+        select:
+          options:
+            - label: "主防区 (main)"
+              value: "main"
+            - label: "子防区 (sub)"
+              value: "sub"
+    area_id:
+      name: "防区 ID"
+      description: "要修改的防区标识符。"
+      example: "main"
+      required: true
+      selector:
+        text:
+    name:
+      name: "新防区名称"
+      description: "可选：新的防区名称（name 与 devices 至少提供其一）。"
+      example: "Entrance"
+      required: false
+      selector:
+        text:
+    devices:
+      name: "新防区设备列表"
+      description: "可选：替换该防区的成员设备数组（每项含 me 及可选 idx；未提供或留空时保持原列表）。"
+      example: '[{"me": "5401", "idx": "A"}, {"me": "5402"}]'
+      required: false
+      selector:
+        object:
+
+delete_security_sub_area:
+  name: "删除安防子防区"
+  description: "通过本地 Web DfDeleteSubArea 删除指定的安防子防区。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    area_id:
+      name: "子防区 ID"
+      description: "要删除的子防区标识符。"
+      example: "area4"
+      required: true
+      selector:
+        text:
+
+set_device_attrs:
+  name: "设置设备 P 扩展属性"
+  description: "通过本地 Web EpSetAttrs 设置或删除（值填 \"NULL\"）设备的 P 扩展属性。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "设备所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    me:
+      name: "设备 ID"
+      description: "目标设备的 me 标识符。"
+      example: "2711"
+      required: true
+      selector:
+        text:
+    attrs:
+      name: "P 属性集合"
+      description: "待设置的 P 属性非空对象（dict 或 JSON 对象字符串）；删除属性请将值设为 \"NULL\"。"
+      example: '{"P_tHT": 240, "P_tHC": 31}'
+      required: true
+      selector:
+        object:
+
+query_keypad_users:
+  name: "查询云防键盘用户"
+  description: "通过本地 Web DfKeypadQueryUsers 分页查询 DEFED 键盘用户列表（返回值含敏感密钥，仅通过服务响应返回）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    page:
+      name: "页码"
+      description: "可选：分页索引（从 1 开始，网关缺省 1）。"
+      example: 1
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 10000
+          mode: box
+    page_size:
+      name: "每页条数"
+      description: "可选：每页最大条数（1-200，网关缺省 50）。"
+      example: 10
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 200
+          mode: box
+    column_mode:
+      name: "数据模式"
+      description: "可选：0=行模式（默认），1=列模式。"
+      example: 0
+      required: false
+      selector:
+        select:
+          options:
+            - label: "行模式 (0)"
+              value: "0"
+            - label: "列模式 (1)"
+              value: "1"
+    where_cond:
+      name: "过滤条件"
+      description: "可选：whereCond 过滤对象（支持 id/st/ty/tk/kp/ts_cr/rel 等精确、范围与模糊匹配）。"
+      example: '{"st": 2, "ty": "key"}'
+      required: false
+      selector:
+        object:
+    sort_column:
+      name: "排序列"
+      description: "可选：排序字段名（如 id、st、ty、tk、kp、ts_cr）。"
+      example: "id"
+      required: false
+      selector:
+        text:
+    sort_descending:
+      name: "是否降序"
+      description: "可选：0=升序（默认），1=降序。"
+      example: 0
+      required: false
+      selector:
+        select:
+          options:
+            - label: "升序 (0)"
+              value: "0"
+            - label: "降序 (1)"
+              value: "1"
+
+operate_keypad_user:
+  name: "操作云防键盘用户"
+  description: "通过本地 Web DfKeypadOperUser 新增（Add）、修改（Modify）或删除（Delete）DEFED 键盘用户。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    act:
+      name: "操作类型"
+      description: "支持 Add（添加用户）、Modify（修改用户）或 Delete（删除用户）。"
+      example: "Add"
+      required: true
+      selector:
+        select:
+          options:
+            - label: "添加用户 (Add)"
+              value: "Add"
+            - label: "修改用户 (Modify)"
+              value: "Modify"
+            - label: "删除用户 (Delete)"
+              value: "Delete"
+    actargs:
+      name: "操作参数"
+      description: "JSON 对象或字典：Add/Modify 含 id/st/ty/tk/kp/pl/mn；Delete 含 ids 和/或 tks 数组。"
+      example: '{"id": 10, "ty": "key", "tk": "654310", "kp": "[ep/2712][ep/2711]"}'
+      required: true
+      selector:
+        object:
+
+rf4ce_shutter_command:
+  name: "控制 RF4CE 卷帘门"
+  description: "通过本地 Web RF4CECtl（ShutterCmd）向 RF4CE 卷帘门发送开、关、停或常用位控制指令。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    me:
+      name: "卷帘门设备 ID"
+      description: "RF4CE 卷帘门设备的 me 标识符。"
+      example: "6e04"
+      required: true
+      selector:
+        text:
+    command:
+      name: "卷帘门指令"
+      description: "仅允许面向用户的开、关、停与常用位动作。"
+      example: "open"
+      required: true
+      selector:
+        select:
+          options:
+            - label: "打开 (open)"
+              value: "open"
+            - label: "关闭 (close)"
+              value: "close"
+            - label: "停止 (stop)"
+              value: "stop"
+            - label: "设置常用位 1 (setFavorite1)"
+              value: "setFavorite1"
+            - label: "设置常用位 2 (setFavorite2)"
+              value: "setFavorite2"
+            - label: "前往常用位 1 (favorite1)"
+              value: "favorite1"
+            - label: "前往常用位 2 (favorite2)"
+              value: "favorite2"
+
+rf4ce_cancel_command:
+  name: "取消 RF4CE 命令"
+  description: "通过本地 Web RF4CECtl（CancelCommand）取消智慧中心正在执行的 RF4CE 对码或移除操作。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+
+get_door_lock_users:
+  name: "获取本地门锁用户列表"
+  description: "通过本地 Web GetDoorLockUsers 查询门锁已配置的指纹、密码、NFC 与临时密码用户列表。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "门锁所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    me:
+      name: "门锁设备 ID"
+      description: "门锁设备的 me 标识符。"
+      example: "2d77"
+      required: true
+      selector:
+        text:
+
+unlock_door:
+  name: "远程打开本地门锁"
+  description: "通过本地 Web UnlockDoor 远程开启门锁模块（不适用于可视视频门锁）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "门锁所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    me:
+      name: "门锁设备 ID"
+      description: "门锁设备的 me 标识符。"
+      example: "2d77"
+      required: true
+      selector:
+        text:
+    tag:
+      name: "操作标签"
+      description: "可选操作标签（例如填 \"m\" 或留空）。"
+      example: "m"
+      required: false
+      selector:
+        text:
+
+set_door_lock_temp_password:
+  name: "设置门锁临时密码用户"
+  description: "通过本地 Web SetDoorLockTempPwUser 创建、全量修改或删除本地门锁临时密码用户。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "门锁所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    me:
+      name: "门锁设备 ID"
+      description: "门锁设备的 me 标识符。"
+      example: "2d77"
+      required: true
+      selector:
+        text:
+    args:
+      name: "临时密码配置参数"
+      description: "含 oper（create/modify/delete）及对应属性（sn、name、6-12 位数字 pw、en、cnt、sts/ets、sprd/eprd）的字典或 JSON 字符串。"
+      example: '{"oper": "create", "name": "TempUser", "pw": "222222", "cnt": 1}'
+      required: true
+      selector:
+        object:
+
+control_door_lock_v3:
+  name: "控制 V3 本地门锁"
+  description: "通过本地 Web CtlDoorLockV3 查询 V3 门锁用户统计、列表或增删密码用户。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "门锁所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    me:
+      name: "门锁设备 ID"
+      description: "V3 门锁设备的 me 标识符。"
+      example: "a072"
+      required: true
+      selector:
+        text:
+    act:
+      name: "操作指令"
+      description: "支持 Info、GetUsers、AddUser、DelUser。"
+      example: "Info"
+      required: true
+      selector:
+        select:
+          options:
+            - label: "获取门锁信息 (Info)"
+              value: "Info"
+            - label: "获取用户列表 (GetUsers)"
+              value: "GetUsers"
+            - label: "创建密码用户 (AddUser)"
+              value: "AddUser"
+            - label: "删除密码用户 (DelUser)"
+              value: "DelUser"
+    actargs:
+      name: "指令参数"
+      description: "可选参数对象（GetUsers 需 fromAID/可选 maxcnt；AddUser 需 userid 与 6-24 位数字 userpwd；DelUser 需 userid）。"
+      example: '{"fromAID": 4096}'
+      required: false
+      selector:
+        object:
+
+control_door_lock_swifte:
+  name: "控制 SWIFTE 本地门锁"
+  description: "通过本地 Web CtlDoorLockSwifte 对 SL_LK_SWIFTE 门锁执行用户态查询、用户管理、模式设定或开关锁操作（不含固件升级）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "门锁所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    me:
+      name: "门锁设备 ID"
+      description: "SWIFTE 门锁设备的 me 标识符。"
+      example: "8cb0"
+      required: true
+      selector:
+        text:
+    act:
+      name: "操作指令"
+      description: "白名单允许的用户态指令：Sync、Info、GetUsers、AddUser、DelUser、GetUser、SetMode、GetMode、Oper、HwInfo。"
+      example: "GetMode"
+      required: true
+      selector:
+        select:
+          options:
+            - label: "同步用户列表 (Sync)"
+              value: "Sync"
+            - label: "获取门锁信息 (Info)"
+              value: "Info"
+            - label: "获取用户列表 (GetUsers)"
+              value: "GetUsers"
+            - label: "创建/更新用户 (AddUser)"
+              value: "AddUser"
+            - label: "删除用户 (DelUser)"
+              value: "DelUser"
+            - label: "查询用户详情 (GetUser)"
+              value: "GetUser"
+            - label: "设置门锁设定 (SetMode)"
+              value: "SetMode"
+            - label: "查询门锁设定 (GetMode)"
+              value: "GetMode"
+            - label: "远程开关锁 (Oper)"
+              value: "Oper"
+            - label: "获取固件版本信息 (HwInfo)"
+              value: "HwInfo"
+    actargs:
+      name: "指令参数"
+      description: "可选参数对象（如 Oper 传 {\"operType\": \"Open\"}，AddUser 传 userid 与 userpwd/userpwdRaw 等）。"
+      example: '{"operType": "Open"}'
+      required: false
+      selector:
+        object:

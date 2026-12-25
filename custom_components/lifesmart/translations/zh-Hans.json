@@ -1262,6 +1262,338 @@
           "description": "按键名到新键码对象（含 data/type/duty/可选 name）或 'NULL'（删除该键）的映射。"
         }
       }
+    },
+    "get_security_area": {
+      "name": "获取指定安防防区信息",
+      "description": "通过本地 Web DfGetArea 查询指定主防区或子防区的详细状态与成员设备列表。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "area_type": {
+          "name": "防区类型",
+          "description": "防区类型：main（主防区）或 sub（子防区）。"
+        },
+        "area_id": {
+          "name": "防区 ID",
+          "description": "要查询的防区 ID（主防区为 main，子防区如 area1）。"
+        },
+        "detailed": {
+          "name": "返回详细信息",
+          "description": "1=返回完整防区信息与成员列表（默认 1），0=基本信息。"
+        }
+      }
+    },
+    "create_security_sub_area": {
+      "name": "创建安防子防区",
+      "description": "通过本地 Web DfCreateSubArea 创建新的安防子防区并绑定成员设备。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "area_id": {
+          "name": "子防区 ID",
+          "description": "新建子防区的唯一标识符。"
+        },
+        "name": {
+          "name": "子防区名称",
+          "description": "新建子防区的显示名称。"
+        },
+        "devices": {
+          "name": "防区设备列表",
+          "description": "防区成员设备数组（list 或 JSON 数组字符串），每项包含 me 及可选 idx。"
+        }
+      }
+    },
+    "modify_security_area": {
+      "name": "修改安防防区",
+      "description": "通过本地 Web DfModifyArea 修改主防区或子防区的名称或成员设备列表。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "area_type": {
+          "name": "防区类型",
+          "description": "要修改的防区类型：main（主防区）或 sub（子防区）。"
+        },
+        "area_id": {
+          "name": "防区 ID",
+          "description": "要修改的防区标识符。"
+        },
+        "name": {
+          "name": "新防区名称",
+          "description": "可选：新的防区名称（name 与 devices 至少提供其一）。"
+        },
+        "devices": {
+          "name": "新防区设备列表",
+          "description": "可选：替换该防区的成员设备数组（未提供或留空时保持原列表不变）。"
+        }
+      }
+    },
+    "delete_security_sub_area": {
+      "name": "删除安防子防区",
+      "description": "通过本地 Web DfDeleteSubArea 删除指定的安防子防区。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "area_id": {
+          "name": "子防区 ID",
+          "description": "要删除的子防区标识符。"
+        }
+      }
+    },
+    "set_device_attrs": {
+      "name": "设置设备 P 扩展属性",
+      "description": "通过本地 Web EpSetAttrs 设置或删除（值填 'NULL'）设备的 P 扩展属性。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "设备所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "设备 ID",
+          "description": "目标设备的 'me' 标识符。"
+        },
+        "attrs": {
+          "name": "P 属性集合",
+          "description": "待设置的 P 属性非空对象（dict 或 JSON 对象字符串）；删除属性请将值设为 'NULL'。"
+        }
+      }
+    },
+    "query_keypad_users": {
+      "name": "查询云防键盘用户",
+      "description": "通过本地 Web DfKeypadQueryUsers 分页查询 DEFED 键盘用户列表（返回值含敏感密钥，仅通过服务响应返回）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "page": {
+          "name": "页码",
+          "description": "可选：分页索引（从 1 开始，网关缺省 1）。"
+        },
+        "page_size": {
+          "name": "每页条数",
+          "description": "可选：每页最大条数（1-200，网关缺省 50）。"
+        },
+        "column_mode": {
+          "name": "数据模式",
+          "description": "可选：0=行模式（默认），1=列模式。"
+        },
+        "where_cond": {
+          "name": "过滤条件",
+          "description": "可选：whereCond 过滤对象（支持精确、范围与模糊匹配）。"
+        },
+        "sort_column": {
+          "name": "排序列",
+          "description": "可选：排序字段名（如 id、st、ty、tk、kp、ts_cr）。"
+        },
+        "sort_descending": {
+          "name": "是否降序",
+          "description": "可选：0=升序（默认），1=降序。"
+        }
+      }
+    },
+    "operate_keypad_user": {
+      "name": "操作云防键盘用户",
+      "description": "通过本地 Web DfKeypadOperUser 新增（Add）、修改（Modify）或删除（Delete）DEFED 键盘用户。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "act": {
+          "name": "操作类型",
+          "description": "支持 Add（添加用户）、Modify（修改用户）或 Delete（删除用户）。"
+        },
+        "actargs": {
+          "name": "操作参数",
+          "description": "JSON 对象或字典：Add/Modify 含 id/st/ty/tk/kp/pl/mn；Delete 含 ids 和/或 tks 数组。"
+        }
+      }
+    },
+    "rf4ce_shutter_command": {
+      "name": "控制 RF4CE 卷帘门",
+      "description": "通过本地 Web RF4CECtl（ShutterCmd）向 RF4CE 卷帘门发送开、关、停或常用位控制指令。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "卷帘门设备 ID",
+          "description": "RF4CE 卷帘门设备的 'me' 标识符。"
+        },
+        "command": {
+          "name": "卷帘门指令",
+          "description": "仅允许面向用户的开、关、停与常用位动作（open/close/stop/setFavorite1/setFavorite2/favorite1/favorite2）。"
+        }
+      }
+    },
+    "rf4ce_cancel_command": {
+      "name": "取消 RF4CE 命令",
+      "description": "通过本地 Web RF4CECtl（CancelCommand）取消智慧中心正在执行的 RF4CE 对码或移除操作。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        }
+      }
+    },
+    "get_door_lock_users": {
+      "name": "获取本地门锁用户列表",
+      "description": "通过本地 Web GetDoorLockUsers 查询门锁已配置的指纹、密码、NFC 与临时密码用户列表。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "门锁所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "门锁设备 ID",
+          "description": "门锁设备的 'me' 标识符。"
+        }
+      }
+    },
+    "unlock_door": {
+      "name": "远程打开本地门锁",
+      "description": "通过本地 Web UnlockDoor 远程开启门锁模块（不适用于可视视频门锁）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "门锁所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "门锁设备 ID",
+          "description": "门锁设备的 'me' 标识符。"
+        },
+        "tag": {
+          "name": "操作标签",
+          "description": "可选操作标签（例如填 'm' 或留空）。"
+        }
+      }
+    },
+    "set_door_lock_temp_password": {
+      "name": "设置门锁临时密码用户",
+      "description": "通过本地 Web SetDoorLockTempPwUser 创建、全量修改或删除本地门锁临时密码用户。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "门锁所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "门锁设备 ID",
+          "description": "门锁设备的 'me' 标识符。"
+        },
+        "args": {
+          "name": "临时密码配置参数",
+          "description": "含 oper（create/modify/delete）及对应属性（sn、name、6-12 位数字 pw、en、cnt、sts/ets、sprd/eprd）的字典或 JSON 字符串。"
+        }
+      }
+    },
+    "control_door_lock_v3": {
+      "name": "控制 V3 本地门锁",
+      "description": "通过本地 Web CtlDoorLockV3 查询 V3 门锁用户统计、列表或增删密码用户。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "门锁所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "门锁设备 ID",
+          "description": "V3 门锁设备的 'me' 标识符。"
+        },
+        "act": {
+          "name": "操作指令",
+          "description": "支持 Info、GetUsers、AddUser、DelUser。"
+        },
+        "actargs": {
+          "name": "指令参数",
+          "description": "可选参数对象（GetUsers 需 fromAID/可选 maxcnt；AddUser 需 userid 与 6-24 位数字 userpwd；DelUser 需 userid）。"
+        }
+      }
+    },
+    "control_door_lock_swifte": {
+      "name": "控制 SWIFTE 本地门锁",
+      "description": "通过本地 Web CtlDoorLockSwifte 对 SL_LK_SWIFTE 门锁执行用户态查询、用户管理、模式设定或开关锁操作（不含固件升级）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "门锁所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "门锁设备 ID",
+          "description": "SWIFTE 门锁设备的 'me' 标识符。"
+        },
+        "act": {
+          "name": "操作指令",
+          "description": "白名单允许的用户态指令：Sync、Info、GetUsers、AddUser、DelUser、GetUser、SetMode、GetMode、Oper、HwInfo。"
+        },
+        "actargs": {
+          "name": "指令参数",
+          "description": "可选参数对象（如 Oper 传 operType，AddUser 传 userid 与 userpwd/userpwdRaw 等）。"
+        }
+      }
     }
   },
   "selector": {
