@@ -14,10 +14,10 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResult, AbortFlow
 from homeassistant.exceptions import ConfigEntryNotReady, ConfigEntryAuthFailed
-from homeassistant.helpers import selector
+from homeassistant.helpers import device_registry as dr, selector
 from homeassistant.helpers.selector import SelectSelectorMode
 
-from .core.client.local_tcp_client import LifeSmartTCPClient
+from .core.client.local_tcp_client import LifeSmartTCPClient, gateway_id
 from .core.client.local_web_client import LifeSmartLocalWebClient
 from .core.client.openapi_client import LifeSmartOpenAPIClient, authorized_server
 from .core.config_state import ConfigFlowStateManager
@@ -177,6 +177,12 @@ async def validate_local_input(
         vol.Invalid: 当配置数据验证失败时
         ConfigEntryNotReady: 当本地连接测试失败时
     """
+    await _check_local_login(data)
+    return data
+
+
+async def _check_local_login(data: dict[str, Any]) -> set[str]:
+    """登录一次 8888 网关，返回登录回包给出的网关标识。"""
     try:
         dev = LifeSmartTCPClient(
             data[CONF_HOST],
@@ -200,7 +206,7 @@ async def validate_local_input(
             exc_info=True,
         )
         raise ConfigEntryNotReady("unknown") from e
-    return data
+    return dev.gateway_ids
 
 
 def _local_web_client(
@@ -239,12 +245,43 @@ def _password_selector() -> selector.TextSelector:
     return selector.TextSelector(selector.TextSelectorConfig(type="password"))
 
 
+def _connection_schema(values: dict[str, Any], default_port: int) -> vol.Schema:
+    """本地条目重新配置的表单；密码不回显。"""
+    return vol.Schema(
+        {
+            vol.Required(CONF_HOST, default=values.get(CONF_HOST, "")): str,
+            vol.Required(CONF_PORT, default=values.get(CONF_PORT, default_port)): int,
+            vol.Required(CONF_USERNAME, default=values.get(CONF_USERNAME, "")): str,
+            vol.Required(CONF_PASSWORD): _password_selector(),
+        }
+    )
+
+
+@callback
+def _async_update_and_reload(
+    hass: HomeAssistant,
+    entry: config_entries.ConfigEntry,
+    data: dict[str, Any],
+) -> None:
+    """保存已验证的条目数据并使其生效，只重载一次。
+
+    条目已加载且数据有变化时由更新监听器重载。未加载时没有监听器；数据没有变化时
+    监听器不触发，但推送可能因凭据失效暂停。这两种情况在这里重载。
+    监听器在更新时就开始重载并改变条目状态，所以先记下更新前的状态。
+    """
+    was_loaded = entry.state is config_entries.ConfigEntryState.LOADED
+    changed = hass.config_entries.async_update_entry(entry, data=data)
+    if not (changed and was_loaded):
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+
+
 @config_entries.HANDLERS.register(DOMAIN)
 class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     """处理 LifeSmart 配置流程。"""
 
     VERSION = 1
     _reauth_entry: config_entries.ConfigEntry | None = None
+    _reconfigure_entry: config_entries.ConfigEntry | None = None
 
     def __init__(self) -> None:
         """初始化配置流程状态。"""
@@ -256,7 +293,10 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
     # 统一的流程结束处理函数
     async def _async_finish_flow(self, validation_result: dict[str, Any]) -> FlowResult:
-        """统一处理配置流程的最后一步，区分首次设置和重新认证。"""
+        """统一处理配置流程的最后一步，区分首次设置、重新认证和重新配置。"""
+        if self._reconfigure_entry:
+            return self._async_finish_cloud_reconfigure(validation_result["data"])
+
         # 检查是否处于重新认证流程
         if self._reauth_entry:
             _LOGGER.info("Re-authentication successful, updating config entry...")
@@ -277,6 +317,120 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         _LOGGER.info("Initial setup successful, creating new config entry...")
         return self.async_create_entry(
             title=validation_result["title"], data=validation_result["data"]
+        )
+
+    @callback
+    def _async_finish_cloud_reconfigure(self, data: dict[str, Any]) -> FlowResult:
+        """验证通过的云端新配置：同一账号才保存；条目唯一标识不改写。
+
+        账号按条目里的用户 ID 判断，不看唯一标识（历史上有 appkey、空、userid 三种）。
+        填写值或登录返回的用户 ID 与原值相同即为同一账号；条目没有用户 ID 时判断
+        不了，放行。
+        """
+        old = self._reconfigure_entry.data.get(CONF_LIFESMART_USERID)
+        typed = self._state.config_data.get(CONF_LIFESMART_USERID)
+        if old and old not in (typed, data.get(CONF_LIFESMART_USERID)):
+            return self.async_abort(reason="wrong_account")
+        _async_update_and_reload(self.hass, self._reconfigure_entry, data)
+        return self.async_abort(reason="reconfigure_successful")
+
+    def _cloud_input(self) -> dict[str, Any]:
+        """交给 validate_input 的数据。
+
+        它会就地写入登录结果；重新配置时给副本，保留用户填写的账号供比较。
+        """
+        data = self._state.config_data
+        return dict(data) if self._reconfigure_entry else data
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """HA 的"重新配置"入口：按连接类型进入对应表单。"""
+        entry = self._get_reconfigure_entry()
+        self._reconfigure_entry = entry
+        if entry.data.get(CONF_TYPE) == config_entries.CONN_CLASS_LOCAL_PUSH:
+            return await self.async_step_reconfigure_local()
+        if entry.data.get(CONF_TYPE) == CONN_TYPE_LOCAL_WEB:
+            return await self.async_step_reconfigure_local_web()
+        self._state = ConfigFlowStateManager.create_reauth_state(entry)
+        return await self.async_step_cloud()
+
+    def _registered_gateways(self) -> set[str]:
+        """重新配置前本条目连接的 8888 网关；取不到时为空。"""
+        entry = self._reconfigure_entry
+        if entry.state is config_entries.ConfigEntryState.LOADED:
+            agts = [d.get(HUB_ID_KEY) for d in entry.runtime_data.get_devices()]
+        else:
+            registry = dr.async_get(self.hass)
+            agts = [
+                identifier[1]
+                for device in dr.async_entries_for_config_entry(
+                    registry, entry.entry_id
+                )
+                for identifier in device.identifiers
+                if identifier[0] == DOMAIN
+            ]
+        return {gateway_id(agt) for agt in agts if agt}
+
+    async def async_step_reconfigure_local(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """改 8888 网关的地址、端口和账号密码。
+
+        新旧两边的网关标识都取得到且没有交集时才认定换了网关。
+        """
+        errors = {}
+        entry = self._reconfigure_entry
+        if user_input is not None:
+            data = {**entry.data, **user_input}
+            try:
+                gateways = await _check_local_login(data)
+            except ConfigEntryAuthFailed:
+                errors["base"] = "invalid_auth"
+            except ConfigEntryNotReady as err:
+                errors["base"] = str(err)
+            else:
+                old = self._registered_gateways()
+                if old and gateways and not old & gateways:
+                    return self.async_abort(reason="wrong_gateway")
+                _async_update_and_reload(self.hass, entry, data)
+                return self.async_abort(reason="reconfigure_successful")
+
+        return self.async_show_form(
+            step_id="reconfigure_local",
+            data_schema=_connection_schema(
+                user_input or entry.data, DEFAULT_LOCAL_PORT
+            ),
+            errors=errors,
+        )
+
+    async def async_step_reconfigure_local_web(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """改本地 Web 网关的地址、端口和账号密码。"""
+        errors = {}
+        entry = self._reconfigure_entry
+        if user_input is not None:
+            data = {**entry.data, **user_input}
+            devices, error = await _validate_local_web(self.hass, data)
+            if error is None and not devices:
+                error = "local_web_no_devices"
+            if error is None:
+                gateways = {device[HUB_ID_KEY] for device in devices}
+                old = set(entry.data.get(CONF_LOCAL_WEB_GATEWAYS, []))
+                if old and not old & gateways:
+                    return self.async_abort(reason="wrong_gateway")
+                data[CONF_LOCAL_WEB_GATEWAYS] = sorted(gateways)
+                _async_update_and_reload(self.hass, entry, data)
+                return self.async_abort(reason="reconfigure_successful")
+            errors["base"] = error
+
+        return self.async_show_form(
+            step_id="reconfigure_local_web",
+            data_schema=_connection_schema(
+                user_input or entry.data, DEFAULT_LOCAL_WEB_PORT
+            ),
+            errors=errors,
         )
 
     async def async_step_user(
@@ -471,12 +625,13 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         """处理云端配置第一步：基础信息和认证方式。"""
         try:
             # 使用状态管理器的统一状态管理
-            base_config = self._reauth_entry.data.copy() if self._reauth_entry else {}
+            entry = self._reauth_entry or self._reconfigure_entry
+            base_config = entry.data.copy() if entry else {}
 
             if user_input is not None:
                 # 使用状态管理器更新配置，会自动验证
                 self._state.update_config(base_config, user_input)
-                # 重新认证时换了区域或账号，原账号的服务地址不再适用
+                # 重新认证或重新配置时换了区域或账号，原账号的服务地址不再适用
                 if any(
                     self._state.config_data.get(key) != base_config.get(key)
                     for key in (CONF_REGION, CONF_LIFESMART_USERID)
@@ -489,8 +644,8 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 return await self.async_step_cloud_password()
 
             # 使用状态管理器获取默认值，可以处理重认证情况
-            if self._reauth_entry:
-                self._state.set_reauth_entry(self._reauth_entry)
+            if entry:
+                self._state.set_reauth_entry(entry)
             defaults = self._state.get_default_values("cloud")
 
             cloud_schema = vol.Schema(
@@ -550,7 +705,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             self._state.update_config({}, user_input)
             try:
                 validation_result = await validate_input(
-                    self.hass, self._state.config_data
+                    self.hass, self._cloud_input()
                 )
                 return await self._async_finish_flow(validation_result)
             except AbortFlow:
@@ -601,7 +756,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             self._state.update_config({}, user_input)
             try:
                 validation_result = await validate_input(
-                    self.hass, self._state.config_data
+                    self.hass, self._cloud_input()
                 )
                 return await self._async_finish_flow(validation_result)
             except AbortFlow:
@@ -785,18 +940,8 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
 
     @callback
     def _async_save_auth(self) -> FlowResult:
-        """保存已验证的认证数据并使其生效。
-
-        条目已加载且数据有变化时由更新监听器重载。未加载时没有监听器；数据没有变化时
-        监听器不触发，但推送可能因凭据失效暂停。这两种情况在这里重载。
-        监听器在更新时就开始重载并改变条目状态，所以先记下更新前的状态。
-        """
-        was_loaded = self.config_entry.state is config_entries.ConfigEntryState.LOADED
-        changed = self.hass.config_entries.async_update_entry(
-            self.config_entry, data=self.temp_data
-        )
-        if not (changed and was_loaded):
-            self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
+        """保存已验证的认证数据并使其生效。"""
+        _async_update_and_reload(self.hass, self.config_entry, self.temp_data)
         # data 会整体替换条目选项，原样写回已有选项
         return self.async_create_entry(title="", data=self.options_data)
 

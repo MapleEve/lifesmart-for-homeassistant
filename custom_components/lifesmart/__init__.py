@@ -8,9 +8,10 @@
 from collections.abc import Mapping
 from typing import Any
 
+from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH, ConfigEntryState
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.typing import ConfigType
 
 from .core.client_base import ClientCapability
@@ -92,6 +93,62 @@ async def async_unload_entry(
     if unload_ok:
         await hub.async_unload()
     return unload_ok
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant,
+    config_entry: LifeSmartConfigEntry,
+    device_entry: dr.DeviceEntry,
+) -> bool:
+    """设备页的"删除"：返回 True 时由 HA 移除设备和它的实体。
+
+    遥控器连同它的选项配置一起删除。普通设备只有不在当前设备表里才能删，否则
+    重载后又会出现。网关下还有设备、或仍连着时不能删。
+    """
+    identifier = next(
+        (item for item in device_entry.identifiers if item[0] == DOMAIN), None
+    )
+    if identifier is None:
+        return False
+    remote_prefix = f"{config_entry.entry_id}_remote_"
+    if identifier[1].startswith(remote_prefix):
+        _remove_remote(hass, config_entry, identifier[1].removeprefix(remote_prefix))
+        return True
+
+    # 条目没有加载就没有设备表
+    if config_entry.state is not ConfigEntryState.LOADED:
+        return False
+    hub = config_entry.runtime_data
+    if len(identifier) > 2:
+        return hub.get_device(identifier[1], identifier[2]) is None
+
+    hub_id = identifier[1]
+    registry = dr.async_get(hass)
+    if any(d.get(HUB_ID_KEY) == hub_id for d in hub.get_devices()) or any(
+        device.via_device_id == device_entry.id
+        for device in dr.async_entries_for_config_entry(
+            registry, config_entry.entry_id
+        )
+    ):
+        return False
+    # 本地条目登录的网关，设备表里一时没有它的设备也仍连着
+    return not (
+        hub.connection_type != CONN_CLASS_CLOUD_PUSH
+        and hub.available
+        and hub.gateway_device_id(hub_id) == device_entry.id
+    )
+
+
+@callback
+def _remove_remote(
+    hass: HomeAssistant, config_entry: LifeSmartConfigEntry, remote_id: str
+) -> None:
+    """从选项里去掉一个遥控器；已加载的条目由更新监听器重载。"""
+    remotes = dict(config_entry.options.get("remotes", {}))
+    if remotes.pop(remote_id, None) is not None:
+        hass.config_entries.async_update_entry(
+            config_entry, options={**config_entry.options, "remotes": remotes}
+        )
 
 
 async def _async_update_listener(
