@@ -985,3 +985,56 @@ async def test_in_flight_empty_poll_keeps_new_area_early_alarm(
     assert _state(hass, area2_id) == "triggered"
     assert _attrs(hass, area2_id)["alarm_device"] == "9999"
     assert _attrs(hass, area2_id)["alarm_io"] == "M"
+
+
+async def test_main_cascade_does_not_revive_removed_sub_area_quiet_mode(
+    hass: HomeAssistant, fake, add_entry
+):
+    """子防区已从 DfGetAreas 消失后，主防区布防级联不把旧子防区写回 _quiet_modes。"""
+    reader = fake.queue(AUTH_OK)
+    fake.messages["DfGetAreas"] = [_main_area("disarm"), _area("disarm", "area1")]
+    entry = await add_entry()
+    main_id = _panel(hass, "main")
+    sub_id = _panel(hass, "area1")
+    assert _state(hass, main_id) == "disarmed"
+    assert _state(hass, sub_id) == "disarmed"
+
+    fake.messages["DfGetAreas"] = [_main_area("disarm")]
+    await _poll(hass, fake, 1)
+    await _until(lambda: _state(hass, sub_id) == "unavailable")
+
+    cmd_fetch_started = asyncio.Event()
+    release_cmd_fetch = asyncio.Event()
+    calls = 0
+
+    async def on_fetch(_body):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            cmd_fetch_started.set()
+            await release_cmd_fetch.wait()
+        fake.messages["DfGetAreas"] = [_main_area("arm"), _area("disarm", "area1")]
+
+    _intercept_post(fake, "DfGetAreas", on_fetch)
+    cmd_task = None
+
+    with _watch_area_events(hass, entry.entry_id) as events:
+        try:
+            cmd_task = asyncio.create_task(_call(hass, "alarm_arm_away", main_id))
+            await asyncio.wait_for(cmd_fetch_started.wait(), timeout=5)
+
+            reader.feed_data(_alm("area1", me="84d3", cls="A"))
+            await _until(lambda: len(events) == 1)
+
+            release_cmd_fetch.set()
+            await cmd_task
+        finally:
+            release_cmd_fetch.set()
+            if cmd_task is not None and not cmd_task.done():
+                await asyncio.gather(cmd_task, return_exceptions=True)
+
+    await _poll(hass, fake, 2)
+    assert _state(hass, main_id) == "armed_away"
+    assert _state(hass, sub_id) == "triggered"
+    assert _attrs(hass, sub_id)["alarm_device"] == "84d3"
+    assert _attrs(hass, sub_id)["alarm_io"] == "A"

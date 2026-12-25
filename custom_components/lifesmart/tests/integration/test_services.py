@@ -2063,6 +2063,18 @@ class TestF2bCloudServices:
             ),
             (
                 "rename_ir_remote",
+                {HUB_ID_KEY: "AGT1", "id": "AI_1", "ext_loc": {}},
+            ),
+            (
+                "rename_ir_remote",
+                {HUB_ID_KEY: "AGT1", "id": "AI_1", "ext_loc": "{}"},
+            ),
+            (
+                "rename_ir_remote",
+                {HUB_ID_KEY: "AGT1", "id": "AI_1", "ext_loc": " { } "},
+            ),
+            (
+                "rename_ir_remote",
                 {HUB_ID_KEY: "AGT1", "id": "AI_1", "ext_loc": "not-json"},
             ),
             (
@@ -2149,6 +2161,9 @@ class TestF2bCloudServices:
             "rename_missing_name_and_ext_loc",
             "rename_blank_name_only",
             "rename_blank_name_and_ext_loc",
+            "rename_empty_dict_ext_loc",
+            "rename_empty_json_str_ext_loc",
+            "rename_spaced_empty_json_str_ext_loc",
             "rename_invalid_ext_loc_json",
             "rename_non_object_ext_loc_json",
             "add_ir_remote_invalid_ext_loc_json",
@@ -2199,31 +2214,32 @@ class TestF2bCloudServices:
         }
         assert "name" not in sent_ext_only["params"]
 
-        await hass.services.async_call(
-            DOMAIN,
-            "rename_ir_remote",
-            {
-                ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
-                HUB_ID_KEY: "AGT1",
+        for empty_ext in ("", {}, "{}", " { } "):
+            await hass.services.async_call(
+                DOMAIN,
+                "rename_ir_remote",
+                {
+                    ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                    HUB_ID_KEY: "AGT1",
+                    "id": "AI_IR_1",
+                    "name": "LivingTV",
+                    "ext_loc": empty_ext,
+                },
+                blocking=True,
+            )
+            sent_name_only = client._post_and_parse.await_args.args[1]
+            assert sent_name_only["method"] == "SetRemoteName"
+            assert sent_name_only["params"] == {
+                "agt": "AGT1",
                 "id": "AI_IR_1",
                 "name": "LivingTV",
-                "ext_loc": "",
-            },
-            blocking=True,
-        )
-        sent_name_only = client._post_and_parse.await_args.args[1]
-        assert sent_name_only["method"] == "SetRemoteName"
-        assert sent_name_only["params"] == {
-            "agt": "AGT1",
-            "id": "AI_IR_1",
-            "name": "LivingTV",
-        }
-        assert "ext_loc" not in sent_name_only["params"]
+            }
+            assert "ext_loc" not in sent_name_only["params"]
 
     async def test_add_ir_remote_ext_loc_normalization_and_serialization(
         self, hass: HomeAssistant, cloud_entry, client
     ):
-        """add_ir_remote 空串 ext_loc 不下发，dict 与合法 JSON 字符串正常序列化。"""
+        """add_ir_remote 空串/{}/'{}' ext_loc 不下发，非空 dict 与 JSON 串正常序列化。"""
         client._post_and_parse.return_value = {"code": 0, "message": "AI_IR_2718_1"}
         base_data = {
             ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
@@ -2235,16 +2251,17 @@ class TestF2bCloudServices:
             "name": "TV",
         }
 
-        await hass.services.async_call(
-            DOMAIN,
-            "add_ir_remote",
-            {**base_data, "ext_loc": ""},
-            blocking=True,
-            return_response=True,
-        )
-        sent_empty = client._post_and_parse.await_args.args[1]
-        assert sent_empty["method"] == "AddRemote"
-        assert "ext_loc" not in sent_empty["params"]
+        for empty_ext in ("", "   ", {}, "{}", " { } "):
+            await hass.services.async_call(
+                DOMAIN,
+                "add_ir_remote",
+                {**base_data, "ext_loc": empty_ext},
+                blocking=True,
+                return_response=True,
+            )
+            sent_empty = client._post_and_parse.await_args.args[1]
+            assert sent_empty["method"] == "AddRemote"
+            assert "ext_loc" not in sent_empty["params"]
 
         ext_json = '{"key":"LS","location":"HangZhou"}'
         await hass.services.async_call(
@@ -4047,6 +4064,42 @@ class TestF2d2SecurityAndLockServices:
                 True,
             ),
             (
+                "operate_keypad_user",
+                {
+                    HUB_ID_KEY: "LOCAL_GW_web",
+                    "act": "Modify",
+                    "actargs": {"id": 10},
+                },
+                False,
+            ),
+            (
+                "operate_keypad_user",
+                {
+                    HUB_ID_KEY: "LOCAL_GW_web",
+                    "act": "Modify",
+                    "actargs": {"id": 10, "st": None, "kp": None},
+                },
+                False,
+            ),
+            (
+                "operate_keypad_user",
+                {
+                    HUB_ID_KEY: "LOCAL_GW_web",
+                    "act": "Modify",
+                    "actargs": {"id": 10, "kp": "   "},
+                },
+                False,
+            ),
+            (
+                "operate_keypad_user",
+                {
+                    HUB_ID_KEY: "LOCAL_GW_web",
+                    "act": "Add",
+                    "actargs": {"ty": "key", "tk": "SECRET_PIN_XYZ", "pl": "   "},
+                },
+                True,
+            ),
+            (
                 "rf4ce_shutter_command",
                 {
                     HUB_ID_KEY: "LOCAL_GW_web",
@@ -4117,6 +4170,16 @@ class TestF2d2SecurityAndLockServices:
                 },
                 False,
             ),
+            (
+                "control_door_lock_swifte",
+                {
+                    HUB_ID_KEY: "LOCAL_GW_web",
+                    DEVICE_ID_KEY: "8cb0",
+                    "act": "SetMode",
+                    "actargs": {"volume": None},
+                },
+                False,
+            ),
         ],
     )
     async def test_f2d2_schema_rejects_invalid_and_forbidden_without_secret_echo(
@@ -4143,3 +4206,119 @@ class TestF2d2SecurityAndLockServices:
             assert "SECRET_PIN_XYZ" not in repr(exc_info.value.__cause__)
             assert exc_info.value.__cause__ is None
         local_client._request.assert_not_awaited()
+
+    async def test_f2d2_services_strip_explicit_none_optional_subkeys(
+        self, hass: HomeAssistant, local_entry, local_client
+    ):
+        """键盘与门锁服务剔除显式 None 可选子键，不下发 null 字段。"""
+        local_client._request.return_value = 10
+        await hass.services.async_call(
+            DOMAIN,
+            "operate_keypad_user",
+            {
+                ATTR_CONFIG_ENTRY_ID: local_entry.entry_id,
+                HUB_ID_KEY: self._PUBLIC_GW,
+                "act": "Modify",
+                "actargs": {"id": 10, "kp": "", "pl": None, "mn": None},
+            },
+            blocking=True,
+            return_response=True,
+        )
+        assert local_client._request.await_args.args == (
+            "DfKeypadOperUser",
+            {"act": "Modify", "actargs": '{"id":10,"kp":""}'},
+        )
+
+        local_client._request.return_value = [10]
+        await hass.services.async_call(
+            DOMAIN,
+            "operate_keypad_user",
+            {
+                ATTR_CONFIG_ENTRY_ID: local_entry.entry_id,
+                HUB_ID_KEY: self._PUBLIC_GW,
+                "act": "Delete",
+                "actargs": {"ids": [10], "tks": None},
+            },
+            blocking=True,
+            return_response=True,
+        )
+        assert local_client._request.await_args.args == (
+            "DfKeypadOperUser",
+            {"act": "Delete", "actargs": '{"ids":[10]}'},
+        )
+
+        local_client._request.return_value = "1"
+        await hass.services.async_call(
+            DOMAIN,
+            "set_door_lock_temp_password",
+            {
+                ATTR_CONFIG_ENTRY_ID: local_entry.entry_id,
+                HUB_ID_KEY: self._PUBLIC_GW,
+                DEVICE_ID_KEY: "2d77",
+                "args": {
+                    "oper": "create",
+                    "name": "TempUser",
+                    "pw": "222222",
+                    "cnt": None,
+                    "sts": None,
+                    "ets": None,
+                },
+            },
+            blocking=True,
+            return_response=True,
+        )
+        assert local_client._request.await_args.args == (
+            "SetDoorLockTempPwUser",
+            {
+                "me": "2d77",
+                "args": '{"oper":"create","name":"TempUser","pw":"222222"}',
+            },
+        )
+
+        local_client._request.return_value = {"users": []}
+        await hass.services.async_call(
+            DOMAIN,
+            "control_door_lock_v3",
+            {
+                ATTR_CONFIG_ENTRY_ID: local_entry.entry_id,
+                HUB_ID_KEY: self._PUBLIC_GW,
+                DEVICE_ID_KEY: "a072",
+                "act": "GetUsers",
+                "actargs": {"fromAID": 0, "maxcnt": None},
+            },
+            blocking=True,
+            return_response=True,
+        )
+        assert local_client._request.await_args.args == (
+            "CtlDoorLockV3",
+            {"me": "a072", "act": "GetUsers", "actargs": '{"fromAID":0}'},
+        )
+
+        local_client._request.return_value = "success"
+        await hass.services.async_call(
+            DOMAIN,
+            "control_door_lock_swifte",
+            {
+                ATTR_CONFIG_ENTRY_ID: local_entry.entry_id,
+                HUB_ID_KEY: self._PUBLIC_GW,
+                DEVICE_ID_KEY: "8cb0",
+                "act": "AddUser",
+                "actargs": {
+                    "userid": 10,
+                    "userpwdRaw": [17, 34, 51, 68],
+                    "userpwd": None,
+                    "userTimeLimitRaw": None,
+                    "update": None,
+                },
+            },
+            blocking=True,
+            return_response=True,
+        )
+        assert local_client._request.await_args.args == (
+            "CtlDoorLockSwifte",
+            {
+                "me": "8cb0",
+                "act": "AddUser",
+                "actargs": '{"userid":10,"userpwdRaw":[17,34,51,68]}',
+            },
+        )

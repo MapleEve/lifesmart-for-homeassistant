@@ -88,9 +88,9 @@ _Callback = Callable[[dict[str, Any]], Awaitable[None]] | None
 def _check_code(body: dict[str, Any], action: str) -> None:
     """应答的 code 不为 0 时抛异常；不带服务端原文，免得回显出请求里的密码。"""
     code = body.get("code")
-    if code == 0:
-        return
     is_int_code = isinstance(code, int) and not isinstance(code, bool)
+    if is_int_code and code == 0:
+        return
     display_code = code if is_int_code else "unknown"
     message = f"{action} 失败，错误码 {display_code}"
     if is_int_code and code in _CREDENTIAL_CODES:
@@ -405,11 +405,16 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
             normalized.append(entry)
         return normalized
 
+    @staticmethod
+    def _strip_none_values(data: Mapping[str, Any]) -> dict[str, Any]:
+        """剔除值为 None 的可选子键，避免序列化出 null。"""
+        return {key: val for key, val in data.items() if val is not None}
+
     @classmethod
     def _rewrite_nested_gateways(
         cls, node: Any, transform: Callable[[str], str]
     ) -> Any:
-        """递归复制所有 Mapping/list，并将任意层级非空字符串 agt 字段经 transform 转换。"""
+        """递归复制所有 Mapping/list/tuple，并将任意层级非空字符串 agt 字段经 transform 转换。"""
         if isinstance(node, Mapping):
             copied: dict[Any, Any] = {}
             for key, value in node.items():
@@ -418,7 +423,7 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
                 else:
                     copied[key] = cls._rewrite_nested_gateways(value, transform)
             return copied
-        if isinstance(node, list):
+        if isinstance(node, (list, tuple)):
             return [cls._rewrite_nested_gateways(item, transform) for item in node]
         return node
 
@@ -1044,6 +1049,7 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
 
     _KEYPAD_ALLOWED_ACTS = frozenset({"Add", "Modify", "Delete"})
     _KEYPAD_USER_TYPES = frozenset({"key", "km5", "nfc"})
+    _KEYPAD_MODIFY_FIELDS = ("st", "ty", "tk", "kp", "pl", "mn")
 
     async def _async_query_keypad_users(
         self,
@@ -1095,9 +1101,9 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
                 if "id" not in parsed:
                     raise ValueError("Modify 操作必须提供用户 id") from None
                 self._validate_int_range(parsed["id"], "id", 1, 2000)
-            elif "id" in parsed:
+            elif parsed.get("id") is not None:
                 self._validate_int_range(parsed["id"], "id", 1, 2000)
-            if "st" in parsed:
+            if parsed.get("st") is not None:
                 self._validate_int_range(parsed["st"], "st", 0, 3)
             if act == "Add":
                 if parsed.get("ty") not in self._KEYPAD_USER_TYPES:
@@ -1107,19 +1113,32 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
                 if not isinstance(parsed.get("tk"), str) or not parsed["tk"].strip():
                     raise ValueError("Add 操作必须提供非空密钥 tk") from None
             else:
-                if "ty" in parsed and parsed["ty"] not in self._KEYPAD_USER_TYPES:
+                if (
+                    parsed.get("ty") is not None
+                    and parsed["ty"] not in self._KEYPAD_USER_TYPES
+                ):
                     raise ValueError("ty 必须为 key、km5 或 nfc") from None
-                if "tk" in parsed and (
+                if parsed.get("tk") is not None and (
                     not isinstance(parsed["tk"], str) or not parsed["tk"].strip()
                 ):
                     raise ValueError("tk 必须为非空字符串") from None
-            if "kp" in parsed and not isinstance(parsed["kp"], str):
-                raise ValueError("kp 必须为字符串") from None
-            if "pl" in parsed and not isinstance(parsed["pl"], str):
-                raise ValueError("pl 必须为字符串") from None
-            if "mn" in parsed:
+            for field in ("kp", "pl"):
+                if parsed.get(field) is not None:
+                    raw_val = parsed[field]
+                    if not isinstance(raw_val, str):
+                        raise ValueError(f"{field} 必须为字符串") from None
+                    if raw_val != "" and not raw_val.strip():
+                        raise ValueError(f"{field} 不能为纯空白字符串") from None
+            if parsed.get("mn") is not None:
                 self._validate_int_range(parsed["mn"], "mn", 0)
-            return parsed
+            cleaned = self._strip_none_values(parsed)
+            if act == "Modify" and not any(
+                key in cleaned for key in self._KEYPAD_MODIFY_FIELDS
+            ):
+                raise ValueError(
+                    "Modify 操作除 id 外必须至少提供 st/ty/tk/kp/pl/mn 之一"
+                ) from None
+            return cleaned
 
         # Delete: {ids, tks} 至少提供其一且非空
         has_ids = False
@@ -1141,7 +1160,7 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
             has_tks = bool(raw_tks)
         if not has_ids and not has_tks:
             raise ValueError("Delete 操作必须提供非空 ids 或 tks") from None
-        return parsed
+        return self._strip_none_values(parsed)
 
     async def _async_operate_keypad_user(
         self,
@@ -1272,7 +1291,7 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
             ) from None
         if oper == "delete":
             self._validate_non_empty_str(parsed.get("sn"), "sn")
-            return parsed
+            return self._strip_none_values(parsed)
         if oper == "modify":
             self._validate_non_empty_str(parsed.get("sn"), "sn")
             if "en" not in parsed:
@@ -1294,7 +1313,7 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
         for cron_key in ("sprd", "eprd"):
             if cron_key in parsed and parsed[cron_key] is not None:
                 self._validate_non_empty_str(parsed[cron_key], cron_key)
-        return parsed
+        return self._strip_none_values(parsed)
 
     async def _async_set_door_lock_temp_password(
         self, agt: str, me: str, args: Mapping[str, Any] | str
@@ -1334,7 +1353,7 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
             self._validate_int_range(parsed["fromAID"], "fromAID", 0)
             if "maxcnt" in parsed and parsed["maxcnt"] is not None:
                 self._validate_int_range(parsed["maxcnt"], "maxcnt", 1, 10)
-            return parsed
+            return self._strip_none_values(parsed)
         if act == "AddUser":
             if "userid" not in parsed:
                 raise ValueError("AddUser 必须提供 userid") from None
@@ -1342,12 +1361,12 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
             self._validate_digits_secret(
                 parsed.get("userpwd"), "userpwd", 6, 24
             )
-            return parsed
+            return self._strip_none_values(parsed)
         # DelUser
         if "userid" not in parsed:
             raise ValueError("DelUser 必须提供 userid") from None
         self._validate_int_range(parsed["userid"], "userid", 0)
-        return parsed
+        return self._strip_none_values(parsed)
 
     async def _async_control_door_lock_v3(
         self,
@@ -1393,7 +1412,7 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
             self._validate_int_range(parsed["fromAID"], "fromAID", 0)
             if "maxcnt" in parsed and parsed["maxcnt"] is not None:
                 self._validate_int_range(parsed["maxcnt"], "maxcnt", 1, 7)
-            return parsed
+            return self._strip_none_values(parsed)
         if act == "AddUser":
             if "userid" not in parsed:
                 raise ValueError("AddUser 必须提供 userid") from None
@@ -1427,23 +1446,24 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
                 )
             if "update" in parsed and parsed["update"] is not None:
                 self._validate_int_range(parsed["update"], "update", 0, 1)
-            return parsed
+            return self._strip_none_values(parsed)
         if act in ("DelUser", "GetUser"):
             if "userid" not in parsed:
                 raise ValueError(f"{act} 必须提供 userid") from None
             self._validate_int_range(parsed["userid"], "userid", 0, 0xFFFF)
-            return parsed
+            return self._strip_none_values(parsed)
         if act == "SetMode":
-            if not parsed:
+            cleaned = self._strip_none_values(parsed)
+            if not cleaned:
                 raise ValueError("SetMode 的 actargs 不能为空对象") from None
-            return parsed
+            return cleaned
         # Oper
         oper_type = parsed.get("operType")
         if oper_type not in self._SWIFTE_ALLOWED_OPER_TYPES:
             raise ValueError(
                 "operType 必须为 'Open'、'Close' 或 'KeepOpen'"
             ) from None
-        return parsed
+        return self._strip_none_values(parsed)
 
     async def _async_control_door_lock_swifte(
         self,
@@ -1609,7 +1629,7 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
         """SetRemoteName（超级碗分册 p5-6）：修改遥控器名称或 ext_loc，不传 agt。"""
         self._real_gateway(agt)
         normalized_name = name if isinstance(name, str) and name.strip() else None
-        normalized_ext_loc = self._normalize_optional_json_object(ext_loc)
+        normalized_ext_loc = self._normalize_optional_ext_loc(ext_loc)
         if normalized_name is None and normalized_ext_loc is None:
             raise ValueError("必须提供 name 或 ext_loc 参数")
         params: dict[str, Any] = {"id": remote_id}

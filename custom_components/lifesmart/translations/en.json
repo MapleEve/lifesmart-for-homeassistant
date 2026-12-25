@@ -192,6 +192,10 @@
           "name": "Remote ID",
           "description": "The 'ai' identifier of the virtual remote."
         },
+        "idx": {
+          "name": "Universal code library index",
+          "description": "The remote index in the universal IR code library (alternative to 'ai')."
+        },
         "category": {
           "name": "Category",
           "description": "The category of the target device (for example 'tv')."
@@ -226,6 +230,10 @@
           "name": "Remote ID",
           "description": "The 'ai' identifier of the virtual remote."
         },
+        "idx": {
+          "name": "AC remote index",
+          "description": "The AC remote index in the universal IR code library (alternative to 'ai')."
+        },
         "category": {
           "name": "Category",
           "description": "The category of the target device ('ac')."
@@ -234,9 +242,13 @@
           "name": "Brand",
           "description": "The brand of the target air conditioner."
         },
-        "keys": {
-          "name": "Keys",
-          "description": "The command keys to send."
+        "key": {
+          "name": "Action type",
+          "description": "The key operation to send (power, mode, temp, wind, or swing)."
+        },
+        "keyDetail": {
+          "name": "Key detail",
+          "description": "Optional AC key detail for split operations (for example POWER_ONLY, TEMP_UP, TEMP_DOWN, or MODE_CHANGE)."
         },
         "power": {
           "name": "Power",

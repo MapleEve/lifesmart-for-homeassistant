@@ -817,9 +817,9 @@ class TestCloudSuperBowlF2bAPIs:
         )
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("empty_ext_loc", ["", "   "])
+    @pytest.mark.parametrize("empty_ext_loc", ["", "   ", {}, "{}", " { } "])
     async def test_add_remote_omits_blank_ext_loc(self, hass, empty_ext_loc):
-        """AddRemote：ext_loc 为空串或纯空白时视同未提供，不写入 params。"""
+        """AddRemote：ext_loc 为空串、空白、{} 或 '{}' 时视同未提供，不写入 params。"""
         client = _make_cloud_client(hass)
         requests, p_post, p_time = _patch_wire(client, "AI_IR_2718_1470028017")
 
@@ -1073,6 +1073,31 @@ class TestCloudSuperBowlF2bAPIs:
             ),
         )
 
+        for empty_ext in ({}, "{}", " { } "):
+            reqs, p_post, p_time = _patch_wire(client, "success")
+            with p_post, p_time:
+                res = await client.async_set_ir_remote_name(
+                    "_3MAAG1nYTAwMDA",
+                    "AI_IR_2718_1470028017",
+                    "REMOTE_CONTROLLER",
+                    ext_loc=empty_ext,
+                )
+            assert res == 0
+            _assert_wire_request(
+                reqs,
+                url="https://api.ilifesmart.com/app/irapi.SetRemoteName",
+                method="SetRemoteName",
+                params={
+                    "agt": "_3MAAG1nYTAwMDA",
+                    "id": "AI_IR_2718_1470028017",
+                    "name": "REMOTE_CONTROLLER",
+                },
+                expected_sdata=(
+                    "method:SetRemoteName,agt:_3MAAG1nYTAwMDA,"
+                    "id:AI_IR_2718_1470028017,name:REMOTE_CONTROLLER" + _USER_SUFFIX
+                ),
+            )
+
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("name", "ext_loc"),
@@ -1083,6 +1108,11 @@ class TestCloudSuperBowlF2bAPIs:
             (None, "   "),
             ("", ""),
             ("   ", "   "),
+            (None, {}),
+            (None, "{}"),
+            (None, " { } "),
+            ("   ", {}),
+            ("   ", "{}"),
         ],
     )
     async def test_set_remote_name_rejects_both_blank(self, hass, name, ext_loc):
@@ -1469,9 +1499,8 @@ class TestF2bServicesMetadataAndTranslations:
         for service_name, cfg in yaml_services.items():
             assert "response" not in cfg, f"{service_name} 不应在 services.yaml 写 response"
 
-        # 所有非历史兼容服务（含 F2b、ZigBeeCtl 及后续批次新增服务）的字段须在
-        # services.yaml 和双语翻译完全对齐
-        for service_name in set(yaml_services) - {"send_ir_keys", "send_ackeys"}:
+        # 所有 60 项服务的字段须在 services.yaml 和双语翻译完全对齐
+        for service_name in set(yaml_services):
             yaml_fields = set(yaml_services[service_name].get("fields", {}))
             en_fields = set(en_services[service_name].get("fields", {}))
             zh_fields = set(zh_services[service_name].get("fields", {}))

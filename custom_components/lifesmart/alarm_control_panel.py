@@ -342,7 +342,6 @@ class LifeSmartAreaPanel(LifeSmartEntity, AlarmControlPanelEntity):
                 {self.key}
                 | set(self._areas.areas)
                 | set(self._areas._quiet_modes)
-                | set(self._areas._entities)
             )
             for key in known:
                 if key == self.key or (cascade and key[0] == agt):
