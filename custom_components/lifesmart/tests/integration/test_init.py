@@ -41,10 +41,17 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.lifesmart import _get_active_platforms
+from custom_components.lifesmart import (
+    _async_update_listener,
+    _get_active_platforms,
+    async_remove_config_entry_device,
+)
 from custom_components.lifesmart.core.client import LifeSmartTCPClient
 from custom_components.lifesmart.core.concurrency_manager import ConcurrencyManager
 from custom_components.lifesmart.core.const import (
+    CONF_EXCLUDE_AGTS,
+    CONF_EXCLUDE_ITEMS,
+    CONN_TYPE_LOCAL_WEB,
     DEVICE_DATA_KEY,
     DEVICE_ID_KEY,
     DEVICE_TYPE_KEY,
@@ -2302,3 +2309,124 @@ class TestAllFactoryDevicesEntityBaseline:
         ):
             registered.setdefault(reg_entry.domain, set()).add(reg_entry.unique_id)
         assert registered == GEN2_ENTITY_BASELINE
+
+
+# ==================== 设备页删除 ====================
+
+
+def _loaded_entry(
+    hass: HomeAssistant,
+    devices: list[dict],
+    options: dict | None = None,
+    connection_type: str = CONN_CLASS_CLOUD_PUSH,
+) -> MockConfigEntry:
+    """已加载的条目：真实 hub，只给它设备表。"""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_TYPE: connection_type}, options=options or {}
+    )
+    entry.add_to_hass(hass)
+    hub = LifeSmartHub(hass, entry)
+    hub.devices = devices
+    hub.async_unload = AsyncMock()
+    entry.runtime_data = hub
+    entry.mock_state(hass, ConfigEntryState.LOADED)
+    return entry
+
+
+def _register(hass: HomeAssistant, entry: MockConfigEntry, *identifier, **kwargs):
+    return dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, *identifier)},
+        **kwargs,
+    )
+
+
+def _table(agt: str = "agt1", me: str = "me1") -> list[dict]:
+    return [{HUB_ID_KEY: agt, DEVICE_ID_KEY: me}]
+
+
+class TestRemoveDevice:
+    """设备页的"删除"。"""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("remote_id", ["tv_BrandA_001", "tv_BrandA_001_2"])
+    async def test_remote_is_removed_from_options_and_reloads_once(
+        self, hass: HomeAssistant, remote_id
+    ):
+        """设备表为空也能删遥控器；其他遥控器和选项保留。"""
+        remotes = {
+            key: {"name": key} for key in ("tv_BrandA_001", "tv_BrandA_001_2")
+        }
+        entry = _loaded_entry(
+            hass, [], {"remotes": remotes, CONF_EXCLUDE_ITEMS: "other"}
+        )
+        entry.add_update_listener(_async_update_listener)
+        device = _register(hass, entry, f"{entry.entry_id}_remote_{remote_id}")
+
+        with patch.object(hass.config_entries, "async_reload") as reload:
+            assert await async_remove_config_entry_device(hass, entry, device)
+            await hass.async_block_till_done()
+
+        assert set(entry.options["remotes"]) == set(remotes) - {remote_id}
+        assert entry.options[CONF_EXCLUDE_ITEMS] == "other"
+        reload.assert_awaited_once_with(entry.entry_id)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("me, allowed", [("me1", False), ("gone", True)])
+    async def test_device_by_table(self, hass: HomeAssistant, me, allowed):
+        entry = _loaded_entry(hass, _table())
+        device = _register(hass, entry, "agt1", me)
+
+        assert await async_remove_config_entry_device(hass, entry, device) is allowed
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "connection_type, agt, options, identifier",
+        [
+            (CONN_CLASS_CLOUD_PUSH, "agt1", {CONF_EXCLUDE_ITEMS: "me1"}, ("me1",)),
+            (CONN_CLASS_CLOUD_PUSH, "agt1", {CONF_EXCLUDE_AGTS: "agt1"}, ("me1",)),
+            (CONN_CLASS_CLOUD_PUSH, "agt1", {CONF_EXCLUDE_AGTS: "agt1"}, ()),
+            (CONN_TYPE_LOCAL_WEB, "agt1_web", {CONF_EXCLUDE_AGTS: "agt1"}, ()),
+            (CONN_TYPE_LOCAL_WEB, "agt1_web", {CONF_EXCLUDE_AGTS: "agt1_web"}, ()),
+        ],
+        ids=["device", "hub-child", "hub", "web-plain", "web-suffixed"],
+    )
+    async def test_excluded_is_allowed(
+        self, hass: HomeAssistant, connection_type, agt, options, identifier
+    ):
+        entry = _loaded_entry(hass, _table(agt), options, connection_type)
+        device = _register(hass, entry, agt, *identifier)
+
+        assert await async_remove_config_entry_device(hass, entry, device)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("identifier", [("agt1", "me1"), ("agt1",)])
+    async def test_empty_table_rejects(self, hass: HomeAssistant, identifier):
+        """空表时即使被排除也不删。"""
+        entry = _loaded_entry(hass, [], {CONF_EXCLUDE_AGTS: "agt1"})
+        device = _register(hass, entry, *identifier)
+
+        assert not await async_remove_config_entry_device(hass, entry, device)
+
+    @pytest.mark.asyncio
+    async def test_gateway_with_listed_devices_rejects(self, hass: HomeAssistant):
+        entry = _loaded_entry(hass, _table())
+        gateway = _register(hass, entry, "agt1")
+
+        assert not await async_remove_config_entry_device(hass, entry, gateway)
+
+    @pytest.mark.asyncio
+    async def test_gateway_with_registered_child_rejects(self, hass: HomeAssistant):
+        entry = _loaded_entry(hass, _table("agt2"))
+        gateway = _register(hass, entry, "agt1")
+        _register(hass, entry, "agt1", "old", via_device=(DOMAIN, "agt1"))
+
+        assert not await async_remove_config_entry_device(hass, entry, gateway)
+
+    @pytest.mark.asyncio
+    async def test_not_loaded_entry_rejects(self, hass: HomeAssistant):
+        entry = _loaded_entry(hass, _table())
+        entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
+        device = _register(hass, entry, "agt1", "gone")
+
+        assert not await async_remove_config_entry_device(hass, entry, device)

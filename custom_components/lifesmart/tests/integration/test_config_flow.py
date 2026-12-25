@@ -989,6 +989,28 @@ class TestEdgeCases:
         assert result["step_id"] == "cloud", "步骤应该是云端配置"
 
     @pytest.mark.asyncio
+    async def test_cloud_step_blank_required_field(self, hass: HomeAssistant):
+        """必填项清空提交时在表单上显示错误，不中止流程。"""
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_TYPE: config_entries.CONN_CLASS_CLOUD_PUSH}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                **MOCK_CLOUD_CREDENTIALS,
+                CONF_LIFESMART_APPKEY: "",
+                CONF_LIFESMART_AUTH_METHOD: "token",
+            },
+        )
+
+        assert result["type"] == FlowResultType.FORM
+        assert result["step_id"] == "cloud"
+        assert result["errors"] == {"base": "invalid_auth"}
+
+    @pytest.mark.asyncio
     async def test_cloud_token_step_validation_failure(self, hass: HomeAssistant):
         """测试云端Token步骤验证失败。"""
         # 启动配置流程
@@ -2065,6 +2087,45 @@ class TestReconfigureLocal:
         expected = {**before, **self.INPUT} if gateway == "BASE1" else before
         assert entry.data == expected
         assert "new-secret" not in caplog.text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "title, expected",
+        [
+            (
+                f"Local Hub ({MOCK_LOCAL_CREDENTIALS[CONF_HOST]})",
+                f"Local Hub ({INPUT[CONF_HOST]})",
+            ),
+            ("车库网关", "车库网关"),
+        ],
+        ids=["default", "renamed"],
+    )
+    async def test_title_follows_address(
+        self, hass: HomeAssistant, title, expected
+    ):
+        """默认标题随新地址更新，用户改过的标题不动。"""
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title=title,
+            data={
+                **MOCK_LOCAL_CREDENTIALS,
+                CONF_TYPE: config_entries.CONN_CLASS_LOCAL_PUSH,
+            },
+        )
+        entry.add_to_hass(hass)
+
+        result = await _start_reconfigure(hass, entry)
+        with patch(
+            "custom_components.lifesmart.core.client.local_tcp_client"
+            ".LifeSmartTCPClient.check_login",
+        ):
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], self.INPUT
+            )
+        await hass.async_block_till_done()
+
+        assert result["reason"] == "reconfigure_successful"
+        assert entry.title == expected
 
     @pytest.mark.asyncio
     async def test_failed_login_keeps_entry(self, hass: HomeAssistant):
