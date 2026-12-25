@@ -1414,17 +1414,17 @@ class TestF2bServicesMetadataAndTranslations:
             "get_ir_remote",
             "get_ac_remote_state",
         }
-        assert set(yaml_services) == expected_services
-        assert set(en_services) == expected_services
-        assert set(zh_services) == expected_services
+        assert expected_services <= set(yaml_services)
+        assert set(yaml_services) == set(en_services) == set(zh_services)
         assert _flat_keys(en_services) == _flat_keys(zh_services)
 
         # HassFest 规则：services.yaml 不允许出现顶层 response 键
         for service_name, cfg in yaml_services.items():
             assert "response" not in cfg, f"{service_name} 不应在 services.yaml 写 response"
 
-        # 所有新增 F2b 服务与 trigger_scene 的字段须在 services.yaml 和双语翻译完全对齐
-        for service_name in expected_services - {"send_ir_keys", "send_ackeys"}:
+        # 所有非历史兼容服务（含 F2b、ZigBeeCtl 及后续批次新增服务）的字段须在
+        # services.yaml 和双语翻译完全对齐
+        for service_name in set(yaml_services) - {"send_ir_keys", "send_ackeys"}:
             yaml_fields = set(yaml_services[service_name].get("fields", {}))
             en_fields = set(en_services[service_name].get("fields", {}))
             zh_fields = set(zh_services[service_name].get("fields", {}))

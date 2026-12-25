@@ -447,12 +447,12 @@
       }
     },
     "add_device": {
-      "name": "Add RF sub-device",
-      "description": "Put a gateway into pairing mode to add an RF sub-device via EpAdd.",
+      "name": "Add RF or ZigBee sub-device",
+      "description": "Put a gateway into pairing mode to add an RF or ZigBee sub-device via EpAdd.",
       "fields": {
         "config_entry_id": {
           "name": "Config entry",
-          "description": "The LifeSmart cloud config entry to use."
+          "description": "The LifeSmart config entry to use."
         },
         "agt": {
           "name": "Hub ID",
@@ -460,17 +460,17 @@
         },
         "optarg": {
           "name": "Optional pairing arguments",
-          "description": "Optional pairing configuration object (such as cls and exarg)."
+          "description": "Optional pairing configuration object (for example RF cls/exarg or ZigBee {\"cls\": \"ZG\", \"exarg\": {\"period\": 60}})."
         }
       }
     },
     "remove_device": {
       "name": "Remove device",
-      "description": "Remove a sub-device from a hub via cloud EpRemove.",
+      "description": "Remove an RF or ZigBee sub-device from a hub via EpRemove.",
       "fields": {
         "config_entry_id": {
           "name": "Config entry",
-          "description": "The LifeSmart cloud config entry to use."
+          "description": "The LifeSmart config entry to use."
         },
         "agt": {
           "name": "Hub ID",
@@ -479,6 +479,10 @@
         "me": {
           "name": "Device ID",
           "description": "The 'me' identifier of the device to remove."
+        },
+        "optarg": {
+          "name": "Optional removal arguments",
+          "description": "Optional removal configuration object (required for ZigBee devices, for example {\"cls\": \"ZG\", \"exarg\": {\"period\": 60}})."
         }
       }
     },
@@ -727,6 +731,114 @@
         "ai": {
           "name": "Remote ID",
           "description": "The 'ai' identifier of the AC remote to query."
+        }
+      }
+    },
+    "zigbee_door_lock_command": {
+      "name": "Execute ZigBee door lock command",
+      "description": "Run ZigBeeCtl.ExecuteDoorLockCommand over cloud or local Web to manage door lock PIN/RFID users or query lock info and settings.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart config entry (cloud or local Web) to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub owning the ZigBee door lock."
+        },
+        "me": {
+          "name": "Device ID",
+          "description": "The 'me' identifier of the ZigBee door lock (provide me or idx; me takes precedence)."
+        },
+        "idx": {
+          "name": "ZigBee node ID",
+          "description": "The ZigBee nodeId (zg_nodeid from EpGetAll; provide me or idx)."
+        },
+        "zcl": {
+          "name": "ZCL cluster ID",
+          "description": "ZCL cluster ID as integer or hex string (for example 0x0101 for standard door locks or 0x0fa0 for FUKI)."
+        },
+        "endpoint": {
+          "name": "Endpoint",
+          "description": "ZigBee endpoint number (typically 1)."
+        },
+        "command": {
+          "name": "Door lock subcommand ID",
+          "description": "Door lock command ID as integer or hex string (for example 5/6/7, 0x16/0x17/0x18, or FUKI 0x6031/0x6061/0x6041)."
+        },
+        "command_data": {
+          "name": "Command byte payload",
+          "description": "Optional list of byte integers (0-255, may be empty []); credentials are never logged in plaintext."
+        }
+      }
+    },
+    "zigbee_set_command": {
+      "name": "Send ZigBee ZCL command",
+      "description": "Send a ZCL cluster command via cloud ZigBeeCtl.SetCommand (cloud connection only).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub owning the ZigBee device."
+        },
+        "me": {
+          "name": "Device ID",
+          "description": "The 'me' identifier of the ZigBee device (provide me or idx; me takes precedence)."
+        },
+        "idx": {
+          "name": "ZigBee node ID",
+          "description": "The ZigBee nodeId (zg_nodeid from EpGetAll; provide me or idx)."
+        },
+        "zcl": {
+          "name": "ZCL cluster ID",
+          "description": "Target ZCL cluster ID as integer or hex string (for example 0xef00)."
+        },
+        "endpoint": {
+          "name": "Endpoint",
+          "description": "ZigBee endpoint number (typically 1)."
+        },
+        "command_data": {
+          "name": "Command byte payload",
+          "description": "Non-empty list of byte integers (0-255) sent as protocol field commandData."
+        }
+      }
+    },
+    "zigbee_cancel_command": {
+      "name": "Cancel ZigBee command",
+      "description": "Cancel an in-progress ZigBee pairing or removal command via cloud or local Web ZigBeeCtl.CancelCommand.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart config entry (cloud or local Web) to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        }
+      }
+    },
+    "zigbee_refresh_node_info": {
+      "name": "Refresh ZigBee node cluster attributes",
+      "description": "Refresh cluster attributes for a ZigBee device (or me=\"all\" for all ZigBee devices on the hub) via ZigBeeCtl.RefreshNodeInfo.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart config entry (cloud or local Web) to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub owning the ZigBee device."
+        },
+        "me": {
+          "name": "Device ID",
+          "description": "The 'me' identifier of the ZigBee device, or \"all\" to refresh all ZigBee devices on the hub (provide me or idx; me takes precedence)."
+        },
+        "idx": {
+          "name": "ZigBee node ID",
+          "description": "The ZigBee nodeId (zg_nodeid from EpGetAll; provide me or idx)."
         }
       }
     }

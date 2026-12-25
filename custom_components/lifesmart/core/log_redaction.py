@@ -40,7 +40,9 @@ REDACTED = "**REDACTED**"
 # 凭据恰为此值时不遮，以便看出用户是否仍在用缺省密码
 VENDOR_DEFAULT_PASSWORD = "admin"
 
-# 凭据键名（小写），整体相等才算；sign 由凭据算出
+# 凭据键名（小写），整体相等才算；sign 由凭据算出；
+# 门锁 ZigBeeCtl.ExecuteDoorLockCommand 的 command_data 携带 PIN/IC 卡 ASCII 字节，
+# 另覆盖常见门锁 PIN 键名（绝不加入通用返回码键 code 或通用设备数据键 data）
 _CREDENTIAL_KEYS = frozenset(
     {
         "usertoken",
@@ -52,6 +54,11 @@ _CREDENTIAL_KEYS = frozenset(
         "pwd",
         "userpwd",
         "userpwdraw",
+        "command_data",
+        "pin",
+        "pin_code",
+        "pincode",
+        "passcode",
     }
 )
 

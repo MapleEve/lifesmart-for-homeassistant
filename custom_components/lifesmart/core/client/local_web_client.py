@@ -19,7 +19,7 @@ import itertools
 import json
 import math
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
 from aiohttp import ClientError, ClientTimeout
@@ -323,6 +323,76 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
         self._real_gateway(agt)
         message = await self._request("GetRemoteList", {})
         return message if isinstance(message, dict) else {}
+
+    # -------------------------------------------------------------- ZigBee 控制
+
+    # 本地 Web ZigBeeAPI PDF v1.0 p9-42 允许的用户态动作白名单（不含 SetCommand；
+    # 严禁放行 report.md §7.2 运维/诊断/危险指令）。
+    _ZIGBEE_ALLOWED_ACTS = frozenset(
+        {
+            "ExecuteDoorLockCommand",
+            "CancelCommand",
+            "RefreshNodeInfo",
+        }
+    )
+
+    async def _async_zigbee_ctl(
+        self,
+        agt: str,
+        act: str,
+        actargs: Mapping[str, Any] | None = None,
+    ) -> Any:
+        """受白名单保护的本地 Web ZigBeeCtl 内部调度（ZigBeeAPI 分册 p9-11）。"""
+        if act not in self._ZIGBEE_ALLOWED_ACTS:
+            raise ValueError(f"不允许的本地 ZigBeeCtl 动作: {act!r}")
+        self._real_gateway(agt)
+        params: dict[str, Any] = {"act": act}
+        if actargs is not None:
+            params["actargs"] = json.dumps(
+                dict(actargs), separators=(",", ":"), ensure_ascii=False
+            )
+        return await self._request("ZigBeeCtl", params)
+
+    async def _async_zigbee_door_lock_command(
+        self,
+        agt: str,
+        *,
+        me: str | None = None,
+        idx: int | None = None,
+        zcl: int,
+        endpoint: int,
+        command: int,
+        command_data: Sequence[int] = (),
+    ) -> dict[str, Any]:
+        """ExecuteDoorLockCommand（本地 ZigBeeAPI 分册 p17-21、p34-42）。"""
+        actargs: dict[str, Any] = {
+            **self._build_zigbee_target_args(me, idx),
+            "zcl": self._validate_zigbee_uint(zcl, "zcl", 0xFFFF),
+            "endpoint": self._validate_zigbee_uint(endpoint, "endpoint", 0xFF),
+            "command": self._validate_zigbee_uint(command, "command", 0xFFFF),
+            "command_data": self._validate_zigbee_byte_sequence(
+                command_data, allow_empty=True
+            ),
+        }
+        message = await self._async_zigbee_ctl(agt, "ExecuteDoorLockCommand", actargs)
+        return message if isinstance(message, dict) else {}
+
+    async def _async_zigbee_cancel_command(self, agt: str) -> int:
+        """CancelCommand（本地 ZigBeeAPI 分册 p14）。"""
+        await self._async_zigbee_ctl(agt, "CancelCommand")
+        return 0
+
+    async def _async_zigbee_refresh_node_info(
+        self,
+        agt: str,
+        *,
+        me: str | None = None,
+        idx: int | None = None,
+    ) -> int:
+        """RefreshNodeInfo（本地 ZigBeeAPI 分册 p17）。"""
+        actargs = self._build_zigbee_target_args(me, idx)
+        await self._async_zigbee_ctl(agt, "RefreshNodeInfo", actargs)
+        return 0
 
     # ------------------------------------------------------------------ 推送
 

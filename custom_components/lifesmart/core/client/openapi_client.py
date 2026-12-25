@@ -36,7 +36,7 @@ from ..exceptions import (
     LifeSmartAuthError,
     LifeSmartCredentialError,
 )
-from ..log_redaction import get_logger
+from ..log_redaction import REDACTED, get_logger
 
 _LOGGER = get_logger(__name__)
 
@@ -48,6 +48,17 @@ _IR_CATALOG_METHODS = {
     "GetCodes",
     "GetACCodes",
 }
+
+# ZigBeeCtl 云端允许的用户态动作白名单（云端 ZigBeeAPI PDF v2.4 p11-26、p42-50）；
+# 显式白名单隔离 report.md §7.2 运维/诊断/危险指令，不提供任意 act 透传。
+_CLOUD_ZIGBEE_ALLOWED_ACTS = frozenset(
+    {
+        "ExecuteDoorLockCommand",
+        "SetCommand",
+        "CancelCommand",
+        "RefreshNodeInfo",
+    }
+)
 
 # 服务代号对应的主机（云平台服务接口 PDF p117、p141）；欧洲区在这两页写作 EUROPE，
 # 在附录 1（p137-140）写作 EUR。
@@ -137,6 +148,7 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         api_path: str = "/api",
         *,
         exclude_sign_keys: Collection[str] | None = None,
+        sensitive_payload: bool = False,
     ) -> dict[str, Any]:
         """一个集中的方法，用于构建、签名和发送 API 请求。
 
@@ -147,6 +159,8 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
             exclude_sign_keys: 不参与签名拼接的 params 键名集合（例如
                 SendRemotesKeys 的多级表字段 ``keys``，超级碗 PDF p29-30）；
                 对应字段仍保留在请求体 ``params`` 中正常发送。
+            sensitive_payload: 为 True 时表示请求参数或响应载荷可能包含门锁
+                PIN/卡密等高敏凭据，调试日志与错误日志均脱敏不写出原始载荷。
 
         Returns:
             API 响应中的 "message" 部分，或整个响应字典。
@@ -190,7 +204,10 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
 
         sdata = ",".join(sdata_parts)
         signature = self._get_signature(sdata)
-        _LOGGER.debug("签名原始串: %s", sdata)
+        if sensitive_payload:
+            _LOGGER.debug("签名原始串: [已脱敏: %s]", method)
+        else:
+            _LOGGER.debug("签名原始串: %s", sdata)
         # --- 签名逻辑结束 ---
 
         send_values = {
@@ -208,14 +225,31 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         if params:
             send_values["params"] = params
 
-        _LOGGER.debug("通用API 请求 -> %s: %s", method, send_values)
+        if sensitive_payload:
+            logged_params = {
+                key: (REDACTED if key == "actargs" else value)
+                for key, value in params.items()
+            }
+            logged_request = (
+                {**send_values, "params": logged_params} if params else send_values
+            )
+            _LOGGER.debug("通用API 请求 -> %s: %s", method, logged_request)
+        else:
+            _LOGGER.debug("通用API 请求 -> %s: %s", method, send_values)
         response = await self._post_and_parse(url, send_values, self._generate_header())
-        _LOGGER.debug("通用API 响应 <- %s: %s", method, response)
+        if sensitive_payload:
+            logged_response = {
+                key: (REDACTED if key == "message" else value)
+                for key, value in response.items()
+            }
+            _LOGGER.debug("通用API 响应 <- %s: %s", method, logged_response)
+        else:
+            _LOGGER.debug("通用API 响应 <- %s: %s", method, response)
 
         code = response.get("code")
         if code != 0:
             error_code = response.get("code")
-            raw_message = response.get("message")
+            raw_message = REDACTED if sensitive_payload else response.get("message")
             desc, advice, category = get_error_advice(error_code)
             log_message = (
                 f"API 调用 '{method}' 失败! [错误码: {error_code}] "
@@ -1022,19 +1056,27 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
     async def _async_add_device(
         self, agt: str, optarg: Mapping[str, Any] | str | None = None
     ) -> dict[str, Any]:
-        """[云端实现] 添加射频设备。(API: EpAdd，云平台 PDF p28-31)"""
+        """[云端实现] 添加射频或 ZigBee 设备。(API: EpAdd，云平台 PDF p28-31、ZigBee PDF p30-32)"""
         params: dict[str, Any] = {HUB_ID_KEY: agt}
-        if optarg is not None:
-            params["optarg"] = self._dump_json_object_param(optarg)
+        normalized_optarg = self._normalize_optional_json_object_param(optarg)
+        if normalized_optarg is not None:
+            params["optarg"] = normalized_optarg
         response = await self._async_call_api("EpAdd", params, api_path="/api")
         message = response.get("message")
         return message if isinstance(message, dict) else {}
 
-    async def _async_remove_device(self, agt: str, me: str) -> int:
-        """[云端实现] 删除设备。(API: EpRemove，云平台 PDF p32-33)"""
-        response = await self._async_call_api(
-            "EpRemove", {HUB_ID_KEY: agt, DEVICE_ID_KEY: me}, api_path="/api"
-        )
+    async def _async_remove_device(
+        self,
+        agt: str,
+        me: str,
+        optarg: Mapping[str, Any] | str | None = None,
+    ) -> int:
+        """[云端实现] 删除设备。(API: EpRemove，云平台 PDF p32-33、ZigBee PDF p33-35)"""
+        params: dict[str, Any] = {HUB_ID_KEY: agt, DEVICE_ID_KEY: me}
+        normalized_optarg = self._normalize_optional_json_object_param(optarg)
+        if normalized_optarg is not None:
+            params["optarg"] = normalized_optarg
+        response = await self._async_call_api("EpRemove", params, api_path="/api")
         return self._get_code_from_response(response, "EpRemove")
 
     async def _async_search_smart(
@@ -1290,6 +1332,100 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         )
         message = response.get("message")
         return message if isinstance(message, dict) else {}
+
+    # ====================================================================
+    # F2c-2 补齐：云端 ZigBeeCtl 用户态白名单接口（ZigBeeAPI PDF v2.4）
+    # ====================================================================
+
+    async def _async_zigbee_ctl(
+        self,
+        agt: str,
+        act: str,
+        actargs: Mapping[str, Any] | None = None,
+        *,
+        sensitive_payload: bool = False,
+    ) -> dict[str, Any]:
+        """[云端实现] 受白名单保护的 ZigBeeCtl 内部调度（ZigBeeAPI PDF p9-12）。"""
+        if act not in _CLOUD_ZIGBEE_ALLOWED_ACTS:
+            raise ValueError(f"不允许的云端 ZigBeeCtl 动作: {act!r}")
+        params: dict[str, Any] = {HUB_ID_KEY: agt, "act": act}
+        if actargs is not None:
+            params["actargs"] = self._dump_json_object_param(actargs)
+        return await self._async_call_api(
+            "ZigBeeCtl",
+            params,
+            api_path="/api",
+            sensitive_payload=sensitive_payload,
+        )
+
+    async def _async_zigbee_door_lock_command(
+        self,
+        agt: str,
+        *,
+        me: str | None = None,
+        idx: int | None = None,
+        zcl: int,
+        endpoint: int,
+        command: int,
+        command_data: Sequence[int] = (),
+    ) -> dict[str, Any]:
+        """[云端实现] ZigBeeCtl.ExecuteDoorLockCommand（ZigBeeAPI PDF p18-22、p42-50）。"""
+        actargs: dict[str, Any] = {
+            **self._build_zigbee_target_args(me, idx),
+            "zcl": self._validate_zigbee_uint(zcl, "zcl", 0xFFFF),
+            "endpoint": self._validate_zigbee_uint(endpoint, "endpoint", 0xFF),
+            "command": self._validate_zigbee_uint(command, "command", 0xFFFF),
+            "command_data": self._validate_zigbee_byte_sequence(
+                command_data, allow_empty=True
+            ),
+        }
+        response = await self._async_zigbee_ctl(
+            agt,
+            "ExecuteDoorLockCommand",
+            actargs,
+            sensitive_payload=True,
+        )
+        message = response.get("message")
+        return message if isinstance(message, dict) else {}
+
+    async def _async_zigbee_set_command(
+        self,
+        agt: str,
+        *,
+        me: str | None = None,
+        idx: int | None = None,
+        zcl: int,
+        endpoint: int,
+        command_data: Sequence[int],
+    ) -> int:
+        """[云端实现] ZigBeeCtl.SetCommand（ZigBeeAPI PDF v2.4 p12、p24-26）。"""
+        actargs: dict[str, Any] = {
+            **self._build_zigbee_target_args(me, idx),
+            "zcl": self._validate_zigbee_uint(zcl, "zcl", 0xFFFF),
+            "endpoint": self._validate_zigbee_uint(endpoint, "endpoint", 0xFF),
+            "commandData": self._validate_zigbee_byte_sequence(
+                command_data, allow_empty=False
+            ),
+        }
+        response = await self._async_zigbee_ctl(agt, "SetCommand", actargs)
+        return self._get_code_from_response(response, "ZigBeeCtl")
+
+    async def _async_zigbee_cancel_command(self, agt: str) -> int:
+        """[云端实现] ZigBeeCtl.CancelCommand（ZigBeeAPI PDF p11、p15）。"""
+        response = await self._async_zigbee_ctl(agt, "CancelCommand")
+        return self._get_code_from_response(response, "ZigBeeCtl")
+
+    async def _async_zigbee_refresh_node_info(
+        self,
+        agt: str,
+        *,
+        me: str | None = None,
+        idx: int | None = None,
+    ) -> int:
+        """[云端实现] ZigBeeCtl.RefreshNodeInfo（ZigBeeAPI PDF p12、p18）。"""
+        actargs = self._build_zigbee_target_args(me, idx)
+        response = await self._async_zigbee_ctl(agt, "RefreshNodeInfo", actargs)
+        return self._get_code_from_response(response, "ZigBeeCtl")
 
     # ====================================================================
     # 高层 cover/climate 等设备控制方法现已移至 `client_base.py` 中，

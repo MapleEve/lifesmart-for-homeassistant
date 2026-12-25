@@ -553,12 +553,12 @@ add_gateway:
         text:
 
 add_device:
-  name: "添加射频子设备"
-  description: "通过云端 EpAdd 触发智慧中心对码以添加射频子设备，可选返回新设备 me。"
+  name: "添加射频或 ZigBee 子设备"
+  description: "通过 EpAdd 触发智慧中心对码以添加射频或 ZigBee 子设备，可选返回新设备 me（ZigBee 同步返回 zg_nodeid）。"
   fields:
     config_entry_id:
       name: "配置项"
-      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      description: "要使用的 LifeSmart 配置项（集成实例）。"
       required: true
       selector:
         config_entry:
@@ -572,19 +572,19 @@ add_device:
         text:
     optarg:
       name: "配对扩展参数"
-      description: "可选的对码扩展参数对象（如 cls 与 exarg）。"
-      example: '{"cls": "SL_SW_ND1"}'
+      description: "可选的对码扩展参数对象（如射频 cls/exarg 或 ZigBee {\"cls\": \"ZG\", \"exarg\": {\"period\": 60}}）。"
+      example: '{"cls": "ZG", "exarg": {"period": 60}}'
       required: false
       selector:
         object:
 
 remove_device:
   name: "删除设备"
-  description: "通过云端 EpRemove 从指定智慧中心删除子设备。"
+  description: "通过 EpRemove 从指定智慧中心删除射频或 ZigBee 子设备。"
   fields:
     config_entry_id:
       name: "配置项"
-      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      description: "要使用的 LifeSmart 配置项（集成实例）。"
       required: true
       selector:
         config_entry:
@@ -603,6 +603,13 @@ remove_device:
       required: true
       selector:
         text:
+    optarg:
+      name: "删除扩展参数"
+      description: "可选的删除扩展参数对象；删除 ZigBee 设备时需传入 {\"cls\": \"ZG\", \"exarg\": {\"period\": 60}}（可另带 idx）。"
+      example: '{"cls": "ZG", "exarg": {"period": 60}}'
+      required: false
+      selector:
+        object:
 
 search_smart_devices:
   name: "搜索附近智慧设备"
@@ -1004,3 +1011,187 @@ get_ac_remote_state:
       required: true
       selector:
         text:
+
+# --- ZigBeeCtl ---
+
+zigbee_door_lock_command:
+  name: "执行 ZigBee 门锁命令"
+  description: "通过云端或本地 Web 的 ZigBeeCtl.ExecuteDoorLockCommand 管理 ZigBee 门锁密码/门卡用户或查询门锁信息与设置。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 配置项（云端或本地 Web）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "ZigBee 门锁所属智慧中心的 agt 标识符。"
+      example: "A3MAAABPADIQRzUwNTE5Mw"
+      required: true
+      selector:
+        text:
+    me:
+      name: "设备 ID"
+      description: "ZigBee 门锁设备的 me 标识符（与 idx 二选一，同时提供时以 me 为准）。"
+      example: "6e04"
+      required: false
+      selector:
+        text:
+    idx:
+      name: "ZigBee 节点 ID"
+      description: "ZigBee 门锁的 nodeId（对应 EpGetAll 的 zg_nodeid，与 me 二选一）。"
+      example: 14537
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 65535
+          mode: box
+    zcl:
+      name: "ZCL 簇 ID"
+      description: "门锁所属 ZCL Cluster ID（整数或十六进制字符串，如标准门锁 0x0101 / 257，FUKI 门锁 0x0fa0）。"
+      example: "0x0101"
+      required: true
+      selector:
+        text:
+    endpoint:
+      name: "Endpoint 编号"
+      description: "ZigBee 设备端点编号（通常为 1）。"
+      example: 1
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 255
+          mode: box
+    command:
+      name: "门锁子命令 ID"
+      description: "门锁子命令编号（整数或十六进制字符串，如 5/6/7、0x16/0x17/0x18 或 FUKI 0x6031/0x6061/0x6041 等）。"
+      example: 6
+      required: true
+      selector:
+        text:
+    command_data:
+      name: "命令字节数据"
+      description: "可选的字节数组（0-255 整数或十六进制字符串列表，可为空列表 []；含密码/卡密时绝不写入明文日志）。"
+      example: '[41, 0, 5]'
+      required: false
+      selector:
+        object:
+
+zigbee_set_command:
+  name: "发送 ZigBee ZCL 命令"
+  description: "通过云端 ZigBeeCtl.SetCommand 向指定 ZigBee 设备下发特定 ZCL 簇命令（仅云端通道支持）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "ZigBee 设备所属智慧中心的 agt 标识符。"
+      example: "A3MAAABPADIQRzUwNTE5Mw"
+      required: true
+      selector:
+        text:
+    me:
+      name: "设备 ID"
+      description: "ZigBee 设备的 me 标识符（与 idx 二选一，同时提供时以 me 为准）。"
+      example: "59ff"
+      required: false
+      selector:
+        text:
+    idx:
+      name: "ZigBee 节点 ID"
+      description: "ZigBee 设备的 nodeId（对应 EpGetAll 的 zg_nodeid，与 me 二选一）。"
+      example: 14537
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 65535
+          mode: box
+    zcl:
+      name: "ZCL 簇 ID"
+      description: "目标 ZCL Cluster ID（整数或十六进制字符串，例如 0xef00）。"
+      example: "0xef00"
+      required: true
+      selector:
+        text:
+    endpoint:
+      name: "Endpoint 编号"
+      description: "ZigBee 设备端点编号（通常为 1）。"
+      example: 1
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 255
+          mode: box
+    command_data:
+      name: "命令字节数据"
+      description: "要下发的非空字节数组（0-255 整数或十六进制字符串列表，对应协议字段 commandData）。"
+      example: '[33, 0, 0, 33, 1, 107, 33, 1, 0, 32, 1]'
+      required: true
+      selector:
+        object:
+
+zigbee_cancel_command:
+  name: "取消 ZigBee 命令"
+  description: "通过云端或本地 Web 的 ZigBeeCtl.CancelCommand 中途取消智慧中心正在执行的 ZigBee 添加或删除操作。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 配置项（云端或本地 Web）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3MAAABPADIQRzUwNTE5Mw"
+      required: true
+      selector:
+        text:
+
+zigbee_refresh_node_info:
+  name: "刷新 ZigBee 设备簇属性"
+  description: "通过云端或本地 Web 的 ZigBeeCtl.RefreshNodeInfo 批量刷新指定 ZigBee 设备（或 me=\"all\" 全部设备）的簇属性。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 配置项（云端或本地 Web）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "ZigBee 设备所属智慧中心的 agt 标识符。"
+      example: "A3MAAABPADIQRzUwNTE5Mw"
+      required: true
+      selector:
+        text:
+    me:
+      name: "设备 ID"
+      description: "ZigBee 设备的 me 标识符，或填 \"all\" 刷新该网关下所有 ZigBee 设备（与 idx 二选一，同时提供时以 me 为准）。"
+      example: "6e04"
+      required: false
+      selector:
+        text:
+    idx:
+      name: "ZigBee 节点 ID"
+      description: "ZigBee 设备的 nodeId（对应 EpGetAll 的 zg_nodeid，与 me 二选一）。"
+      example: 14537
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 65535
+          mode: box
