@@ -18,13 +18,6 @@ LifeSmart 数据转换工具模块。
 import struct
 from typing import Any
 
-from homeassistant.components.climate.const import (
-    FAN_AUTO,
-    FAN_HIGH,
-    FAN_LOW,
-    FAN_MEDIUM,
-)
-
 from ..const import (
     IO_TYPE_FLOAT_MASK,
     IO_TYPE_FLOAT_VALUE,
@@ -174,48 +167,6 @@ def get_io_friendly_val(io_type: int, io_val: int) -> float | None:
     return float(signed_val) / precision
 
 
-def get_f_fan_mode(val: int) -> str:
-    """
-    根据 F 口的 val 值获取风扇模式。
-
-    Args:
-        val: F口的val值
-
-    Returns:
-        风扇模式字符串
-
-    Reference:
-        官方文档中F口风速定义
-    """
-    if val < 30:
-        return FAN_LOW
-    return FAN_MEDIUM if val < 65 else FAN_HIGH
-
-
-def get_tf_fan_mode(val: int) -> str | None:
-    """
-    根据 tF 口的 val 值获取风扇模式。
-
-    Args:
-        val: tF口的val值
-
-    Returns:
-        风扇模式字符串，停止时返回None
-
-    Reference:
-        官方文档中tF口风速定义
-    """
-    if 30 >= val > 0:
-        return FAN_LOW
-    if val <= 65:
-        return FAN_MEDIUM
-    if val <= 100:
-        return FAN_HIGH
-    if val == 101:
-        return FAN_AUTO
-    return None  # 风扇停止时返回 None
-
-
 def normalize_device_names(dev_dict: dict) -> dict:
     """
     规范化设备名称。
@@ -301,95 +252,6 @@ def _deep_copy_dict(original: dict) -> dict:
         else:
             result[key] = value
     return result
-
-
-def convert_temperature_decimal(temp_val: int) -> float:
-    """
-    转换温度十进制值。
-
-    Args:
-        temp_val: 温度值(温度*10)
-
-    Returns:
-        实际温度值
-    """
-    return float(temp_val) / 10.0
-
-
-def convert_percentage_value(val: int, max_val: int = 100) -> int:
-    """
-    转换百分比值。
-
-    Args:
-        val: 原始值
-        max_val: 最大值
-
-    Returns:
-        百分比值(0-100)
-    """
-    if max_val <= 0:
-        return 0
-    percentage = int(val * 100 / max_val)
-    return min(100, max(0, percentage))
-
-
-def convert_fan_speed_to_mode(speed_val: int) -> str:
-    """
-    将风速值转换为风扇模式。
-
-    Args:
-        speed_val: 风速值
-
-    Returns:
-        风扇模式字符串
-    """
-    if speed_val == 0:
-        return "off"
-    elif speed_val <= 30:
-        return FAN_LOW
-    elif speed_val <= 65:
-        return FAN_MEDIUM
-    elif speed_val <= 100:
-        return FAN_HIGH
-    elif speed_val == 101:
-        return FAN_AUTO
-    else:
-        return FAN_AUTO  # 默认自动模式
-
-
-def convert_binary_sensor_state(io_data: dict) -> bool:
-    """
-    转换二进制传感器状态。
-
-    Args:
-        io_data: IO数据字典
-
-    Returns:
-        传感器状态
-    """
-    io_type = io_data.get("type", 0)
-    return (io_type & 1) == 1
-
-
-def get_binary_sensor_attributes(io_data: dict) -> dict:
-    """
-    获取二进制传感器属性。
-
-    Args:
-        io_data: IO数据字典
-
-    Returns:
-        传感器属性字典
-    """
-    attributes = {}
-
-    # 添加原始数据到属性中（调试用）
-    if "val" in io_data:
-        attributes["raw_value"] = io_data["val"]
-    if "type" in io_data:
-        attributes["raw_type"] = io_data["type"]
-
-    return attributes
 
 
 # 废弃函数已删除 - 使用新的逻辑处理器系统

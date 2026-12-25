@@ -2,8 +2,6 @@
 
 from typing import Any, Dict, Optional
 
-from homeassistant.exceptions import HomeAssistantError
-
 from ..config.device_specs import DEVICE_SPECS_DATA, TEST_DEVICE_SPECS_DATA
 from ..config.extended_static_config_preprocessor import (
     ExtendedStaticConfigPreprocessor,
@@ -16,10 +14,6 @@ from .static_device_resolver import (
     StaticDeviceResolver,
 )
 
-DeviceData = Dict[str, Any]
-MappingData = Dict[str, Any]
-PlatformName = str
-IOKey = str
 
 _global_device_resolver: Optional[StaticDeviceResolver] = None
 
@@ -63,41 +57,11 @@ def get_device_resolver() -> StaticDeviceResolver:
     return _global_device_resolver
 
 
-def resolve_device_config(device: DeviceData) -> ResolutionResult:
-    return get_device_resolver().resolve_device_config(device)
-
-
-def get_platform_config(
-    device: DeviceData, platform: PlatformName
-) -> Optional[Dict[str, Any]]:
-    result = resolve_device_config(device)
-    if result.status == ResolutionStatus.ERROR:
-        raise HomeAssistantError(
-            result.error_message
-            or f"Failed to resolve device {device.get('me', 'unknown')}"
-        )
-    if result.device_config:
-        return result.device_config.get_platform_config(platform)
-    return None
-
-
-def validate_device_support(device: DeviceData, platform: PlatformName) -> bool:
-    platform_config = get_platform_config(device, platform)
-    return isinstance(platform_config, dict) and bool(platform_config)
-
-
 __all__ = [
     "DeviceConfig",
     "ResolutionResult",
     "ResolutionStatus",
     "StaticDeviceResolver",
-    "DeviceData",
-    "MappingData",
-    "PlatformName",
-    "IOKey",
     "get_device_resolver",
-    "resolve_device_config",
-    "get_platform_config",
-    "validate_device_support",
     "build_test_static_resolver_from_raw_data",
 ]

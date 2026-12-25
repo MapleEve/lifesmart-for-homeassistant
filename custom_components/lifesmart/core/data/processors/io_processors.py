@@ -18,11 +18,7 @@ import datetime
 from abc import ABC, abstractmethod
 from typing import Any, Optional
 
-from .logic_processors import (
-    _coerce_optional_int,
-    process_io_data,
-    get_processor_registry,
-)
+from .logic_processors import _coerce_optional_int
 from ...config.alm_config import ALM_BIT_CONFIG
 from ...const import (
     UNLOCK_METHOD,
@@ -331,29 +327,11 @@ class AttributeGeneratorRegistry:
         """O(1)属性生成器获取"""
         return self._generators.get(generator_type)
 
-    def list_generators(self) -> dict[str, AttributeGenerator]:
-        """获取所有已注册的生成器"""
-        return dict(self._generators)
-
 
 # ================= O(1)统一处理接口 =================
 
 # 全局注册表实例
 _attribute_registry = AttributeGeneratorRegistry()
-
-
-def process_io_value(io_config: dict[str, Any], raw_data: dict[str, Any]) -> Any:
-    """
-    O(1)IO数值处理统一接口
-
-    Args:
-        io_config: IO口配置，包含processor_type字段
-        raw_data: 原始数据
-
-    Returns:
-        处理后的值
-    """
-    return process_io_data(io_config, raw_data)
 
 
 def process_io_attributes(
@@ -397,148 +375,11 @@ def process_io_attributes(
         raise
 
 
-def _require_light_config_field(io_config: dict[str, Any], field: str) -> Any:
-    """Return a required light-state config field or fail as config error."""
-    if field not in io_config:
-        raise RuntimeError(f"Missing light state processor config field: {field}")
-    return io_config[field]
-
-
-def _require_light_processor(
-    io_config: dict[str, Any], field: str, fallback_field: str | None = None
-) -> str:
-    """Return a required light-state processor name or fail as config error."""
-    processor = io_config.get(field)
-    if processor:
-        return processor
-
-    if fallback_field:
-        fallback_processor = io_config.get(fallback_field)
-        if fallback_processor:
-            return fallback_processor
-
-    expected = f"{field} or {fallback_field}" if fallback_field else field
-    raise RuntimeError(f"Missing light state processor config field: {expected}")
-
-
-def process_light_state(
-    io_config: dict[str, Any], raw_data: dict[str, Any]
-) -> dict[str, Any]:
-    """
-    O(1)灯光状态处理统一接口 - 配置驱动实现
-
-    Args:
-        io_config: IO口配置
-        raw_data: 原始数据
-
-    Returns:
-        包含灯光所有状态信息的字典
-    """
-    has_brightness = _require_light_config_field(io_config, "has_brightness")
-    has_color = _require_light_config_field(io_config, "has_color")
-    has_color_temp = _require_light_config_field(io_config, "has_color_temp")
-
-    # 开关状态处理。switch_processor 必须显式配置，不再合成
-    # type_bit_0_switch 默认值，也不从 processor_type 隐式复用。
-    switch_config = io_config.copy()
-    switch_config["processor_type"] = _require_light_processor(
-        io_config, "switch_processor"
-    )
-    is_on = process_io_data(switch_config, raw_data)
-
-    result = {
-        "is_on": is_on,
-        "brightness": None,
-        "rgb_color": None,
-        "rgbw_color": None,
-        "color_temp": None,
-        "effect": None,
-    }
-
-    # 亮度处理 - 配置驱动
-    if has_brightness:
-        brightness_config = io_config.copy()
-        brightness_config["processor_type"] = _require_light_processor(
-            io_config, "brightness_processor"
-        )
-        brightness = process_io_data(brightness_config, raw_data)
-        result["brightness"] = brightness if is_on else 0
-
-    # 颜色处理 - 配置驱动
-    if has_color:
-        color_config = io_config.copy()
-        color_config["processor_type"] = _require_light_processor(
-            io_config, "color_processor"
-        )
-        color_result = process_io_data(color_config, raw_data)
-
-        if isinstance(color_result, dict):
-            result["rgb_color"] = color_result.get("rgb")
-            result["rgbw_color"] = color_result.get("rgbw")
-            if color_result.get("is_dynamic"):
-                result["effect"] = io_config.get("dynamic_effect_name", "dynamic")
-
-    # 色温处理 - 配置驱动
-    if has_color_temp:
-        temp_config = io_config.copy()
-        temp_config["processor_type"] = _require_light_processor(
-            io_config, "temp_processor"
-        )
-        result["color_temp"] = process_io_data(temp_config, raw_data)
-
-    return result
-
-
-def get_friendly_value(io_config: dict[str, Any], raw_data: dict[str, Any]) -> Any:
-    """
-    O(1)获取友好值统一接口 - 与process_io_value等效
-    """
-    return process_io_value(io_config, raw_data)
-
-
-class EnhancedIOProcessor:
-    """增强的IO状态处理器 - O(1)纯新架构实现"""
-
-    def __init__(self):
-        """初始化处理器 - 使用全局注册表"""
-        self._processor_registry = get_processor_registry()
-        self._attribute_registry = _attribute_registry
-
-    def process_io_value(
-        self, io_config: dict[str, Any], raw_data: dict[str, Any]
-    ) -> Any:
-        """处理IO口数据值 - O(1)实现"""
-        return process_io_value(io_config, raw_data)
-
-    def get_enhanced_value(
-        self, io_config: dict[str, Any], raw_data: dict[str, Any]
-    ) -> Any:
-        """获取增强转换值 - O(1)实现"""
-        return process_io_value(io_config, raw_data)
-
-
-def get_attribute_generator_registry() -> AttributeGeneratorRegistry:
-    """获取属性生成器注册表实例"""
-    return _attribute_registry
-
-
-# 创建全局实例
-enhanced_io_processor = EnhancedIOProcessor()
-
-
 # ================= 导出接口 =================
 
 __all__ = [
-    # O(1)统一接口
-    "process_io_value",
     "process_io_attributes",
-    "process_light_state",
-    "get_friendly_value",
-    # 增强处理器类
-    "EnhancedIOProcessor",
-    "enhanced_io_processor",
     # 属性生成器系统
-    "get_attribute_generator_registry",
     "AttributeGenerator",
     "AttributeGeneratorRegistry",
 ]

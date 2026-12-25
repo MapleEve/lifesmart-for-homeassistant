@@ -11,19 +11,13 @@ LifeSmart Platform Layer - 平台适配层
 from .platform_detection import (
     get_device_platform_mapping,
     get_sensor_subdevices,
-    get_binary_sensor_subdevices,
-    get_switch_subdevices,
     get_light_subdevices,
     get_cover_subdevices,
-    get_climate_subdevices,
 )
 
 __all__ = [
     "get_device_platform_mapping",
     "get_sensor_subdevices",
-    "get_binary_sensor_subdevices",
-    "get_switch_subdevices",
     "get_light_subdevices",
     "get_cover_subdevices",
-    "get_climate_subdevices",
 ]

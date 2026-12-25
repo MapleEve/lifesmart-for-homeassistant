@@ -10,12 +10,10 @@
 """
 
 import asyncio
-import inspect
 import time
 from collections import defaultdict
-from typing import Any, Callable, Dict, Optional, Set
+from typing import Any, Callable, Dict, Set
 
-from .const import CONCURRENCY_QUEUE_TIMEOUT
 from .log_redaction import get_logger
 
 _LOGGER = get_logger(__name__)
@@ -36,15 +34,10 @@ class ConcurrencyManager:
         # 核心锁机制
         self._token_refresh_lock = asyncio.Lock()
         self._connection_lock = asyncio.Lock()
-        self._message_processing_lock = asyncio.Lock()
         self._config_update_lock = asyncio.Lock()
 
-        # 消息处理队列和限流
-        self._message_queue: asyncio.Queue = asyncio.Queue(maxsize=1000)
+        # 消息处理限流
         self._message_processing_semaphore = asyncio.Semaphore(5)
-
-        # 设备级别锁管理 - 实用版本
-        self._device_locks: Dict[str, asyncio.Lock] = {}
 
         # 性能统计
         self._lock_stats = defaultdict(lambda: {"acquired": 0, "wait_time": 0.0})
@@ -217,39 +210,7 @@ class ConcurrencyManager:
             "operations": list(self._active_operations),
             "lock_stats": dict(self._lock_stats),
             "held_locks": {str(task): lock for task, lock in self._held_locks.items()},
-            "queue_size": (
-                self._message_queue.qsize()
-                if hasattr(self._message_queue, "qsize")
-                else 0
-            ),
         }
-
-    async def add_message_to_queue(self, message: str) -> None:
-        """将消息添加到处理队列。
-
-        Args:
-            message: 待处理的消息
-
-        Raises:
-            asyncio.QueueFull: 队列已满
-        """
-        try:
-            await self._message_queue.put(message)
-        except asyncio.QueueFull:
-            _LOGGER.warning("消息队列已满，丢弃消息: %s", message[:100])
-
-    async def get_message_from_queue(self) -> Optional[str]:
-        """从队列获取消息。
-
-        Returns:
-            队列中的消息，如果队列为空则返回 None
-        """
-        try:
-            return await asyncio.wait_for(
-                self._message_queue.get(), timeout=CONCURRENCY_QUEUE_TIMEOUT
-            )
-        except asyncio.TimeoutError:
-            return None
 
     async def shutdown(self) -> None:
         """关闭并发控制管理器，清理资源。"""
@@ -270,88 +231,7 @@ class ConcurrencyManager:
                 list(self._active_operations),
             )
 
-        # 清空消息队列
-        if hasattr(self._message_queue, "qsize"):
-            while not self._message_queue.empty():
-                try:
-                    self._message_queue.get_nowait()
-                except asyncio.QueueEmpty:
-                    break
-
         # 清理持有的锁引用
         self._held_locks.clear()
 
         _LOGGER.info("并发控制管理器已关闭")
-
-    def log_performance_stats(self) -> None:
-        """记录性能统计信息。"""
-        if self._lock_stats:
-            _LOGGER.info("并发控制性能统计:")
-            for lock_name, stats in self._lock_stats.items():
-                avg_wait = stats["wait_time"] / max(stats["acquired"], 1)
-                _LOGGER.info(
-                    "  %s: 获取 %d 次, 平均等待 %.3f 秒",
-                    lock_name,
-                    stats["acquired"],
-                    avg_wait,
-                )
-
-    # ================= 设备级别锁管理 - 实用版本 =================
-
-    def get_device_lock(self, device_id: str) -> asyncio.Lock:
-        """获取设备级别的锁 - 实用版本
-
-        Args:
-            device_id: 设备ID
-
-        Returns:
-            设备专用的异步锁
-        """
-        if device_id not in self._device_locks:
-            self._device_locks[device_id] = asyncio.Lock()
-        return self._device_locks[device_id]
-
-    async def execute_device_operation(
-        self, device_id: str, operation: Callable, *args, **kwargs
-    ) -> Any:
-        """在设备锁保护下执行操作 - 实用版本
-
-        Args:
-            device_id: 设备ID
-            operation: 要执行的操作函数
-            *args: 位置参数
-            **kwargs: 关键字参数
-
-        Returns:
-            操作执行结果
-        """
-        device_lock = self.get_device_lock(device_id)
-
-        async with device_lock:
-            try:
-                # 简单的速率限制 - 适合家用规模
-                await asyncio.sleep(0.01)  # 10ms基础延迟
-
-                if inspect.iscoroutinefunction(operation):
-                    return await operation(*args, **kwargs)
-                else:
-                    return operation(*args, **kwargs)
-
-            except Exception as e:
-                _LOGGER.warning("设备 %s 操作执行失败: %s", device_id, str(e))
-                raise
-
-    def cleanup_device_locks(self, device_ids: Optional[Set[str]] = None) -> None:
-        """清理设备锁 - 实用版本
-
-        Args:
-            device_ids: 要清理的设备ID集合，None表示清理所有
-        """
-        if device_ids is None:
-            self._device_locks.clear()
-            _LOGGER.debug("清理所有设备锁")
-        else:
-            for device_id in device_ids:
-                if device_id in self._device_locks:
-                    del self._device_locks[device_id]
-            _LOGGER.debug("清理设备锁: %s", device_ids)

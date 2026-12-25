@@ -6,7 +6,7 @@ ALM位掩码配置 - 配置层专用
 将配置从数据处理器中分离出来，实现配置驱动的架构。
 """
 
-from typing import Any, Optional
+from typing import Any
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 
@@ -83,25 +83,3 @@ ALM_BIT_CONFIG: dict[int, dict[str, Any]] = {
         "friendly_name": "恢复出厂告警",
     },
 }
-
-
-def get_alm_bit_config(bit_position: int) -> Optional[dict[str, Any]]:
-    """获取指定位的配置
-
-    Args:
-        bit_position: 位位置(0-31)
-
-    Returns:
-        位配置字典或None
-    """
-    return ALM_BIT_CONFIG.get(bit_position)
-
-
-def get_all_alm_bits() -> dict[int, dict[str, Any]]:
-    """获取所有ALM位配置"""
-    return ALM_BIT_CONFIG.copy()
-
-
-def is_valid_alm_bit(bit_position: int) -> bool:
-    """检查是否为有效的ALM位"""
-    return bit_position in ALM_BIT_CONFIG

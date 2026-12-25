@@ -48,40 +48,6 @@ ERROR_CODE_MAPPING = {
     10020: ("error.api.10020", "device_management"),
 }
 
-# 错误分类的翻译键映射
-# 将错误分类的内部标识符映射到对应的翻译键，用于显示用户友好的分类名称
-CATEGORY_TRANSLATION_KEYS = {
-    "config_issues": "error.category.config_issues",
-    "user_authorization": "error.category.user_authorization",
-    "security_policy": "error.category.security_policy",
-    "permission_management": "error.category.permission_management",
-    "server_error": "error.category.server_error",
-    "network_issues": "error.category.network_issues",
-    "device_operation": "error.category.device_operation",
-    "device_management": "error.category.device_management",
-    "data_validation": "error.category.data_validation",
-    "method_call": "error.category.method_call",
-    "resource_location": "error.category.resource_location",
-    "default": "error.category.default",
-}
-
-# 解决建议分组的翻译键
-# 为每个错误分类提供对应的解决建议翻译键，便于统一管理解决方案
-RECOMMENDATION_TRANSLATION_KEYS = {
-    "config_issues": "error.recommendation.config_issues",
-    "user_authorization": "error.recommendation.user_authorization",
-    "security_policy": "error.recommendation.security_policy",
-    "permission_management": "error.recommendation.permission_management",
-    "server_error": "error.recommendation.server_error",
-    "network_issues": "error.recommendation.network_issues",
-    "device_operation": "error.recommendation.device_operation",
-    "device_management": "error.recommendation.device_management",
-    "data_validation": "error.recommendation.data_validation",
-    "method_call": "error.recommendation.method_call",
-    "resource_location": "error.recommendation.resource_location",
-    "default": "error.recommendation.default",
-}
-
 
 UNMAPPED_ERROR_ADVICE = "这是一个未映射的错误，请检查日志或联系开发者获取帮助。"
 
