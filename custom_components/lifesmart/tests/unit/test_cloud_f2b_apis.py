@@ -1249,11 +1249,48 @@ class TestCloudSuperBowlF2bAPIs:
         )
 
 
+# F2b 与本地 Web 跨通道共享的 12 项能力（F2d-1 起由云端与本地 Web 共同实现）
+F2B_CLOUD_AND_LOCAL_WEB_CAPABILITIES = (
+    ClientCapability.GET_AGT_STATE,
+    ClientCapability.ADD_DEVICE,
+    ClientCapability.REMOVE_DEVICE,
+    ClientCapability.SEARCH_SMART,
+    ClientCapability.ADD_SMART,
+    ClientCapability.GET_DEVICE_ATTRS,
+    ClientCapability.BATCH_SET,
+    ClientCapability.DEL_IR_REMOTE,
+    ClientCapability.SET_IR_REMOTE_NAME,
+    ClientCapability.SEND_REMOTES_KEYS,
+    ClientCapability.GET_IR_REMOTE,
+    ClientCapability.GET_AC_REMOTE_STATE,
+)
+
+# 仅云端支持的 8 项 F2b 能力（本地 Web 与 8888 均不支持）
+F2B_CLOUD_ONLY_CAPABILITIES = (
+    ClientCapability.SCENE_SET_ARGS,
+    ClientCapability.GET_ALL_AGTS,
+    ClientCapability.ADD_AGT,
+    ClientCapability.SEARCH_IDEV,
+    ClientCapability.ADD_IDEV,
+    ClientCapability.EP_CMD,
+    ClientCapability.NATURE_CTL,
+    ClientCapability.ADD_IR_REMOTE,
+)
+
+
 class TestF2bCapabilitiesAndGuards:
     """能力声明隔离与 §7.2 禁用接口守卫。"""
 
-    def test_only_cloud_client_supports_f2b_capabilities(self, hass):
-        """全部 F2b 新增能力仅由云端客户端支持，8888 与本地 Web 自动不支持。"""
+    def test_f2b_capabilities_split_between_cloud_local_web_and_tcp(self, hass):
+        """云端支持全部 20 项，本地 Web 支持 12 项共享能力，8888 全部不支持。"""
+        assert set(F2B_CLOUD_AND_LOCAL_WEB_CAPABILITIES).isdisjoint(
+            F2B_CLOUD_ONLY_CAPABILITIES
+        )
+        assert (
+            set(F2B_CLOUD_AND_LOCAL_WEB_CAPABILITIES)
+            | set(F2B_CLOUD_ONLY_CAPABILITIES)
+        ) == set(F2B_CAPABILITIES)
+
         cloud = _make_cloud_client(hass)
         tcp = LifeSmartTCPClient("192.0.2.1", 8888, "admin", "admin")
         local_web = LifeSmartLocalWebClient(hass, "192.0.2.2", 8008, "admin", "admin")
@@ -1261,14 +1298,17 @@ class TestF2bCapabilitiesAndGuards:
         for cap in F2B_CAPABILITIES:
             assert cloud.supports(cap), f"云端应支持 {cap}"
             assert not tcp.supports(cap), f"8888 不应支持 {cap}"
-            assert not local_web.supports(cap), f"本地 Web 不应支持 {cap}"
+        for cap in F2B_CLOUD_AND_LOCAL_WEB_CAPABILITIES:
+            assert local_web.supports(cap), f"本地 Web 应支持共享能力 {cap}"
+        for cap in F2B_CLOUD_ONLY_CAPABILITIES:
+            assert not local_web.supports(cap), f"本地 Web 不应支持云端独有能力 {cap}"
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("client_kind", ["tcp", "local_web"])
     async def test_non_cloud_clients_raise_capability_unsupported(
         self, hass, client_kind
     ):
-        """非云端客户端调用所有 F2b 新增能力时统一抛出 capability_unsupported。"""
+        """8888 拒绝全部 20 项，本地 Web 拒绝 8 项云端独有能力并抛 capability_unsupported。"""
         client = (
             LifeSmartTCPClient("192.0.2.1", 8888, "admin", "admin")
             if client_kind == "tcp"
@@ -1349,7 +1389,14 @@ class TestF2bCapabilitiesAndGuards:
             ),
         )
         assert {cap for cap, _ in invocations} == set(F2B_CAPABILITIES)
+        expected_unsupported = (
+            set(F2B_CAPABILITIES)
+            if client_kind == "tcp"
+            else set(F2B_CLOUD_ONLY_CAPABILITIES)
+        )
         for cap, invoke in invocations:
+            if cap not in expected_unsupported:
+                continue
             with pytest.raises(HomeAssistantError) as exc_info:
                 await invoke()
             assert exc_info.value.translation_domain == DOMAIN
