@@ -264,11 +264,16 @@ ADD_GATEWAY_SCHEMA = vol.Schema(
 ADD_DEVICE_SCHEMA = vol.Schema(
     {
         **_STRICT_HUB_FIELDS,
-        vol.Optional("optarg"): _validate_json_object,
+        vol.Optional("optarg"): _validate_optional_json_object,
     }
 )
 
-REMOVE_DEVICE_SCHEMA = vol.Schema(_STRICT_DEVICE_FIELDS)
+REMOVE_DEVICE_SCHEMA = vol.Schema(
+    {
+        **_STRICT_DEVICE_FIELDS,
+        vol.Optional("optarg"): _validate_optional_json_object,
+    }
+)
 
 _SEARCH_MODE_FIELD = vol.Optional("mode", default="notexist")
 
@@ -406,6 +411,132 @@ GET_AC_REMOTE_STATE_SCHEMA = vol.Schema(
         **_STRICT_HUB_FIELDS,
         vol.Required("ai"): _NON_EMPTY_STRING,
     }
+)
+
+
+# --- ZigBeeCtl ---
+
+
+def _optional_zigbee_idx(value: Any) -> int | None:
+    """可选 ZigBee 节点 idx：None/空串归一化为 None，其余为非负整数。"""
+    normalized = _blank_str_to_none(value)
+    if normalized is None:
+        return None
+    parsed = _coerce_int_or_hex(normalized)
+    if parsed < 0:
+        raise vol.Invalid("idx must be >= 0")
+    return parsed
+
+
+def _require_zigbee_target(data: dict) -> dict:
+    """校验 ZigBee 目标设备至少提供 me 或 idx 之一。"""
+    if not _is_non_empty(data.get(DEVICE_ID_KEY)) and data.get("idx") is None:
+        raise vol.Invalid("one of me, idx must be provided")
+    return data
+
+
+def _parse_zigbee_byte_redacted(value: Any) -> int:
+    """将单个字节参数转为 0-255 整数；失败时不回显用户输入原文。"""
+    if isinstance(value, bool):
+        raise vol.Invalid("expected byte integer (0-255)")
+    if isinstance(value, int):
+        parsed = value
+    elif isinstance(value, float):
+        if not value.is_integer():
+            raise vol.Invalid("expected byte integer (0-255)")
+        parsed = int(value)
+    elif isinstance(value, str):
+        text = value.strip()
+        if not text:
+            raise vol.Invalid("expected byte integer (0-255)")
+        try:
+            parsed = int(text, 0)
+        except ValueError:
+            raise vol.Invalid("expected byte integer (0-255)") from None
+    else:
+        raise vol.Invalid("expected byte integer (0-255)")
+    if not 0 <= parsed <= 255:
+        raise vol.Invalid("expected byte integer (0-255)")
+    return parsed
+
+
+def _validate_zigbee_bytes(*, allow_empty: bool) -> Callable[[Any], list[int]]:
+    """校验 ZigBee 字节数组（列表或 JSON 数组字符串）；错误绝不回显原始值。"""
+
+    def validate(value: Any) -> list[int]:
+        items = value
+        if isinstance(value, str):
+            text = value.strip()
+            if not text:
+                items = []
+            else:
+                try:
+                    items = json.loads(text)
+                except json.JSONDecodeError:
+                    raise vol.Invalid(
+                        "command_data must be a list of byte integers (0-255)"
+                    ) from None
+        if not isinstance(items, list):
+            raise vol.Invalid(
+                "command_data must be a list of byte integers (0-255)"
+            )
+        if not allow_empty and not items:
+            raise vol.Invalid("command_data must not be empty")
+        return [_parse_zigbee_byte_redacted(item) for item in items]
+
+    return validate
+
+
+_ZIGBEE_TARGET_FIELDS = {
+    **_STRICT_HUB_FIELDS,
+    vol.Optional(DEVICE_ID_KEY): _optional_non_empty_str,
+    vol.Optional("idx"): _optional_zigbee_idx,
+}
+
+ZIGBEE_DOOR_LOCK_COMMAND_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            **_ZIGBEE_TARGET_FIELDS,
+            vol.Required("zcl"): vol.All(
+                _coerce_int_or_hex, vol.Range(min=0, max=0xFFFF)
+            ),
+            vol.Required("endpoint"): vol.All(
+                _coerce_int_or_hex, vol.Range(min=0, max=0xFF)
+            ),
+            vol.Required("command"): vol.All(
+                _coerce_int_or_hex, vol.Range(min=0, max=0xFFFF)
+            ),
+            vol.Optional("command_data", default=[]): _validate_zigbee_bytes(
+                allow_empty=True
+            ),
+        }
+    ),
+    _require_zigbee_target,
+)
+
+ZIGBEE_SET_COMMAND_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            **_ZIGBEE_TARGET_FIELDS,
+            vol.Required("zcl"): vol.All(
+                _coerce_int_or_hex, vol.Range(min=0, max=0xFFFF)
+            ),
+            vol.Required("endpoint"): vol.All(
+                _coerce_int_or_hex, vol.Range(min=0, max=0xFF)
+            ),
+            vol.Required("command_data"): _validate_zigbee_bytes(
+                allow_empty=False
+            ),
+        }
+    ),
+    _require_zigbee_target,
+)
+
+ZIGBEE_CANCEL_COMMAND_SCHEMA = vol.Schema(_STRICT_HUB_FIELDS)
+
+ZIGBEE_REFRESH_NODE_INFO_SCHEMA = vol.All(
+    vol.Schema(_ZIGBEE_TARGET_FIELDS),
+    _require_zigbee_target,
 )
 
 
@@ -553,6 +684,32 @@ def async_setup_services(hass: HomeAssistant) -> None:
         _async_get_ac_remote_state,
         schema=GET_AC_REMOTE_STATE_SCHEMA,
         supports_response=SupportsResponse.ONLY,
+    )
+    # --- ZigBeeCtl ---
+    hass.services.async_register(
+        DOMAIN,
+        "zigbee_door_lock_command",
+        _async_zigbee_door_lock_command,
+        schema=ZIGBEE_DOOR_LOCK_COMMAND_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "zigbee_set_command",
+        _async_zigbee_set_command,
+        schema=ZIGBEE_SET_COMMAND_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "zigbee_cancel_command",
+        _async_zigbee_cancel_command,
+        schema=ZIGBEE_CANCEL_COMMAND_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "zigbee_refresh_node_info",
+        _async_zigbee_refresh_node_info,
+        schema=ZIGBEE_REFRESH_NODE_INFO_SCHEMA,
     )
 
 
@@ -767,7 +924,7 @@ async def _async_add_device(call: ServiceCall) -> ServiceResponse:
         call.hass,
         entry,
         entry.runtime_data.get_client().async_add_device(
-            data[HUB_ID_KEY], data.get("optarg")
+            data[HUB_ID_KEY], _blank_str_to_none(data.get("optarg"))
         ),
     )
     return result if isinstance(result, dict) else {"result": result}
@@ -779,13 +936,16 @@ async def _async_remove_device(call: ServiceCall) -> None:
     entry = service.async_get_config_entry(
         call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
     )
-    await async_run_command(
-        call.hass,
-        entry,
-        entry.runtime_data.get_client().async_remove_device(
-            data[HUB_ID_KEY], data[DEVICE_ID_KEY]
-        ),
+    optarg = _blank_str_to_none(data.get("optarg"))
+    client = entry.runtime_data.get_client()
+    coro = (
+        client.async_remove_device(data[HUB_ID_KEY], data[DEVICE_ID_KEY])
+        if optarg is None
+        else client.async_remove_device(
+            data[HUB_ID_KEY], data[DEVICE_ID_KEY], optarg
+        )
     )
+    await async_run_command(call.hass, entry, coro)
 
 
 async def _async_search_smart_devices(call: ServiceCall) -> ServiceResponse:
@@ -962,3 +1122,80 @@ async def _async_get_ac_remote_state(call: ServiceCall) -> ServiceResponse:
         ),
     )
     return result if isinstance(result, dict) else {"result": result}
+
+
+# --- ZigBeeCtl ---
+
+
+async def _async_zigbee_door_lock_command(call: ServiceCall) -> ServiceResponse:
+    """执行 ZigBee 门锁控制或查询指令。(API: ZigBeeCtl.ExecuteDoorLockCommand)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_zigbee_door_lock_command(
+            data[HUB_ID_KEY],
+            me=_blank_str_to_none(data.get(DEVICE_ID_KEY)),
+            idx=data.get("idx"),
+            zcl=data["zcl"],
+            endpoint=data["endpoint"],
+            command=data["command"],
+            command_data=data.get("command_data", []),
+        ),
+    )
+    return result if isinstance(result, dict) else {"result": result}
+
+
+async def _async_zigbee_set_command(call: ServiceCall) -> None:
+    """下发 ZigBee ZCL 簇命令。(API: ZigBeeCtl.SetCommand，仅云端)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    await async_run_command(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_zigbee_set_command(
+            data[HUB_ID_KEY],
+            me=_blank_str_to_none(data.get(DEVICE_ID_KEY)),
+            idx=data.get("idx"),
+            zcl=data["zcl"],
+            endpoint=data["endpoint"],
+            command_data=data["command_data"],
+        ),
+    )
+
+
+async def _async_zigbee_cancel_command(call: ServiceCall) -> None:
+    """取消智慧中心正在执行的 ZigBee 命令。(API: ZigBeeCtl.CancelCommand)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    await async_run_command(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_zigbee_cancel_command(
+            data[HUB_ID_KEY]
+        ),
+    )
+
+
+async def _async_zigbee_refresh_node_info(call: ServiceCall) -> None:
+    """刷新 ZigBee 设备簇属性。(API: ZigBeeCtl.RefreshNodeInfo)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    await async_run_command(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_zigbee_refresh_node_info(
+            data[HUB_ID_KEY],
+            me=_blank_str_to_none(data.get(DEVICE_ID_KEY)),
+            idx=data.get("idx"),
+        ),
+    )

@@ -279,6 +279,10 @@ class ClientCapability(StrEnum):
     SEND_REMOTES_KEYS = "send_remotes_keys"
     GET_IR_REMOTE = "get_ir_remote"
     GET_AC_REMOTE_STATE = "get_ac_remote_state"
+    ZIGBEE_DOOR_LOCK_COMMAND = "zigbee_door_lock_command"
+    ZIGBEE_SET_COMMAND = "zigbee_set_command"
+    ZIGBEE_CANCEL_COMMAND = "zigbee_cancel_command"
+    ZIGBEE_REFRESH_NODE_INFO = "zigbee_refresh_node_info"
 
 
 class _SentUnconfirmed(int):
@@ -864,9 +868,16 @@ class LifeSmartClientBase(ABC):
         """向指定智慧中心添加子设备。(API: EpAdd)"""
         return await self._async_add_device(agt, optarg)
 
-    async def async_remove_device(self, agt: str, me: str) -> int:
+    async def async_remove_device(
+        self,
+        agt: str,
+        me: str,
+        optarg: Mapping[str, Any] | str | None = None,
+    ) -> int:
         """从指定智慧中心删除子设备。(API: EpRemove)"""
-        return await self._async_remove_device(agt, me)
+        if optarg is None:
+            return await self._async_remove_device(agt, me)
+        return await self._async_remove_device(agt, me, optarg)
 
     async def async_search_smart(
         self, agt: str, mode: str = "notexist"
@@ -1001,6 +1012,62 @@ class LifeSmartClientBase(ABC):
     ) -> dict[str, Any]:
         """获取空调遥控器当前设置。(API: GetACRemoteState)"""
         return await self._async_get_ac_remote_state(agt, ai)
+
+    async def async_zigbee_door_lock_command(
+        self,
+        agt: str,
+        *,
+        me: str | None = None,
+        idx: int | None = None,
+        zcl: int,
+        endpoint: int,
+        command: int,
+        command_data: Sequence[int] = (),
+    ) -> dict[str, Any]:
+        """执行 ZigBee 门锁命令。(API: ZigBeeCtl.ExecuteDoorLockCommand)"""
+        return await self._async_zigbee_door_lock_command(
+            agt,
+            me=me,
+            idx=idx,
+            zcl=zcl,
+            endpoint=endpoint,
+            command=command,
+            command_data=command_data,
+        )
+
+    async def async_zigbee_set_command(
+        self,
+        agt: str,
+        *,
+        me: str | None = None,
+        idx: int | None = None,
+        zcl: int,
+        endpoint: int,
+        command_data: Sequence[int],
+    ) -> int:
+        """下发 ZigBee ZCL 簇命令。(API: ZigBeeCtl.SetCommand)"""
+        return await self._async_zigbee_set_command(
+            agt,
+            me=me,
+            idx=idx,
+            zcl=zcl,
+            endpoint=endpoint,
+            command_data=command_data,
+        )
+
+    async def async_zigbee_cancel_command(self, agt: str) -> int:
+        """取消正在执行的 ZigBee 命令。(API: ZigBeeCtl.CancelCommand)"""
+        return await self._async_zigbee_cancel_command(agt)
+
+    async def async_zigbee_refresh_node_info(
+        self,
+        agt: str,
+        *,
+        me: str | None = None,
+        idx: int | None = None,
+    ) -> int:
+        """刷新 ZigBee 设备簇属性。(API: ZigBeeCtl.RefreshNodeInfo)"""
+        return await self._async_zigbee_refresh_node_info(agt, me=me, idx=idx)
 
     # ==========================================================================
     # 受保护的抽象方法 (Protected Abstract Methods)
@@ -1354,7 +1421,12 @@ class LifeSmartClientBase(ABC):
         """[可选能力] 向智慧中心添加设备。"""
         raise self._unsupported(ClientCapability.ADD_DEVICE)
 
-    async def _async_remove_device(self, agt: str, me: str) -> int:
+    async def _async_remove_device(
+        self,
+        agt: str,
+        me: str,
+        optarg: Mapping[str, Any] | str | None = None,
+    ) -> int:
         """[可选能力] 从智慧中心删除设备。"""
         raise self._unsupported(ClientCapability.REMOVE_DEVICE)
 
@@ -1478,6 +1550,86 @@ class LifeSmartClientBase(ABC):
     ) -> dict[str, Any]:
         """[可选能力] 获取空调遥控器当前设置。"""
         raise self._unsupported(ClientCapability.GET_AC_REMOTE_STATE)
+
+    async def _async_zigbee_door_lock_command(
+        self,
+        agt: str,
+        *,
+        me: str | None = None,
+        idx: int | None = None,
+        zcl: int,
+        endpoint: int,
+        command: int,
+        command_data: Sequence[int] = (),
+    ) -> dict[str, Any]:
+        """[可选能力] 执行 ZigBee 门锁命令。"""
+        raise self._unsupported(ClientCapability.ZIGBEE_DOOR_LOCK_COMMAND)
+
+    async def _async_zigbee_set_command(
+        self,
+        agt: str,
+        *,
+        me: str | None = None,
+        idx: int | None = None,
+        zcl: int,
+        endpoint: int,
+        command_data: Sequence[int],
+    ) -> int:
+        """[可选能力] 下发 ZigBee ZCL 簇命令。"""
+        raise self._unsupported(ClientCapability.ZIGBEE_SET_COMMAND)
+
+    async def _async_zigbee_cancel_command(self, agt: str) -> int:
+        """[可选能力] 取消正在执行的 ZigBee 命令。"""
+        raise self._unsupported(ClientCapability.ZIGBEE_CANCEL_COMMAND)
+
+    async def _async_zigbee_refresh_node_info(
+        self,
+        agt: str,
+        *,
+        me: str | None = None,
+        idx: int | None = None,
+    ) -> int:
+        """[可选能力] 刷新 ZigBee 设备簇属性。"""
+        raise self._unsupported(ClientCapability.ZIGBEE_REFRESH_NODE_INFO)
+
+    @staticmethod
+    def _build_zigbee_target_args(
+        me: str | None, idx: int | None
+    ) -> dict[str, Any]:
+        """构造 ZigBeeCtl actargs 的设备定位字段（me 或 idx 至少提供其一）。"""
+        normalized_me = me if isinstance(me, str) and me.strip() else None
+        if normalized_me is not None:
+            return {lifesmart_const.DEVICE_ID_KEY: normalized_me}
+        if idx is not None:
+            if type(idx) is not int or idx < 0:
+                raise ValueError("idx 必须为非负整数")
+            return {"idx": idx}
+        raise ValueError("me 和 idx 参数必须提供其中一个")
+
+    @staticmethod
+    def _validate_zigbee_uint(value: Any, name: str, max_value: int) -> int:
+        """校验 ZigBee 无符号整数参数（拒绝布尔值与越界值）。"""
+        if type(value) is not int or not 0 <= value <= max_value:
+            raise ValueError(f"{name} 必须为 0-{max_value} 范围内的整数")
+        return value
+
+    @staticmethod
+    def _validate_zigbee_byte_sequence(
+        data: Sequence[int], *, allow_empty: bool
+    ) -> list[int]:
+        """校验 ZigBee 字节数组参数（0-255）；错误信息绝不回显原始值。"""
+        if isinstance(data, (str, bytes, bytearray)) or not isinstance(
+            data, Sequence
+        ):
+            raise ValueError("command_data 必须为 0-255 字节整数列表")
+        if not allow_empty and len(data) == 0:
+            raise ValueError("command_data 不能为空")
+        result: list[int] = []
+        for item in data:
+            if type(item) is not int or not 0 <= item <= 255:
+                raise ValueError("command_data 必须为 0-255 字节整数列表")
+            result.append(item)
+        return result
 
     # ==========================================================================
     # 设备控制业务逻辑层 (Device Control Business Logic Layer)
