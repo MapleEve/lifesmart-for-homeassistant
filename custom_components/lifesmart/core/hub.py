@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import time
 from collections.abc import Awaitable, Callable
@@ -58,7 +59,6 @@ from .client import (
 from .client.local_tcp_client import gateway_id
 from .client.openapi_client import authorized_server
 from .client_base import LifeSmartClientBase
-from .concurrency_manager import ConcurrencyManager
 from .config_state import resolve_cloud_region
 from .const import (
     CONF_EXCLUDE_AGTS,
@@ -81,6 +81,9 @@ from .const import (
     HUB_ID_KEY,
     MANUFACTURER,
     SUBDEVICE_INDEX_KEY,
+    WS_HEARTBEAT_CONFIG,
+    WS_RECONNECT_CONFIG,
+    WS_TIMEOUT_NORMAL_NETWORK,
 )
 from .data.conversion import is_invalid_io_type, normalize_io_type
 from .error_mapping import ERROR_CODE_MAPPING
@@ -96,8 +99,9 @@ from .helpers import (
     refresh_signal,
 )
 from .log_redaction import get_logger
-from .network_quality_detector import NetworkQualityDetector, calculate_reconnect_delay
+from .reconnect import calculate_reconnect_delay
 from .resolver import get_device_resolver
+from .validation import parse_api_code
 
 if TYPE_CHECKING:
     from .resolver.static_device_resolver import DeviceConfig, StaticDeviceResolver
@@ -114,13 +118,13 @@ _EVENT_IDX = "s"
 _ONLINE_VALUE, _OFFLINE_VALUE = 1, 2
 # 收到上线、增删、全量同步后等这么久再取设备表，期间的同类事件合并为一次
 _EVENT_REFRESH_DELAY = 5
+# 并发活跃操作诊断编号
+_OP_SEQ = itertools.count(1)
 
 
 def _error_code(code: Any) -> int | None:
-    """把服务端给出的 code 整理为整数；数字字符串换成整数，其他类型为 None。"""
-    if isinstance(code, str) and code.isdecimal():
-        return int(code)
-    return code if isinstance(code, int) else None
+    """把服务端给出的 code 整理为整数；严格拒 bool，数字字符串换整数，其余为 None。"""
+    return parse_api_code(code)
 
 
 def is_credential_error(err: Exception) -> bool:
@@ -320,8 +324,12 @@ class LifeSmartHub:
             int, dict[tuple[str, str], dict[str, dict[str, Any]]]
         ] = {}
 
-        # 初始化并发控制管理器
-        self._concurrency_manager = ConcurrencyManager()
+        # 并发互斥与消息处理限流原语
+        self._token_refresh_lock = asyncio.Lock()
+        self._config_update_lock = asyncio.Lock()
+        self._connection_lock = asyncio.Lock()
+        self._message_processing_semaphore = asyncio.Semaphore(5)
+        self._active_operations: set[str] = set()
 
     async def async_setup(self) -> bool:
         """异步设置 Hub，包括客户端创建、设备获取和后台任务启动。
@@ -463,9 +471,13 @@ class LifeSmartHub:
         # 刷新令牌以确保状态同步
         _LOGGER.info("正在刷新令牌以确保状态同步...")
         try:
-            auth_response = await self._concurrency_manager.safe_token_refresh(
-                self.client.async_refresh_token
-            )
+            op_id = f"token_refresh_{next(_OP_SEQ)}"
+            self._active_operations.add(op_id)
+            try:
+                async with self._token_refresh_lock:
+                    auth_response = await self.client.async_refresh_token()
+            finally:
+                self._active_operations.discard(op_id)
             updates[CONF_LIFESMART_USERTOKEN] = auth_response["usertoken"]
         except LifeSmartAuthError:
             # 刷新失败且不是密码登录时原样上抛，由 _setup_oapi_client 映射
@@ -479,11 +491,17 @@ class LifeSmartHub:
         ):
             new_data = {**entry.data, **updates}
             if new_data != entry.data:
-                await self._concurrency_manager.safe_config_update(
-                    lambda: self.hass.config_entries.async_update_entry(
-                        entry, data=new_data
-                    )
-                )
+                op_id = f"config_update_{next(_OP_SEQ)}"
+                self._active_operations.add(op_id)
+                try:
+                    async with self._config_update_lock:
+                        update_res = self.hass.config_entries.async_update_entry(
+                            entry, data=new_data
+                        )
+                        if asyncio.iscoroutine(update_res):
+                            await update_res
+                finally:
+                    self._active_operations.discard(op_id)
                 self._loaded_data = new_data
 
         self._loaded_client_token = self.client.usertoken
@@ -845,7 +863,11 @@ class LifeSmartHub:
                 ws_url=self.client.get_wss_url(),
                 refresh_callback=self._async_periodic_refresh,
                 push_callback=self.data_update_handler,
-                concurrency_manager=self._concurrency_manager,  # 传递并发控制管理器
+                token_refresh_lock=self._token_refresh_lock,
+                config_update_lock=self._config_update_lock,
+                connection_lock=self._connection_lock,
+                message_processing_semaphore=self._message_processing_semaphore,
+                active_operations=self._active_operations,
             )
 
             # 设置令牌过期时间
@@ -1043,9 +1065,6 @@ class LifeSmartHub:
         # 清理客户端自己维护的连接（云端不会设置 _local_task）
         await self._cleanup_local_task()
 
-        # 关闭并发控制管理器
-        await self._concurrency_manager.shutdown()
-
         _LOGGER.info("LifeSmart Hub 已成功卸载。")
 
     @property
@@ -1130,7 +1149,10 @@ class LifeSmartHub:
 
     def get_concurrency_stats(self) -> Dict[str, Any]:
         """获取并发控制统计信息（用于诊断）。"""
-        return self._concurrency_manager.get_concurrency_stats()
+        return {
+            "active_operations": len(self._active_operations),
+            "operations": list(self._active_operations),
+        }
 
 
 type LifeSmartConfigEntry = ConfigEntry[LifeSmartHub]
@@ -1141,8 +1163,6 @@ class LifeSmartStateManager:
 
     负责维护与 LifeSmart 云端的 WebSocket 长连接，处理实时状态更新、
     认证、心跳维持以及连接中断后的自动重连。
-
-    现已集成网络质量检测器，支持根据网络状况自适应调整连接参数。
     """
 
     def __init__(
@@ -1153,9 +1173,14 @@ class LifeSmartStateManager:
         ws_url: str,
         refresh_callback: Callable[[], Awaitable[bool]],
         push_callback: Callable[[dict], Awaitable[None]],
-        concurrency_manager: ConcurrencyManager,
         retry_interval: int = 10,
         max_retries: int = 60,
+        *,
+        token_refresh_lock: asyncio.Lock | None = None,
+        config_update_lock: asyncio.Lock | None = None,
+        connection_lock: asyncio.Lock | None = None,
+        message_processing_semaphore: asyncio.Semaphore | None = None,
+        active_operations: set[str] | None = None,
     ) -> None:
         """初始化 WebSocket 状态管理器。
 
@@ -1166,9 +1191,13 @@ class LifeSmartStateManager:
             ws_url: WebSocket 连接地址
             refresh_callback: 全量刷新回调函数，返回 False 表示要尽快再取
             push_callback: 实时推送（io 消息）回调函数
-            concurrency_manager: 并发控制管理器
-            retry_interval: 初始重试间隔（秒）- 现在会根据网络质量动态调整
-            max_retries: 最大重试次数 - 现在会根据网络质量动态调整
+            retry_interval: 初始重试间隔（秒）
+            max_retries: 最大重试次数
+            token_refresh_lock: 可选共享令牌刷新锁
+            config_update_lock: 可选共享配置更新锁
+            connection_lock: 可选共享连接锁
+            message_processing_semaphore: 可选共享消息处理信号量
+            active_operations: 可选共享活跃操作集合
         """
         self.hass = hass
         self.config_entry = config_entry
@@ -1178,14 +1207,18 @@ class LifeSmartStateManager:
         self.push_callback = push_callback
         self.retry_interval = retry_interval
         self.max_retries = max_retries
-        self._concurrency_manager = concurrency_manager
 
-        # 使用默认的 normal 级别网络超时、心跳与重连退避参数
-        self._network_detector = NetworkQualityDetector("normal")
-
-        # WebSocket连接相关
+        # WebSocket 连接与并发原语
         self._ws: Optional[aiohttp.ClientWebSocketResponse] = None
-        self._connection_lock = self._concurrency_manager._connection_lock
+        self._token_refresh_lock = token_refresh_lock or asyncio.Lock()
+        self._config_update_lock = config_update_lock or asyncio.Lock()
+        self._connection_lock = connection_lock or asyncio.Lock()
+        self._message_processing_semaphore = (
+            message_processing_semaphore or asyncio.Semaphore(5)
+        )
+        self._active_operations: set[str] = (
+            active_operations if active_operations is not None else set()
+        )
         self._retry_count = 0
         self._ws_task: Optional[asyncio.Task] = None
         self._token_task: Optional[asyncio.Task] = None
@@ -1195,9 +1228,6 @@ class LifeSmartStateManager:
         # 凭据可能已恢复：刷新到新令牌，或 HTTP 接口用现有令牌请求成功
         self._credentials_event = asyncio.Event()
         self._reconnect_refresh_task: Optional[asyncio.Task] = None
-
-        # 网络质量相关状态
-        self._current_network_quality = "normal"
 
     def start(self) -> None:
         """启动 WebSocket 连接和令牌刷新管理循环。"""
@@ -1236,10 +1266,13 @@ class LifeSmartStateManager:
         """主连接处理循环：除停止或取消外不退出，任何失败都按退避重试。"""
         while not self._should_stop:
             try:
-                # 使用并发控制管理器保护连接操作
-                await self._concurrency_manager.safe_connection_operation(
-                    self._run_connection
-                )
+                op_id = f"connection_{next(_OP_SEQ)}"
+                self._active_operations.add(op_id)
+                try:
+                    async with self._connection_lock:
+                        await self._run_connection()
+                finally:
+                    self._active_operations.discard(op_id)
 
             except asyncio.CancelledError:
                 _LOGGER.info("WebSocket 连接任务被取消")
@@ -1307,17 +1340,13 @@ class LifeSmartStateManager:
         """
         session = async_get_clientsession(self.hass)
 
-        # 获取当前网络质量的超时配置
-        timeout_config = self._network_detector.get_timeout_config(
-            self._current_network_quality
-        )
         heartbeat_interval = self._get_heartbeat_interval()
+        receive_timeout = WS_TIMEOUT_NORMAL_NETWORK["receive"]
 
         _LOGGER.debug(
-            "创建WebSocket连接 - 网络质量: %s, 心跳间隔: %ds, 接收超时: %ds",
-            self._current_network_quality,
+            "创建WebSocket连接 - 心跳间隔: %ds, 接收超时: %ds",
             heartbeat_interval,
-            timeout_config["receive"],
+            receive_timeout,
         )
 
         try:
@@ -1325,7 +1354,7 @@ class LifeSmartStateManager:
                 self.ws_url,
                 heartbeat=heartbeat_interval,
                 compress=15,
-                receive_timeout=timeout_config["receive"],
+                receive_timeout=receive_timeout,
             )
         except aiohttp.ClientConnectorCertificateError as e:
             _LOGGER.error("证书验证失败，请检查服务器区域设置: %s", e)
@@ -1340,10 +1369,7 @@ class LifeSmartStateManager:
             LifeSmartAuthError: 被服务端拒绝；10005、10006 表示凭据失效
             ConnectionError: 认证阶段连接被关闭或收到非文本帧
         """
-        timeout_config = self._network_detector.get_timeout_config(
-            self._current_network_quality
-        )
-        auth_timeout = timeout_config["auth"]
+        auth_timeout = WS_TIMEOUT_NORMAL_NETWORK["auth"]
 
         self._credentials_event.clear()
         auth_payload = self.client.generate_wss_auth()
@@ -1391,14 +1417,8 @@ class LifeSmartStateManager:
         attempt = 0
         while await self.refresh_callback() is False:
             attempt += 1
-            base_delay = self._network_detector.get_timeout_config(
-                self._current_network_quality
-            )["reconnect_base"]
-            await asyncio.sleep(
-                calculate_reconnect_delay(
-                    attempt, base_delay, self._current_network_quality
-                )
-            )
+            base_delay = WS_TIMEOUT_NORMAL_NETWORK["reconnect_base"]
+            await asyncio.sleep(calculate_reconnect_delay(attempt, base_delay))
 
     async def _message_consumer(self):
         """持续消费来自 WebSocket 的消息。
@@ -1409,10 +1429,13 @@ class LifeSmartStateManager:
         try:
             async for msg in self._ws:
                 if msg.type == aiohttp.WSMsgType.TEXT:
-                    # 使用并发控制管理器处理消息
-                    await self._concurrency_manager.safe_message_processing(
-                        self._process_text_message, msg.data
-                    )
+                    op_id = f"message_proc_{next(_OP_SEQ)}"
+                    self._active_operations.add(op_id)
+                    try:
+                        async with self._message_processing_semaphore:
+                            await self._process_text_message(msg.data)
+                    finally:
+                        self._active_operations.discard(op_id)
                 elif msg.type in (aiohttp.WSMsgType.ERROR, aiohttp.WSMsgType.CLOSED):
                     _LOGGER.warning("WebSocket 连接已关闭或出错，将重新连接。")
                     break
@@ -1446,32 +1469,21 @@ class LifeSmartStateManager:
 
         self._retry_count += 1
         max_attempts = self._get_max_reconnect_attempts()
-
-        # 使用智能重连延迟计算
-        timeout_config = self._network_detector.get_timeout_config(
-            self._current_network_quality
-        )
-        base_delay = timeout_config["reconnect_base"]
-
-        delay = calculate_reconnect_delay(
-            self._retry_count, base_delay, self._current_network_quality
-        )
+        base_delay = WS_TIMEOUT_NORMAL_NETWORK["reconnect_base"]
+        delay = calculate_reconnect_delay(self._retry_count, base_delay)
 
         if max_attempts < self._retry_count:
             _LOGGER.warning(
-                "WebSocket 重试已超过 %s 次，将以封顶退避 %.1f 秒持续重试 "
-                "(第 %d 次, 网络质量: %s)。",
+                "WebSocket 重试已超过 %s 次，将以封顶退避 %.1f 秒持续重试 (第 %d 次)。",
                 max_attempts,
                 delay,
                 self._retry_count,
-                self._current_network_quality,
             )
         else:
             _LOGGER.info(
-                "WebSocket 连接断开，将在 %.1f 秒后进行第 %d 次重试 (网络质量: %s)。",
+                "WebSocket 连接断开，将在 %.1f 秒后进行第 %d 次重试。",
                 delay,
                 self._retry_count,
-                self._current_network_quality,
             )
         await asyncio.sleep(delay)
 
@@ -1501,14 +1513,16 @@ class LifeSmartStateManager:
                         "令牌即将在 %.1f 小时内过期，开始刷新...", time_to_expiry / 3600
                     )
 
-                    # 使用并发控制管理器进行令牌刷新和配置更新
+                    # 使用互斥锁进行令牌刷新和配置更新
                     old_token = self.config_entry.data.get(CONF_LIFESMART_USERTOKEN)
                     try:
-                        new_token_data = (
-                            await self._concurrency_manager.safe_token_refresh(
-                                self.client.async_refresh_token
-                            )
-                        )
+                        op_id = f"token_refresh_{next(_OP_SEQ)}"
+                        self._active_operations.add(op_id)
+                        try:
+                            async with self._token_refresh_lock:
+                                new_token_data = await self.client.async_refresh_token()
+                        finally:
+                            self._active_operations.discard(op_id)
 
                         # 更新配置并设置新的过期时间；刷新期间用户已改过凭据时不覆盖
                         current_data = dict(self.config_entry.data)
@@ -1516,11 +1530,19 @@ class LifeSmartStateManager:
                             current_data[CONF_LIFESMART_USERTOKEN] = new_token_data[
                                 "usertoken"
                             ]
-                            await self._concurrency_manager.safe_config_update(
-                                lambda: self.hass.config_entries.async_update_entry(
-                                    self.config_entry, data=current_data
-                                )
-                            )
+                            op_id = f"config_update_{next(_OP_SEQ)}"
+                            self._active_operations.add(op_id)
+                            try:
+                                async with self._config_update_lock:
+                                    update_res = (
+                                        self.hass.config_entries.async_update_entry(
+                                            self.config_entry, data=current_data
+                                        )
+                                    )
+                                    if asyncio.iscoroutine(update_res):
+                                        await update_res
+                            finally:
+                                self._active_operations.discard(op_id)
                         self.credentials_confirmed()
 
                         self.set_token_expiry(new_token_data["expiredtime"])
@@ -1550,12 +1572,8 @@ class LifeSmartStateManager:
         _LOGGER.info("正在停止 LifeSmart WebSocket 状态管理器...")
         self._should_stop = True
 
-        # 获取当前网络质量的超时配置（关闭连接与等待任务都要用）
-        timeout_config = self._network_detector.get_timeout_config(
-            self._current_network_quality
-        )
-        close_timeout = timeout_config["close"]
-        heartbeat_timeout = timeout_config["heartbeat"]
+        close_timeout = WS_TIMEOUT_NORMAL_NETWORK["close"]
+        heartbeat_timeout = WS_TIMEOUT_NORMAL_NETWORK["heartbeat"]
 
         # 1. 安全关闭 WebSocket 连接，改进资源清理
         if self._ws and not self._ws.closed:
@@ -1591,12 +1609,8 @@ class LifeSmartStateManager:
 
     def _get_max_reconnect_attempts(self) -> int:
         """获取最大重连次数。"""
-        return self._network_detector.get_max_reconnect_attempts(
-            self._current_network_quality
-        )
+        return WS_RECONNECT_CONFIG["max_attempts_normal"]
 
     def _get_heartbeat_interval(self) -> int:
         """获取心跳间隔。"""
-        return self._network_detector.get_heartbeat_interval(
-            self._current_network_quality
-        )
+        return WS_HEARTBEAT_CONFIG["normal_network"]

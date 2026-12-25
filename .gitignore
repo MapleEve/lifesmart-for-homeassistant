@@ -24,6 +24,7 @@ nosetests.xml
 
 # Virtual environments
 /venv/
+/.venv/
 .env
 .env.*
 !.env.example

@@ -60,7 +60,6 @@ from custom_components.lifesmart.core.exceptions import (
     LifeSmartCredentialError,
 )
 from custom_components.lifesmart.core.client import LifeSmartTCPClient
-from custom_components.lifesmart.core.concurrency_manager import ConcurrencyManager
 from custom_components.lifesmart.core.helpers import (
     generate_unique_id,
     push_signal,
@@ -1381,7 +1380,6 @@ class TestLifeSmartStateManager:
             ws_url="wss://example.invalid/ws",
             refresh_callback=AsyncMock(),
             push_callback=AsyncMock(),
-            concurrency_manager=ConcurrencyManager(),
         )
         assert manager._get_heartbeat_interval() == WS_HEARTBEAT_CONFIG[
             "normal_network"
@@ -1389,10 +1387,24 @@ class TestLifeSmartStateManager:
         assert manager._get_max_reconnect_attempts() == WS_RECONNECT_CONFIG[
             "max_attempts_normal"
         ]
+        assert not hasattr(manager, "_network_detector")
+
+        ws_kwargs: list[dict] = []
+
+        class _FakeSession:
+            async def ws_connect(self, _url, **kwargs):
+                ws_kwargs.append(kwargs)
+                return object()
+
+        with patch(
+            "custom_components.lifesmart.core.hub.async_get_clientsession",
+            return_value=_FakeSession(),
+        ):
+            await manager._create_websocket()
         assert (
-            manager._network_detector.get_timeout_config("normal")
-            == WS_TIMEOUT_NORMAL_NETWORK
+            ws_kwargs[0]["receive_timeout"] == WS_TIMEOUT_NORMAL_NETWORK["receive"]
         )
+        assert ws_kwargs[0]["heartbeat"] == WS_HEARTBEAT_CONFIG["normal_network"]
 
     @pytest.mark.parametrize(
         "legacy_url, expected_api, expected_wss",
@@ -1720,7 +1732,6 @@ def _make_state_manager(
         ws_url="wss://test.com/ws",
         refresh_callback=refresh_callback or AsyncMock(),
         push_callback=push_callback or AsyncMock(),
-        concurrency_manager=ConcurrencyManager(),
     )
 
 

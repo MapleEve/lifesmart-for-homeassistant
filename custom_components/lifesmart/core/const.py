@@ -25,6 +25,12 @@ from homeassistant.const import (
     Platform,
 )
 
+from .reconnect import (
+    BACKOFF_MULTIPLIER,
+    JITTER_FACTOR,
+    MAX_BACKOFF_SECONDS,
+)
+
 # ================= 重要技术说明 (Critical Technical Documentation) =================
 
 """
@@ -172,16 +178,7 @@ DEFAULT_LOCAL_TIMEOUT = 30
 
 # ================= 网络通信常量 (Network Communication Constants) =================
 
-# Layered timeout configuration - Fast network environment (WiFi, Ethernet)
-WS_TIMEOUT_FAST_NETWORK = {
-    "receive": 15,  # Receive timeout (seconds)
-    "auth": 10,  # Authentication timeout (seconds)
-    "close": 5.0,  # Close timeout (seconds)
-    "heartbeat": 5.0,  # Heartbeat timeout (seconds)
-    "reconnect_base": 3,  # Base reconnection interval (seconds)
-}
-
-# Layered timeout configuration - Normal network environment (4G, stable WiFi)
+# Normal network WebSocket timeout configuration
 WS_TIMEOUT_NORMAL_NETWORK = {
     "receive": 30,  # Receive timeout (seconds)
     "auth": 20,  # Authentication timeout (seconds)
@@ -190,30 +187,17 @@ WS_TIMEOUT_NORMAL_NETWORK = {
     "reconnect_base": 5,  # Base reconnection interval (seconds)
 }
 
-# Layered timeout configuration - Slow network environment (3G, unstable)
-WS_TIMEOUT_SLOW_NETWORK = {
-    "receive": 60,  # Receive timeout (seconds)
-    "auth": 30,  # Authentication timeout (seconds)
-    "close": 10.0,  # Close timeout (seconds)
-    "heartbeat": 10.0,  # Heartbeat timeout (seconds)
-    "reconnect_base": 10,  # Base reconnection interval (seconds)
-}
-
 # Reconnection strategy configuration
 WS_RECONNECT_CONFIG = {
-    "max_attempts_fast": 20,  # Fast network maximum retry attempts
     "max_attempts_normal": 40,  # Standard network maximum retry attempts
-    "max_attempts_slow": 60,  # Slow network maximum retry attempts
-    "backoff_multiplier": 1.5,  # Backoff multiplier (changed from 2 to 1.5)
-    "max_backoff_seconds": 120,  # Maximum backoff time (seconds) (300→120)
-    "jitter_factor": 0.1,  # Random jitter factor
+    "backoff_multiplier": BACKOFF_MULTIPLIER,  # Exponential backoff multiplier
+    "max_backoff_seconds": MAX_BACKOFF_SECONDS,  # Max backoff cap (seconds)
+    "jitter_factor": JITTER_FACTOR,  # Random jitter factor
 }
 
-# Heartbeat configuration - Adaptive based on network quality
+# Heartbeat configuration
 WS_HEARTBEAT_CONFIG = {
-    "fast_network": 15,  # Fast network heartbeat interval (seconds)
     "normal_network": 25,  # Standard network heartbeat interval (seconds)
-    "slow_network": 40,  # Slow network heartbeat interval (seconds)
 }
 
 

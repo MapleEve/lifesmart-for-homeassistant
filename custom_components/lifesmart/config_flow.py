@@ -44,7 +44,12 @@ from .core.const import (
     LIFESMART_REGION_OPTIONS,
 )
 from .core.error_mapping import get_error_advice
-from .core.exceptions import LifeSmartAPIError, LifeSmartAuthError
+from .core.exceptions import (
+    LifeSmartAPIError,
+    LifeSmartAuthError,
+    LifeSmartConnectionError,
+    LifeSmartResponseError,
+)
 from .core.hub import is_credential_error
 from .core.local_web_discovery import async_discover_gateways
 from .core.log_redaction import get_logger
@@ -248,8 +253,12 @@ async def _validate_local_web(
         devices = await _local_web_client(hass, data).async_get_all_devices()
     except LifeSmartAuthError:
         return [], "invalid_auth"
+    except LifeSmartConnectionError:
+        return [], "cannot_connect"
+    except LifeSmartResponseError:
+        return [], "invalid_response"
     except LifeSmartAPIError as err:
-        # 有起因的是传输失败，没有的是网关应答不对
+        # 兜底兼容直接抛出带/不带 __cause__ 的通用 LifeSmartAPIError
         return [], "cannot_connect" if err.__cause__ else "invalid_response"
     except Exception as err:
         _LOGGER.error("本地 Web 校验发生未知错误: %s", type(err).__name__)

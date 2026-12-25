@@ -4,6 +4,8 @@ LifeSmart集成的自定义异常类。
 定义了LifeSmart智能家居系统集成的各类异常：
 - 基础异常类：LifeSmartError
 - API错误异常：LifeSmartAPIError
+- 传输连接异常：LifeSmartConnectionError
+- 应答格式异常：LifeSmartResponseError
 - 身份验证失败异常：LifeSmartAuthError
 
 创建者：@MapleEve
@@ -35,6 +37,14 @@ class LifeSmartAPIError(LifeSmartError):
     def __init__(self, message: str, code: int | None = None):
         super().__init__(message)
         self.code = code
+
+
+class LifeSmartConnectionError(LifeSmartAPIError):
+    """网络传输失败、连接拒绝或请求超时等传输层错误。"""
+
+
+class LifeSmartResponseError(LifeSmartAPIError):
+    """网关或云端返回非 JSON 或非预期结构等应答格式错误。"""
 
 
 class LifeSmartAuthError(LifeSmartAPIError):

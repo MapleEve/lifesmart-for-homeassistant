@@ -63,9 +63,21 @@ from ..const import (
     TCP_CONNECT_TIMEOUT,
     TCP_READ_TIMEOUT,
 )
-from ..exceptions import LifeSmartAPIError, LifeSmartAuthError
+from ..exceptions import (
+    LifeSmartAPIError,
+    LifeSmartAuthError,
+    LifeSmartConnectionError,
+    LifeSmartResponseError,
+)
 from ..log_redaction import get_logger
-from ..network_quality_detector import calculate_reconnect_delay
+from ..reconnect import calculate_reconnect_delay
+from ..validation import (
+    blank_str_to_none,
+    is_non_empty_str,
+    is_strict_int,
+    normalize_optional_json_object,
+    parse_json_object,
+)
 from .jl_codec import (
     PKG_AUTH,
     PKG_AUTH_REPLY,
@@ -88,7 +100,7 @@ _Callback = Callable[[dict[str, Any]], Awaitable[None]] | None
 def _check_code(body: dict[str, Any], action: str) -> None:
     """应答的 code 不为 0 时抛异常；不带服务端原文，免得回显出请求里的密码。"""
     code = body.get("code")
-    is_int_code = isinstance(code, int) and not isinstance(code, bool)
+    is_int_code = is_strict_int(code)
     if is_int_code and code == 0:
         return
     display_code = code if is_int_code else "unknown"
@@ -157,17 +169,16 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
             ) as response:
                 text = await response.text(errors="replace")
         except (ClientError, TimeoutError, OSError) as err:
-            # 保留脱敏后的传输异常类型作为 __cause__：既让上层（如配置流）区分传输失败与
-            # 应答格式错误，又避免底层异常文案或回溯携带请求体中的密码或门锁凭据
-            raise LifeSmartAPIError(
+            # 用显式传输异常子类区分连接失败与应答格式错，并剥离底层异常链防凭据泄露
+            raise LifeSmartConnectionError(
                 f"{method} 请求失败: {type(err).__name__}"
-            ) from OSError(type(err).__name__)
+            ) from None
         try:
             reply = json.loads(text)
         except ValueError:
             reply = None
         if not isinstance(reply, dict):
-            raise LifeSmartAPIError(f"{method} 的应答不是 JSON 对象")
+            raise LifeSmartResponseError(f"{method} 的应答不是 JSON 对象")
         _check_code(reply, method)
         return reply.get("message")
 
@@ -177,7 +188,7 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
         """EpGetAll（PDF p15-16）；记录的字段原样保留，只改网关标识。"""
         message = await self._request("EpGetAll", timeout=timeout)
         if not isinstance(message, list):
-            raise LifeSmartAPIError("EpGetAll 的应答里没有设备表")
+            raise LifeSmartResponseError("EpGetAll 的应答里没有设备表")
         devices = [
             device
             for device in message
@@ -218,28 +229,18 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
 
     @classmethod
     def _parse_json_object(cls, value: Mapping[str, Any] | str) -> dict[str, Any]:
-        if isinstance(value, Mapping):
-            return dict(value)
-        if isinstance(value, str):
-            try:
-                parsed = json.loads(value)
-            except ValueError as err:
-                raise ValueError(f"参数不是合法 JSON 对象: {err}") from err
-            if isinstance(parsed, dict):
-                return parsed
-        raise ValueError("参数必须是字典或合法 JSON 对象字符串")
+        return parse_json_object(value)
 
     @classmethod
     def _normalize_optional_json_object(
         cls, value: Mapping[str, Any] | str | None
     ) -> str | None:
-        if value is None:
+        normalized = normalize_optional_json_object(value, allow_empty=True)
+        if normalized is None:
             return None
-        if isinstance(value, str):
-            if not value.strip():
-                return None
-            return value
-        return cls._dump_json(dict(value))
+        if isinstance(normalized, str):
+            return normalized
+        return cls._dump_json(normalized)
 
     @classmethod
     def _normalize_optional_ext_loc(
@@ -248,19 +249,17 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
         """归一化可选 ext_loc：None、空白、空字典 {} 与空 JSON 对象串 '{}' 均返回 None。"""
         if value is None:
             return None
-        if isinstance(value, Mapping):
-            return cls._dump_json(dict(value)) if value else None
         if isinstance(value, str):
-            text = value.strip()
-            if not text:
+            if blank_str_to_none(value) is None:
                 return None
             try:
-                parsed = json.loads(text)
+                normalized = normalize_optional_json_object(value, allow_empty=False)
             except ValueError:
                 return value
-            if isinstance(parsed, dict) and not parsed:
-                return None
-            return value
+            return normalized if isinstance(normalized, str) else None
+        if isinstance(value, Mapping):
+            normalized = normalize_optional_json_object(value, allow_empty=False)
+            return cls._dump_json(normalized) if normalized is not None else None
         raise ValueError("ext_loc 必须是字典或字符串")
 
     # ZigBee（cls="ZG"）与 RF4CE（cls="RC"）配对/移除均需按 period 放宽 HTTP 超时
@@ -318,7 +317,7 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
 
     @staticmethod
     def _validate_non_empty_str(value: Any, name: str) -> str:
-        if not isinstance(value, str) or not value.strip():
+        if not is_non_empty_str(value):
             raise ValueError(f"{name} 必须为非空字符串") from None
         return value
 
@@ -1182,7 +1181,7 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
         )
         if isinstance(message, list):
             return list(message)
-        if isinstance(message, int) and not isinstance(message, bool):
+        if is_strict_int(message):
             return message
         return 0
 
@@ -1815,7 +1814,7 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
             log("本地 web 推送中断，设备状态改由定时刷新更新，将继续重连: %s", reason)
             self._push_lost = True
             await asyncio.sleep(
-                calculate_reconnect_delay(self._attempt, _RECONNECT_BASE, "normal")
+                calculate_reconnect_delay(self._attempt, _RECONNECT_BASE)
             )
 
     async def _async_push_session(self, callback: _Callback) -> None:

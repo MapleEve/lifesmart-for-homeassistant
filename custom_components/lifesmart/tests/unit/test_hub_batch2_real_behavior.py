@@ -18,7 +18,6 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lifesmart.core.client import LifeSmartTCPClient
-from custom_components.lifesmart.core.concurrency_manager import ConcurrencyManager
 from custom_components.lifesmart.core.const import (
     CONF_EXCLUDE_AGTS,
     CONF_EXCLUDE_ITEMS,
@@ -251,7 +250,6 @@ def make_manager(hass, cloud_entry, *, options=None, push_callback=None):
         ws_url="wss://example.invalid/ws",
         refresh_callback=AsyncMock(),
         push_callback=push_callback or AsyncMock(),
-        concurrency_manager=ConcurrencyManager(),
         retry_interval=1,
         max_retries=3,
     )
@@ -325,7 +323,7 @@ async def test_state_manager_message_consumer_process_text_and_retry(monkeypatch
     monkeypatch.setattr("custom_components.lifesmart.core.hub.asyncio.sleep", fake_sleep)
     monkeypatch.setattr(
         "custom_components.lifesmart.core.hub.calculate_reconnect_delay",
-        lambda retry, base, quality: 0.25 + retry,
+        lambda retry, base: 0.25 + retry,
     )
     await manager._schedule_retry()
     assert manager._retry_count == 1
@@ -574,14 +572,13 @@ async def test_hub_unload_cleanup_and_local_callback_paths(hass, cloud_entry):
         await asyncio.Event().wait()
 
     hub._local_task = asyncio.create_task(never_finishes())
-    with patch.object(hub._concurrency_manager, "shutdown", AsyncMock()) as shutdown:
-        await hub.async_unload()
+    await hub.async_unload()
 
     assert calls == ["unsub"]
     hub._state_manager.stop.assert_awaited_once()
     hub.client.disconnect.assert_called_once()
     assert hub._local_task.cancelled()
-    shutdown.assert_awaited_once()
+    assert hub.get_concurrency_stats()["active_operations"] == 0
 
     with patch.object(hub, "data_update_handler", AsyncMock()) as handler:
         await hub._local_update_callback({"msg": {"x": 1}})
@@ -670,12 +667,16 @@ async def test_state_manager_misc_error_edges(monkeypatch, hass, cloud_entry, ca
     manager, _client = make_manager(hass, cloud_entry, push_callback=failing_push)
     manager._ws = FakeWebSocket(SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data="{}"))
     manager._ws.queue_messages(SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data='{"type":"io"}'))
-    with patch(
-        "custom_components.lifesmart.core.hub.ConcurrencyManager.safe_message_processing",
+    with patch.object(
+        manager,
+        "_process_text_message",
         new=AsyncMock(side_effect=RuntimeError("consumer")),
     ):
         with pytest.raises(RuntimeError, match="consumer"):
             await manager._message_consumer()
+    assert manager._active_operations == set()
+    # 信号量异常后正确释放，可继续获取全部 5 个槽位
+    assert manager._message_processing_semaphore._value == 5
 
     # io 消息转交时回调抛错：_process_text_message 记 error 日志、不向外抛出
     await manager._process_text_message('{"type":"io","msg":{"v":3}}')

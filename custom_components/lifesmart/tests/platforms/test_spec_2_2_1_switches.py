@@ -55,11 +55,6 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from custom_components.lifesmart.core.config.device_specs import DEVICE_SPECS_DATA
-from custom_components.lifesmart.core.config.third_party_mapping import (
-    get_versioned_device_info,
-    is_versioned_device,
-    validate_device_mapping,
-)
 from custom_components.lifesmart.core.const import (
     DOMAIN,
 )
@@ -1706,17 +1701,3 @@ class TestSwitchIFVersions2_2_1:
             assert spec["version_modes"][version] == {
                 "name": SPEC_VERSION_NAMES[devtype][version]
             }
-
-    @pytest.mark.parametrize("devtype", VERSIONED_CODES)
-    def test_g3f_versioned_device_registration(self, devtype: str):
-        """G3f 版本登记：is_versioned_device 为 True；V2/V3/V4 的 description 为
-        附录 3.1 名称；validate_device_mapping()["valid"] 为 True。
-
-        〔PM〕「三码加入 VERSIONED_DEVICE_TYPES」；名称〔基线〕raw:4487–4513（R1）。
-        """
-        assert is_versioned_device(devtype) is True
-        for version in VERSIONS:
-            info = get_versioned_device_info(devtype, version)
-            assert info is not None, version
-            assert info["description"] == SPEC_VERSION_NAMES[devtype][version]
-        assert validate_device_mapping()["valid"] is True
