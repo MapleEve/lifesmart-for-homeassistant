@@ -2067,7 +2067,7 @@ class TestLocalWebF2d1CapabilitiesAndGuards:
         checked_files = (
             local_web_path,
             PACKAGE_ROOT / "core" / "client_base.py",
-            PACKAGE_ROOT / "services.py",
+            *sorted((PACKAGE_ROOT / "services").rglob("*.py")),
             PACKAGE_ROOT / "services.yaml",
         )
         for path in checked_files:
