@@ -499,14 +499,7 @@ def get_device_count() -> int:
 
 # [共享映射表说明]
 # 设备规格自带平台命令映射。
-# 以下常量仅保留为显式共享映射表，供仍需按键直接访问的测试和聚焦 helper 使用。
-#
-# 显式非定位窗帘命令表：
-# - NON_POSITIONAL_COVER_CONFIG → declared cover command ports
-#   (SL_SW_WIN, SL_P_V2, SL_CN_IF, SL_CN_FE, SL_P, SL_JEMA)
-# - HVAC mode mappings → 2 climate devices (SL_TR_ACIPM, SL_CP_AIR)
-# - Fan speed mappings → 2 devices (SL_TR_ACIPM, SL_CP_AIR)
-# - Bitmask configurations → 10 lock devices (all ALM and EVTLO configs)
+# 以下常量仅保留为显式共享 HVAC 模式映射表，供 climate.py 与 client_base.py 按键直接访问。
 
 LIFESMART_F_HVAC_MODE_MAP = {
     1: "auto",
@@ -541,38 +534,6 @@ LIFESMART_CP_AIR_HVAC_MODE_MAP = {
 }
 REVERSE_LIFESMART_CP_AIR_HVAC_MODE_MAP = {
     v: k for k, v in LIFESMART_CP_AIR_HVAC_MODE_MAP.items()
-}
-
-LIFESMART_ACIPM_FAN_MAP = {
-    "low": 1,
-    "medium": 2,
-    "high": 3,
-}
-
-LIFESMART_CP_AIR_FAN_MAP = {
-    "auto": 0,
-    "low": 1,
-    "medium": 2,
-    "high": 3,
-}
-REVERSE_LIFESMART_CP_AIR_FAN_MAP = {
-    v: k for k, v in LIFESMART_CP_AIR_FAN_MAP.items()
-}
-
-LIFESMART_TF_FAN_MAP = {
-    "auto": 101,
-    "low": 15,
-    "medium": 45,
-    "high": 75,
-}
-
-NON_POSITIONAL_COVER_CONFIG = {
-    "SL_SW_WIN": {"open": "OP", "close": "CL", "stop": "ST"},
-    "SL_P_V2": {"open": "P2", "close": "P3", "stop": "P4"},
-    "SL_CN_IF": {"open": "P1", "close": "P3", "stop": "P2"},
-    "SL_CN_FE": {"open": "P1", "close": "P3", "stop": "P2"},
-    "SL_P": {"open": "P2", "close": "P3", "stop": "P4"},
-    "SL_JEMA": {"open": "P2", "close": "P3", "stop": "P4"},
 }
 
 # 导出设备数据和配置供外部使用

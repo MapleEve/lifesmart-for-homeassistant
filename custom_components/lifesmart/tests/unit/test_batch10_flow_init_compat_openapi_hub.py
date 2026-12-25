@@ -48,7 +48,6 @@ from custom_components.lifesmart.core.const import (
     DOMAIN,
     HUB_ID_KEY,
 )
-from custom_components.lifesmart.core.concurrency_manager import ConcurrencyManager
 from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
     LifeSmartAuthError,
@@ -464,7 +463,6 @@ async def test_state_manager_connection_handler_error_matrix_and_stop_tasks(
         "wss://example.invalid/ws",
         AsyncMock(),
         AsyncMock(),
-        ConcurrencyManager(),
         max_retries=3,
     )
 
@@ -548,7 +546,6 @@ async def test_state_manager_token_handler_no_expiry_valid_and_generic_error(
         "wss://example.invalid/ws",
         AsyncMock(),
         AsyncMock(),
-        ConcurrencyManager(),
     )
     sleeps = []
 

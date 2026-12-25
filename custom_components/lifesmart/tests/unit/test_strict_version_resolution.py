@@ -1,9 +1,5 @@
 """Strict Gen2 version selection regression tests."""
 
-from custom_components.lifesmart.core.config.third_party_mapping import (
-    get_third_party_device_info,
-    get_versioned_device_info,
-)
 from custom_components.lifesmart.core.resolver.static_device_resolver import (
     ResolutionStatus,
     StaticDeviceResolver,
@@ -29,13 +25,6 @@ STATIC_CONFIGS = {
         },
     }
 }
-
-
-def test_third_party_mapping_requires_exact_version_key():
-    assert get_third_party_device_info("V_AIR_P", "0.0.0.1") is not None
-    assert get_third_party_device_info("V_AIR_P", "missing-version") is None
-    assert get_versioned_device_info("SL_SW_DM1", "V1") is not None
-    assert get_versioned_device_info("SL_SW_DM1", "missing-version") is None
 
 
 def test_static_device_resolver_requires_explicit_supported_version():

@@ -33,25 +33,30 @@ from .core.const import (
     HUB_ID_KEY,
     IR_CODE_TYPE_STANDARD,
 )
+from .core.validation import (
+    blank_str_to_none,
+    coerce_int_or_hex,
+    is_non_empty,
+    is_non_empty_str,
+    normalize_optional_json_object,
+    parse_json_object,
+    validate_non_negative_number,
+)
 
 
 def _is_non_empty(value: Any) -> bool:
     """判断值是否非空（None、空串与纯空白串视为空）。"""
-    if isinstance(value, str):
-        return bool(value.strip())
-    return bool(value)
+    return is_non_empty(value)
 
 
 def _is_non_empty_str(value: Any) -> bool:
     """严格判断是否为非空字符串（拒绝 int/bool/非字符串与纯空白）。"""
-    return isinstance(value, str) and bool(value.strip())
+    return is_non_empty_str(value)
 
 
 def _blank_str_to_none(value: Any) -> Any:
     """将空串或纯空白字符串归一化为 None，其余原样返回。"""
-    if isinstance(value, str) and not value.strip():
-        return None
-    return value
+    return blank_str_to_none(value)
 
 
 def _require_non_empty(*keys: str) -> Callable[[dict], dict]:
@@ -81,68 +86,45 @@ def _optional_non_empty_str(value: Any) -> str | None:
 
 def _coerce_int_or_hex(value: Any) -> int:
     """接受整数、整值浮点数或十进制/十六进制字符串（如 '0x81'），拒绝布尔值。"""
-    if isinstance(value, bool):
-        raise vol.Invalid("expected integer, not bool")
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        if value.is_integer():
-            return int(value)
-        raise vol.Invalid(f"expected integer: {value!r}")
-    if isinstance(value, str):
-        text = value.strip()
-        if not text:
-            raise vol.Invalid("empty integer string")
-        try:
-            return int(text, 0)
-        except ValueError as err:
-            raise vol.Invalid(f"invalid integer: {value!r}") from err
-    raise vol.Invalid(f"expected integer: {value!r}")
+    try:
+        return coerce_int_or_hex(value)
+    except ValueError as err:
+        raise vol.Invalid(str(err)) from err
 
 
 def _validate_non_negative_number(value: Any) -> int | float:
     """接受非负整数或浮点数，拒绝布尔值。"""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise vol.Invalid("expected non-negative number")
-    if value < 0:
-        raise vol.Invalid("must be >= 0")
-    return value
+    try:
+        return validate_non_negative_number(value)
+    except ValueError as err:
+        raise vol.Invalid(str(err)) from err
 
 
 def _validate_json_object(value: Any) -> dict[str, Any] | str:
     """接受字典或合法的 JSON 对象字符串。"""
-    if isinstance(value, dict):
-        return value
-    if isinstance(value, str):
-        try:
-            parsed = json.loads(value)
-        except json.JSONDecodeError as err:
-            raise vol.Invalid(f"invalid JSON object: {err}") from err
-        if not isinstance(parsed, dict):
-            raise vol.Invalid("JSON string must decode to an object")
-        return value
-    raise vol.Invalid("expected mapping or JSON object string")
+    try:
+        parse_json_object(value)
+    except ValueError as err:
+        raise vol.Invalid(str(err)) from err
+    return value if isinstance(value, (dict, str)) else dict(value)
 
 
 def _validate_optional_json_object(value: Any) -> dict[str, Any] | str | None:
     """接受字典或合法 JSON 对象字符串，None、空串与纯空白归一化为 None。"""
-    normalized = _blank_str_to_none(value)
-    if normalized is None:
-        return None
-    return _validate_json_object(normalized)
+    try:
+        return normalize_optional_json_object(value, allow_empty=True)
+    except ValueError as err:
+        raise vol.Invalid(str(err)) from err
 
 
 def _validate_optional_non_empty_json_object(
     value: Any,
 ) -> dict[str, Any] | str | None:
     """可选 JSON 对象：None、空白、空字典 {} 与空对象串 '{}' 归一化为 None。"""
-    normalized = _validate_optional_json_object(value)
-    if normalized is None:
-        return None
-    if isinstance(normalized, dict):
-        return normalized if normalized else None
-    parsed = json.loads(normalized)
-    return normalized if parsed else None
+    try:
+        return normalize_optional_json_object(value, allow_empty=False)
+    except ValueError as err:
+        raise vol.Invalid(str(err)) from err
 
 
 _NON_EMPTY_STRING = vol.All(cv.string, _non_empty_str)
@@ -478,11 +460,11 @@ def _validate_dd_idx(value: Any) -> int | str:
 
 def _validate_non_empty_json_object(value: Any) -> dict[str, Any] | str:
     """接受非空字典或解码为非空对象的合法 JSON 字符串。"""
-    validated = _validate_json_object(value)
-    parsed = json.loads(validated) if isinstance(validated, str) else validated
-    if not parsed:
-        raise vol.Invalid("JSON object must not be empty")
-    return validated
+    try:
+        parse_json_object(value, allow_empty=False)
+    except ValueError as err:
+        raise vol.Invalid(str(err)) from err
+    return value if isinstance(value, (dict, str)) else dict(value)
 
 
 def _validate_optional_ext_loc(value: Any) -> dict[str, Any] | str | None:

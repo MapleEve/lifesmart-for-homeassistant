@@ -45,9 +45,6 @@ from custom_components.lifesmart.core.client.protocol import (
     LifeSmartProtocol,
     LifeSmartPacketFactory,
 )
-from custom_components.lifesmart.core.config.device_specs import (
-    NON_POSITIONAL_COVER_CONFIG,
-)
 from custom_components.lifesmart.core.const import (
     CMD_TYPE_ON,
     CMD_TYPE_OFF,
@@ -934,17 +931,17 @@ class TestDeviceControlMethods:
             (
                 "SL_SW_WIN",
                 "open_cover_async",
-                (NON_POSITIONAL_COVER_CONFIG["SL_SW_WIN"]["open"], CMD_TYPE_ON, 1),
+                ("OP", CMD_TYPE_ON, 1),
             ),
             (
                 "SL_SW_WIN",
                 "close_cover_async",
-                (NON_POSITIONAL_COVER_CONFIG["SL_SW_WIN"]["close"], CMD_TYPE_ON, 1),
+                ("CL", CMD_TYPE_ON, 1),
             ),
             (
                 "SL_SW_WIN",
                 "stop_cover_async",
-                (NON_POSITIONAL_COVER_CONFIG["SL_SW_WIN"]["stop"], CMD_TYPE_ON, 1),
+                ("ST", CMD_TYPE_ON, 1),
             ),
         ],
         ids=[

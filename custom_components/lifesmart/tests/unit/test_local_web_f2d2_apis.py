@@ -27,6 +27,7 @@ import pytest
 import yaml
 from homeassistant.exceptions import HomeAssistantError
 
+from custom_components.lifesmart.config_flow import _validate_local_web
 from custom_components.lifesmart.core.client.local_tcp_client import (
     LifeSmartTCPClient,
 )
@@ -45,6 +46,8 @@ from custom_components.lifesmart.core.const import (
 from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
     LifeSmartAuthError,
+    LifeSmartConnectionError,
+    LifeSmartResponseError,
 )
 from custom_components.lifesmart.core.log_redaction import (
     REDACTED,
@@ -1769,7 +1772,7 @@ class TestF2d2CredentialRedactionAndZeroLeak:
             assert "unknown" in str(bad_code_exc.value)
             assert secret_pw not in caplog.text
 
-        # 3. 底层网络异常文案含密码明文时，仅保留脱敏后的传输异常 __cause__（防止回溯链泄露）
+        # 3. 底层网络异常文案含密码明文时，抛出显式 LifeSmartConnectionError 且剥离原因链
         failing_session = MagicMock()
         failing_session.post.side_effect = OSError(
             f"transport failed payload={secret_tk} {secret_pw}"
@@ -1779,7 +1782,7 @@ class TestF2d2CredentialRedactionAndZeroLeak:
                 f"{WEB_CLIENT_MODULE}.async_get_clientsession",
                 return_value=failing_session,
             ),
-            pytest.raises(LifeSmartAPIError) as net_exc,
+            pytest.raises(LifeSmartConnectionError) as net_exc,
         ):
             await client.async_control_door_lock_swifte(
                 PUBLIC_GATEWAY,
@@ -1788,16 +1791,36 @@ class TestF2d2CredentialRedactionAndZeroLeak:
                 {"userid": 10, "userpwd": secret_pw},
             )
         rendered_tb = "".join(traceback.format_exception(net_exc.value))
-        assert isinstance(net_exc.value.__cause__, OSError)
-        assert net_exc.value.__cause__.args == ("OSError",)
-        assert net_exc.value.__cause__.__cause__ is None
-        assert net_exc.value.__cause__.__context__ is None
+        assert isinstance(net_exc.value, LifeSmartAPIError)
+        assert net_exc.value.__cause__ is None
+        assert net_exc.value.__suppress_context__ is True
         assert secret_tk not in str(net_exc.value)
         assert secret_pw not in str(net_exc.value)
         assert secret_tk not in rendered_tb
         assert secret_pw not in rendered_tb
         assert secret_tk not in caplog.text
         assert secret_pw not in caplog.text
+
+        # 4. config_flow._validate_local_web 显式区分连接异常与应答格式异常
+        sample_data = {
+            "host": HOST,
+            "port": PORT,
+            "username": USER,
+            "password": PASSWORD,
+        }
+        for exc_obj, expected_err in (
+            (LifeSmartConnectionError("connect failed"), "cannot_connect"),
+            (LifeSmartResponseError("bad reply"), "invalid_response"),
+        ):
+            fake_client = MagicMock()
+            fake_client.async_get_all_devices = AsyncMock(side_effect=exc_obj)
+            with patch(
+                "custom_components.lifesmart.config_flow._local_web_client",
+                return_value=fake_client,
+            ):
+                devices, err_key = await _validate_local_web(hass, sample_data)
+            assert devices == []
+            assert err_key == expected_err
 
     @pytest.mark.asyncio
     async def test_invalid_secret_validation_errors_never_echo_and_strip_cause(

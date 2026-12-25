@@ -30,6 +30,9 @@ BANNED_IMPORT_PREFIXES = (
     "custom_components.lifesmart.core.data.processors.data_processors",
     "custom_components.lifesmart.core.data.validators",
     "custom_components.lifesmart.core.resolver.types",
+    "custom_components.lifesmart.core.config.third_party_mapping",
+    "custom_components.lifesmart.core.network_quality_detector",
+    "custom_components.lifesmart.core.concurrency_manager",
 )
 
 REMOVED_PRODUCTION_PATHS = (
@@ -48,6 +51,9 @@ REMOVED_PRODUCTION_PATHS = (
     Path("core/data/processors/data_processors.py"),
     Path("core/data/validators.py"),
     Path("core/resolver/types.py"),
+    Path("core/config/third_party_mapping.py"),
+    Path("core/network_quality_detector.py"),
+    Path("core/concurrency_manager.py"),
 )
 
 REMOVED_PRODUCTION_MODULES = (
@@ -67,6 +73,9 @@ REMOVED_PRODUCTION_MODULES = (
     "custom_components.lifesmart.core.data.processors.data_processors",
     "custom_components.lifesmart.core.data.validators",
     "custom_components.lifesmart.core.resolver.types",
+    "custom_components.lifesmart.core.config.third_party_mapping",
+    "custom_components.lifesmart.core.network_quality_detector",
+    "custom_components.lifesmart.core.concurrency_manager",
 )
 
 EXCLUDED_DIR_PARTS = {"tests", "tmp"}
@@ -359,10 +368,4 @@ def test_device_specs_loads_as_pure_python_data_without_homeassistant(
         0: "cool",
         1: "heat",
         2: "fan_only",
-    }
-    assert module.LIFESMART_CP_AIR_FAN_MAP == {
-        "auto": 0,
-        "low": 1,
-        "medium": 2,
-        "high": 3,
     }

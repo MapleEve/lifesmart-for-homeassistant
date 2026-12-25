@@ -26,7 +26,6 @@ from custom_components.lifesmart.core.client.openapi_client import (
     LifeSmartOpenAPIClient,
 )
 from custom_components.lifesmart.core.client.protocol import LifeSmartProtocol
-from custom_components.lifesmart.core.concurrency_manager import ConcurrencyManager
 from custom_components.lifesmart.core.const import DOMAIN
 from custom_components.lifesmart.core.exceptions import LifeSmartAPIError
 from custom_components.lifesmart.core.hub import LifeSmartStateManager
@@ -251,7 +250,6 @@ async def test_websocket_auth_logs_are_redacted_and_payload_unchanged(
         ws_url="wss://example.invalid/ws",
         refresh_callback=AsyncMock(),
         push_callback=AsyncMock(),
-        concurrency_manager=ConcurrencyManager(),
     )
     manager._ws = _FakeWebSocket(
         {"code": 0, "message": "success", "usertoken": USERTOKEN}

@@ -50,7 +50,6 @@ from custom_components.lifesmart import (
     async_remove_config_entry_device,
 )
 from custom_components.lifesmart.core.client import LifeSmartTCPClient
-from custom_components.lifesmart.core.concurrency_manager import ConcurrencyManager
 from custom_components.lifesmart.core.config_state import (
     region_from_legacy_url,
     resolve_cloud_region,
@@ -1666,7 +1665,6 @@ class TestEntryLifecycleContracts:
             ws_url="wss://example.invalid/ws",
             refresh_callback=AsyncMock(),
             push_callback=AsyncMock(),
-            concurrency_manager=ConcurrencyManager(),
         )
         manager._ws = _OpenWebSocket()
         manager._ws_task = asyncio.create_task(asyncio.Event().wait())

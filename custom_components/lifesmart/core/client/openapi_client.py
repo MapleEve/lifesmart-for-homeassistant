@@ -35,9 +35,12 @@ from ..error_mapping import get_error_advice
 from ..exceptions import (
     LifeSmartAPIError,
     LifeSmartAuthError,
+    LifeSmartConnectionError,
     LifeSmartCredentialError,
+    LifeSmartResponseError,
 )
 from ..log_redaction import REDACTED, get_logger
+from ..validation import blank_str_to_none, normalize_optional_json_object
 
 _LOGGER = get_logger(__name__)
 
@@ -1489,13 +1492,13 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
             return json.loads(response_text)
         except TimeoutError as e:
             _LOGGER.error("POST请求到 %s 超时（%g 秒）", url, timeout)
-            raise LifeSmartAPIError(f"请求超时（{timeout:g} 秒）") from e
+            raise LifeSmartConnectionError(f"请求超时（{timeout:g} 秒）") from e
         except ClientError as e:
             _LOGGER.error("POST请求到 %s 时发生网络错误: %s", url, e)
-            raise LifeSmartAPIError(f"网络请求失败: {e}") from e
+            raise LifeSmartConnectionError(f"网络请求失败: {e}") from e
         except json.JSONDecodeError as e:
             _LOGGER.error("解析来自 %s 的响应时发生JSON错误: %s", url, e)
-            raise LifeSmartAPIError(f"JSON解析失败: {e}") from e
+            raise LifeSmartResponseError(f"JSON解析失败: {e}") from e
 
     async def _post_async(
         self,
@@ -1561,11 +1564,10 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         cls, value: Mapping[str, Any] | str | None
     ) -> str | None:
         """将可选的 JSON 对象参数归一化：None、空串与纯空白返回 None，其余序列化。"""
-        if value is None:
+        normalized = normalize_optional_json_object(value, allow_empty=True)
+        if normalized is None:
             return None
-        if isinstance(value, str) and not value.strip():
-            return None
-        return cls._dump_json_object_param(value)
+        return cls._dump_json_object_param(normalized)
 
     @classmethod
     def _normalize_optional_ext_loc_param(
@@ -1574,19 +1576,19 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         """归一化可选 ext_loc：None、空白、空字典 {} 与空对象串 '{}' 均返回 None。"""
         if value is None:
             return None
-        if isinstance(value, Mapping):
-            return cls._dump_json_param(dict(value)) if value else None
         if isinstance(value, str):
-            text = value.strip()
-            if not text:
+            if blank_str_to_none(value) is None:
                 return None
             try:
-                parsed = json.loads(text)
-            except json.JSONDecodeError:
+                normalized = normalize_optional_json_object(value, allow_empty=False)
+            except ValueError:
                 return value
-            if isinstance(parsed, dict) and not parsed:
-                return None
-            return value
+            return normalized if isinstance(normalized, str) else None
+        if isinstance(value, Mapping):
+            normalized = normalize_optional_json_object(value, allow_empty=False)
+            return (
+                cls._dump_json_param(normalized) if normalized is not None else None
+            )
         raise ValueError("ext_loc 必须是字典或字符串")
 
     @staticmethod
