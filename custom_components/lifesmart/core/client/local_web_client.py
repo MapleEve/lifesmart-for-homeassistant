@@ -157,10 +157,11 @@ class LifeSmartLocalWebClient(LifeSmartClientBase):
             ) as response:
                 text = await response.text(errors="replace")
         except (ClientError, TimeoutError, OSError) as err:
-            # 剥离底层异常 __cause__，避免请求体中的密码或门锁凭据经回溯泄露
+            # 保留脱敏后的传输异常类型作为 __cause__：既让上层（如配置流）区分传输失败与
+            # 应答格式错误，又避免底层异常文案或回溯携带请求体中的密码或门锁凭据
             raise LifeSmartAPIError(
                 f"{method} 请求失败: {type(err).__name__}"
-            ) from None
+            ) from OSError(type(err).__name__)
         try:
             reply = json.loads(text)
         except ValueError:

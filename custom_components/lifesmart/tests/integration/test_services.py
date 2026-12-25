@@ -178,6 +178,24 @@ def _assert_translated(
     assert err.translation_placeholders == placeholders
 
 
+def _assert_no_secret_in_invalid_chain(
+    exc: BaseException, secret: str = "SECRET_PIN_XYZ"
+) -> None:
+    """沿 __cause__ 链断言：全链零明文且仅允许 vol.Invalid 包装链。"""
+    cur: BaseException | None = exc
+    seen: set[int] = set()
+    while cur is not None:
+        assert id(cur) not in seen
+        seen.add(id(cur))
+        assert secret not in str(cur)
+        assert secret not in repr(cur)
+        cause = cur.__cause__
+        if cause is not None:
+            assert isinstance(cause, vol.Invalid)
+        cur = cause
+    assert cur is None
+
+
 def _expected_press_args(device, sub_key, press_value):
     """按生产命令元数据推导 press 下发实参。"""
     command = resolve_test_io_command(
@@ -2766,7 +2784,9 @@ class TestF2c2ZigBeeServices:
         assert "SECRET_PIN_XYZ" not in str(exc_info.value)
         assert "SECRET_PIN_XYZ" not in repr(exc_info.value.__cause__)
         if svc == "zigbee_door_lock_command" and "command_data" in bad_data:
-            assert exc_info.value.__cause__ is None
+            _assert_no_secret_in_invalid_chain(
+                exc_info.value, "SECRET_PIN_XYZ"
+            )
         cloud_client._post_and_parse.assert_not_awaited()
 
 
@@ -4191,7 +4211,7 @@ class TestF2d2SecurityAndLockServices:
         bad_data,
         expect_redacted_secret,
     ):
-        """非法入参与 §7.2 禁用指令被 schema 拦下，敏感字段报错不回显原文且无 __cause__。"""
+        """非法入参与 §7.2 禁用指令被 schema 拦下，敏感字段报错链零明文且无底层 __cause__。"""
         with pytest.raises(vol.Invalid) as exc_info:
             await hass.services.async_call(
                 DOMAIN,
@@ -4202,9 +4222,9 @@ class TestF2d2SecurityAndLockServices:
                 is SupportsResponse.ONLY,
             )
         if expect_redacted_secret:
-            assert "SECRET_PIN_XYZ" not in str(exc_info.value)
-            assert "SECRET_PIN_XYZ" not in repr(exc_info.value.__cause__)
-            assert exc_info.value.__cause__ is None
+            _assert_no_secret_in_invalid_chain(
+                exc_info.value, "SECRET_PIN_XYZ"
+            )
         local_client._request.assert_not_awaited()
 
     async def test_f2d2_services_strip_explicit_none_optional_subkeys(
