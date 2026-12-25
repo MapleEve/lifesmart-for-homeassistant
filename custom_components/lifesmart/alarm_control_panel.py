@@ -4,12 +4,17 @@
 - 防区模式（DEFED 分册 p18-19、p24）只有 arm、disarm、home、alarm，依次对应外出布防、
   撤防、在家布防、已触发；没有夜间模式与延时中状态。文档不要求密码。
 - 状态一律以整表 DfGetAreas 为准：加载时、安防事件（主文档 p68、p70-72）到达时、
-  hub 全量刷新成功时（每 10 分钟，推送恢复后也会执行一次）和命令成功后各取一次。
-  事件只用来触发重取，不从事件推算模式。
-- 取数失败时保留上次的状态；首次就失败时不建实体，之后取到再建。
+  hub 全量刷新成功时（每 10 分钟，推送恢复后也会执行一次）、命令成功后以及每
+  60 秒各取一次。定时重取不依赖 EpGetAll 成功。事件不用来推算模式。
+- 命令后的重取失败，或连续 2 次重取失败时，状态显示未知（实体仍可下发命令），成功
+  一次即恢复。首次就失败时不建实体，之后取到再建。
+- 告警事件（cgy=alm）把防区锁存为已触发，即使取到的 mode 仍是 arm、home 或
+  disarm：防区 mode 在传感器告警后是否变成 alarm 待真机确认。解除锁存：该防区的
+  撤防、布防事件；在 HA 里撤防或布防成功；告警时处于布防而之后取到 disarm。
 """
 
 import asyncio
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.components.alarm_control_panel import (
@@ -21,6 +26,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from .core.const import DEVICE_ID_KEY, DOMAIN, HUB_ID_KEY
@@ -42,6 +48,12 @@ _STATES = {
 }
 # 网关不支持 DEFED 时的错误码：Method 非法、设备不支持该操作（主文档 p7）
 _UNSUPPORTED_CODES = frozenset({10010, 10016})
+_POLL_INTERVAL = timedelta(seconds=60)
+# 平时连续这么多次取数失败后显示未知
+_STALE_AFTER = 2
+_ARMED_MODES = frozenset({"arm", "home"})
+# 解除告警锁存的系统事件（cgy=sys 的 cls）
+_RESET_EVENTS = frozenset({"disarm", "arm", "home"})
 
 
 def _event_area_id(lc: Any) -> str | None:
@@ -68,38 +80,73 @@ class LifeSmartAreas:
         self.hub = entry.runtime_data
         # 键为（对外网关标识, 防区 Id）
         self.areas: dict[tuple[str, str], dict[str, Any]] = {}
-        # 触发告警的（设备号, IO），撤防后清除
+        # 告警锁存：值为（告警时是否处于布防, 当时已发起的取数序号）
+        self.latched: dict[tuple[str, str], tuple[bool, int]] = {}
+        # 触发告警的（设备号, IO），随锁存一起清除
         self.alarm_sources: dict[tuple[str, str], tuple[str, Any]] = {}
+        # 最近一次取到的不是 alarm 的模式
+        self._quiet_modes: dict[tuple[str, str], Any] = {}
+        # 取不到当前状态
+        self.stale = False
         self._entities: dict[tuple[str, str], LifeSmartAreaPanel] = {}
         self._async_add_entities = async_add_entities
         self._lock = asyncio.Lock()
         self._requested = 0
         self._fetched = 0
-        self._failing = False
+        self._failures = 0
+        # 取数按发起顺序编号：已采用的最新结果，以及命令成功前发起、须丢弃的
+        self._started = 0
+        self._applied = 0
+        self._outdated = 0
+        self._polling = False
 
     async def async_refresh(self) -> None:
-        """重取防区表；排队期间别的调用已在本次请求之后取过时不再取。"""
+        """重取防区表；排队期间别的调用已在本次请求之后取过（不论成败）时不再取。"""
         self._requested += 1
         wanted = self._requested
         async with self._lock:
             if wanted <= self._fetched:
                 return
-            covered = self._requested
-            try:
-                areas = await self.hub.get_client().async_get_area_list()
-            except (LifeSmartAPIError, OSError) as err:
-                unsupported = getattr(err, "code", None) in _UNSUPPORTED_CODES
-                quiet = unsupported or self._failing
-                log = _LOGGER.debug if quiet else _LOGGER.warning
-                self._failing = True
-                log("取安防防区失败: %s", err)
+            self._fetched = self._requested
+            await self._async_fetch()
+
+    async def async_refresh_after_command(self) -> None:
+        """命令成功后立即重取，不排队；此前发起的取数结果作废。"""
+        self._outdated = self._started
+        await self._async_fetch(after_command=True)
+        self._write_states()
+
+    async def _async_fetch(self, after_command: bool = False) -> None:
+        self._started += 1
+        number = self._started
+        try:
+            areas = await self.hub.get_client().async_get_area_list()
+        except (LifeSmartAPIError, OSError) as err:
+            if number <= max(self._applied, self._outdated):
                 return
-            self._failing = False
-            self._fetched = covered
-            self._apply(areas)
+            if not self._failures:
+                unsupported = getattr(err, "code", None) in _UNSUPPORTED_CODES
+                log = _LOGGER.debug if unsupported else _LOGGER.warning
+                log("取安防防区失败: %s", err)
+            self._failures += 1
+            if after_command or self._failures >= _STALE_AFTER:
+                self.stale = True
+                self._write_states()
+            return
+        if number <= max(self._applied, self._outdated):
+            return
+        self._applied = number
+        self._failures = 0
+        self.stale = False
+        self._apply(areas, number)
 
     @callback
-    def _apply(self, areas: list[dict[str, Any]]) -> None:
+    def unlatch(self, key: tuple[str, str]) -> None:
+        self.latched.pop(key, None)
+        self.alarm_sources.pop(key, None)
+
+    @callback
+    def _apply(self, areas: list[dict[str, Any]], number: int) -> None:
         excluded_hubs = self.hub.get_exclude_config()[1]
         table = {
             (area[HUB_ID_KEY], str(area["id"])): area
@@ -109,8 +156,12 @@ class LifeSmartAreas:
         }
         self.areas = table
         for key, area in table.items():
-            if area.get("mode") == "disarm":
-                self.alarm_sources.pop(key, None)
+            mode = area.get("mode")
+            if mode != "alarm":
+                self._quiet_modes[key] = mode
+            armed, since = self.latched.get(key, (False, 0))
+            if armed and mode == "disarm" and number > since:
+                self.unlatch(key)
         added = [
             LifeSmartAreaPanel(self, key) for key in table if key not in self._entities
         ]
@@ -118,6 +169,15 @@ class LifeSmartAreas:
         if added:
             self._entities.update({panel.key: panel for panel in added})
             self._async_add_entities(added)
+        if table and not self._polling:
+            self._polling = True
+            self.entry.async_on_unload(
+                async_track_time_interval(self.hass, self._poll, _POLL_INTERVAL)
+            )
+
+    @callback
+    def _poll(self, now: datetime) -> None:
+        self._schedule_refresh()
 
     @callback
     def _write_states(self) -> None:
@@ -142,17 +202,25 @@ class LifeSmartAreas:
 
     @callback
     def handle_event(self, data: dict[str, Any]) -> None:
-        """与防区有关的安防事件：记下告警来源并重取防区表。"""
+        """与防区有关的安防事件：锁存或解除告警，并重取防区表。"""
         elog = data.get("elog")
         if not isinstance(elog, dict):
             return
         area_id = _event_area_id(elog.get("lc"))
         if area_id is None:
             return
-        _, found, me = str(elog.get("obj", "")).partition("/me/ep/")
-        if elog.get("cgy") == "alm" and found:
-            key = (str(data.get(HUB_ID_KEY)), area_id)
-            self.alarm_sources[key] = (me, elog.get("cls"))
+        key = (str(data.get(HUB_ID_KEY)), area_id)
+        if elog.get("cgy") == "alm":
+            armed = not self.stale and self._quiet_modes.get(key) in _ARMED_MODES
+            if key in self.latched:
+                armed = armed and self.latched[key][0]
+            self.latched[key] = (armed, self._started)
+            _, found, me = str(elog.get("obj", "")).partition("/me/ep/")
+            if found:
+                self.alarm_sources[key] = (me, elog.get("cls"))
+            self._write_states()
+        elif elog.get("cgy") == "sys" and elog.get("cls") in _RESET_EVENTS:
+            self.unlatch(key)
         self._schedule_refresh()
 
 
@@ -188,6 +256,10 @@ class LifeSmartAreaPanel(LifeSmartEntity, AlarmControlPanelEntity):
 
     @property
     def alarm_state(self) -> AlarmControlPanelState | None:
+        if self.key in self._areas.latched:
+            return AlarmControlPanelState.TRIGGERED
+        if self._areas.stale:
+            return None
         return _STATES.get(str(self._area.get("mode")))
 
     @property
@@ -197,7 +269,7 @@ class LifeSmartAreaPanel(LifeSmartEntity, AlarmControlPanelEntity):
         attributes: dict[str, Any] = {
             "area_id": self.key[1],
             "area_type": area.get("ty"),
-            "mode": area.get("mode"),
+            "mode": None if self._areas.stale else area.get("mode"),
             # 没有成员时网关给空对象而不是空数组
             "devices": [
                 "/".join(
@@ -219,12 +291,16 @@ class LifeSmartAreaPanel(LifeSmartEntity, AlarmControlPanelEntity):
 
     async def _async_switch(self, mode: str) -> None:
         agt, area_id = self.key
+        area_type = self._area.get("ty")
         await self._async_run(
-            self._client.async_switch_area_mode(
-                agt, self._area.get("ty"), area_id, mode
-            )
+            self._client.async_switch_area_mode(agt, area_type, area_id, mode)
         )
-        await self._areas.async_refresh()
+        if mode in _RESET_EVENTS:
+            # 主防区的命令级联到同一网关的子防区
+            for key in list(self._areas.latched):
+                if key == self.key or (area_type == "main" and key[0] == agt):
+                    self._areas.unlatch(key)
+        await self._areas.async_refresh_after_command()
 
     async def async_alarm_disarm(self, code: str | None = None) -> None:
         await self._async_switch("disarm")
