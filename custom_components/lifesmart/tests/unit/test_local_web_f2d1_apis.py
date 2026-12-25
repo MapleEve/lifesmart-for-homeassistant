@@ -2065,8 +2065,11 @@ class TestLocalWebF2d1CapabilitiesAndGuards:
         """report.md §7.2 禁止的本地接口与未定义 AI 模板绝不出现；EpConfigAgt 仅限推送。"""
         local_web_path = PACKAGE_ROOT / "core" / "client" / "local_web_client.py"
         checked_files = (
-            local_web_path,
+            *sorted((PACKAGE_ROOT / "core" / "client").rglob("*.py")),
             PACKAGE_ROOT / "core" / "client_base.py",
+            PACKAGE_ROOT / "core" / "client_capabilities.py",
+            PACKAGE_ROOT / "core" / "client_device_commands.py",
+            PACKAGE_ROOT / "core" / "client_optional_capabilities.py",
             *sorted((PACKAGE_ROOT / "services").rglob("*.py")),
             PACKAGE_ROOT / "services.yaml",
         )
@@ -2081,18 +2084,23 @@ class TestLocalWebF2d1CapabilitiesAndGuards:
                     "EpConfigAgt" not in content
                 ), f"EpConfigAgt 不得出现在 {path.name}"
 
-        # AST 核实 local_web_client.py 里所有 EpConfigAgt 调用都严格限定于 notifyTcpCfg
-        source = local_web_path.read_text(encoding="utf-8")
-        tree = ast.parse(source, filename=str(local_web_path))
+        # AST 核实所有 local_web*.py 里所有 EpConfigAgt 调用都严格限定于 notifyTcpCfg
+        local_web_files = sorted(
+            (PACKAGE_ROOT / "core" / "client").glob("local_web*.py")
+        )
+        assert local_web_path in local_web_files
         ep_config_calls = []
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Call)
-                and node.args
-                and isinstance(node.args[0], ast.Constant)
-                and node.args[0].value == "EpConfigAgt"
-            ):
-                ep_config_calls.append(node)
+        for path in local_web_files:
+            source = path.read_text(encoding="utf-8")
+            tree = ast.parse(source, filename=str(path))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and node.args[0].value == "EpConfigAgt"
+                ):
+                    ep_config_calls.append(node)
         assert len(ep_config_calls) == 1
         call = ep_config_calls[0]
         assert len(call.args) == 2

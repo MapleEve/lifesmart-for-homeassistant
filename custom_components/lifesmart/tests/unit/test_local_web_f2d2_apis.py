@@ -1526,8 +1526,11 @@ class TestLocalWebF2d2IsolationAndGuards:
         assert not hasattr(local_web, "async_rf4ce_ctl")
 
         checked_files = (
-            PACKAGE_ROOT / "core" / "client" / "local_web_client.py",
+            *sorted((PACKAGE_ROOT / "core" / "client").rglob("*.py")),
             PACKAGE_ROOT / "core" / "client_base.py",
+            PACKAGE_ROOT / "core" / "client_capabilities.py",
+            PACKAGE_ROOT / "core" / "client_device_commands.py",
+            PACKAGE_ROOT / "core" / "client_optional_capabilities.py",
             *sorted((PACKAGE_ROOT / "services").rglob("*.py")),
             PACKAGE_ROOT / "services.yaml",
         )
