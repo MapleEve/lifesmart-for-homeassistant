@@ -73,20 +73,9 @@ Thumbs.db
 # Project specific
 /out/
 
-# Testing artifacts (allow core scripts, exclude generated files)
+# Testing artifacts
 *logs*.txt
-/.testing/*
 /tmp
-
-# But keep important testing scripts and directories
-!/.testing/test_ci_locally.sh
-!/.testing/version_mapping.sh
-!/.testing/mapping_report.py
-!/.testing/mapping_tool/
-!/.testing/mapping_tool/**
-# Exclude mapping tool reports
-/.testing/mapping_tool/*.json
-/.testing/mapping_tool/*SUMMARY*.md
 
 # Backup files
 *.bak

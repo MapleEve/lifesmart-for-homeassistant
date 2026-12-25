@@ -144,21 +144,20 @@ SPOT 超级碗：MSL_IRCTL、OD_WE_IRCTL、SL_SPOT、SL_P_IR、SL_P_IR_V2
 
 ### Home Assistant 版本支持
 
-最低支持版本：Home Assistant 2026.8.0、Python 3.14。本集成使用 conda 环境在以下 Home Assistant 版本上测试：
+最低支持版本：Home Assistant 2026.8.0、Python 3.14。本集成通过 GitHub Actions CI（`.github/workflows/test.yml`）在以下 Home Assistant 版本上自动化测试：
 
-| 环境                             | Python  | Home Assistant          | pytest | pytest-ha-custom        | aiohttp | 测试状态            |
-|--------------------------------|---------|-------------------------|--------|-------------------------|---------|-----------------|
-| **ci-test-ha2026.8.0-py3.14**  | 3.14    | **2026.8.0**            | 见 CI  | 0.13.354                | 见 CI   | 1003 通过，1 跳过 |
-| **ci-test-ha-latest-py3.14**   | 3.14.10 | **latest** (2026.10.4)  | 9.0.3  | 不锁版本 (0.13.375)       | 3.14.5  | 1003 通过，1 跳过 |
+| CI 测试矩阵目标                | Python  | Home Assistant          | pytest | pytest-ha-custom        | aiohttp | 测试状态            |
+|-----------------------------|---------|-------------------------|--------|-------------------------|---------|-----------------|
+| **HA 2026.8.0 (Python 3.14)** | 3.14    | **2026.8.0**            | 见 CI  | 0.13.354                | 见 CI   | 1003 通过，1 跳过 |
+| **HA latest (Python 3.14)**   | 3.14.10 | **latest** (2026.10.4)  | 9.0.3  | 不锁版本 (0.13.375)       | 3.14.5  | 1003 通过，1 跳过 |
 
 latest 线不锁定 `pytest-homeassistant-custom-component` 版本，以安装时的最新版本为准。表中 latest 线的版本是本次门禁（2026-11-26）实测，之后重新安装时会不同。
 
 ### 测试基础设施
 
-- **Conda环境**: 为 HA 2026.8.0（Python 3.14）和 HA latest（Python 3.14）预配置的conda环境
-- **自动化测试**: 本地CI脚本 (`.testing/test_ci_locally.sh`) 提供交互式界面
-- **全面覆盖**: 每个环境 1003 项测试通过 / 1 项跳过
-- **CI/CD流水线**: 在 HA 2026.8.0（Python 3.14）和 HA latest（Python 3.14）上的自动化测试
+- **GitHub Actions CI**：在 HA 2026.8.0（Python 3.14）与 HA latest（Python 3.14）上自动执行测试矩阵（`.github/workflows/test.yml`）
+- **标准工具链**：本地与 CI 统一使用标准 `pytest`、`flake8`、`black` 命令
+- **全面覆盖**：每个环境 1003 项测试通过 / 1 项跳过
 
 ### 代码质量标准
 
@@ -178,61 +177,32 @@ latest 线不锁定 `pytest-homeassistant-custom-component` 版本，以安装�
 git clone https://github.com/MapleEve/lifesmart-HACS-for-hass.git
 cd lifesmart-HACS-for-hass
 
-# 设置conda测试环境（推荐）
-# 首先安装conda/anaconda，然后创建测试环境：
-conda create -n ci-test-ha2026.8.0-py3.14 python=3.14
-conda create -n ci-test-ha-latest-py3.14 python=3.14
+# 创建 Python 3.14 虚拟环境
+python3.14 -m venv .venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
 
-# 为 HA 2026.8.0 安装依赖
-# （pytest、pytest-asyncio、pytest-cov 由 pytest-homeassistant-custom-component 管理）：
-conda activate ci-test-ha2026.8.0-py3.14
-pip install "pytest-homeassistant-custom-component==0.13.354"
-pip install flake8 black
-
-# 为 HA latest 安装依赖（不锁版本，以安装时最新为准）：
-conda activate ci-test-ha-latest-py3.14
-pip install pytest-homeassistant-custom-component
+# 安装与 GitHub Actions CI 对齐的测试依赖（HA 2026.8.0）：
+pip install "pytest-homeassistant-custom-component==0.13.354" "habluetooth<10"
+# 或安装 HA latest（不锁版本，以安装时最新为准）：
+# pip install pytest-homeassistant-custom-component "habluetooth<10"
 pip install flake8 black
 ```
 
 ### 测试
 
-项目使用支持conda环境的综合测试脚本：
+所有向 `main` 的推送与 Pull Request 均通过 GitHub Actions CI（`.github/workflows/test.yml`）在 **HA 2026.8.0** 与 **HA latest**（**Python 3.14**）上自动验证。
+
+本地可使用标准命令运行测试与代码质量检查：
 
 ```bash
-# 运行交互式测试脚本
-./.testing/test_ci_locally.sh
+# 运行单元测试
+PYTHONPATH=. pytest -v custom_components/lifesmart/tests/
 
-# 可用选项：
-# 1) ci-test-ha2026.8.0-py3.14 (HA 2026.8.0 + Python 3.14)
-# 2) ci-test-ha-latest-py3.14   (HA latest + Python 3.14)
-# 3) 完整CI矩阵测试（所有环境）
+# 运行 Flake8 代码检查
+flake8 --count --show-source --statistics custom_components/lifesmart
 
-# 在指定环境运行测试
-conda activate ci-test-ha2026.8.0-py3.14
-./.testing/test_ci_locally.sh --current
-
-# 运行所有环境测试
-./.testing/test_ci_locally.sh --all
-```
-
-### 代码质量
-
-```bash
-# 使用Black格式化代码（行长度88）
-black custom_components/lifesmart/ --line-length 88
-
-# 运行代码检查
-flake8 custom_components/lifesmart/
-
-# 运行测试
-pytest custom_components/lifesmart/tests/
-
-# 格式化代码
+# 使用 Black 格式化代码（行长度 88）
 black custom_components/lifesmart/
-
-# 检查代码质量
-flake8 custom_components/lifesmart/
 ```
 
 ### 贡献指南
