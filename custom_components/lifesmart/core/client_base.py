@@ -148,7 +148,7 @@ LifeSmart 客户端抽象基类模块 (Abstract Base Class Module)
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from enum import StrEnum
 from typing import Any
 
@@ -249,8 +249,22 @@ class ClientCapability(StrEnum):
     ADD_SCENE = "add_scene"
     DELETE_SCENE = "delete_scene"
     SCENE_LIST = "get_scene_list"
+    SCENE_SET_ARGS = "set_scene_with_args"
     ROOM_LIST = "get_room_list"
     HUB_LIST = "get_hub_list"
+    GET_ALL_AGTS = "get_all_agts"
+    GET_AGT_STATE = "get_agt_state"
+    ADD_AGT = "add_agt"
+    ADD_DEVICE = "add_device"
+    REMOVE_DEVICE = "remove_device"
+    SEARCH_SMART = "search_smart"
+    ADD_SMART = "add_smart"
+    SEARCH_IDEV = "search_idev"
+    ADD_IDEV = "add_idev"
+    EP_CMD = "ep_cmd"
+    GET_DEVICE_ATTRS = "get_device_attrs"
+    BATCH_SET = "batch_set"
+    NATURE_CTL = "nature_ctl"
     CHANGE_DEVICE_ICON = "change_device_icon"
     SET_DEVICE_EEPROM = "set_device_eeprom"
     ADD_DEVICE_TIMER = "add_device_timer"
@@ -259,6 +273,12 @@ class ClientCapability(StrEnum):
     IR_REMOTE_LIST = "get_ir_remote_list"
     AREA_LIST = "get_area_list"
     SWITCH_AREA_MODE = "switch_area_mode"
+    ADD_IR_REMOTE = "add_ir_remote"
+    DEL_IR_REMOTE = "del_ir_remote"
+    SET_IR_REMOTE_NAME = "set_ir_remote_name"
+    SEND_REMOTES_KEYS = "send_remotes_keys"
+    GET_IR_REMOTE = "get_ir_remote"
+    GET_AC_REMOTE_STATE = "get_ac_remote_state"
 
 
 class _SentUnconfirmed(int):
@@ -649,7 +669,14 @@ class LifeSmartClientBase(ABC):
         """
         return await self._async_send_multi_command(agt, me, io_list)
 
-    async def async_set_scene(self, agt: str, scene_id: str) -> int:
+    async def async_set_scene(
+        self,
+        agt: str,
+        scene_id: str,
+        *,
+        scene_type: int | None = None,
+        rgbw: int | None = None,
+    ) -> int:
         """
         激活场景的公共接口 - 智能场景控制
 
@@ -659,11 +686,17 @@ class LifeSmartClientBase(ABC):
         Args:
             agt (str): 智慧中心ID，场景所属的中心
             scene_id (str): 场景 ID；只有名称时先用 async_get_scene_id 查出 ID
+            scene_type (int | None): 可选的场景控制 type（云平台 PDF p47-49）
+            rgbw (int | None): 可选的 4 字节 WRGB 颜色值（云平台 PDF p47-49）
 
         Returns:
             int: 场景激活状态码，0表示场景成功触发
         """
-        return await self._async_set_scene(agt, scene_id)
+        if scene_type is None and rgbw is None:
+            return await self._async_set_scene(agt, scene_id)
+        return await self._async_set_scene_with_args(
+            agt, scene_id, scene_type=scene_type, rgbw=rgbw
+        )
 
     async def async_get_scene_id(self, agt: str, scene_name: str) -> str:
         """按名称查出场景 ID；没有匹配或有多个同名场景时报错，不任选其一。"""
@@ -812,6 +845,162 @@ class LifeSmartClientBase(ABC):
     async def async_get_ir_remote_list(self, agt: str) -> dict[str, Any]:
         """获取红外遥控器列表的公共接口"""
         return await self._async_get_ir_remote_list(agt)
+
+    async def async_get_all_agts(self) -> list[dict[str, Any]]:
+        """获取账号下所有智慧中心列表。(API: EpGetAllAgts)"""
+        return await self._async_get_all_agts()
+
+    async def async_get_agt_state(self, agt: str) -> dict[str, Any]:
+        """获取指定智慧中心的状态。(API: EpGetAgtState)"""
+        return await self._async_get_agt_state(agt)
+
+    async def async_add_agt(self, sn: str, name: str) -> list[dict[str, Any]]:
+        """向账号增加智慧中心。(API: EpAddAgt)"""
+        return await self._async_add_agt(sn, name)
+
+    async def async_add_device(
+        self, agt: str, optarg: Mapping[str, Any] | str | None = None
+    ) -> dict[str, Any]:
+        """向指定智慧中心添加子设备。(API: EpAdd)"""
+        return await self._async_add_device(agt, optarg)
+
+    async def async_remove_device(self, agt: str, me: str) -> int:
+        """从指定智慧中心删除子设备。(API: EpRemove)"""
+        return await self._async_remove_device(agt, me)
+
+    async def async_search_smart(
+        self, agt: str, mode: str = "notexist"
+    ) -> list[dict[str, Any]]:
+        """获取智慧中心搜索到的附近智慧设备。(API: EpSearchSmart)"""
+        return await self._async_search_smart(agt, mode)
+
+    async def async_add_smart(
+        self, agt: str, lsid: str, ip: str, name: str
+    ) -> str:
+        """将附近智慧设备添加到智慧中心。(API: EpAddSmart)"""
+        return await self._async_add_smart(agt, lsid, ip, name)
+
+    async def async_search_idev(
+        self, agt: str, mode: str = "notexist"
+    ) -> list[dict[str, Any]]:
+        """获取智慧中心搜索到的附近 IP 网络设备。(API: EpSearchIDev)"""
+        return await self._async_search_idev(agt, mode)
+
+    async def async_add_idev(
+        self,
+        agt: str,
+        uuid: str,
+        dev_type: str,
+        host: str,
+        port: int,
+        name: str,
+        *,
+        user: str | None = None,
+        pwd: str | None = None,
+    ) -> str:
+        """将附近 IP 网络设备添加到智慧中心。(API: EpAddIDev)"""
+        return await self._async_add_idev(
+            agt, uuid, dev_type, host, port, name, user=user, pwd=pwd
+        )
+
+    async def async_ep_cmd(
+        self,
+        agt: str,
+        me: str,
+        cmd: str,
+        cmdargs: Mapping[str, Any] | str | None = None,
+    ) -> int:
+        """向设备发送复合高级命令。(API: EpCmd)"""
+        return await self._async_ep_cmd(agt, me, cmd, cmdargs)
+
+    async def async_get_device_attrs(
+        self, agt: str, me: str, attr_names: Sequence[str] | str
+    ) -> dict[str, Any]:
+        """获取设备的扩展属性。(API: EpGetAttrs)"""
+        return await self._async_get_device_attrs(agt, me, attr_names)
+
+    async def async_batch_set(
+        self,
+        agt: str,
+        io_items: Sequence[Mapping[str, Any]] | str,
+        *,
+        speed: int | None = None,
+        retry: int | None = None,
+        check_io_stat: int | None = None,
+        uid: str | None = None,
+    ) -> dict[str, Any]:
+        """批量快速设置同一智慧中心下多个设备的属性。(API: EpBatchSet)"""
+        return await self._async_batch_set(
+            agt,
+            io_items,
+            speed=speed,
+            retry=retry,
+            check_io_stat=check_io_stat,
+            uid=uid,
+        )
+
+    async def async_nature_ctl(
+        self,
+        agt: str,
+        act: str,
+        actargs: Mapping[str, Any] | str | None = None,
+    ) -> dict[str, Any] | str:
+        """查询或设置 Nature 面板首页与快捷页配置。(API: NatureCtl)"""
+        return await self._async_nature_ctl(agt, act, actargs)
+
+    async def async_add_ir_remote(
+        self,
+        agt: str,
+        me: str,
+        category: str,
+        brand: str,
+        idx: str,
+        name: str,
+        *,
+        ext_loc: Mapping[str, Any] | str | None = None,
+    ) -> str:
+        """添加红外遥控器到超级碗。(API: AddRemote)"""
+        return await self._async_add_ir_remote(
+            agt, me, category, brand, idx, name, ext_loc=ext_loc
+        )
+
+    async def async_del_ir_remote(self, agt: str, remote_id: str) -> int:
+        """从超级碗删除红外遥控器。(API: DelRemote)"""
+        return await self._async_del_ir_remote(agt, remote_id)
+
+    async def async_set_ir_remote_name(
+        self,
+        agt: str,
+        remote_id: str,
+        name: str | None = None,
+        *,
+        ext_loc: Mapping[str, Any] | str | None = None,
+    ) -> int:
+        """修改超级碗上遥控器的名称或 ext_loc 属性。(API: SetRemoteName)"""
+        return await self._async_set_ir_remote_name(
+            agt, remote_id, name, ext_loc=ext_loc
+        )
+
+    async def async_send_remotes_keys(
+        self,
+        agt: str,
+        me: str,
+        keys: Sequence[Mapping[str, Any]],
+    ) -> int:
+        """一次下发多个遥控器的多按键指令。(API: SendRemotesKeys)"""
+        return await self._async_send_remotes_keys(agt, me, keys)
+
+    async def async_get_ir_remote(
+        self, agt: str, ai: str, need_keys: int = 0
+    ) -> dict[str, Any]:
+        """获取超级碗上指定遥控器的详细信息。(API: GetRemote)"""
+        return await self._async_get_ir_remote(agt, ai, need_keys)
+
+    async def async_get_ac_remote_state(
+        self, agt: str, ai: str
+    ) -> dict[str, Any]:
+        """获取空调遥控器当前设置。(API: GetACRemoteState)"""
+        return await self._async_get_ac_remote_state(agt, ai)
 
     # ==========================================================================
     # 受保护的抽象方法 (Protected Abstract Methods)
@@ -1135,6 +1324,160 @@ class LifeSmartClientBase(ABC):
     async def _async_get_ir_remote_list(self, agt: str) -> dict[str, Any]:
         """[可选能力] 获取红外遥控器列表。"""
         raise self._unsupported(ClientCapability.IR_REMOTE_LIST)
+
+    async def _async_set_scene_with_args(
+        self,
+        agt: str,
+        scene_id: str,
+        *,
+        scene_type: int | None = None,
+        rgbw: int | None = None,
+    ) -> int:
+        """[可选能力] 带可选 type/RGBW 参数激活场景。"""
+        raise self._unsupported(ClientCapability.SCENE_SET_ARGS)
+
+    async def _async_get_all_agts(self) -> list[dict[str, Any]]:
+        """[可选能力] 获取账号下所有智慧中心列表。"""
+        raise self._unsupported(ClientCapability.GET_ALL_AGTS)
+
+    async def _async_get_agt_state(self, agt: str) -> dict[str, Any]:
+        """[可选能力] 获取指定智慧中心状态。"""
+        raise self._unsupported(ClientCapability.GET_AGT_STATE)
+
+    async def _async_add_agt(self, sn: str, name: str) -> list[dict[str, Any]]:
+        """[可选能力] 增加智慧中心。"""
+        raise self._unsupported(ClientCapability.ADD_AGT)
+
+    async def _async_add_device(
+        self, agt: str, optarg: Mapping[str, Any] | str | None = None
+    ) -> dict[str, Any]:
+        """[可选能力] 向智慧中心添加设备。"""
+        raise self._unsupported(ClientCapability.ADD_DEVICE)
+
+    async def _async_remove_device(self, agt: str, me: str) -> int:
+        """[可选能力] 从智慧中心删除设备。"""
+        raise self._unsupported(ClientCapability.REMOVE_DEVICE)
+
+    async def _async_search_smart(
+        self, agt: str, mode: str = "notexist"
+    ) -> list[dict[str, Any]]:
+        """[可选能力] 搜索智慧中心附近智慧设备。"""
+        raise self._unsupported(ClientCapability.SEARCH_SMART)
+
+    async def _async_add_smart(
+        self, agt: str, lsid: str, ip: str, name: str
+    ) -> str:
+        """[可选能力] 添加搜索到的智慧设备。"""
+        raise self._unsupported(ClientCapability.ADD_SMART)
+
+    async def _async_search_idev(
+        self, agt: str, mode: str = "notexist"
+    ) -> list[dict[str, Any]]:
+        """[可选能力] 搜索智慧中心附近 IP 网络设备。"""
+        raise self._unsupported(ClientCapability.SEARCH_IDEV)
+
+    async def _async_add_idev(
+        self,
+        agt: str,
+        uuid: str,
+        dev_type: str,
+        host: str,
+        port: int,
+        name: str,
+        *,
+        user: str | None = None,
+        pwd: str | None = None,
+    ) -> str:
+        """[可选能力] 添加搜索到的 IP 网络设备。"""
+        raise self._unsupported(ClientCapability.ADD_IDEV)
+
+    async def _async_ep_cmd(
+        self,
+        agt: str,
+        me: str,
+        cmd: str,
+        cmdargs: Mapping[str, Any] | str | None = None,
+    ) -> int:
+        """[可选能力] 发送设备高级命令。"""
+        raise self._unsupported(ClientCapability.EP_CMD)
+
+    async def _async_get_device_attrs(
+        self, agt: str, me: str, attr_names: Sequence[str] | str
+    ) -> dict[str, Any]:
+        """[可选能力] 获取设备扩展属性。"""
+        raise self._unsupported(ClientCapability.GET_DEVICE_ATTRS)
+
+    async def _async_batch_set(
+        self,
+        agt: str,
+        io_items: Sequence[Mapping[str, Any]] | str,
+        *,
+        speed: int | None = None,
+        retry: int | None = None,
+        check_io_stat: int | None = None,
+        uid: str | None = None,
+    ) -> dict[str, Any]:
+        """[可选能力] 批量快速设置多个设备属性。"""
+        raise self._unsupported(ClientCapability.BATCH_SET)
+
+    async def _async_nature_ctl(
+        self,
+        agt: str,
+        act: str,
+        actargs: Mapping[str, Any] | str | None = None,
+    ) -> dict[str, Any] | str:
+        """[可选能力] 查询或设置 Nature 面板配置。"""
+        raise self._unsupported(ClientCapability.NATURE_CTL)
+
+    async def _async_add_ir_remote(
+        self,
+        agt: str,
+        me: str,
+        category: str,
+        brand: str,
+        idx: str,
+        name: str,
+        *,
+        ext_loc: Mapping[str, Any] | str | None = None,
+    ) -> str:
+        """[可选能力] 添加遥控器到超级碗。"""
+        raise self._unsupported(ClientCapability.ADD_IR_REMOTE)
+
+    async def _async_del_ir_remote(self, agt: str, remote_id: str) -> int:
+        """[可选能力] 从超级碗删除遥控器。"""
+        raise self._unsupported(ClientCapability.DEL_IR_REMOTE)
+
+    async def _async_set_ir_remote_name(
+        self,
+        agt: str,
+        remote_id: str,
+        name: str | None = None,
+        *,
+        ext_loc: Mapping[str, Any] | str | None = None,
+    ) -> int:
+        """[可选能力] 修改超级碗遥控器名称或扩展配置。"""
+        raise self._unsupported(ClientCapability.SET_IR_REMOTE_NAME)
+
+    async def _async_send_remotes_keys(
+        self,
+        agt: str,
+        me: str,
+        keys: Sequence[Mapping[str, Any]],
+    ) -> int:
+        """[可选能力] 一次下发多遥控器多按键指令。"""
+        raise self._unsupported(ClientCapability.SEND_REMOTES_KEYS)
+
+    async def _async_get_ir_remote(
+        self, agt: str, ai: str, need_keys: int = 0
+    ) -> dict[str, Any]:
+        """[可选能力] 获取超级碗遥控器详细信息。"""
+        raise self._unsupported(ClientCapability.GET_IR_REMOTE)
+
+    async def _async_get_ac_remote_state(
+        self, agt: str, ai: str
+    ) -> dict[str, Any]:
+        """[可选能力] 获取空调遥控器当前设置。"""
+        raise self._unsupported(ClientCapability.GET_AC_REMOTE_STATE)
 
     # ==========================================================================
     # 设备控制业务逻辑层 (Device Control Business Logic Layer)

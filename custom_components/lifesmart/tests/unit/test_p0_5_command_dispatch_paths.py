@@ -24,6 +24,7 @@ from custom_components.lifesmart.button import (
 from custom_components.lifesmart.core.command_dispatch import (
     _raise_for_command,
     async_run_command,
+    async_run_query,
 )
 from custom_components.lifesmart.core.client_base import LifeSmartClientBase
 from custom_components.lifesmart.core.const import DOMAIN
@@ -537,3 +538,74 @@ async def test_raise_for_command_returns_int_zero_on_success(hass: HomeAssistant
 
     assert res == 0
     assert type(res) is int
+
+
+async def _return_payload(payload):
+    return payload
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"state": 2, "agt_ver": "1.0.68p8"},
+        [{"agt": "agt1", "stat": 1}],
+        "AI_IR_2718_1470028017",
+    ],
+    ids=["dict", "list", "str"],
+)
+async def test_async_run_query_returns_payload_unchanged(hass: HomeAssistant, payload):
+    """entry-config-11：async_run_query 原样返回结构化载荷（dict/list/str）。"""
+    entry = _loaded_entry(hass)
+
+    result = await async_run_query(hass, entry, _return_payload(payload))
+
+    assert result == payload
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "err,translation_key,reauth_started",
+    [
+        (LifeSmartAuthError("not auth", 10005), "auth_error", True),
+        (LifeSmartAuthError("expired", 10006), "auth_error", True),
+        (LifeSmartAuthError("bad sign", 10004), "api_error", False),
+        (LifeSmartAPIError("boom", 10008), "api_error", False),
+        (ConnectionResetError("drop"), "communication_error", False),
+    ],
+    ids=["auth_10005", "auth_10006", "sign_10004_no_reauth", "api_error", "os_error"],
+)
+async def test_async_run_query_maps_errors_and_reauth_contract(
+    hass: HomeAssistant, err, translation_key, reauth_started
+):
+    """entry-config-11：10005/10006 触发 reauth；10004 不触发 reauth 仍报 api_error。"""
+    entry = _loaded_entry(hass)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_run_query(hass, entry, _fail_with(err))
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == {"error": str(err)}
+    assert exc_info.value.__cause__ is err
+    await hass.async_block_till_done()
+    flows = list(entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+    assert bool(flows) is reauth_started
+
+
+@pytest.mark.asyncio
+async def test_async_run_query_preserves_capability_unsupported_error(
+    hass: HomeAssistant,
+):
+    """HomeAssistantError（如 capability_unsupported）在 async_run_query 中原样透传。"""
+    entry = _loaded_entry(hass)
+    unsupported = HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key="capability_unsupported",
+        translation_placeholders={"capability": "get_all_agts"},
+    )
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await async_run_query(hass, entry, _fail_with(unsupported))
+
+    assert exc_info.value is unsupported

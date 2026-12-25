@@ -1,21 +1,30 @@
 """LifeSmart 集成的服务。
 
 服务在 `async_setup` 注册一次，与 config entry 是否加载无关。
-send_ir_keys、send_ackeys、trigger_scene 由必填的 `config_entry_id` 指定目标 entry，
-调用时解析为该 entry 的 hub 客户端；press_switch 是 switch 实体动作，由实体自身下发。
-凭据错误（10005、10006）时对目标 entry 发起重新认证。
+配置项级服务由必填的 `config_entry_id` 指定目标 entry，调用时解析为该 entry
+的 hub 客户端；press_switch 是 switch 实体动作，由实体自身下发。
+查询与返回载荷的服务通过 `SupportsResponse` 与 `async_run_query` 返回 JSON
+对象（dict）；凭据错误（10005、10006）时对目标 entry 发起重新认证。
 """
 
 from collections.abc import Callable
+import json
+from typing import Any
 
 import voluptuous as vol
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.const import ATTR_CONFIG_ENTRY_ID
-from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+    callback,
+)
 from homeassistant.helpers import config_validation as cv, service
 
-from .core.command_dispatch import async_run_command
+from .core.command_dispatch import async_run_command, async_run_query
 from .core.const import DEVICE_ID_KEY, DOMAIN, HUB_ID_KEY
 
 
@@ -30,9 +39,69 @@ def _require_non_empty(*keys: str) -> Callable[[dict], dict]:
     return validate
 
 
+def _non_empty_str(value: str) -> str:
+    """拒绝空白字符串。"""
+    if not value.strip():
+        raise vol.Invalid("must be a non-empty string")
+    return value
+
+
+def _coerce_int_or_hex(value: Any) -> int:
+    """接受整数或十进制/十六进制字符串（如 '0x81'），拒绝布尔值。"""
+    if isinstance(value, bool):
+        raise vol.Invalid("expected integer, not bool")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            raise vol.Invalid("empty integer string")
+        try:
+            return int(text, 0)
+        except ValueError as err:
+            raise vol.Invalid(f"invalid integer: {value!r}") from err
+    raise vol.Invalid(f"expected integer: {value!r}")
+
+
+def _validate_non_negative_number(value: Any) -> int | float:
+    """接受非负整数或浮点数，拒绝布尔值。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise vol.Invalid("expected non-negative number")
+    if value < 0:
+        raise vol.Invalid("must be >= 0")
+    return value
+
+
+def _validate_json_object(value: Any) -> dict[str, Any] | str:
+    """接受字典或合法的 JSON 对象字符串。"""
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError as err:
+            raise vol.Invalid(f"invalid JSON object: {err}") from err
+        if not isinstance(parsed, dict):
+            raise vol.Invalid("JSON string must decode to an object")
+        return value
+    raise vol.Invalid("expected mapping or JSON object string")
+
+
+_NON_EMPTY_STRING = vol.All(cv.string, _non_empty_str)
+_ENTRY_ONLY_FIELDS = {
+    vol.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
+}
 _TARGET_FIELDS = {
     vol.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
     vol.Required(HUB_ID_KEY): cv.string,
+}
+_STRICT_HUB_FIELDS = {
+    vol.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
+    vol.Required(HUB_ID_KEY): _NON_EMPTY_STRING,
+}
+_STRICT_DEVICE_FIELDS = {
+    **_STRICT_HUB_FIELDS,
+    vol.Required(DEVICE_ID_KEY): _NON_EMPTY_STRING,
 }
 _IR_REMOTE_FIELDS = {
     **_TARGET_FIELDS,
@@ -77,6 +146,8 @@ TRIGGER_SCENE_SCHEMA = vol.All(
             **_TARGET_FIELDS,
             vol.Optional("name"): cv.string,
             vol.Optional("id"): cv.string,
+            vol.Optional("type"): _coerce_int_or_hex,
+            vol.Optional("rgbw"): _coerce_int_or_hex,
         }
     ),
     _require_non_empty(HUB_ID_KEY),
@@ -92,6 +163,217 @@ PRESS_SWITCH_SCHEMA = {
         vol.Coerce(int), vol.Range(min=0, max=_MAX_PRESS_DURATION_MS)
     ),
 }
+
+_BATCH_IO_ITEM_SCHEMA = vol.Schema(
+    {
+        vol.Required(DEVICE_ID_KEY): _NON_EMPTY_STRING,
+        vol.Required("idx"): _NON_EMPTY_STRING,
+        vol.Required("type"): _coerce_int_or_hex,
+        vol.Required("val"): vol.Any(_coerce_int_or_hex, float, cv.string),
+    }
+)
+
+BATCH_SET_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        vol.Required("io_items"): vol.All(
+            [_BATCH_IO_ITEM_SCHEMA], vol.Length(min=1)
+        ),
+        vol.Optional("speed"): vol.All(_coerce_int_or_hex, vol.In((0, 1, 2))),
+        vol.Optional("retry"): vol.All(
+            _coerce_int_or_hex, vol.Range(min=0, max=5)
+        ),
+        vol.Optional("check_io_stat"): vol.All(
+            _coerce_int_or_hex, vol.In((0, 1))
+        ),
+        vol.Optional("uid"): _NON_EMPTY_STRING,
+    }
+)
+
+EP_CMD_SCHEMA = vol.Schema(
+    {
+        **_STRICT_DEVICE_FIELDS,
+        vol.Required("cmd"): _NON_EMPTY_STRING,
+        vol.Optional("cmdargs"): _validate_json_object,
+    }
+)
+
+GET_DEVICE_ATTRS_SCHEMA = vol.Schema(
+    {
+        **_STRICT_DEVICE_FIELDS,
+        vol.Required("attr_names"): vol.Any(
+            _NON_EMPTY_STRING,
+            vol.All([_NON_EMPTY_STRING], vol.Length(min=1)),
+        ),
+    }
+)
+
+NATURE_CONTROL_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        vol.Required("act"): _NON_EMPTY_STRING,
+        vol.Optional("actargs"): _validate_json_object,
+    }
+)
+
+GET_GATEWAYS_SCHEMA = vol.Schema(_ENTRY_ONLY_FIELDS)
+
+GET_GATEWAY_STATE_SCHEMA = vol.Schema(_STRICT_HUB_FIELDS)
+
+ADD_GATEWAY_SCHEMA = vol.Schema(
+    {
+        **_ENTRY_ONLY_FIELDS,
+        vol.Required("sn"): _NON_EMPTY_STRING,
+        vol.Required("name"): _NON_EMPTY_STRING,
+    }
+)
+
+ADD_DEVICE_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        vol.Optional("optarg"): _validate_json_object,
+    }
+)
+
+REMOVE_DEVICE_SCHEMA = vol.Schema(_STRICT_DEVICE_FIELDS)
+
+_SEARCH_MODE_FIELD = vol.Optional("mode", default="notexist")
+
+SEARCH_SMART_DEVICES_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        _SEARCH_MODE_FIELD: vol.In(("notexist", "auto")),
+    }
+)
+
+ADD_SMART_DEVICE_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        vol.Required("lsid"): _NON_EMPTY_STRING,
+        vol.Required("ip"): _NON_EMPTY_STRING,
+        vol.Required("name"): _NON_EMPTY_STRING,
+    }
+)
+
+SEARCH_IDEV_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        _SEARCH_MODE_FIELD: vol.In(("notexist", "auto")),
+    }
+)
+
+ADD_IDEV_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        vol.Required("uuid"): _NON_EMPTY_STRING,
+        vol.Required("dev_type"): _NON_EMPTY_STRING,
+        vol.Required("host"): _NON_EMPTY_STRING,
+        vol.Required("port"): vol.All(
+            _coerce_int_or_hex, vol.Range(min=1, max=65535)
+        ),
+        vol.Required("name"): _NON_EMPTY_STRING,
+        vol.Optional("user"): cv.string,
+        vol.Optional("pwd"): cv.string,
+    }
+)
+
+ADD_IR_REMOTE_SCHEMA = vol.Schema(
+    {
+        **_STRICT_DEVICE_FIELDS,
+        vol.Required("category"): _NON_EMPTY_STRING,
+        vol.Required("brand"): _NON_EMPTY_STRING,
+        vol.Required("idx"): _NON_EMPTY_STRING,
+        vol.Required("name"): _NON_EMPTY_STRING,
+        vol.Optional("ext_loc"): vol.Any(dict, cv.string),
+    }
+)
+
+DELETE_IR_REMOTE_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        vol.Required("id"): _NON_EMPTY_STRING,
+    }
+)
+
+RENAME_IR_REMOTE_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            **_STRICT_HUB_FIELDS,
+            vol.Required("id"): _NON_EMPTY_STRING,
+            vol.Optional("name"): cv.string,
+            vol.Optional("ext_loc"): vol.Any(dict, cv.string),
+        }
+    ),
+    _require_non_empty("name", "ext_loc"),
+)
+
+_MULTI_IR_BASE_ITEM_FIELDS = {
+    vol.Required("category"): _NON_EMPTY_STRING,
+    vol.Required("brand"): _NON_EMPTY_STRING,
+    vol.Required("ai"): _NON_EMPTY_STRING,
+    vol.Optional("delay"): _validate_non_negative_number,
+}
+_MULTI_IR_AC_ITEM_SCHEMA = vol.Schema(
+    {
+        **_MULTI_IR_BASE_ITEM_FIELDS,
+        vol.Required("key"): _NON_EMPTY_STRING,
+        vol.Optional("keyDetail"): cv.string,
+        vol.Required("power"): _coerce_int_or_hex,
+        vol.Required("mode"): _coerce_int_or_hex,
+        vol.Required("temp"): cv.match_all,
+        vol.Required("wind"): _coerce_int_or_hex,
+        vol.Required("swing"): _coerce_int_or_hex,
+    }
+)
+_MULTI_IR_NORMAL_ITEM_SCHEMA = vol.Schema(
+    {
+        **_MULTI_IR_BASE_ITEM_FIELDS,
+        vol.Required("keys"): vol.All(
+            cv.ensure_list,
+            vol.Length(min=1),
+            [_NON_EMPTY_STRING],
+        ),
+    }
+)
+
+
+def _validate_remote_keys_item(item: Any) -> dict[str, Any]:
+    """校验 SendRemotesKeys 的单条遥控器指令（超级碗 PDF p29-30）。"""
+    if not isinstance(item, dict):
+        raise vol.Invalid("each remote item must be a mapping")
+    category = item.get("category")
+    if not isinstance(category, str) or not category.strip():
+        raise vol.Invalid("category must be a non-empty string")
+    if category == "ac":
+        return _MULTI_IR_AC_ITEM_SCHEMA(item)
+    return _MULTI_IR_NORMAL_ITEM_SCHEMA(item)
+
+
+SEND_MULTI_IR_KEYS_SCHEMA = vol.Schema(
+    {
+        **_STRICT_DEVICE_FIELDS,
+        vol.Required("keys"): vol.All(
+            [_validate_remote_keys_item], vol.Length(min=1)
+        ),
+    }
+)
+
+GET_IR_REMOTE_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        vol.Required("ai"): _NON_EMPTY_STRING,
+        vol.Optional("need_keys", default=0): vol.All(
+            _coerce_int_or_hex, vol.In((0, 1, 2))
+        ),
+    }
+)
+
+GET_AC_REMOTE_STATE_SCHEMA = vol.Schema(
+    {
+        **_STRICT_HUB_FIELDS,
+        vol.Required("ai"): _NON_EMPTY_STRING,
+    }
+)
 
 
 @callback
@@ -113,6 +395,131 @@ def async_setup_services(hass: HomeAssistant) -> None:
         entity_domain=SWITCH_DOMAIN,
         schema=PRESS_SWITCH_SCHEMA,
         func="async_press",
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "batch_set",
+        _async_batch_set,
+        schema=BATCH_SET_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN, "ep_cmd", _async_ep_cmd, schema=EP_CMD_SCHEMA
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "get_device_attrs",
+        _async_get_device_attrs,
+        schema=GET_DEVICE_ATTRS_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "nature_control",
+        _async_nature_control,
+        schema=NATURE_CONTROL_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "get_gateways",
+        _async_get_gateways,
+        schema=GET_GATEWAYS_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "get_gateway_state",
+        _async_get_gateway_state,
+        schema=GET_GATEWAY_STATE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "add_gateway",
+        _async_add_gateway,
+        schema=ADD_GATEWAY_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "add_device",
+        _async_add_device,
+        schema=ADD_DEVICE_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "remove_device",
+        _async_remove_device,
+        schema=REMOVE_DEVICE_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "search_smart_devices",
+        _async_search_smart_devices,
+        schema=SEARCH_SMART_DEVICES_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "add_smart_device",
+        _async_add_smart_device,
+        schema=ADD_SMART_DEVICE_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "search_idev",
+        _async_search_idev,
+        schema=SEARCH_IDEV_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "add_idev",
+        _async_add_idev,
+        schema=ADD_IDEV_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "add_ir_remote",
+        _async_add_ir_remote,
+        schema=ADD_IR_REMOTE_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "delete_ir_remote",
+        _async_delete_ir_remote,
+        schema=DELETE_IR_REMOTE_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "rename_ir_remote",
+        _async_rename_ir_remote,
+        schema=RENAME_IR_REMOTE_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "send_multi_ir_keys",
+        _async_send_multi_ir_keys,
+        schema=SEND_MULTI_IR_KEYS_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "get_ir_remote",
+        _async_get_ir_remote,
+        schema=GET_IR_REMOTE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "get_ac_remote_state",
+        _async_get_ac_remote_state,
+        schema=GET_AC_REMOTE_STATE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
     )
 
 
@@ -185,6 +592,337 @@ async def _async_trigger_scene(call: ServiceCall) -> None:
             scene_id = await client.async_resolve_scene_id(agt, data["id"])
         else:
             scene_id = await client.async_get_scene_id(agt, data["name"])
-        return await client.async_set_scene(agt, scene_id)
+        if "type" not in data and "rgbw" not in data:
+            return await client.async_set_scene(agt, scene_id)
+        return await client.async_set_scene(
+            agt,
+            scene_id,
+            scene_type=data.get("type"),
+            rgbw=data.get("rgbw"),
+        )
 
     await async_run_command(call.hass, entry, _async_set_scene())
+
+
+async def _async_batch_set(call: ServiceCall) -> ServiceResponse:
+    """批量快速设置同一智慧中心下多个设备的属性。(API: EpBatchSet)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_batch_set(
+            data[HUB_ID_KEY],
+            data["io_items"],
+            speed=data.get("speed"),
+            retry=data.get("retry"),
+            check_io_stat=data.get("check_io_stat"),
+            uid=data.get("uid"),
+        ),
+    )
+    return result if isinstance(result, dict) else {"result": result}
+
+
+async def _async_ep_cmd(call: ServiceCall) -> None:
+    """向设备发送复合高级命令。(API: EpCmd)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    await async_run_command(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_ep_cmd(
+            data[HUB_ID_KEY],
+            data[DEVICE_ID_KEY],
+            data["cmd"],
+            data.get("cmdargs"),
+        ),
+    )
+
+
+async def _async_get_device_attrs(call: ServiceCall) -> ServiceResponse:
+    """获取设备扩展属性。(API: EpGetAttrs)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_get_device_attrs(
+            data[HUB_ID_KEY],
+            data[DEVICE_ID_KEY],
+            data["attr_names"],
+        ),
+    )
+    return {"attrs": result}
+
+
+async def _async_nature_control(call: ServiceCall) -> ServiceResponse:
+    """查询或设置 Nature 面板配置。(API: NatureCtl)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_nature_ctl(
+            data[HUB_ID_KEY],
+            data["act"],
+            data.get("actargs"),
+        ),
+    )
+    return {"result": result}
+
+
+async def _async_get_gateways(call: ServiceCall) -> ServiceResponse:
+    """获取账号下所有智慧中心列表。(API: EpGetAllAgts)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_get_all_agts(),
+    )
+    return {"gateways": result}
+
+
+async def _async_get_gateway_state(call: ServiceCall) -> ServiceResponse:
+    """获取智慧中心状态。(API: EpGetAgtState)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_get_agt_state(data[HUB_ID_KEY]),
+    )
+    return result if isinstance(result, dict) else {"result": result}
+
+
+async def _async_add_gateway(call: ServiceCall) -> ServiceResponse:
+    """向账号增加智慧中心。(API: EpAddAgt)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_add_agt(data["sn"], data["name"]),
+    )
+    return {"gateways": result}
+
+
+async def _async_add_device(call: ServiceCall) -> ServiceResponse:
+    """向智慧中心添加子设备。(API: EpAdd)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_add_device(
+            data[HUB_ID_KEY], data.get("optarg")
+        ),
+    )
+    return result if isinstance(result, dict) else {"result": result}
+
+
+async def _async_remove_device(call: ServiceCall) -> None:
+    """从智慧中心删除设备。(API: EpRemove)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    await async_run_command(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_remove_device(
+            data[HUB_ID_KEY], data[DEVICE_ID_KEY]
+        ),
+    )
+
+
+async def _async_search_smart_devices(call: ServiceCall) -> ServiceResponse:
+    """获取智慧中心搜索到的附近智慧设备。(API: EpSearchSmart)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_search_smart(
+            data[HUB_ID_KEY], data["mode"]
+        ),
+    )
+    return {"devices": result}
+
+
+async def _async_add_smart_device(call: ServiceCall) -> ServiceResponse:
+    """把搜索到的附近智慧设备添加到智慧中心。(API: EpAddSmart)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_add_smart(
+            data[HUB_ID_KEY],
+            data["lsid"],
+            data["ip"],
+            data["name"],
+        ),
+    )
+    return {"me": result}
+
+
+async def _async_search_idev(call: ServiceCall) -> ServiceResponse:
+    """获取智慧中心搜索到的附近 IP 网络设备。(API: EpSearchIDev)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_search_idev(
+            data[HUB_ID_KEY], data["mode"]
+        ),
+    )
+    return {"devices": result}
+
+
+async def _async_add_idev(call: ServiceCall) -> ServiceResponse:
+    """把搜索到的附近 IP 网络设备添加到智慧中心。(API: EpAddIDev)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_add_idev(
+            data[HUB_ID_KEY],
+            data["uuid"],
+            data["dev_type"],
+            data["host"],
+            data["port"],
+            data["name"],
+            user=data.get("user"),
+            pwd=data.get("pwd"),
+        ),
+    )
+    return {"me": result}
+
+
+async def _async_add_ir_remote(call: ServiceCall) -> ServiceResponse:
+    """添加红外遥控器到超级碗。(API: AddRemote)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_add_ir_remote(
+            data[HUB_ID_KEY],
+            data[DEVICE_ID_KEY],
+            data["category"],
+            data["brand"],
+            data["idx"],
+            data["name"],
+            ext_loc=data.get("ext_loc"),
+        ),
+    )
+    return {"ai": result}
+
+
+async def _async_delete_ir_remote(call: ServiceCall) -> None:
+    """从超级碗删除红外遥控器。(API: DelRemote)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    await async_run_command(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_del_ir_remote(
+            data[HUB_ID_KEY], data["id"]
+        ),
+    )
+
+
+async def _async_rename_ir_remote(call: ServiceCall) -> None:
+    """修改超级碗上遥控器的名称或 ext_loc 属性。(API: SetRemoteName)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    await async_run_command(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_set_ir_remote_name(
+            data[HUB_ID_KEY],
+            data["id"],
+            data.get("name"),
+            ext_loc=data.get("ext_loc"),
+        ),
+    )
+
+
+async def _async_send_multi_ir_keys(call: ServiceCall) -> None:
+    """一次下发多遥控器多按键指令。(API: SendRemotesKeys)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    await async_run_command(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_send_remotes_keys(
+            data[HUB_ID_KEY], data[DEVICE_ID_KEY], data["keys"]
+        ),
+    )
+
+
+async def _async_get_ir_remote(call: ServiceCall) -> ServiceResponse:
+    """获取超级碗上指定遥控器的详细信息。(API: GetRemote)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_get_ir_remote(
+            data[HUB_ID_KEY], data["ai"], data["need_keys"]
+        ),
+    )
+    return result if isinstance(result, dict) else {"result": result}
+
+
+async def _async_get_ac_remote_state(call: ServiceCall) -> ServiceResponse:
+    """获取空调遥控器当前设置。(API: GetACRemoteState)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_get_ac_remote_state(
+            data[HUB_ID_KEY], data["ai"]
+        ),
+    )
+    return result if isinstance(result, dict) else {"result": result}

@@ -5,6 +5,7 @@
 提供了一套清晰、易于使用的异步方法来控制设备。
 """
 
+from collections.abc import Collection, Mapping, Sequence
 import hashlib
 import json
 import re
@@ -130,7 +131,12 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
     # ====================================================================
 
     async def _async_call_api(
-        self, method: str, params: Optional[dict] = None, api_path: str = "/api"
+        self,
+        method: str,
+        params: Optional[dict] = None,
+        api_path: str = "/api",
+        *,
+        exclude_sign_keys: Collection[str] | None = None,
     ) -> dict[str, Any]:
         """一个集中的方法，用于构建、签名和发送 API 请求。
 
@@ -138,6 +144,9 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
             method: API 方法名称 (例如 "EpGetAll")。
             params: 请求的参数字典。
             api_path: API 的路径 (默认为 "/api", 红外为 "/irapi")。
+            exclude_sign_keys: 不参与签名拼接的 params 键名集合（例如
+                SendRemotesKeys 的多级表字段 ``keys``，超级碗 PDF p29-30）；
+                对应字段仍保留在请求体 ``params`` 中正常发送。
 
         Returns:
             API 响应中的 "message" 部分，或整个响应字典。
@@ -160,10 +169,13 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
             signature_usertoken = _IR_CATALOG_FIXED_IDENTITY
 
         sdata_parts = [f"method:{method}"]
+        excluded = set(exclude_sign_keys) if exclude_sign_keys else ()
 
-        # 只有 params 字典内部的字段需要按 key 升序排列
+        # 只有 params 字典内部的字段需要按 key 升序排列（跳过显式排除的键）
         if params:
             for key in sorted(params.keys()):
+                if key in excluded:
+                    continue
                 sdata_parts.append(f"{key}:{params[key]}")
 
         sdata_parts.extend(
@@ -386,13 +398,21 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
     # ====================================================================
 
     async def get_agt_list_async(self) -> list[dict[str, Any]]:
-        """获取用户下的所有中枢（网关）列表。(API: AgtGetList)"""
+        """获取用户下的所有中枢（网关）列表。(历史接口: AgtGetList)
+
+        保留以兼容历史调用；官方云平台文档标准接口为 ``EpGetAllAgts``，
+        见 ``async_get_all_agts``（云平台服务接口 PDF p26-27）。
+        """
         response = await self._async_call_api("AgtGetList", api_path="/api")
         message = response.get("message")
         return message if isinstance(message, list) else []
 
     async def get_agt_details_async(self, agt: str) -> dict[str, Any]:
-        """获取指定中枢的详细信息。(API: AgtGet)"""
+        """获取指定中枢的详细信息。(历史接口: AgtGet)
+
+        保留以兼容历史调用；官方云平台文档标准接口为 ``EpGetAgtState``，
+        见 ``async_get_agt_state``（云平台服务接口 PDF p62-63）。
+        """
         response = await self._async_call_api(
             "AgtGet", {HUB_ID_KEY: agt}, api_path="/api"
         )
@@ -655,6 +675,23 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         response = await self._async_call_api(
             "SceneSet", {HUB_ID_KEY: agt, "id": scene_id}, api_path="/api"
         )
+        return self._get_code_from_response(response, "SceneSet")
+
+    async def _async_set_scene_with_args(
+        self,
+        agt: str,
+        scene_id: str,
+        *,
+        scene_type: int | None = None,
+        rgbw: int | None = None,
+    ) -> int:
+        """[云端实现] 带可选 type 与 RGBW 激活场景。(API: SceneSet，云平台 PDF p47-49)"""
+        params: dict[str, Any] = {HUB_ID_KEY: agt, "id": scene_id}
+        if scene_type is not None:
+            params["type"] = scene_type
+        if rgbw is not None:
+            params["RGBW"] = rgbw
+        response = await self._async_call_api("SceneSet", params, api_path="/api")
         return self._get_code_from_response(response, "SceneSet")
 
     async def _async_send_ir_key(
@@ -957,6 +994,299 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         return await self.get_ir_remote_list_async(agt)
 
     # ====================================================================
+    # F2b 补齐：云平台服务接口与云端超级碗标准可选能力
+    # ====================================================================
+
+    async def _async_get_all_agts(self) -> list[dict[str, Any]]:
+        """[云端实现] 获取账号下所有智慧中心。(API: EpGetAllAgts，云平台 PDF p26-27)"""
+        response = await self._async_call_api("EpGetAllAgts", api_path="/api")
+        message = response.get("message")
+        return message if isinstance(message, list) else []
+
+    async def _async_get_agt_state(self, agt: str) -> dict[str, Any]:
+        """[云端实现] 获取智慧中心状态。(API: EpGetAgtState，云平台 PDF p62-63)"""
+        response = await self._async_call_api(
+            "EpGetAgtState", {HUB_ID_KEY: agt}, api_path="/api"
+        )
+        message = response.get("message")
+        return message if isinstance(message, dict) else {}
+
+    async def _async_add_agt(self, sn: str, name: str) -> list[dict[str, Any]]:
+        """[云端实现] 增加智慧中心。(API: EpAddAgt，云平台 PDF p22-23)"""
+        response = await self._async_call_api(
+            "EpAddAgt", {"sn": sn, "name": name}, api_path="/api"
+        )
+        message = response.get("message")
+        return message if isinstance(message, list) else []
+
+    async def _async_add_device(
+        self, agt: str, optarg: Mapping[str, Any] | str | None = None
+    ) -> dict[str, Any]:
+        """[云端实现] 添加射频设备。(API: EpAdd，云平台 PDF p28-31)"""
+        params: dict[str, Any] = {HUB_ID_KEY: agt}
+        if optarg is not None:
+            params["optarg"] = self._dump_json_object_param(optarg)
+        response = await self._async_call_api("EpAdd", params, api_path="/api")
+        message = response.get("message")
+        return message if isinstance(message, dict) else {}
+
+    async def _async_remove_device(self, agt: str, me: str) -> int:
+        """[云端实现] 删除设备。(API: EpRemove，云平台 PDF p32-33)"""
+        response = await self._async_call_api(
+            "EpRemove", {HUB_ID_KEY: agt, DEVICE_ID_KEY: me}, api_path="/api"
+        )
+        return self._get_code_from_response(response, "EpRemove")
+
+    async def _async_search_smart(
+        self, agt: str, mode: str = "notexist"
+    ) -> list[dict[str, Any]]:
+        """[云端实现] 搜索附近智慧设备。(API: EpSearchSmart，云平台 PDF p57-59)"""
+        response = await self._async_call_api(
+            "EpSearchSmart", {HUB_ID_KEY: agt, "mode": mode}, api_path="/api"
+        )
+        message = response.get("message")
+        return message if isinstance(message, list) else []
+
+    async def _async_add_smart(
+        self, agt: str, lsid: str, ip: str, name: str
+    ) -> str:
+        """[云端实现] 添加附近智慧设备。(API: EpAddSmart，云平台 PDF p60-61)"""
+        response = await self._async_call_api(
+            "EpAddSmart",
+            {HUB_ID_KEY: agt, "lsid": lsid, "ip": ip, "name": name},
+            api_path="/api",
+        )
+        message = response.get("message")
+        return str(message) if message is not None else ""
+
+    async def _async_search_idev(
+        self, agt: str, mode: str = "notexist"
+    ) -> list[dict[str, Any]]:
+        """[云端实现] 搜索附近 IP 网络设备。(API: EpSearchIDev，云平台 PDF p79-81)"""
+        response = await self._async_call_api(
+            "EpSearchIDev", {HUB_ID_KEY: agt, "mode": mode}, api_path="/api"
+        )
+        message = response.get("message")
+        return message if isinstance(message, list) else []
+
+    async def _async_add_idev(
+        self,
+        agt: str,
+        uuid: str,
+        dev_type: str,
+        host: str,
+        port: int,
+        name: str,
+        *,
+        user: str | None = None,
+        pwd: str | None = None,
+    ) -> str:
+        """[云端实现] 添加附近 IP 网络设备。(API: EpAddIDev，云平台 PDF p81-84)"""
+        params: dict[str, Any] = {
+            HUB_ID_KEY: agt,
+            "uuid": uuid,
+            "devType": dev_type,
+            "host": host,
+            "port": port,
+            "name": name,
+        }
+        if user is not None:
+            params["user"] = user
+        if pwd is not None:
+            params["pwd"] = pwd
+        response = await self._async_call_api("EpAddIDev", params, api_path="/api")
+        message = response.get("message")
+        return str(message) if message is not None else ""
+
+    async def _async_ep_cmd(
+        self,
+        agt: str,
+        me: str,
+        cmd: str,
+        cmdargs: Mapping[str, Any] | str | None = None,
+    ) -> int:
+        """[云端实现] 控制设备高级命令。(API: EpCmd，云平台 PDF p64-66)"""
+        params: dict[str, Any] = {
+            HUB_ID_KEY: agt,
+            DEVICE_ID_KEY: me,
+            "cmd": cmd,
+        }
+        if cmdargs is not None:
+            params["cmdargs"] = self._dump_json_object_param(cmdargs)
+        response = await self._async_call_api("EpCmd", params, api_path="/api")
+        return self._get_code_from_response(response, "EpCmd")
+
+    async def _async_get_device_attrs(
+        self, agt: str, me: str, attr_names: Sequence[str] | str
+    ) -> dict[str, Any]:
+        """[云端实现] 获取设备扩展属性。(API: EpGetAttrs，云平台 PDF p70-71)"""
+        params = {
+            HUB_ID_KEY: agt,
+            DEVICE_ID_KEY: me,
+            "attrNames": self._dump_ir_keys(
+                attr_names if isinstance(attr_names, str) else list(attr_names)
+            ),
+        }
+        response = await self._async_call_api("EpGetAttrs", params, api_path="/api")
+        message = response.get("message")
+        return message if isinstance(message, dict) else {}
+
+    async def _async_batch_set(
+        self,
+        agt: str,
+        io_items: Sequence[Mapping[str, Any]] | str,
+        *,
+        speed: int | None = None,
+        retry: int | None = None,
+        check_io_stat: int | None = None,
+        uid: str | None = None,
+    ) -> dict[str, Any]:
+        """[云端实现] 批量快速设置多个设备属性。(API: EpBatchSet，云平台 PDF p74-78)"""
+        serialized = (
+            io_items
+            if isinstance(io_items, str)
+            else self._dump_json_param([dict(item) for item in io_items])
+        )
+        params: dict[str, Any] = {
+            HUB_ID_KEY: agt,
+            "ioItems": serialized,
+        }
+        if speed is not None:
+            params["speed"] = speed
+        if retry is not None:
+            params["retry"] = retry
+        if check_io_stat is not None:
+            params["checkIoStat"] = check_io_stat
+        if uid is not None:
+            params["uid"] = uid
+        response = await self._async_call_api("EpBatchSet", params, api_path="/api")
+        message = response.get("message")
+        return message if isinstance(message, dict) else {}
+
+    async def _async_nature_ctl(
+        self,
+        agt: str,
+        act: str,
+        actargs: Mapping[str, Any] | str | None = None,
+    ) -> dict[str, Any] | str:
+        """[云端实现] 查询/设置 Nature 面板配置。(API: NatureCtl，云平台 PDF p108-114)"""
+        params: dict[str, Any] = {HUB_ID_KEY: agt, "act": act}
+        if actargs is not None:
+            params["actargs"] = self._dump_json_object_param(actargs)
+        response = await self._async_call_api("NatureCtl", params, api_path="/api")
+        message = response.get("message")
+        if isinstance(message, (dict, str)):
+            return message
+        return {} if message is None else str(message)
+
+    async def _async_add_ir_remote(
+        self,
+        agt: str,
+        me: str,
+        category: str,
+        brand: str,
+        idx: str,
+        name: str,
+        *,
+        ext_loc: Mapping[str, Any] | str | None = None,
+    ) -> str:
+        """[云端实现] 添加遥控器到超级碗。(API: AddRemote，超级碗 PDF p14-15)"""
+        params: dict[str, Any] = {
+            HUB_ID_KEY: agt,
+            DEVICE_ID_KEY: me,
+            "category": category,
+            "brand": brand,
+            "idx": idx,
+            "name": name,
+        }
+        if ext_loc is not None:
+            params["ext_loc"] = self._dump_json_object_param(ext_loc)
+        response = await self._async_call_api("AddRemote", params, api_path="/irapi")
+        message = response.get("message")
+        return str(message) if message is not None else ""
+
+    async def _async_del_ir_remote(self, agt: str, remote_id: str) -> int:
+        """[云端实现] 从超级碗删除遥控器。(API: DelRemote，超级碗 PDF p16-17)"""
+        response = await self._async_call_api(
+            "DelRemote",
+            {HUB_ID_KEY: agt, "id": remote_id},
+            api_path="/irapi",
+        )
+        return self._get_code_from_response(response, "DelRemote")
+
+    async def _async_set_ir_remote_name(
+        self,
+        agt: str,
+        remote_id: str,
+        name: str | None = None,
+        *,
+        ext_loc: Mapping[str, Any] | str | None = None,
+    ) -> int:
+        """[云端实现] 修改超级碗遥控器名称或 ext_loc。(API: SetRemoteName，超级碗 PDF p18-19)
+
+        注：p18 参数表误印为 ai，但 p19 的请求范例、签名原始串与 ext_loc 提示
+        （及本地 Web 超级碗 PDF p5-6）均统一使用 id。
+        """
+        if name is None and ext_loc is None:
+            raise ValueError("必须提供 name 或 ext_loc 参数")
+        params: dict[str, Any] = {HUB_ID_KEY: agt, "id": remote_id}
+        if name is not None:
+            params["name"] = name
+        if ext_loc is not None:
+            params["ext_loc"] = self._dump_json_object_param(ext_loc)
+        response = await self._async_call_api(
+            "SetRemoteName", params, api_path="/irapi"
+        )
+        return self._get_code_from_response(response, "SetRemoteName")
+
+    async def _async_send_remotes_keys(
+        self,
+        agt: str,
+        me: str,
+        keys: Sequence[Mapping[str, Any]],
+    ) -> int:
+        """[云端实现] 一次下发多遥控器多按键指令。(API: SendRemotesKeys，超级碗 PDF p29-31)
+
+        文档规定多级表字段 ``keys`` 不参与签名，仅随请求体 params 原样发送。
+        """
+        params: dict[str, Any] = {
+            HUB_ID_KEY: agt,
+            DEVICE_ID_KEY: me,
+            "keys": [dict(item) for item in keys],
+        }
+        response = await self._async_call_api(
+            "SendRemotesKeys",
+            params,
+            api_path="/irapi",
+            exclude_sign_keys=("keys",),
+        )
+        return self._get_code_from_response(response, "SendRemotesKeys")
+
+    async def _async_get_ir_remote(
+        self, agt: str, ai: str, need_keys: int = 0
+    ) -> dict[str, Any]:
+        """[云端实现] 获取超级碗遥控器信息。(API: GetRemote，超级碗 PDF p38-40)"""
+        response = await self._async_call_api(
+            "GetRemote",
+            {HUB_ID_KEY: agt, "ai": ai, "needKeys": need_keys},
+            api_path="/irapi",
+        )
+        message = response.get("message")
+        return message if isinstance(message, dict) else {}
+
+    async def _async_get_ac_remote_state(
+        self, agt: str, ai: str
+    ) -> dict[str, Any]:
+        """[云端实现] 获取空调遥控器当前设置。(API: GetACRemoteState，超级碗 PDF p41-42)"""
+        response = await self._async_call_api(
+            "GetACRemoteState",
+            {HUB_ID_KEY: agt, "ai": ai},
+            api_path="/irapi",
+        )
+        message = response.get("message")
+        return message if isinstance(message, dict) else {}
+
+    # ====================================================================
     # 高层 cover/climate 等设备控制方法现已移至 `client_base.py` 中，
     # 并由该类继承；light/switch/button 写路径由各平台通过 Gen2
     # command metadata 派发。
@@ -1022,9 +1352,16 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         return re.sub(r"\d{6,}", "***", message)
 
     @staticmethod
-    def _dump_json_param(value: list) -> str:
-        """把列表参数转成 JSON 字符串；与 PDF 签名范例一致，不含空格。"""
-        return json.dumps(value, separators=(",", ":"))
+    def _dump_json_param(value: list | dict) -> str:
+        """把列表或字典参数转成 JSON 字符串；与 PDF 签名范例一致，不含空格。"""
+        return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+    @classmethod
+    def _dump_json_object_param(cls, value: Mapping[str, Any] | str) -> str:
+        """把字典参数转成紧凑 JSON 字符串，已是字符串时原样返回。"""
+        if isinstance(value, str):
+            return value
+        return cls._dump_json_param(dict(value))
 
     @classmethod
     def _dump_ir_keys(cls, keys: str | list[str]) -> str:
