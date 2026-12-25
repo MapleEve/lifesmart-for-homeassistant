@@ -28,11 +28,25 @@ from .core.command_dispatch import async_run_command, async_run_query
 from .core.const import DEVICE_ID_KEY, DOMAIN, HUB_ID_KEY
 
 
+def _is_non_empty(value: Any) -> bool:
+    """判断值是否非空（None、空串与纯空白串视为空）。"""
+    if isinstance(value, str):
+        return bool(value.strip())
+    return bool(value)
+
+
+def _blank_str_to_none(value: Any) -> Any:
+    """将空串或纯空白字符串归一化为 None，其余原样返回。"""
+    if isinstance(value, str) and not value.strip():
+        return None
+    return value
+
+
 def _require_non_empty(*keys: str) -> Callable[[dict], dict]:
-    """校验 keys 中至少一个取值非空（空串视为未给）。"""
+    """校验 keys 中至少一个取值非空（空串与纯空白视为未给）。"""
 
     def validate(data: dict) -> dict:
-        if not any(data.get(key) for key in keys):
+        if not any(_is_non_empty(data.get(key)) for key in keys):
             raise vol.Invalid(f"one of {', '.join(keys)} must be non-empty")
         return data
 
@@ -46,12 +60,23 @@ def _non_empty_str(value: str) -> str:
     return value
 
 
+def _optional_non_empty_str(value: Any) -> str | None:
+    """可选字符串：None、空串与纯空白归一化为 None，其余按字符串保留。"""
+    if value is None:
+        return None
+    return _blank_str_to_none(cv.string(value))
+
+
 def _coerce_int_or_hex(value: Any) -> int:
-    """接受整数或十进制/十六进制字符串（如 '0x81'），拒绝布尔值。"""
+    """接受整数、整值浮点数或十进制/十六进制字符串（如 '0x81'），拒绝布尔值。"""
     if isinstance(value, bool):
         raise vol.Invalid("expected integer, not bool")
     if isinstance(value, int):
         return value
+    if isinstance(value, float):
+        if value.is_integer():
+            return int(value)
+        raise vol.Invalid(f"expected integer: {value!r}")
     if isinstance(value, str):
         text = value.strip()
         if not text:
@@ -87,6 +112,14 @@ def _validate_json_object(value: Any) -> dict[str, Any] | str:
     raise vol.Invalid("expected mapping or JSON object string")
 
 
+def _validate_optional_json_object(value: Any) -> dict[str, Any] | str | None:
+    """接受字典或合法 JSON 对象字符串，None、空串与纯空白归一化为 None。"""
+    normalized = _blank_str_to_none(value)
+    if normalized is None:
+        return None
+    return _validate_json_object(normalized)
+
+
 _NON_EMPTY_STRING = vol.All(cv.string, _non_empty_str)
 _ENTRY_ONLY_FIELDS = {
     vol.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
@@ -106,8 +139,8 @@ _STRICT_DEVICE_FIELDS = {
 _IR_REMOTE_FIELDS = {
     **_TARGET_FIELDS,
     vol.Required(DEVICE_ID_KEY): cv.string,
-    vol.Optional("ai"): cv.string,
-    vol.Optional("idx"): cv.string,
+    vol.Optional("ai"): _optional_non_empty_str,
+    vol.Optional("idx"): _optional_non_empty_str,
     vol.Required("category"): cv.string,
     vol.Required("brand"): cv.string,
 }
@@ -144,8 +177,8 @@ TRIGGER_SCENE_SCHEMA = vol.All(
     vol.Schema(
         {
             **_TARGET_FIELDS,
-            vol.Optional("name"): cv.string,
-            vol.Optional("id"): cv.string,
+            vol.Optional("name"): _optional_non_empty_str,
+            vol.Optional("id"): _optional_non_empty_str,
             vol.Optional("type"): _coerce_int_or_hex,
             vol.Optional("rgbw"): _coerce_int_or_hex,
         }
@@ -284,7 +317,7 @@ ADD_IR_REMOTE_SCHEMA = vol.Schema(
         vol.Required("brand"): _NON_EMPTY_STRING,
         vol.Required("idx"): _NON_EMPTY_STRING,
         vol.Required("name"): _NON_EMPTY_STRING,
-        vol.Optional("ext_loc"): vol.Any(dict, cv.string),
+        vol.Optional("ext_loc"): _validate_optional_json_object,
     }
 )
 
@@ -300,8 +333,8 @@ RENAME_IR_REMOTE_SCHEMA = vol.All(
         {
             **_STRICT_HUB_FIELDS,
             vol.Required("id"): _NON_EMPTY_STRING,
-            vol.Optional("name"): cv.string,
-            vol.Optional("ext_loc"): vol.Any(dict, cv.string),
+            vol.Optional("name"): _optional_non_empty_str,
+            vol.Optional("ext_loc"): _validate_optional_json_object,
         }
     ),
     _require_non_empty("name", "ext_loc"),
@@ -538,8 +571,8 @@ async def _async_send_ir_keys(call: ServiceCall) -> None:
             data["category"],
             data["brand"],
             data["keys"],
-            data.get("ai", ""),
-            data.get("idx", ""),
+            _blank_str_to_none(data.get("ai")) or "",
+            _blank_str_to_none(data.get("idx")) or "",
         ),
     )
 
@@ -559,10 +592,12 @@ async def _async_send_ackeys(call: ServiceCall) -> None:
         "wind": data["wind"],
         "swing": data["swing"],
     }
-    if data.get("ai"):
-        ac_options["ai"] = data["ai"]
-    if data.get("idx"):
-        ac_options["idx"] = data["idx"]
+    ai = _blank_str_to_none(data.get("ai"))
+    idx = _blank_str_to_none(data.get("idx"))
+    if ai:
+        ac_options["ai"] = ai
+    if idx:
+        ac_options["idx"] = idx
     if "keyDetail" in data:
         ac_options["keyDetail"] = data["keyDetail"]
 
@@ -588,8 +623,9 @@ async def _async_trigger_scene(call: ServiceCall) -> None:
 
     async def _async_set_scene() -> int:
         agt = data[HUB_ID_KEY]
-        if data.get("id"):
-            scene_id = await client.async_resolve_scene_id(agt, data["id"])
+        scene_ref = _blank_str_to_none(data.get("id"))
+        if scene_ref:
+            scene_id = await client.async_resolve_scene_id(agt, scene_ref)
         else:
             scene_id = await client.async_get_scene_id(agt, data["name"])
         if "type" not in data and "rgbw" not in data:
@@ -842,7 +878,7 @@ async def _async_add_ir_remote(call: ServiceCall) -> ServiceResponse:
             data["brand"],
             data["idx"],
             data["name"],
-            ext_loc=data.get("ext_loc"),
+            ext_loc=_blank_str_to_none(data.get("ext_loc")),
         ),
     )
     return {"ai": result}
@@ -875,8 +911,8 @@ async def _async_rename_ir_remote(call: ServiceCall) -> None:
         entry.runtime_data.get_client().async_set_ir_remote_name(
             data[HUB_ID_KEY],
             data["id"],
-            data.get("name"),
-            ext_loc=data.get("ext_loc"),
+            _blank_str_to_none(data.get("name")),
+            ext_loc=_blank_str_to_none(data.get("ext_loc")),
         ),
     )
 

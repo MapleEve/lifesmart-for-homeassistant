@@ -1199,8 +1199,9 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
             "idx": idx,
             "name": name,
         }
-        if ext_loc is not None:
-            params["ext_loc"] = self._dump_json_object_param(ext_loc)
+        normalized_ext_loc = self._normalize_optional_json_object_param(ext_loc)
+        if normalized_ext_loc is not None:
+            params["ext_loc"] = normalized_ext_loc
         response = await self._async_call_api("AddRemote", params, api_path="/irapi")
         message = response.get("message")
         return str(message) if message is not None else ""
@@ -1227,13 +1228,17 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         注：p18 参数表误印为 ai，但 p19 的请求范例、签名原始串与 ext_loc 提示
         （及本地 Web 超级碗 PDF p5-6）均统一使用 id。
         """
-        if name is None and ext_loc is None:
+        normalized_name = (
+            name if isinstance(name, str) and name.strip() else None
+        )
+        normalized_ext_loc = self._normalize_optional_json_object_param(ext_loc)
+        if normalized_name is None and normalized_ext_loc is None:
             raise ValueError("必须提供 name 或 ext_loc 参数")
         params: dict[str, Any] = {HUB_ID_KEY: agt, "id": remote_id}
-        if name is not None:
-            params["name"] = name
-        if ext_loc is not None:
-            params["ext_loc"] = self._dump_json_object_param(ext_loc)
+        if normalized_name is not None:
+            params["name"] = normalized_name
+        if normalized_ext_loc is not None:
+            params["ext_loc"] = normalized_ext_loc
         response = await self._async_call_api(
             "SetRemoteName", params, api_path="/irapi"
         )
@@ -1362,6 +1367,17 @@ class LifeSmartOpenAPIClient(LifeSmartClientBase):
         if isinstance(value, str):
             return value
         return cls._dump_json_param(dict(value))
+
+    @classmethod
+    def _normalize_optional_json_object_param(
+        cls, value: Mapping[str, Any] | str | None
+    ) -> str | None:
+        """将可选的 JSON 对象参数归一化：None、空串与纯空白返回 None，其余序列化。"""
+        if value is None:
+            return None
+        if isinstance(value, str) and not value.strip():
+            return None
+        return cls._dump_json_object_param(value)
 
     @classmethod
     def _dump_ir_keys(cls, keys: str | list[str]) -> str:

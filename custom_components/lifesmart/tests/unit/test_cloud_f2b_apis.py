@@ -817,6 +817,83 @@ class TestCloudSuperBowlF2bAPIs:
         )
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("empty_ext_loc", ["", "   "])
+    async def test_add_remote_omits_blank_ext_loc(self, hass, empty_ext_loc):
+        """AddRemote：ext_loc 为空串或纯空白时视同未提供，不写入 params。"""
+        client = _make_cloud_client(hass)
+        requests, p_post, p_time = _patch_wire(client, "AI_IR_2718_1470028017")
+
+        with p_post, p_time:
+            result = await client.async_add_ir_remote(
+                "_3MAAG1nYTAwMDA",
+                "2718",
+                "tv",
+                "tcl",
+                "005.irxs",
+                "TCLRemote",
+                ext_loc=empty_ext_loc,
+            )
+
+        assert result == "AI_IR_2718_1470028017"
+        expected_sdata = (
+            "method:AddRemote,agt:_3MAAG1nYTAwMDA,brand:tcl,category:tv,"
+            "idx:005.irxs,me:2718,name:TCLRemote" + _USER_SUFFIX
+        )
+        _assert_wire_request(
+            requests,
+            url="https://api.ilifesmart.com/app/irapi.AddRemote",
+            method="AddRemote",
+            params={
+                "agt": "_3MAAG1nYTAwMDA",
+                "me": "2718",
+                "category": "tv",
+                "brand": "tcl",
+                "idx": "005.irxs",
+                "name": "TCLRemote",
+            },
+            expected_sdata=expected_sdata,
+        )
+
+    @pytest.mark.asyncio
+    async def test_add_remote_accepts_json_string_ext_loc(self, hass):
+        """AddRemote：ext_loc 为合法 JSON 对象字符串时原样下发。"""
+        client = _make_cloud_client(hass)
+        ext_str = '{"key":"LS","location":"HangZhou"}'
+        requests, p_post, p_time = _patch_wire(client, "AI_IR_2718_1470028017")
+
+        with p_post, p_time:
+            result = await client.async_add_ir_remote(
+                "_3MAAG1nYTAwMDA",
+                "2718",
+                "tv",
+                "tcl",
+                "005.irxs",
+                "TCLRemote",
+                ext_loc=ext_str,
+            )
+
+        assert result == "AI_IR_2718_1470028017"
+        expected_sdata = (
+            "method:AddRemote,agt:_3MAAG1nYTAwMDA,brand:tcl,category:tv,"
+            f"ext_loc:{ext_str},idx:005.irxs,me:2718,name:TCLRemote" + _USER_SUFFIX
+        )
+        _assert_wire_request(
+            requests,
+            url="https://api.ilifesmart.com/app/irapi.AddRemote",
+            method="AddRemote",
+            params={
+                "agt": "_3MAAG1nYTAwMDA",
+                "me": "2718",
+                "category": "tv",
+                "brand": "tcl",
+                "idx": "005.irxs",
+                "name": "TCLRemote",
+                "ext_loc": ext_str,
+            },
+            expected_sdata=expected_sdata,
+        )
+
+    @pytest.mark.asyncio
     async def test_del_remote(self, hass):
         """DelRemote（超级碗 PDF p16-17）：按 agt 与 id 删除遥控器。"""
         client = _make_cloud_client(hass)
@@ -893,6 +970,135 @@ class TestCloudSuperBowlF2bAPIs:
             await client.async_set_ir_remote_name(
                 "_3MAAG1nYTAwMDA", "AI_IR_2718_1470028017"
             )
+
+    @pytest.mark.asyncio
+    async def test_set_remote_name_normalizes_blank_name_and_ext_loc(self, hass):
+        """SetRemoteName：空串/纯空白 name 或 ext_loc 视同未给，不下发空字段。"""
+        client = _make_cloud_client(hass)
+        ext_str = '{"key":"LS","location":"HangZhou"}'
+
+        requests1, p_post1, p_time1 = _patch_wire(client, "success")
+        with p_post1, p_time1:
+            res1 = await client.async_set_ir_remote_name(
+                "_3MAAG1nYTAwMDA",
+                "AI_IR_2718_1470028017",
+                "",
+                ext_loc={"key": "LS", "location": "HangZhou"},
+            )
+        assert res1 == 0
+        _assert_wire_request(
+            requests1,
+            url="https://api.ilifesmart.com/app/irapi.SetRemoteName",
+            method="SetRemoteName",
+            params={
+                "agt": "_3MAAG1nYTAwMDA",
+                "id": "AI_IR_2718_1470028017",
+                "ext_loc": ext_str,
+            },
+            expected_sdata=(
+                f"method:SetRemoteName,agt:_3MAAG1nYTAwMDA,ext_loc:{ext_str},"
+                "id:AI_IR_2718_1470028017" + _USER_SUFFIX
+            ),
+        )
+
+        requests2, p_post2, p_time2 = _patch_wire(client, "success")
+        with p_post2, p_time2:
+            res2 = await client.async_set_ir_remote_name(
+                "_3MAAG1nYTAwMDA",
+                "AI_IR_2718_1470028017",
+                "   ",
+                ext_loc=ext_str,
+            )
+        assert res2 == 0
+        _assert_wire_request(
+            requests2,
+            url="https://api.ilifesmart.com/app/irapi.SetRemoteName",
+            method="SetRemoteName",
+            params={
+                "agt": "_3MAAG1nYTAwMDA",
+                "id": "AI_IR_2718_1470028017",
+                "ext_loc": ext_str,
+            },
+            expected_sdata=(
+                f"method:SetRemoteName,agt:_3MAAG1nYTAwMDA,ext_loc:{ext_str},"
+                "id:AI_IR_2718_1470028017" + _USER_SUFFIX
+            ),
+        )
+
+        requests3, p_post3, p_time3 = _patch_wire(client, "success")
+        with p_post3, p_time3:
+            res3 = await client.async_set_ir_remote_name(
+                "_3MAAG1nYTAwMDA",
+                "AI_IR_2718_1470028017",
+                "REMOTE_CONTROLLER",
+                ext_loc="",
+            )
+        assert res3 == 0
+        _assert_wire_request(
+            requests3,
+            url="https://api.ilifesmart.com/app/irapi.SetRemoteName",
+            method="SetRemoteName",
+            params={
+                "agt": "_3MAAG1nYTAwMDA",
+                "id": "AI_IR_2718_1470028017",
+                "name": "REMOTE_CONTROLLER",
+            },
+            expected_sdata=(
+                "method:SetRemoteName,agt:_3MAAG1nYTAwMDA,"
+                "id:AI_IR_2718_1470028017,name:REMOTE_CONTROLLER" + _USER_SUFFIX
+            ),
+        )
+
+        requests4, p_post4, p_time4 = _patch_wire(client, "success")
+        with p_post4, p_time4:
+            res4 = await client.async_set_ir_remote_name(
+                "_3MAAG1nYTAwMDA",
+                "AI_IR_2718_1470028017",
+                "REMOTE_CONTROLLER",
+                ext_loc="   ",
+            )
+        assert res4 == 0
+        _assert_wire_request(
+            requests4,
+            url="https://api.ilifesmart.com/app/irapi.SetRemoteName",
+            method="SetRemoteName",
+            params={
+                "agt": "_3MAAG1nYTAwMDA",
+                "id": "AI_IR_2718_1470028017",
+                "name": "REMOTE_CONTROLLER",
+            },
+            expected_sdata=(
+                "method:SetRemoteName,agt:_3MAAG1nYTAwMDA,"
+                "id:AI_IR_2718_1470028017,name:REMOTE_CONTROLLER" + _USER_SUFFIX
+            ),
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("name", "ext_loc"),
+        [
+            ("", None),
+            ("   ", None),
+            (None, ""),
+            (None, "   "),
+            ("", ""),
+            ("   ", "   "),
+        ],
+    )
+    async def test_set_remote_name_rejects_both_blank(self, hass, name, ext_loc):
+        """SetRemoteName：规范化后 name 与 ext_loc 均为空时抛 ValueError 且不发请求。"""
+        client = _make_cloud_client(hass)
+        requests, p_post, p_time = _patch_wire(client, "success")
+
+        with p_post, p_time, pytest.raises(ValueError, match="name 或 ext_loc"):
+            await client.async_set_ir_remote_name(
+                "_3MAAG1nYTAwMDA",
+                "AI_IR_2718_1470028017",
+                name,
+                ext_loc=ext_loc,
+            )
+
+        assert requests == []
 
     @pytest.mark.asyncio
     async def test_send_remotes_keys_excludes_keys_from_signature(self, hass):
