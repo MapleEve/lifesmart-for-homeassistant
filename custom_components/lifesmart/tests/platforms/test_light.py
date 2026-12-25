@@ -81,6 +81,8 @@ from custom_components.lifesmart.light import (
     LifeSmartSingleIORGBWLight,
     LifeSmartSPOTRGBLight,
     LifeSmartSPOTRGBWLight,
+    LifeSmartZigBeeColorTempLight,
+    LifeSmartZigBeeRGBWWLight,
     build_light_description,
 )
 
@@ -1625,6 +1627,8 @@ class TestBuildLightDescription:
             "single_io_rgbw_light": LifeSmartSingleIORGBWLight,
             "indicator_light": LifeSmartIndicatorLight,
             "cover_light": LifeSmartCoverLight,
+            "zigbee_color_temp_light": LifeSmartZigBeeColorTempLight,
+            "zigbee_rgb_ww_light": LifeSmartZigBeeRGBWWLight,
         }
         assert issubclass(LifeSmartSPOTRGBWLight, LifeSmartDualIORGBWLight)
         assert issubclass(LifeSmartCoverLight, LifeSmartLight)
