@@ -1528,7 +1528,7 @@ class TestLocalWebF2d2IsolationAndGuards:
         checked_files = (
             PACKAGE_ROOT / "core" / "client" / "local_web_client.py",
             PACKAGE_ROOT / "core" / "client_base.py",
-            PACKAGE_ROOT / "services.py",
+            *sorted((PACKAGE_ROOT / "services").rglob("*.py")),
             PACKAGE_ROOT / "services.yaml",
         )
         for path in checked_files:
@@ -1740,7 +1740,7 @@ class TestF2d2CredentialRedactionAndZeroLeak:
     async def test_api_error_non_int_code_and_network_error_strip_secrets(
         self, hass, caplog
     ):
-        """错误码、非整数恶意 code 与底层网络异常均不回显明文且仅保留脱敏 __cause__。"""
+        """错误码、非整数恶意 code 与底层网络异常均不回显明文且剥离原因链（__cause__ is None）。"""
         client = _make_local_client(hass)
         caplog.set_level(logging.DEBUG, logger="custom_components.lifesmart")
         caplog.clear()

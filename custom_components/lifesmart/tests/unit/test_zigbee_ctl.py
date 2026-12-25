@@ -891,7 +891,7 @@ class TestZigBeeCapabilitiesAndWhitelistGuards:
             PACKAGE_ROOT / "core" / "client" / "openapi_client.py",
             PACKAGE_ROOT / "core" / "client" / "local_web_client.py",
             PACKAGE_ROOT / "core" / "client_base.py",
-            PACKAGE_ROOT / "services.py",
+            *sorted((PACKAGE_ROOT / "services").rglob("*.py")),
             PACKAGE_ROOT / "services.yaml",
         )
         for path in checked_files:
