@@ -2603,7 +2603,12 @@ class TestLegacyCloudEntryMigration:
         assert entry.state is ConfigEntryState.LOADED
         assert entry.data[CONF_REGION] == "auto"
         assert entry.unique_id == "user_auto"
-        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        warnings = [
+            r
+            for r in caplog.records
+            if r.levelno == logging.WARNING
+            and r.name.startswith("custom_components.lifesmart")
+        ]
         assert bool(warnings) is expect_warning
 
     @pytest.mark.asyncio
