@@ -72,6 +72,11 @@ def refresh_signal(entry_id: str) -> str:
     return f"lifesmart_refresh_{entry_id}"
 
 
+def area_event_signal(entry_id: str) -> str:
+    """返回该配置条目安防事件（devtype 为 elog）的信号名。"""
+    return f"lifesmart_area_event_{entry_id}"
+
+
 def push_signal(entry_id: str, unique_id: str) -> str:
     """返回该配置条目下某个 IO 状态推送的信号名；unique_id 由 generate_unique_id 生成。"""
     return f"lifesmart_push_{entry_id}_{unique_id}"

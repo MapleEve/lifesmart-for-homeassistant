@@ -94,7 +94,12 @@ from .exceptions import (
     LifeSmartAuthError,
     LifeSmartCredentialError,
 )
-from .helpers import generate_unique_id, push_signal, refresh_signal
+from .helpers import (
+    area_event_signal,
+    generate_unique_id,
+    push_signal,
+    refresh_signal,
+)
 from .log_redaction import get_logger
 from .network_quality_detector import NetworkQualityDetector, calculate_reconnect_delay
 from .resolver import get_device_resolver
@@ -961,11 +966,16 @@ class LifeSmartHub:
     def _handle_device_event(
         self, data: dict, device_type: Any, hub_id: str, device_id: str
     ) -> None:
-        """上下线与增删、全量同步事件；AI、安防与改名事件不处理。
+        """上下线与增删、全量同步事件；安防事件转给防区平台，AI 与改名事件不处理。
 
         devtype 为 agt 的事件是网关级的，没有设备号（PDF p122-125）。
         """
-        if not hub_id or device_type in ("ai", "elog"):
+        if not hub_id or device_type == "ai":
+            return
+        if device_type == "elog":
+            async_dispatcher_send(
+                self.hass, area_event_signal(self.config_entry.entry_id), data
+            )
             return
         if (info := data.get("info")) is not None:
             if info in ("add", "del", "full"):
@@ -1063,9 +1073,13 @@ class LifeSmartHub:
         """能否取到数据；为 False 时本条目的实体全部不可用。"""
         return self._connected
 
+    def gateway_available(self, agt: str) -> bool:
+        """挂在网关上的实体是否可用。"""
+        return self.available and agt not in self._offline_hubs
+
     def device_available(self, agt: str, me: str) -> bool:
         """子设备实体是否可用；设备表没有 stat 时按在线。"""
-        if not self.available or agt in self._offline_hubs:
+        if not self.gateway_available(agt):
             return False
         device = self.get_device(agt, me)
         return device is not None and device.get(_STAT_KEY) != 0
