@@ -372,11 +372,6 @@ HUB_BUSINESS_LOGIC_EXTENDED = {
     # 设备类型测试常量
     "device_type_switch": "SL_SW",
     "device_type_scene": "SL_SCENE",
-    # AI事件测试常量
-    "ai_include_devices": "ai_device",
-    "ai_include_hubs": "ai_hub",
-    "ai_filtered_device": "filtered_device",
-    "ai_filtered_hub": "filtered_hub",
     # 测试数据标识符
     "test_data_generic": "test",
     "test_data_value": "data",

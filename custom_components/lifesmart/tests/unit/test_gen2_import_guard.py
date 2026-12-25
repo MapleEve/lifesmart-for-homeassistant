@@ -190,6 +190,21 @@ def test_client_base_has_no_generic_light_switch_button_helpers():
     assert forbidden_helpers.isdisjoint(vars(LifeSmartClientBase))
 
 
+def test_const_has_no_removed_ineffective_option_keys():
+    """core.const must not re-export removed ineffective AI/WS option constants."""
+    from custom_components.lifesmart.core import const
+
+    removed_option_constants = {
+        "CONF_AI_INCLUDE_AGTS",
+        "CONF_AI_INCLUDE_ITEMS",
+        "CONF_WS_NETWORK_MODE",
+        "CONF_WS_HEARTBEAT_INTERVAL",
+        "CONF_WS_MAX_RECONNECT_ATTEMPTS",
+    }
+
+    assert removed_option_constants.isdisjoint(vars(const))
+
+
 def test_device_specs_has_no_homeassistant_or_ha_facing_const_imports():
     """The bottom-layer device spec data must not import HA APIs or core.const."""
     tree = ast.parse(DEVICE_SPECS_PATH.read_text(encoding="utf-8"))
