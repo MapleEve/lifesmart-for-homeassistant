@@ -15,6 +15,7 @@ from enum import Enum
 
 from ..device_identity import identify_spec_model
 from ..log_redaction import get_logger
+from .zigbee_resolver import build_zigbee_device_spec, is_zigbee_devtype
 
 _LOGGER = get_logger(__name__)
 
@@ -131,6 +132,8 @@ class StaticDeviceResolver:
         # 规格码只用于选 IO 表，不写回设备字典；标识型号仍是 devtype
         identified = identify_spec_model(device, self.configs)
         if identified is None:
+            if is_zigbee_devtype(device_type):
+                return self._resolve_zigbee_device(device, device_type)
             return ResolutionResult.error_result(f"Unknown device type: {device_type}")
         device_type, version = identified
         config = self.configs[device_type]
@@ -151,6 +154,27 @@ class StaticDeviceResolver:
                 platforms=config["platforms"],
                 features=features,
                 source_mapping=config,
+            )
+        )
+
+    def _resolve_zigbee_device(
+        self, device: Dict[str, Any], device_type: str
+    ) -> ResolutionResult:
+        """动态解析官方 ZigBee 设备（仅在静态规格未命中时进入）。"""
+        spec = build_zigbee_device_spec(device)
+        if spec is None:
+            return ResolutionResult.error_result(
+                f"No supported ZigBee IOs found for device {device_type}"
+            )
+        return ResolutionResult.success_result(
+            DeviceConfig(
+                device_type=spec["device_type"],
+                name=spec["name"],
+                platforms=spec["platforms"],
+                features=spec["features"],
+                source_mapping=spec["source_mapping"],
+                category=spec["category"],
+                model=spec["model"],
             )
         )
 

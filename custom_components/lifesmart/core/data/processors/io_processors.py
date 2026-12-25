@@ -294,6 +294,257 @@ class BitmaskAlarmAttributeGenerator(AttributeGenerator):
         return "bitmask_alarm_attributes"
 
 
+# ================= ZigBee 专用属性生成器 =================
+
+# ZigBeeAPI PDF §2.5.1 (p37): ALM0001 电池电量类告警位定义 (ZCL 0x0001)
+_ZIGBEE_ALM0001_BITS: dict[int, str] = {
+    0: "battery_source_1_min_threshold",
+    1: "battery_source_1_threshold_1",
+    2: "battery_source_1_threshold_2",
+    3: "battery_source_1_threshold_3",
+    10: "battery_source_2_min_threshold",
+    11: "battery_source_2_threshold_1",
+    12: "battery_source_2_threshold_2",
+    13: "battery_source_2_threshold_3",
+    20: "battery_source_3_min_threshold",
+    21: "battery_source_3_threshold_1",
+    22: "battery_source_3_threshold_2",
+    23: "battery_source_3_threshold_3",
+    30: "mains_power_supply_lost",
+}
+
+# ZigBeeAPI PDF §2.5.2 (p37-38): ALM0009 门锁簇 0x0101 告警码
+_ZIGBEE_ALM0009_DOORLOCK_CODES: dict[int, str] = {
+    0x00: "Deadbolt Jammed",
+    0x01: "Lock Reset to Factory Defaults",
+    0x02: "Reserved",
+    0x03: "RF Module Power Cycled",
+    0x04: "Tamper Alarm - wrong code entry limit",
+    0x05: "Tamper Alarm - front escutcheon removed from main",
+    0x06: "Forced Door Open under Door Locked Condition",
+}
+
+# ZigBeeAPI PDF §2.5.3 (p38): ZigBee 门锁 ALM 告警位定义
+_ZIGBEE_DOORLOCK_ALM_BITS: dict[int, str] = {
+    0: "unknown_or_mfg_specific",
+    1: "lock_failure_invalid_pin_or_id",
+    2: "lock_failure_invalid_schedule",
+    3: "unlock_failure_invalid_pin_or_id",
+    4: "unlock_failure_invalid_schedule",
+    5: "non_access_user_operational_event",
+}
+
+# ZigBeeAPI PDF §2.5.4 (p39): ZigBee 动态/门禁感应器 ALM 告警位定义 (IAS Zone)
+_ZIGBEE_IAS_ALM_BITS: dict[int, str] = {
+    0: "alarm1",
+    1: "alarm2",
+    2: "tamper",
+    3: "low_battery",
+    4: "supervision_reports",
+    5: "restore_reports",
+    6: "trouble",
+    7: "ac_mains_fault",
+    8: "test_mode",
+    9: "battery_defect",
+}
+
+# ZigBeeAPI PDF §2.5.5 (p39-40): FUKI IO 门锁 ALM0FA0 状态与辅助事件定义
+_ZIGBEE_ALM0FA0_LOCK_STATES: dict[int, str] = {
+    0x01: "open",
+    0x02: "keep",
+    0x03: "close",
+}
+_ZIGBEE_ALM0FA0_DOOR_STATES: dict[int, str] = {
+    0x01: "open",
+    0x02: "close",
+}
+_ZIGBEE_ALM0FA0_BB_EVENTS: dict[int, str] = {
+    0xF0: "oc_button",
+    0xF1: "thumbturn",
+    0xF2: "remote_control",
+    0xF3: "remote_operation",
+    0xF4: "main_sub_operation",
+    0xF5: "auto_lock",
+    0xF6: "keypad_touch_lock",
+    0xF7: "auth_failure_alarm",
+    0xF8: "clear_or_pry_alarm",
+    0xF9: "low_voltage_alarm",
+    0xFA: "unlock_failed",
+    0xFB: "keep_failed",
+    0xFC: "lock_failed",
+    0xFE: "door_sensor_notification",
+    0xFF: "status_query",
+}
+
+# ZigBeeAPI PDF §2.7.1.1 (p51): DoorLock Operation Event Sources
+_ZIGBEE_LOCK_EVENT_SOURCES: dict[int, str] = {
+    0x00: "Keypad",
+    0x01: "RF",
+    0x02: "Manual",
+    0x03: "RFID",
+    0xFF: "Indeterminate",
+}
+
+# ZigBeeAPI PDF §2.7.1.2 (p51-52): DoorLock Operation Event Codes
+_ZIGBEE_LOCK_EVENT_CODES: dict[int, str] = {
+    0x00: "UnknownOrMfgSpecific",
+    0x01: "Lock",
+    0x02: "Unlock",
+    0x03: "LockFailureInvalidPINorID",
+    0x04: "LockFailureInvalidSchedule",
+    0x05: "UnlockFailureInvalidPINorID",
+    0x06: "UnlockFailureInvalidSchedule",
+    0x07: "OneTouchLock",
+    0x08: "KeyLock",
+    0x09: "KeyUnlock",
+    0x0A: "AutoLock",
+    0x0B: "ScheduleLock",
+    0x0C: "ScheduleUnlock",
+    0x0D: "Manual Lock (Key or Thumbturn)",
+    0x0E: "Manual Unlock (Key or Thumbturn)",
+    0x0F: "Non-Access User Operational Event",
+}
+
+
+class ZigBeeALMAttributeGenerator(AttributeGenerator):
+    """ZigBee ALM 告警属性生成器（§2.5.3 p38 门锁 / §2.5.4 p39 感应器）。"""
+
+    def generate_attributes(
+        self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
+    ) -> dict[str, Any]:
+        val = _lock_val(raw_data)
+        if val is None:
+            return {}
+        attr_config = io_config.get("attribute_config") or {}
+        profile = attr_config.get("alm_profile", "ias_zone")
+        bit_map = (
+            _ZIGBEE_DOORLOCK_ALM_BITS
+            if profile == "door_lock"
+            else _ZIGBEE_IAS_ALM_BITS
+        )
+        attributes: dict[str, Any] = {
+            "alm_profile": profile,
+            "raw_val": val,
+        }
+        for bit, name in bit_map.items():
+            attributes[name] = bool(val & (1 << bit))
+        return attributes
+
+    def get_generator_type(self) -> str:
+        return "zigbee_alm_attributes"
+
+
+class ZigBeeALM0001AttributeGenerator(AttributeGenerator):
+    """ZigBee ALM0001 电池电量告警属性生成器（§2.5.1 p37）。"""
+
+    def generate_attributes(
+        self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
+    ) -> dict[str, Any]:
+        val = _lock_val(raw_data)
+        if val is None:
+            return {}
+        attributes: dict[str, Any] = {"raw_val": val}
+        for bit, name in _ZIGBEE_ALM0001_BITS.items():
+            attributes[name] = bool(val & (1 << bit))
+        return attributes
+
+    def get_generator_type(self) -> str:
+        return "zigbee_alm0001_attributes"
+
+
+class ZigBeeALM0009AttributeGenerator(AttributeGenerator):
+    """ZigBee ALM0009 专用告警属性生成器（§2.5.2 p37-38）。"""
+
+    def generate_attributes(
+        self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
+    ) -> dict[str, Any]:
+        val = _lock_val(raw_data)
+        if val is None:
+            return {}
+        device_cluster = (val >> 8) & 0xFFFF
+        alarm_code = val & 0xFF
+        condition = (
+            _ZIGBEE_ALM0009_DOORLOCK_CODES.get(alarm_code, "Unknown")
+            if device_cluster == 0x0101
+            else "Unknown"
+        )
+        return {
+            "device_cluster": f"0x{device_cluster:04X}",
+            "device_cluster_id": device_cluster,
+            "alarm_code": alarm_code,
+            "alarm_condition": condition,
+            "raw_val": val,
+        }
+
+    def get_generator_type(self) -> str:
+        return "zigbee_alm0009_attributes"
+
+
+class ZigBeeALM0FA0AttributeGenerator(AttributeGenerator):
+    """ZigBee FUKI IO 门锁 ALM0FA0 属性生成器（§2.5.5 p39-40）。"""
+
+    def generate_attributes(
+        self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
+    ) -> dict[str, Any]:
+        val = _lock_val(raw_data)
+        if val is None:
+            return {}
+        word = val & 0xFFFFFFFF
+        xx = (word >> 24) & 0xFF
+        yy = (word >> 16) & 0xFF
+        aa = (word >> 8) & 0xFF
+        bb = word & 0xFF
+        attributes: dict[str, Any] = {
+            "lock_state": _ZIGBEE_ALM0FA0_LOCK_STATES.get(xx, "unknown"),
+            "door_state": _ZIGBEE_ALM0FA0_DOOR_STATES.get(yy, "unknown"),
+            "raw_val": val,
+        }
+        if 0x00 <= aa <= 0x09:
+            attributes["master_id"] = aa
+            attributes["user_id"] = bb
+        elif aa == 0xFF:
+            attributes["aux_code"] = bb
+            attributes["aux_event"] = _ZIGBEE_ALM0FA0_BB_EVENTS.get(bb, "unknown")
+        return attributes
+
+    def get_generator_type(self) -> str:
+        return "zigbee_alm0fa0_attributes"
+
+
+class ZigBeeDoorLockEventAttributeGenerator(AttributeGenerator):
+    """ZigBee 门锁 EVTLO / HISLK 属性生成器（§1.3 p5-6，§2.7.1 p51-52）。
+
+    val 为 4 字节 0xAABBCCCC：AA 为事件来源，BB 为事件码，CCCC 为 16 位用户编号。
+    """
+
+    def generate_attributes(
+        self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
+    ) -> dict[str, Any]:
+        val = _lock_val(raw_data)
+        if val is None:
+            return {}
+        word = val & 0xFFFFFFFF
+        source_code = (word >> 24) & 0xFF
+        event_code = (word >> 16) & 0xFF
+        user_id = word & 0xFFFF
+        io_type = normalize_io_type(raw_data.get("type"))
+        attributes: dict[str, Any] = {
+            "event_source": _ZIGBEE_LOCK_EVENT_SOURCES.get(source_code, "Unknown"),
+            "event_source_code": source_code,
+            "event_code": event_code,
+            "event_name": _ZIGBEE_LOCK_EVENT_CODES.get(event_code, "Unknown"),
+            "user_id": user_id,
+            "door_open": None if io_type is None else bool(io_type & 1),
+            "raw_val": val,
+        }
+        if "valts" in raw_data:
+            attributes["last_updated"] = _format_valts(raw_data.get("valts"))
+        return attributes
+
+    def get_generator_type(self) -> str:
+        return "zigbee_door_lock_event_attributes"
+
+
 # ================= 属性生成器注册表 =================
 
 
@@ -316,6 +567,11 @@ class AttributeGeneratorRegistry:
             DoorLockRecordAttributeGenerator(),
             WaterSensorAttributeGenerator(),
             BitmaskAlarmAttributeGenerator(),
+            ZigBeeALMAttributeGenerator(),
+            ZigBeeALM0001AttributeGenerator(),
+            ZigBeeALM0009AttributeGenerator(),
+            ZigBeeALM0FA0AttributeGenerator(),
+            ZigBeeDoorLockEventAttributeGenerator(),
         ]
 
         for generator in generators:

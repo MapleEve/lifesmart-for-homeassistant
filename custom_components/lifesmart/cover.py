@@ -72,8 +72,15 @@ def build_cover_description(
     if sub_key not in platform_ios:
         raise ValueError(f"Cover IO {sub_key} is not in the cover IO configs")
 
+    features = cover_features or {}
+    scoped_ios = (
+        {sub_key: platform_ios[sub_key]}
+        if features.get("per_io_entities")
+        else platform_ios
+    )
+
     ios: dict[str, LifeSmartIO] = {}
-    for io_key, io_config in platform_ios.items():
+    for io_key, io_config in scoped_ios.items():
         processor_type = io_config.get("processor_type")
         if not processor_type:
             raise ValueError(f"Missing processor_type in cover IO config for {io_key}")
@@ -91,12 +98,11 @@ def build_cover_description(
             },
         )
 
-    raw_class = platform_ios[sub_key].get("device_class")
+    raw_class = scoped_ios[sub_key].get("device_class")
     device_class = (
         CoverDeviceClass.CURTAIN if raw_class is None else CoverDeviceClass(raw_class)
     )
 
-    features = cover_features or {}
     position_feedback = bool(features.get("position_feedback", False))
     optimistic_mode = bool(features.get("optimistic_mode", False))
     control_mapping = features.get("control_mapping") or {}
@@ -114,7 +120,7 @@ def build_cover_description(
         status_io = next(
             (
                 key
-                for key, config in platform_ios.items()
+                for key, config in scoped_ios.items()
                 if config.get("processor_type") == _POSITION_PROCESSOR
                 or config.get("description") in _STATUS_DESCRIPTIONS
             ),

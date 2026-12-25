@@ -193,6 +193,7 @@ def get_light_subdevices(device: dict) -> list[str]:
         "spot_rgb_light",
         "quantum_light",
         "dimmer_light",
+        "zigbee_rgb_ww_light",
     }
     helper_only_data_types = {
         "dynamic_effect",

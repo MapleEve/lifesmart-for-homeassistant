@@ -154,6 +154,10 @@ def build_light_description(
         secondary_io = "P2" if "P2" in platform_ios else None
     elif data_type in ("dual_rgbw_light", "spot_rgbw_light"):
         secondary_io = "DYN" if "DYN" in platform_ios else None
+    elif declared_secondary := platform_ios[sub_key].get("secondary_io"):
+        secondary_io = (
+            declared_secondary if declared_secondary in platform_ios else None
+        )
     if primary_io not in platform_ios:
         raise ValueError(f"Light IO {primary_io} is not in the light IO configs")
 
@@ -225,6 +229,13 @@ def _effect_name(effect_map: Mapping[str, int], value: Any) -> str | None:
 def _byte(value: Any) -> int | None:
     """0~255 的整数，其余为未知。"""
     return value if type(value) is int and 0 <= value <= 255 else None
+
+
+def _kelvin_to_u16(kelvin: int) -> int:
+    """将 HA 色温 [2700, 6500]K 换算为 ZigBee WW 16 位色温值 [0, 65535]。"""
+    clamped = max(DEFAULT_MIN_KELVIN, min(kelvin, DEFAULT_MAX_KELVIN))
+    span = DEFAULT_MAX_KELVIN - DEFAULT_MIN_KELVIN
+    return round((clamped - DEFAULT_MIN_KELVIN) * 0xFFFF / span)
 
 
 async def async_setup_entry(
@@ -910,6 +921,128 @@ class LifeSmartSPOTRGBWLight(LifeSmartDualIORGBWLight):
     """超级碗 RGBW 灯（MSL_IRCTL，规格书 p33），与双 IO RGBW 灯同协议。"""
 
 
+class LifeSmartZigBeeColorTempLight(LifeSmartBaseLight):
+    """ZigBee 独立 WW 16 位色温灯（ZigBeeAPI PDF §1.3 p7）。
+
+    val 为 16 位无符号色温值（0 最暖 2700K，65535 最冷 6500K），设置色温下发
+    type=0xCF。多路 endpoint 各自独立建实体，unique_id 携带 IO 键。
+    """
+
+    _attr_color_mode = ColorMode.COLOR_TEMP
+    _attr_supported_color_modes = {ColorMode.COLOR_TEMP}
+    _attr_min_color_temp_kelvin = DEFAULT_MIN_KELVIN
+    _attr_max_color_temp_kelvin = DEFAULT_MAX_KELVIN
+
+    def _recompute_state(self) -> None:
+        super()._recompute_state()
+        io_key = self.entity_description.primary_io
+        self._attr_color_temp_kelvin = self._io_value(
+            io_key, self._io_data.get(io_key)
+        )
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        if ATTR_COLOR_TEMP_KELVIN not in kwargs:
+            await self._async_power("on")
+            return
+        io_key = self.entity_description.primary_io
+        raw_temp = _kelvin_to_u16(kwargs[ATTR_COLOR_TEMP_KELVIN])
+        name = await self._async_send_first(io_key, ("set_color_temp",), raw_temp)
+        self._apply_io(io_key, self._cmd_type(io_key, name), raw_temp)
+        self._commit()
+
+
+class LifeSmartZigBeeRGBWWLight(LifeSmartBaseLight):
+    """ZigBee 同 endpoint 聚合的 RGB + WW 灯（ZigBeeAPI PDF §1.3 p7）。
+
+    主 IO 为 RGB<ep>（0x81/0x80/0xFF/0xFE），辅助 IO 为 WW<ep>（16 位色温
+    0~65535，type=0xCF）。
+    """
+
+    _attr_color_mode = ColorMode.RGB
+    _attr_supported_color_modes = {ColorMode.RGB, ColorMode.COLOR_TEMP}
+    _attr_supported_features = LightEntityFeature.EFFECT
+    _attr_effect_list = DYN_EFFECT_LIST
+    _attr_min_color_temp_kelvin = DEFAULT_MIN_KELVIN
+    _attr_max_color_temp_kelvin = DEFAULT_MAX_KELVIN
+
+    def __init__(
+        self,
+        entry: LifeSmartConfigEntry,
+        device: dict[str, Any],
+        model: str,
+        description: LifeSmartLightEntityDescription,
+    ) -> None:
+        self._prefer_color_temp = False
+        super().__init__(entry, device, model, description)
+
+    def _update_from_push(self, io_key: str, io: dict[str, Any]) -> None:
+        if io_key == self.entity_description.secondary_io:
+            self._prefer_color_temp = True
+        elif io_key == self.entity_description.primary_io:
+            self._prefer_color_temp = False
+        super()._update_from_push(io_key, io)
+
+    def _recompute_state(self) -> None:
+        super()._recompute_state()
+        desc = self.entity_description
+        rgb, brightness, effect = self._decode_rgb_mode()
+        temp_kelvin = (
+            self._io_value(desc.secondary_io, self._io_data.get(desc.secondary_io))
+            if desc.secondary_io
+            else None
+        )
+        self._attr_effect = effect
+        if effect is not None:
+            self._attr_rgb_color = None
+            self._attr_color_temp_kelvin = None
+            self._attr_brightness = 255
+            self._attr_color_mode = ColorMode.BRIGHTNESS
+        elif (self._prefer_color_temp or rgb is None) and temp_kelvin is not None:
+            self._attr_rgb_color = None
+            self._attr_color_temp_kelvin = temp_kelvin
+            self._attr_brightness = brightness or None
+            self._attr_color_mode = ColorMode.COLOR_TEMP
+        else:
+            self._attr_rgb_color = rgb
+            self._attr_color_temp_kelvin = None
+            self._attr_brightness = brightness
+            self._attr_color_mode = ColorMode.RGB
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        desc = self.entity_description
+        if ATTR_COLOR_TEMP_KELVIN in kwargs:
+            temp_io = desc.secondary_io
+            if temp_io is None:
+                raise self._not_supported("set_color_temp")
+            raw_temp = _kelvin_to_u16(kwargs[ATTR_COLOR_TEMP_KELVIN])
+            cmd_name = self._pick(temp_io, ("set_color_temp",))
+            if not self._power_bit():
+                await self._async_send_multi(
+                    [(desc.primary_io, "on", None), (temp_io, cmd_name, raw_temp)]
+                )
+                self._apply_io(desc.primary_io, self._cmd_type(desc.primary_io, "on"))
+                self._apply_io(temp_io, self._cmd_type(temp_io, cmd_name), raw_temp)
+            else:
+                await self._async_send(temp_io, cmd_name, raw_temp)
+                self._apply_io(temp_io, self._cmd_type(temp_io, cmd_name), raw_temp)
+            self._prefer_color_temp = True
+            self._commit()
+            return
+
+        value = self._rgb_set_value(kwargs)
+        if value is None:
+            await self._async_power("on")
+            return
+        io_key = desc.primary_io
+        name = await self._async_send_first(io_key, ("set_color_on",), value)
+        self._prefer_color_temp = False
+        self._apply_io(io_key, self._cmd_type(io_key, name), value)
+        self._commit()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self._async_color_turn_off()
+
+
 _LIGHT_CLASS_MAP: dict[str, type[LifeSmartBaseLight]] = {
     "brightness_light": LifeSmartBrightnessLight,
     "dimmer_light": LifeSmartDimmerLight,
@@ -920,4 +1053,6 @@ _LIGHT_CLASS_MAP: dict[str, type[LifeSmartBaseLight]] = {
     "single_io_rgbw_light": LifeSmartSingleIORGBWLight,
     "indicator_light": LifeSmartIndicatorLight,
     "cover_light": LifeSmartCoverLight,
+    "zigbee_color_temp_light": LifeSmartZigBeeColorTempLight,
+    "zigbee_rgb_ww_light": LifeSmartZigBeeRGBWWLight,
 }
