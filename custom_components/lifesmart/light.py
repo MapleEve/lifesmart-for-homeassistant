@@ -43,7 +43,14 @@ from .core.config.effect_mappings import (
     DYN_EFFECT_LIST,
     DYN_EFFECT_MAP,
 )
-from .core.const import DEVICE_DATA_KEY, DEVICE_NAME_KEY, DOMAIN
+from .core.const import (
+    CMD_TYPE_OFF,
+    CMD_TYPE_ON,
+    CMD_TYPE_SET_RAW_ON,
+    DEVICE_DATA_KEY,
+    DEVICE_NAME_KEY,
+    DOMAIN,
+)
 from .core.data.conversion import is_invalid_io_type, normalize_io_type
 from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_light_subdevices
@@ -975,11 +982,28 @@ class LifeSmartZigBeeRGBWWLight(LifeSmartBaseLight):
         self._prefer_color_temp = False
         super().__init__(entry, device, model, description)
 
+    def _is_color_change_push(self, io: Mapping[str, Any]) -> bool:
+        """判断主 IO 推送是否显式设置或改变了颜色/动态值（排除纯开关回执）。"""
+        io_type = normalize_io_type(io.get("type"))
+        if io_type is not None and is_invalid_io_type(io_type):
+            return False
+        new_val = io.get("val")
+        if io_type == CMD_TYPE_SET_RAW_ON:
+            return _decode_color(new_val) is not None
+        if io_type in (CMD_TYPE_OFF, CMD_TYPE_ON):
+            return False
+        return (
+            _decode_color(new_val) is not None
+            and new_val != self._val(self.entity_description.primary_io)
+        )
+
     def _update_from_push(self, io_key: str, io: dict[str, Any]) -> None:
         if io_key == self.entity_description.secondary_io:
-            self._prefer_color_temp = True
+            if self._io_value(io_key, io) is not None:
+                self._prefer_color_temp = True
         elif io_key == self.entity_description.primary_io:
-            self._prefer_color_temp = False
+            if self._is_color_change_push(io):
+                self._prefer_color_temp = False
         super()._update_from_push(io_key, io)
 
     def _recompute_state(self) -> None:
@@ -991,18 +1015,26 @@ class LifeSmartZigBeeRGBWWLight(LifeSmartBaseLight):
             if desc.secondary_io
             else None
         )
-        self._attr_effect = effect
-        if effect is not None:
+        if self._prefer_color_temp and temp_kelvin is not None:
+            self._attr_effect = None
+            self._attr_rgb_color = None
+            self._attr_color_temp_kelvin = temp_kelvin
+            self._attr_brightness = brightness or None
+            self._attr_color_mode = ColorMode.COLOR_TEMP
+        elif effect is not None:
+            self._attr_effect = effect
             self._attr_rgb_color = None
             self._attr_color_temp_kelvin = None
             self._attr_brightness = 255
             self._attr_color_mode = ColorMode.BRIGHTNESS
-        elif (self._prefer_color_temp or rgb is None) and temp_kelvin is not None:
+        elif rgb is None and temp_kelvin is not None:
+            self._attr_effect = None
             self._attr_rgb_color = None
             self._attr_color_temp_kelvin = temp_kelvin
             self._attr_brightness = brightness or None
             self._attr_color_mode = ColorMode.COLOR_TEMP
         else:
+            self._attr_effect = None
             self._attr_rgb_color = rgb
             self._attr_color_temp_kelvin = None
             self._attr_brightness = brightness
@@ -1029,6 +1061,19 @@ class LifeSmartZigBeeRGBWWLight(LifeSmartBaseLight):
             self._commit()
             return
 
+        if (
+            self._attr_color_mode == ColorMode.COLOR_TEMP
+            and ATTR_BRIGHTNESS in kwargs
+            and ATTR_RGB_COLOR not in kwargs
+            and ATTR_EFFECT not in kwargs
+        ):
+            # ZigBeeAPI PDF §1.3 p7 的 WW 口仅有 16 位色温字段，无独立亮度命令；
+            # 色温模式下仅调亮度时绝不能落入 _rgb_set_value 把旧 RGB 彩色发回。
+            if not self._power_bit():
+                await self._async_power("on")
+            self._prefer_color_temp = True
+            return
+
         value = self._rgb_set_value(kwargs)
         if value is None:
             await self._async_power("on")
@@ -1040,6 +1085,9 @@ class LifeSmartZigBeeRGBWWLight(LifeSmartBaseLight):
         self._commit()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
+        if self._prefer_color_temp or self._attr_color_mode == ColorMode.COLOR_TEMP:
+            await self._async_power("off")
+            return
         await self._async_color_turn_off()
 
 

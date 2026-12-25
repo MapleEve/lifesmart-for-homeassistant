@@ -29,6 +29,7 @@ from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_MODE,
     ATTR_COLOR_TEMP_KELVIN,
+    ATTR_EFFECT,
     ATTR_RGB_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
@@ -37,6 +38,7 @@ from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.const import (
     ATTR_ENTITY_ID,
+    ATTR_UNIT_OF_MEASUREMENT,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     STATE_OFF,
@@ -46,6 +48,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.lifesmart.core.config.effect_mappings import DYN_EFFECT_MAP
 
 from custom_components.lifesmart.core.const import (
     CMD_TYPE_OFF,
@@ -252,6 +256,205 @@ async def test_zigbee_rgb_ww_and_standalone_lights(hass: HomeAssistant) -> None:
         )
 
 
+@pytest.mark.asyncio
+async def test_zigbee_rgb_ww_color_temp_mode_invariants(hass: HomeAssistant) -> None:
+    """聚合 RGB+WW 灯色温模式不变量：效果切色温、开关回执、色温关灯、色温调亮与外部改色。"""
+    client = _client()
+    bulb = _zg(
+        "ZG#RGB_CCT_BULB",
+        "zg_li_02",
+        "ZigBee RGB CCT Invariants",
+        {
+            "RGB1": {"type": 0x80, "val": 0x00FF0000},  # 关灯态残留旧红
+            "WW1": {"type": 0xCF, "val": 32768},
+        },
+    )
+    async with _loaded(hass, [bulb], client):
+        rgb_ww = _eid(hass, LIGHT_DOMAIN, bulb, "RGB1")
+
+        # 1. 关灯态调 color_temp_kelvin=3000 -> 多命令开灯 RGB1(0x81) + WW1(0xCF)
+        raw_3000 = round((3000 - 2700) * 0xFFFF / (6500 - 2700))
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: rgb_ww, ATTR_COLOR_TEMP_KELVIN: 3000},
+            blocking=True,
+        )
+        client.async_send_multi_command.assert_called_with(
+            bulb["agt"],
+            bulb["me"],
+            [
+                {"idx": "RGB1", "type": CMD_TYPE_ON, "val": 1},
+                {"idx": "WW1", "type": CMD_TYPE_SET_VAL, "val": raw_3000},
+            ],
+        )
+        st = hass.states.get(rgb_ww)
+        assert st.state == STATE_ON
+        assert st.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+        assert st.attributes[ATTR_COLOR_TEMP_KELVIN] == 3000
+        assert st.attributes.get(ATTR_EFFECT) is None
+
+        # 模拟 WW1 先推送、RGB1(type=0x81, val=0x00FF0000) 晚推送 -> 保持 COLOR_TEMP 3000K
+        await _push(hass, bulb, "WW1", {"type": 0xCF, "val": raw_3000})
+        await _push(hass, bulb, "RGB1", {"type": 0x81, "val": 0x00FF0000})
+        st = hass.states.get(rgb_ww)
+        assert st.state == STATE_ON
+        assert st.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+        assert st.attributes[ATTR_COLOR_TEMP_KELVIN] == 3000
+        assert st.attributes.get(ATTR_RGB_COLOR) is None
+        assert st.attributes.get(ATTR_EFFECT) is None
+
+        # 2. 色温模式下仅传 brightness=128（灯已开）-> 绝不下发 0xFF 旧红，保持 COLOR_TEMP
+        client.async_send_single_command.reset_mock()
+        client.async_send_multi_command.reset_mock()
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: rgb_ww, ATTR_BRIGHTNESS: 128},
+            blocking=True,
+        )
+        client.async_send_single_command.assert_not_called()
+        client.async_send_multi_command.assert_not_called()
+        st = hass.states.get(rgb_ww)
+        assert st.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+        assert st.attributes[ATTR_COLOR_TEMP_KELVIN] == 3000
+        assert st.attributes.get(ATTR_RGB_COLOR) is None
+
+        # 3. 色温模式下 turn_off() 下发 0x80/0（非 0xFE 旧红），回推及下次裸开保持 COLOR_TEMP
+        client.async_send_single_command.reset_mock()
+        await hass.services.async_call(
+            LIGHT_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: rgb_ww}, blocking=True
+        )
+        client.async_send_single_command.assert_called_once_with(
+            bulb["agt"], bulb["me"], "RGB1", CMD_TYPE_OFF, 0
+        )
+        await _push(hass, bulb, "RGB1", {"type": 0x80, "val": 0x00FF0000})
+        assert hass.states.get(rgb_ww).state == STATE_OFF
+
+        # 关灯色温态仅传 brightness=128 -> 按需 0x81/1 开灯，绝不下发 0xFF，保持 COLOR_TEMP
+        client.async_send_single_command.reset_mock()
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: rgb_ww, ATTR_BRIGHTNESS: 128},
+            blocking=True,
+        )
+        client.async_send_single_command.assert_called_once_with(
+            bulb["agt"], bulb["me"], "RGB1", CMD_TYPE_ON, 1
+        )
+        st = hass.states.get(rgb_ww)
+        assert st.state == STATE_ON
+        assert st.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+        assert st.attributes[ATTR_COLOR_TEMP_KELVIN] == 3000
+
+        # 再次关灯并收到 val=0 回推，随后裸 turn_on() 仍保持 COLOR_TEMP
+        await hass.services.async_call(
+            LIGHT_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: rgb_ww}, blocking=True
+        )
+        await _push(hass, bulb, "RGB1", {"type": 0x80, "val": 0})
+        client.async_send_single_command.reset_mock()
+        await hass.services.async_call(
+            LIGHT_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: rgb_ww}, blocking=True
+        )
+        client.async_send_single_command.assert_called_once_with(
+            bulb["agt"], bulb["me"], "RGB1", CMD_TYPE_ON, 1
+        )
+        await _push(hass, bulb, "RGB1", {"type": 0x81, "val": 0x00FF0000})
+        st = hass.states.get(rgb_ww)
+        assert st.state == STATE_ON
+        assert st.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+        assert st.attributes[ATTR_COLOR_TEMP_KELVIN] == 3000
+
+        # 4. 从色温态显式传 effect="青草" -> 切到动态效果；再调 color_temp_kelvin=4600 立即切回色温
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: rgb_ww, ATTR_EFFECT: "青草"},
+            blocking=True,
+        )
+        client.async_send_single_command.assert_called_with(
+            bulb["agt"], bulb["me"], "RGB1", CMD_TYPE_SET_RAW_ON, DYN_EFFECT_MAP["青草"]
+        )
+        st = hass.states.get(rgb_ww)
+        assert st.attributes[ATTR_COLOR_MODE] == ColorMode.BRIGHTNESS
+        assert st.attributes[ATTR_EFFECT] == "青草"
+
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: rgb_ww, ATTR_COLOR_TEMP_KELVIN: 4600},
+            blocking=True,
+        )
+        client.async_send_single_command.assert_called_with(
+            bulb["agt"], bulb["me"], "WW1", CMD_TYPE_SET_VAL, 32768
+        )
+        st = hass.states.get(rgb_ww)
+        assert st.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+        assert st.attributes[ATTR_COLOR_TEMP_KELVIN] == 4600
+        assert st.attributes.get(ATTR_EFFECT) is None
+
+        # 5. 从色温态显式传 rgb_color -> 切到 RGB；RGB 模式下仅调 brightness 仍正常缩放
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: rgb_ww, ATTR_RGB_COLOR: (0, 255, 0)},
+            blocking=True,
+        )
+        client.async_send_single_command.assert_called_with(
+            bulb["agt"], bulb["me"], "RGB1", CMD_TYPE_SET_RAW_ON, 0x0000FF00
+        )
+        assert hass.states.get(rgb_ww).attributes[ATTR_COLOR_MODE] == ColorMode.RGB
+
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: rgb_ww, ATTR_BRIGHTNESS: 128},
+            blocking=True,
+        )
+        client.async_send_single_command.assert_called_with(
+            bulb["agt"], bulb["me"], "RGB1", CMD_TYPE_SET_RAW_ON, 0x00008000
+        )
+        st = hass.states.get(rgb_ww)
+        assert st.attributes[ATTR_COLOR_MODE] == ColorMode.RGB
+        assert st.attributes[ATTR_RGB_COLOR] == (0, 255, 0)
+        assert st.attributes[ATTR_BRIGHTNESS] == 128
+
+        # 6. 外部真实改色推送（type=0xFF 或非开关回执的新颜色 val 变化）切回 RGB / effect
+        await _push(hass, bulb, "WW1", {"type": 0xCF, "val": 32768})
+        assert hass.states.get(rgb_ww).attributes[ATTR_COLOR_MODE] == (
+            ColorMode.COLOR_TEMP
+        )
+
+        await _push(hass, bulb, "RGB1", {"type": 0xFF, "val": 0x000000FF})
+        st = hass.states.get(rgb_ww)
+        assert st.attributes[ATTR_COLOR_MODE] == ColorMode.RGB
+        assert st.attributes[ATTR_RGB_COLOR] == (0, 0, 255)
+        assert st.attributes.get(ATTR_EFFECT) is None
+
+        await _push(hass, bulb, "WW1", {"type": 0xCF, "val": 32768})
+        await _push(hass, bulb, "RGB1", {"type": 0xFF, "val": DYN_EFFECT_MAP["青草"]})
+        st = hass.states.get(rgb_ww)
+        assert st.attributes[ATTR_COLOR_MODE] == ColorMode.BRIGHTNESS
+        assert st.attributes[ATTR_EFFECT] == "青草"
+
+        await _push(hass, bulb, "WW1", {"type": 0xCF, "val": 32768})
+        await _push(hass, bulb, "RGB1", {"type": 0x01, "val": 0x00FF00FF})
+        st = hass.states.get(rgb_ww)
+        assert st.attributes[ATTR_COLOR_MODE] == ColorMode.RGB
+        assert st.attributes[ATTR_RGB_COLOR] == (255, 0, 255)
+
+        # val 未变的非 0xFF 推送保持 COLOR_TEMP；同 val 但显式 type=0xFF 切回 RGB
+        await _push(hass, bulb, "WW1", {"type": 0xCF, "val": 32768})
+        await _push(hass, bulb, "RGB1", {"type": 0x01, "val": 0x00FF00FF})
+        assert hass.states.get(rgb_ww).attributes[ATTR_COLOR_MODE] == (
+            ColorMode.COLOR_TEMP
+        )
+        await _push(hass, bulb, "RGB1", {"type": 0xFF, "val": 0x00FF00FF})
+        st = hass.states.get(rgb_ww)
+        assert st.attributes[ATTR_COLOR_MODE] == ColorMode.RGB
+        assert st.attributes[ATTR_RGB_COLOR] == (255, 0, 255)
+
+
 # ==================== 3. 窗帘 tD 多路控制（§1.3 p8） ====================
 
 
@@ -368,10 +571,23 @@ async def test_zigbee_sensors_locks_and_alarms(hass: HomeAssistant) -> None:
             float(hass.states.get(_eid(hass, SENSOR_DOMAIN, air, "PM(10)1")).state)
             == 42
         )
-        assert float(
-            hass.states.get(_eid(hass, SENSOR_DOMAIN, air, "CH2O1")).state
-        ) == pytest.approx(0.045)
-        assert float(hass.states.get(_eid(hass, SENSOR_DOMAIN, air, "Z1")).state) == 520
+        ch2o_eid = _eid(hass, SENSOR_DOMAIN, air, "CH2O1")
+        ch2o_st = hass.states.get(ch2o_eid)
+        assert float(ch2o_st.state) == pytest.approx(0.045)
+        assert ch2o_st.attributes[ATTR_UNIT_OF_MEASUREMENT] == "mg/m³"
+        await _push(hass, air, "CH2O1", {"val": 86})
+        ch2o_st = hass.states.get(ch2o_eid)
+        assert float(ch2o_st.state) == pytest.approx(0.086)
+        assert ch2o_st.attributes[ATTR_UNIT_OF_MEASUREMENT] == "mg/m³"
+        assert (
+            hass.states.get(_eid(hass, SENSOR_DOMAIN, air, "PM1")).attributes[
+                ATTR_UNIT_OF_MEASUREMENT
+            ]
+            == "\u03bcg/m\u00b3"
+        )
+        assert (
+            float(hass.states.get(_eid(hass, SENSOR_DOMAIN, air, "Z1")).state) == 520
+        )
 
         # 门锁与扩展告警（§1.2 p4, §1.3 p5-7, §2.5 p37-40, §2.7.1 p51-52）
         assert float(hass.states.get(_eid(hass, SENSOR_DOMAIN, lock, "BAT1")).state) == (
