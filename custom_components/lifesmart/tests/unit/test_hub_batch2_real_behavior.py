@@ -20,8 +20,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.lifesmart.core.client import LifeSmartTCPClient
 from custom_components.lifesmart.core.concurrency_manager import ConcurrencyManager
 from custom_components.lifesmart.core.const import (
-    CONF_AI_INCLUDE_AGTS,
-    CONF_AI_INCLUDE_ITEMS,
     CONF_EXCLUDE_AGTS,
     CONF_EXCLUDE_ITEMS,
     CONF_LIFESMART_APPKEY,
@@ -30,14 +28,13 @@ from custom_components.lifesmart.core.const import (
     CONF_LIFESMART_USERID,
     CONF_LIFESMART_USERPASSWORD,
     CONF_LIFESMART_USERTOKEN,
-    CONF_WS_HEARTBEAT_INTERVAL,
-    CONF_WS_MAX_RECONNECT_ATTEMPTS,
-    CONF_WS_NETWORK_MODE,
     DEVICE_ID_KEY,
     DEVICE_TYPE_KEY,
     DOMAIN,
     HUB_ID_KEY,
     SUBDEVICE_INDEX_KEY,
+    WS_HEARTBEAT_CONFIG,
+    WS_RECONNECT_CONFIG,
 )
 from custom_components.lifesmart.core.exceptions import LifeSmartAPIError, LifeSmartAuthError
 from custom_components.lifesmart.core.helpers import (
@@ -162,8 +159,8 @@ async def test_hub_update_filters_dispatches_syncs_and_recovers(hass, cloud_entr
         options={
             CONF_EXCLUDE_ITEMS: "blocked-device",
             CONF_EXCLUDE_AGTS: "blocked-hub",
-            CONF_AI_INCLUDE_ITEMS: "ai-device",
-            CONF_AI_INCLUDE_AGTS: "ai-hub",
+            "ai_include_me": "ai-device",
+            "ai_include_agt": "ai-hub",
         },
     )
     hub = LifeSmartHub(hass, cloud_entry)
@@ -202,10 +199,9 @@ async def test_hub_update_filters_dispatches_syncs_and_recovers(hass, cloud_entr
     with patch("custom_components.lifesmart.core.hub.async_dispatcher_send", fake_dispatch):
         await hub.data_update_handler(normal_payload)
         await hub.data_update_handler(blocked_payload)
-        with patch.object(hub, "_handle_ai_event", wraps=hub._handle_ai_event) as ai:
-            await hub.data_update_handler(ai_payload)
-            ai.assert_called_once()
+        await hub.data_update_handler(ai_payload)
 
+    assert len(dispatched) == 1
     assert dispatched[0][1].startswith(push_signal(cloud_entry.entry_id, "sl_sw_if3"))
 
 
@@ -301,9 +297,9 @@ async def test_state_manager_message_consumer_process_text_and_retry(monkeypatch
         hass,
         cloud_entry,
         options={
-            CONF_WS_NETWORK_MODE: "auto",
-            CONF_WS_HEARTBEAT_INTERVAL: 17,
-            CONF_WS_MAX_RECONNECT_ATTEMPTS: 4,
+            "ws_network_mode": "auto",
+            "ws_heartbeat_interval": 17,
+            "ws_max_reconnect_attempts": 4,
         },
         push_callback=push_callback,
     )
@@ -334,8 +330,11 @@ async def test_state_manager_message_consumer_process_text_and_retry(monkeypatch
     await manager._schedule_retry()
     assert manager._retry_count == 1
     assert sleeps == [1.25]
-    assert manager._get_heartbeat_interval() == 17
-    assert manager._get_max_reconnect_attempts() == 4
+    assert manager._get_heartbeat_interval() == WS_HEARTBEAT_CONFIG["normal_network"]
+    assert (
+        manager._get_max_reconnect_attempts()
+        == WS_RECONNECT_CONFIG["max_attempts_normal"]
+    )
 
 
 @pytest.mark.asyncio

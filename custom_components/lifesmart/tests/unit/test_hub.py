@@ -25,7 +25,9 @@ from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
     CONF_PORT,
+    CONF_REGION,
     CONF_TYPE,
+    CONF_URL,
     CONF_USERNAME,
 )
 from homeassistant.core import HomeAssistant
@@ -48,9 +50,9 @@ from custom_components.lifesmart.core.const import (
     SUBDEVICE_INDEX_KEY,
     CONF_EXCLUDE_ITEMS,
     CONF_EXCLUDE_AGTS,
-    CONF_AI_INCLUDE_ITEMS,
-    CONF_AI_INCLUDE_AGTS,
+    WS_HEARTBEAT_CONFIG,
     WS_RECONNECT_CONFIG,
+    WS_TIMEOUT_NORMAL_NETWORK,
 )
 from custom_components.lifesmart.core.exceptions import (
     LifeSmartAPIError,
@@ -628,7 +630,7 @@ class TestLifeSmartHub:
         # 测试空数据包
         await hub.data_update_handler({"msg": {}})
 
-        # 测试 AI 事件
+        # 测试非 IO 事件（idx="s"）：不派发 IO 实体信号
         ai_data = {
             "msg": {
                 DEVICE_TYPE_KEY: "SL_SCENE",
@@ -638,9 +640,11 @@ class TestLifeSmartHub:
             }
         }
 
-        with patch.object(hub, "_handle_ai_event") as mock_ai_handler:
+        with patch(
+            "custom_components.lifesmart.core.hub.async_dispatcher_send"
+        ) as mock_dispatcher:
             await hub.data_update_handler(ai_data)
-            mock_ai_handler.assert_called_once()
+            mock_dispatcher.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_hub_unload(self, hass: HomeAssistant, mock_config_entry_oapi):
@@ -1351,31 +1355,90 @@ class TestLifeSmartStateManager:
         )
 
     @pytest.mark.asyncio
-    async def test_handle_ai_event(
-        self, hass: HomeAssistant, mock_config_entry_oapi, caplog
+    async def test_legacy_removed_options_are_ignored_and_defaults_kept(
+        self, hass: HomeAssistant, mock_config_entry_oapi
     ):
-        """测试 AI 事件处理：设备与网关都在 AI 名单中时记 info。"""
+        """老条目 options 残留 5 个已移除键时静默忽略，WS 心跳与重连默认参数不变。"""
         mock_config_entry_oapi.add_to_hass(hass)
         hass.config_entries.async_update_entry(
             mock_config_entry_oapi,
             options={
-                CONF_AI_INCLUDE_ITEMS: "ai_device",
-                CONF_AI_INCLUDE_AGTS: "ai_hub",
+                "ai_include_me": "ai_device",
+                "ai_include_agt": "ai_hub",
+                "ws_network_mode": "invalid_legacy_mode",
+                "ws_heartbeat_interval": 17,
+                "ws_max_reconnect_attempts": 4,
             },
         )
         hub = LifeSmartHub(hass, mock_config_entry_oapi)
+        assert not hasattr(hub, "_ai_include_hubs")
+        assert not hasattr(hub, "_ai_include_items")
 
-        ai_event_data = {
-            DEVICE_TYPE_KEY: "SL_SCENE",
-            HUB_ID_KEY: "ai_hub",
-            DEVICE_ID_KEY: "ai_device",
-        }
+        manager = LifeSmartStateManager(
+            hass=hass,
+            config_entry=mock_config_entry_oapi,
+            client=create_mock_oapi_client(),
+            ws_url="wss://example.invalid/ws",
+            refresh_callback=AsyncMock(),
+            push_callback=AsyncMock(),
+            concurrency_manager=ConcurrencyManager(),
+        )
+        assert manager._get_heartbeat_interval() == WS_HEARTBEAT_CONFIG[
+            "normal_network"
+        ]
+        assert manager._get_max_reconnect_attempts() == WS_RECONNECT_CONFIG[
+            "max_attempts_normal"
+        ]
+        assert (
+            manager._network_detector.get_timeout_config("normal")
+            == WS_TIMEOUT_NORMAL_NETWORK
+        )
 
-        with caplog.at_level(
-            logging.INFO, logger="custom_components.lifesmart.core.hub"
-        ):
-            hub._handle_ai_event(ai_event_data, "ai_device", "ai_hub")
-        assert "触发AI事件" in caplog.text
+    @pytest.mark.parametrize(
+        "legacy_url, expected_api, expected_wss",
+        [
+            (
+                "api.us.ilifesmart.com",
+                "https://api.us.ilifesmart.com/app",
+                "wss://api.us.ilifesmart.com:8443/wsapp/",
+            ),
+            (
+                "https://api.eur.ilifesmart.com/app/",
+                "https://api.eur.ilifesmart.com/app",
+                "wss://api.eur.ilifesmart.com/wsapp/",
+            ),
+            (
+                "https://api.ilifesmart.com/app",
+                "https://api.ilifesmart.com/app",
+                "wss://api.ilifesmart.com:8443/wsapp/",
+            ),
+            (
+                "https://custom.invalid/app",
+                "https://api.ilifesmart.com/app",
+                "wss://api.ilifesmart.com:8443/wsapp/",
+            ),
+        ],
+    )
+    def test_legacy_v25_05_01_url_resolves_region_on_client_creation(
+        self, hass: HomeAssistant, legacy_url, expected_api, expected_wss
+    ):
+        """v25.05.01 老条目仅有 url 无 region 时，建云端客户端按 url 换算地区。"""
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={
+                CONF_TYPE: CONN_CLASS_CLOUD_PUSH,
+                CONF_LIFESMART_APPKEY: "appkey",
+                CONF_LIFESMART_APPTOKEN: "apptoken",
+                CONF_LIFESMART_USERID: "userid",
+                CONF_LIFESMART_USERTOKEN: "usertoken",
+                CONF_URL: legacy_url,
+            },
+            unique_id="appkey",
+        )
+        hub = LifeSmartHub(hass, entry)
+        client = hub._create_client()
+        assert client._get_api_url() == expected_api
+        assert client.get_wss_url() == expected_wss
 
     @pytest.mark.asyncio
     async def test_async_register_hubs(

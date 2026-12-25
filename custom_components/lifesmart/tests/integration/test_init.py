@@ -14,6 +14,7 @@ LifeSmart 集成核心功能测试套件。
 """
 
 import asyncio
+import logging
 from copy import deepcopy
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
@@ -30,7 +31,9 @@ from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
     CONF_PORT,
+    CONF_REGION,
     CONF_TYPE,
+    CONF_URL,
     CONF_USERNAME,
     Platform,
 )
@@ -48,9 +51,17 @@ from custom_components.lifesmart import (
 )
 from custom_components.lifesmart.core.client import LifeSmartTCPClient
 from custom_components.lifesmart.core.concurrency_manager import ConcurrencyManager
+from custom_components.lifesmart.core.config_state import (
+    region_from_legacy_url,
+    resolve_cloud_region,
+)
 from custom_components.lifesmart.core.const import (
     CONF_EXCLUDE_AGTS,
     CONF_EXCLUDE_ITEMS,
+    CONF_LIFESMART_APPKEY,
+    CONF_LIFESMART_APPTOKEN,
+    CONF_LIFESMART_USERID,
+    CONF_LIFESMART_USERTOKEN,
     CONN_TYPE_LOCAL_WEB,
     DEVICE_DATA_KEY,
     DEVICE_ID_KEY,
@@ -2430,3 +2441,286 @@ class TestRemoveDevice:
         device = _register(hass, entry, "agt1", "gone")
 
         assert not await async_remove_config_entry_device(hass, entry, device)
+
+
+# ==================== 历史云端条目迁移（entry-config-07） ====================
+
+
+class TestLegacyCloudEntryMigration:
+    """v25.05.01 / v25.07.15 / v2026.05.4 云端条目唯一标识与老地址迁移。"""
+
+    @pytest.mark.parametrize(
+        "url, expected",
+        [
+            ("api.cn0.ilifesmart.com", "cn0"),
+            ("api.cn1.ilifesmart.com", "cn1"),
+            ("api.cn2.ilifesmart.com", "cn2"),
+            ("api.us.ilifesmart.com", "us"),
+            ("api.eur.ilifesmart.com", "eur"),
+            ("api.jp.ilifesmart.com", "jp"),
+            ("api.apz.ilifesmart.com", "apz"),
+            ("https://api.cn2.ilifesmart.com/app", "cn2"),
+            ("https://api.us.ilifesmart.com/app/", "us"),
+            ("http://api.eur.ilifesmart.com:80/app", "eur"),
+            ("  https://API.JP.ILIFESMART.COM:443/app  ", "jp"),
+            ("api.apz.ilifesmart.com/app", "apz"),
+            ("api.ilifesmart.com", "auto"),
+            ("https://api.ilifesmart.com/app", "auto"),
+            ("https://api.ilifesmart.com/", "auto"),
+            ("https://api.unknown.ilifesmart.com/app", None),
+            ("https://api.cn2.ilifesmart.com.evil.example/app", None),
+            ("https://custom.example.com/app", None),
+            ("not-a-url", None),
+            ("://[bad", None),
+            ("", None),
+            ("   ", None),
+            (None, None),
+            (12345, None),
+        ],
+    )
+    def test_region_from_legacy_url_cases(self, url, expected):
+        """已知区域、无子域默认地址与非法地址都能安全换算且不抛异常。"""
+        assert region_from_legacy_url(url) == expected
+
+    def test_resolve_cloud_region_precedence_and_fallback(self):
+        """显式 region 优先；仅有 url 时换算并兜底 auto；均无时用 default。"""
+        assert (
+            resolve_cloud_region(
+                {CONF_REGION: "cn2", CONF_URL: "api.us.ilifesmart.com"}
+            )
+            == "cn2"
+        )
+        assert (
+            resolve_cloud_region({CONF_REGION: "", CONF_URL: "api.us.ilifesmart.com"})
+            == "us"
+        )
+        assert (
+            resolve_cloud_region({CONF_URL: "https://custom.example.com/app"})
+            == "auto"
+        )
+        assert resolve_cloud_region({}) is None
+        assert resolve_cloud_region({}, default="cn2") == "cn2"
+
+    @pytest.mark.asyncio
+    async def test_v25_05_01_entry_migrates_url_and_unique_id_without_extra_reload(
+        self, hass: HomeAssistant, mock_client_class
+    ):
+        """v25.05.01（appkey 唯一标识 + 仅 url）：首次加载换算地区、迁唯一标识且不触发额外重载。"""
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={
+                CONF_TYPE: CONN_CLASS_CLOUD_PUSH,
+                CONF_LIFESMART_APPKEY: "legacy_appkey",
+                CONF_LIFESMART_APPTOKEN: "legacy_apptoken",
+                CONF_LIFESMART_USERTOKEN: "legacy_usertoken",
+                CONF_LIFESMART_USERID: "legacy_user_0501",
+                CONF_URL: "api.us.ilifesmart.com",
+            },
+            unique_id="legacy_appkey",
+            entry_id="legacy_v25_05_01",
+            title="User Id legacy_user_0501",
+        )
+        entry.add_to_hass(hass)
+        mock_client_class.return_value.async_get_all_devices.return_value = []
+        mock_client_class.return_value.async_refresh_token.return_value = {
+            "usertoken": "legacy_usertoken",
+            "expiredtime": 9999999999,
+        }
+
+        with (
+            patch(
+                "custom_components.lifesmart.core.hub.LifeSmartStateManager",
+                return_value=MagicMock(spec=LifeSmartStateManager),
+            ),
+            patch.object(hass.config_entries, "async_reload") as reload_entry,
+        ):
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+
+        assert entry.state is ConfigEntryState.LOADED
+        assert entry.data[CONF_REGION] == "us"
+        assert entry.unique_id == "legacy_user_0501"
+        assert mock_client_class.call_args.args[1] == "us"
+        reload_entry.assert_not_called()
+
+        # 再次加载已是新形态，迁移步骤应为无操作
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        with (
+            patch(
+                "custom_components.lifesmart.core.hub.LifeSmartStateManager",
+                return_value=MagicMock(spec=LifeSmartStateManager),
+            ),
+            patch.object(
+                hass.config_entries,
+                "async_update_entry",
+                wraps=hass.config_entries.async_update_entry,
+            ) as update_entry,
+        ):
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+        update_entry.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "legacy_url, expect_warning",
+        [
+            ("https://api.ilifesmart.com/app", False),
+            ("https://unrecognized.example.invalid/app", True),
+        ],
+        ids=["default_global", "unrecognized_fallback"],
+    )
+    async def test_v25_05_01_default_and_unrecognized_url_fallback_to_auto(
+        self,
+        hass: HomeAssistant,
+        mock_client: MagicMock,
+        caplog,
+        legacy_url: str,
+        expect_warning: bool,
+    ):
+        """无子域默认地址换算为 auto；无法识别的地址安全兜底 auto 且记警告、不阻断加载。"""
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={
+                CONF_TYPE: CONN_CLASS_CLOUD_PUSH,
+                CONF_LIFESMART_APPKEY: "ak",
+                CONF_LIFESMART_APPTOKEN: "at",
+                CONF_LIFESMART_USERTOKEN: "ut",
+                CONF_LIFESMART_USERID: "user_auto",
+                CONF_URL: legacy_url,
+            },
+            unique_id="ak",
+            entry_id="legacy_url_auto",
+        )
+        entry.add_to_hass(hass)
+
+        with (
+            caplog.at_level(logging.WARNING, logger="custom_components.lifesmart"),
+            patched_hub_setup([], mock_client),
+        ):
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+
+        assert entry.state is ConfigEntryState.LOADED
+        assert entry.data[CONF_REGION] == "auto"
+        assert entry.unique_id == "user_auto"
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert bool(warnings) is expect_warning
+
+    @pytest.mark.asyncio
+    async def test_v25_07_15_empty_unique_id_migrates_without_extra_reload(
+        self, hass: HomeAssistant, mock_client: MagicMock
+    ):
+        """v25.07.15（空唯一标识、无 type 键）：迁移唯一标识为 userid 且不触发额外重载。"""
+        data = create_mock_config_data()
+        del data[CONF_TYPE]
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data=data,
+            unique_id=None,
+            entry_id="legacy_v25_07_15",
+        )
+        entry.add_to_hass(hass)
+
+        with (
+            patched_hub_setup([], mock_client),
+            patch.object(hass.config_entries, "async_reload") as reload_entry,
+        ):
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+
+        assert entry.state is ConfigEntryState.LOADED
+        assert entry.unique_id == data[CONF_LIFESMART_USERID]
+        assert dict(entry.data) == data
+        reload_entry.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_v2026_05_4_entry_migration_is_noop(
+        self, hass: HomeAssistant, mock_client: MagicMock
+    ):
+        """v2026.05.4+（已是 userid 唯一标识 + 有 region）：迁移不写配置、不重载。"""
+        data = create_mock_config_data()
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data=data,
+            unique_id=data[CONF_LIFESMART_USERID],
+            entry_id="modern_v2026_05_4",
+        )
+        entry.add_to_hass(hass)
+
+        with (
+            patched_hub_setup([], mock_client),
+            patch.object(
+                hass.config_entries,
+                "async_update_entry",
+                wraps=hass.config_entries.async_update_entry,
+            ) as update_entry,
+            patch.object(hass.config_entries, "async_reload") as reload_entry,
+        ):
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+
+        assert entry.state is ConfigEntryState.LOADED
+        update_entry.assert_not_called()
+        reload_entry.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "old_unique_id, extra_data, expected_region",
+        [
+            ("legacy_appkey", {CONF_URL: "api.jp.ilifesmart.com"}, "jp"),
+            (None, {CONF_REGION: "cn2"}, "cn2"),
+        ],
+        ids=["v25_05_01_collision", "v25_07_15_collision"],
+    )
+    async def test_unique_id_collision_skips_migration_warns_and_still_loads(
+        self,
+        hass: HomeAssistant,
+        mock_client: MagicMock,
+        caplog,
+        old_unique_id,
+        extra_data,
+        expected_region,
+    ):
+        """同账号已被其他条目占用时：跳过唯一标识迁移、记一次警告、不撞号也不阻断加载。"""
+        existing = MockConfigEntry(
+            domain=DOMAIN,
+            data={**create_mock_config_data(), CONF_LIFESMART_USERID: "dup_user"},
+            unique_id="dup_user",
+            entry_id="existing_owner",
+        )
+        existing.add_to_hass(hass)
+
+        legacy = MockConfigEntry(
+            domain=DOMAIN,
+            data={
+                CONF_TYPE: CONN_CLASS_CLOUD_PUSH,
+                CONF_LIFESMART_APPKEY: "legacy_appkey",
+                CONF_LIFESMART_APPTOKEN: "legacy_apptoken",
+                CONF_LIFESMART_USERTOKEN: "legacy_usertoken",
+                CONF_LIFESMART_USERID: "dup_user",
+                **extra_data,
+            },
+            unique_id=old_unique_id,
+            entry_id="legacy_duplicate",
+        )
+        legacy.add_to_hass(hass)
+
+        with (
+            caplog.at_level(logging.WARNING, logger="custom_components.lifesmart"),
+            patched_hub_setup([], mock_client),
+            patch.object(hass.config_entries, "async_reload") as reload_entry,
+        ):
+            assert await hass.config_entries.async_setup(legacy.entry_id)
+            await hass.async_block_till_done()
+
+        assert legacy.state is ConfigEntryState.LOADED
+        assert existing.unique_id == "dup_user"
+        assert legacy.unique_id == old_unique_id
+        assert legacy.data[CONF_REGION] == expected_region
+        reload_entry.assert_not_called()
+        warnings = [
+            r
+            for r in caplog.records
+            if r.levelno == logging.WARNING and "唯一标识迁移" in r.getMessage()
+        ]
+        assert len(warnings) == 1

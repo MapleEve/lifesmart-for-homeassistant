@@ -77,6 +77,13 @@ DELETED_LEGACY_SYMBOLS: dict[str, str] = {
     "problematic_devices": "removed fault-recovery state (A2c-2 1790f5a)",
     "get_network_stats": "removed hub helper (A2c-2 1790f5a)",
     "_startup_time": "removed hub state (A2c-2 1790f5a)",
+    "CONF_AI_INCLUDE_AGTS": "removed ineffective option key (G2 entry-config-17)",
+    "CONF_AI_INCLUDE_ITEMS": "removed ineffective option key (G2 entry-config-17)",
+    "CONF_WS_NETWORK_MODE": "removed ineffective option key (G2 entry-config-17)",
+    "CONF_WS_HEARTBEAT_INTERVAL": "removed ineffective option key (G2 entry-config-17)",
+    "CONF_WS_MAX_RECONNECT_ATTEMPTS": (
+        "removed ineffective option key (G2 entry-config-17)"
+    ),
 }
 
 

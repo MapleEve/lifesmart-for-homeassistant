@@ -267,6 +267,78 @@ async def test_reauth_updates_credentials(hass: HomeAssistant, fake):
 
 
 @pytest.mark.parametrize(
+    "old_gateway, devices, reason",
+    [
+        (WEB_GATEWAY, [_plug()], "reauth_successful"),
+        ("OTHER_web", [_plug()], "wrong_gateway"),
+        ("OTHER_web", [], "reauth_successful"),
+    ],
+    ids=["same_gateway", "wrong_gateway", "empty_devices_allowed"],
+)
+async def test_reauth_checks_gateway_identity(
+    hass: HomeAssistant, fake, old_gateway, devices, reason
+):
+    """本地 Web 重新登录：原网关非空且返回设备无交集时拒接，空设备表不误拒。"""
+    before = {**ENTRY_DATA, "gateways": [old_gateway]}
+    entry = MockConfigEntry(domain=DOMAIN, data=before, unique_id="local_web_old")
+    entry.add_to_hass(hass)
+    fake.messages["EpGetAll"] = devices
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+    login = {CONF_USERNAME: "admin", CONF_PASSWORD: "new-pass"}
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        result = await _submit(hass, result, login)
+
+    assert result["reason"] == reason
+    if reason == "reauth_successful":
+        assert entry.data == {**before, **login}
+        reload.assert_called_once_with(entry.entry_id)
+    else:
+        assert entry.data == before
+        reload.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "password", ["new-pass", PASSWORD], ids=["loaded_changed", "loaded_unchanged"]
+)
+async def test_reauth_loaded_entry_reloads_once(
+    hass: HomeAssistant, fake, password: str
+):
+    """已加载的本地 Web 条目重新登录：密码变与不变都恰好重载一次。"""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={**ENTRY_DATA, "gateways": [WEB_GATEWAY]},
+        unique_id=f"local_web_{WEB_GATEWAY}",
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+    with patch.object(
+        hass.config_entries,
+        "async_reload",
+        wraps=hass.config_entries.async_reload,
+    ) as reload:
+        result = await _submit(
+            hass, result, {CONF_USERNAME: "admin", CONF_PASSWORD: password}
+        )
+
+    assert result["reason"] == "reauth_successful"
+    assert entry.state is ConfigEntryState.LOADED
+    reload.assert_awaited_once_with(entry.entry_id)
+
+
+@pytest.mark.parametrize(
     "old_gateway, reason",
     [(WEB_GATEWAY, "reconfigure_successful"), ("OTHER_web", "wrong_gateway")],
 )

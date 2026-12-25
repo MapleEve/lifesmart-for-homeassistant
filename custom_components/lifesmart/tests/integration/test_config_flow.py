@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import (
     CONF_HOST,
@@ -24,6 +25,7 @@ from homeassistant.const import (
     CONF_PORT,
     CONF_REGION,
     CONF_TYPE,
+    CONF_URL,
     CONF_USERNAME,
 )
 from homeassistant.core import HomeAssistant
@@ -39,8 +41,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.lifesmart import _async_update_listener
 from custom_components.lifesmart.config_flow import validate_input
 from custom_components.lifesmart.core.const import (
-    CONF_AI_INCLUDE_AGTS,
-    CONF_AI_INCLUDE_ITEMS,
     CONF_EXCLUDE_AGTS,
     CONF_EXCLUDE_ITEMS,
     CONF_LIFESMART_APPKEY,
@@ -446,6 +446,10 @@ class TestLocalFlow:
         )
         assert result["step_id"] == "local"
         assert set(result["data_schema"].schema) == {CONF_USERNAME, CONF_PASSWORD}
+        password_key = next(
+            key for key in result["data_schema"].schema if key == CONF_PASSWORD
+        )
+        assert password_key.default is vol.UNDEFINED
 
         # 网关仍拒绝：留在本地表单并显示认证错误
         credentials = {CONF_USERNAME: "admin", CONF_PASSWORD: "changed"}
@@ -464,6 +468,7 @@ class TestLocalFlow:
             result = await hass.config_entries.flow.async_configure(
                 result["flow_id"], credentials
             )
+            await hass.async_block_till_done()
         assert result["type"] == FlowResultType.ABORT
         assert result["reason"] == "reauth_successful"
         assert entry.data == {
@@ -579,6 +584,7 @@ class TestReauthFlow:
                 result["flow_id"],
                 {CONF_LIFESMART_USERPASSWORD: CONFIG_FLOW_TEST_VALUES["new_password"]},
             )
+            await hass.async_block_till_done()
 
             assert result["type"] == FlowResultType.ABORT, "重新认证应该中止流程"
             assert result["reason"] == "reauth_successful", "中止原因应该是成功"
@@ -646,6 +652,10 @@ class TestOptionsFlow:
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], {"next_step_id": "main_params"}
         )
+        assert set(result["data_schema"].schema) == {
+            CONF_EXCLUDE_ITEMS,
+            CONF_EXCLUDE_AGTS,
+        }
 
         # 更新通用设置
         result = await hass.config_entries.options.async_configure(
@@ -653,8 +663,6 @@ class TestOptionsFlow:
             {
                 CONF_EXCLUDE_AGTS: "agt1,agt2",
                 CONF_EXCLUDE_ITEMS: "item1,item2",
-                CONF_AI_INCLUDE_AGTS: "ai_agt1,ai_agt2",
-                CONF_AI_INCLUDE_ITEMS: "ai_item1,ai_item2",
             },
         )
 
@@ -800,8 +808,6 @@ class TestOptionsFlow:
             user_input={
                 CONF_EXCLUDE_ITEMS: "dev1,dev2",
                 CONF_EXCLUDE_AGTS: "hub1",
-                CONF_AI_INCLUDE_AGTS: "",
-                CONF_AI_INCLUDE_ITEMS: "",
             },
         )
 
@@ -1739,18 +1745,18 @@ class TestServerAddress:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "change, kept",
+        "change, kept, expected_reason",
         [
-            ({}, True),
-            ({CONF_REGION: "us"}, False),
-            ({CONF_LIFESMART_USERID: "b"}, False),
+            ({}, True, "reauth_successful"),
+            ({CONF_REGION: "us"}, False, "reauth_successful"),
+            ({CONF_LIFESMART_USERID: "b"}, False, "wrong_account"),
         ],
         ids=["same", "region", "userid"],
     )
     async def test_reauth_drops_address_of_other_region_or_account(
-        self, hass: HomeAssistant, mock_client, change, kept
+        self, hass: HomeAssistant, mock_client, change, kept, expected_reason
     ):
-        """重新认证换了区域或账号时，不再使用原来的服务地址。"""
+        """重新认证换了区域或账号时，校验不再沿用旧服务地址；换错账号直接拒绝。"""
         entry = _add_cloud_entry(hass, **SERVER_ADDRESS)
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
@@ -1767,11 +1773,18 @@ class TestServerAddress:
         with patch(
             "homeassistant.config_entries.ConfigEntries.async_reload", return_value=True
         ):
-            await hass.config_entries.flow.async_configure(
+            result = await hass.config_entries.flow.async_configure(
                 result["flow_id"], {CONF_LIFESMART_USERTOKEN: "fresh"}
             )
+            await hass.async_block_till_done()
 
-        assert (SERVER_ADDRESS.keys() <= entry.data.keys()) is kept
+        assert result["reason"] == expected_reason
+        assert (mock_client.call_args.kwargs["svrurl"] is not None) is kept
+        if expected_reason == "reauth_successful":
+            assert (SERVER_ADDRESS.keys() <= entry.data.keys()) is kept
+        else:
+            # 换错账号被拒绝，原条目数据不被修改
+            assert SERVER_ADDRESS.items() <= entry.data.items()
 
 
 class TestPasswordToTokenRegression:
@@ -1833,6 +1846,7 @@ class TestPasswordToTokenRegression:
             result = await hass.config_entries.flow.async_configure(
                 result["flow_id"], {CONF_LIFESMART_USERTOKEN: "fresh"}
             )
+            await hass.async_block_till_done()
 
         assert result["type"] == FlowResultType.ABORT
         assert result["reason"] == "reauth_successful"
@@ -1934,7 +1948,7 @@ def _translation_keys(node: dict, prefix: str = "") -> set[str]:
 
 
 def test_english_translation_is_complete():
-    """英文翻译覆盖简体中文的键；顶层 error 不被 hassfest 接受，不放进英文。"""
+    """英文翻译覆盖简体中文的键；config/options 键集严格一致且无已删 AI 选项键。"""
     english, chinese = (
         json.loads(
             (INTEGRATION_DIR / "translations" / name).read_text(encoding="utf-8")
@@ -1945,6 +1959,14 @@ def test_english_translation_is_complete():
 
     assert "error" not in english
     assert _translation_keys(chinese) - _translation_keys(english) == set()
+    for section in ("config", "options"):
+        assert _translation_keys(english[section]) == _translation_keys(
+            chinese[section]
+        )
+    for data in (english, chinese):
+        main_data = data["options"]["step"]["main_params"]["data"]
+        assert "ai_include_agt" not in main_data
+        assert "ai_include_me" not in main_data
 
 
 def test_manifest_has_no_diagnostics_key():
@@ -2151,3 +2173,519 @@ class TestReconfigureLocal:
 
         assert result["errors"] == {"base": "cannot_connect"}
         assert entry.data == before
+
+
+# ==================== G2：老条目、重认证校验、单次重载、无效选项清理 ====================
+
+
+def _schema_default(result: dict, field_name: str):
+    """读取表单字段的默认值；无默认值时返回 vol.UNDEFINED。"""
+    key = next(k for k in result["data_schema"].schema if k == field_name)
+    return key.default() if callable(key.default) else key.default
+
+
+class TestLegacyUrlConfigFlows:
+    """v25.05.01 仅含 url（无 region）老条目在重认证、重新配置与选项里的兼容。"""
+
+    def _legacy_entry(
+        self, hass: HomeAssistant, legacy_url: str
+    ) -> MockConfigEntry:
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={
+                CONF_TYPE: config_entries.CONN_CLASS_CLOUD_PUSH,
+                CONF_LIFESMART_APPKEY: DEFAULT_TEST_VALUES["appkey"],
+                CONF_LIFESMART_APPTOKEN: DEFAULT_TEST_VALUES["apptoken"],
+                CONF_LIFESMART_USERID: DEFAULT_TEST_VALUES["userid"],
+                CONF_LIFESMART_USERTOKEN: CONFIG_FLOW_TEST_VALUES["existing_token"],
+                CONF_URL: legacy_url,
+            },
+            unique_id=DEFAULT_TEST_VALUES["appkey"],
+            title=f"User Id {DEFAULT_TEST_VALUES['userid']}",
+        )
+        entry.add_to_hass(hass)
+        return entry
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "legacy_url, expected_region",
+        [
+            ("api.us.ilifesmart.com", "us"),
+            ("https://api.eur.ilifesmart.com/app/", "eur"),
+            ("https://api.ilifesmart.com/app", "auto"),
+            ("https://custom.invalid/app", "auto"),
+            ("://[bad", "auto"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "source, expected_reason",
+        [
+            (config_entries.SOURCE_REAUTH, "reauth_successful"),
+            (config_entries.SOURCE_RECONFIGURE, "reconfigure_successful"),
+        ],
+        ids=["reauth", "reconfigure"],
+    )
+    async def test_legacy_url_defaults_region_and_completes_flow(
+        self,
+        hass: HomeAssistant,
+        mock_client,
+        legacy_url: str,
+        expected_region: str,
+        source: str,
+        expected_reason: str,
+    ):
+        """未迁移的 v25.05.01 条目进入重认证/重新配置：默认地区按 url 换算且流程成功。"""
+        entry = self._legacy_entry(hass, legacy_url)
+        context = {"source": source, "entry_id": entry.entry_id}
+        kwargs = {"data": entry.data} if source == config_entries.SOURCE_REAUTH else {}
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context=context, **kwargs
+        )
+        assert result["step_id"] == "cloud"
+        assert _schema_default(result, CONF_REGION) == expected_region
+        assert _schema_default(result, CONF_LIFESMART_AUTH_METHOD) == "token"
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_LIFESMART_APPKEY: DEFAULT_TEST_VALUES["appkey"],
+                CONF_LIFESMART_APPTOKEN: DEFAULT_TEST_VALUES["apptoken"],
+                CONF_LIFESMART_USERID: DEFAULT_TEST_VALUES["userid"],
+                CONF_REGION: expected_region,
+                CONF_LIFESMART_AUTH_METHOD: "token",
+            },
+        )
+        with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_LIFESMART_USERTOKEN: "fresh"}
+            )
+            await hass.async_block_till_done()
+
+        assert result["reason"] == expected_reason
+        assert entry.data[CONF_REGION] == expected_region
+        assert entry.data[CONF_LIFESMART_USERTOKEN] == "fresh"
+        # 流程中不擅自改写历史 unique_id（迁移由 setup 负责）
+        assert entry.unique_id == DEFAULT_TEST_VALUES["appkey"]
+        assert mock_client.call_args.args[1] == expected_region
+        reload.assert_called_once_with(entry.entry_id)
+
+    @pytest.mark.asyncio
+    async def test_options_auth_params_uses_converted_region_for_legacy_url(
+        self, hass: HomeAssistant, mock_client
+    ):
+        """未迁移的 v25.05.01 条目在选项里更新令牌时，按 url 换算地区连接正确服务器。"""
+        entry = self._legacy_entry(hass, "https://api.jp.ilifesmart.com/app")
+        result = await _submit_options_auth(
+            hass, entry, "token", {CONF_LIFESMART_USERTOKEN: "fresh"}
+        )
+        await hass.async_block_till_done()
+
+        assert result["type"] == FlowResultType.CREATE_ENTRY
+        assert mock_client.call_args.args[1] == "jp"
+        assert entry.data[CONF_LIFESMART_USERTOKEN] == "fresh"
+
+
+class TestReauthAccountAndGatewayGuard:
+    """三条通道重新认证时的账号与网关一致性校验（entry-config-13）。"""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "historic_uid",
+        ["historic_appkey", None, DEFAULT_TEST_VALUES["userid"]],
+        ids=["v25_05_01_appkey", "v25_07_15_none", "v2026_05_4_userid"],
+    )
+    @pytest.mark.parametrize("method, secret", AUTH_METHOD_CASES)
+    async def test_cloud_reauth_accepts_same_account_across_historic_unique_ids(
+        self, hass: HomeAssistant, mock_client, historic_uid, method, secret
+    ):
+        """三种历史唯一标识的云端条目：同一账号放行，且不改写原唯一标识。"""
+        entry = _add_cloud_entry(hass)
+        hass.config_entries.async_update_entry(entry, unique_id=historic_uid)
+
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={
+                "source": config_entries.SOURCE_REAUTH,
+                "entry_id": entry.entry_id,
+            },
+            data=entry.data,
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {**MOCK_CLOUD_CREDENTIALS, CONF_LIFESMART_AUTH_METHOD: method},
+        )
+        with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], secret
+            )
+            await hass.async_block_till_done()
+
+        assert result["reason"] == "reauth_successful"
+        assert entry.unique_id == historic_uid
+        reload.assert_called_once_with(entry.entry_id)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "stored_uid, typed_uid, returned_uid",
+        [
+            ("10086", "13800000000", "10086"),
+            ("13800000000", "13800000000", "10086"),
+            ("", "any_user", "99999"),
+        ],
+        ids=["alias_returns_stored", "stored_alias_normalized", "entry_missing_userid"],
+    )
+    async def test_cloud_reauth_allows_login_alias_and_missing_userid(
+        self,
+        hass: HomeAssistant,
+        mock_client,
+        stored_uid: str,
+        typed_uid: str,
+        returned_uid: str,
+    ):
+        """填写值或登录返回的 userid 匹配原值即放行；条目无 userid 时不误拒。"""
+        mock_client.return_value.login_async.return_value = {
+            **LOGIN_RESPONSE,
+            "userid": returned_uid,
+        }
+        entry = _add_cloud_entry(hass, **{CONF_LIFESMART_USERID: stored_uid})
+
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={
+                "source": config_entries.SOURCE_REAUTH,
+                "entry_id": entry.entry_id,
+            },
+            data=entry.data,
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                **MOCK_CLOUD_CREDENTIALS,
+                CONF_LIFESMART_USERID: typed_uid,
+                CONF_LIFESMART_AUTH_METHOD: "password",
+            },
+        )
+        with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_LIFESMART_USERPASSWORD: "pw"}
+            )
+            await hass.async_block_till_done()
+
+        assert result["reason"] == "reauth_successful"
+        assert entry.data[CONF_LIFESMART_USERID] == returned_uid
+        reload.assert_called_once_with(entry.entry_id)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("method, secret", AUTH_METHOD_CASES)
+    async def test_cloud_reauth_rejects_other_account(
+        self, hass: HomeAssistant, mock_client, method, secret
+    ):
+        """云端重认证换成他人账号时中止并报 wrong_account，条目不变且不重载。"""
+        mock_client.return_value.login_async.return_value = {
+            **LOGIN_RESPONSE,
+            "userid": "other-user",
+        }
+        entry = _add_cloud_entry(hass)
+        before = dict(entry.data)
+
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={
+                "source": config_entries.SOURCE_REAUTH,
+                "entry_id": entry.entry_id,
+            },
+            data=entry.data,
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                **MOCK_CLOUD_CREDENTIALS,
+                CONF_LIFESMART_USERID: "other-user",
+                CONF_LIFESMART_AUTH_METHOD: method,
+            },
+        )
+        with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], secret
+            )
+            await hass.async_block_till_done()
+
+        assert result["type"] == FlowResultType.ABORT
+        assert result["reason"] == "wrong_account"
+        assert entry.data == before
+        reload.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "returned_gateways, reason",
+        [
+            ({"BASE1"}, "reauth_successful"),
+            ({"BASE2"}, "wrong_gateway"),
+            (set(), "reauth_successful"),
+        ],
+        ids=["same_gateway", "wrong_gateway", "unavailable_gateway_allowed"],
+    )
+    async def test_local_reauth_checks_gateway_identity_and_hides_password(
+        self, hass: HomeAssistant, caplog, returned_gateways, reason
+    ):
+        """8888 重新认证：新旧网关均取得到且无交集时拒接，密码不回填也不进日志。"""
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={
+                **MOCK_LOCAL_CREDENTIALS,
+                CONF_TYPE: config_entries.CONN_CLASS_LOCAL_PUSH,
+            },
+        )
+        entry.add_to_hass(hass)
+        dr.async_get(hass).async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={(DOMAIN, "BASE1/me")}
+        )
+        before = dict(entry.data)
+
+        async def login(client):
+            client._own_gateways = set(returned_gateways)
+            return True
+
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={
+                "source": config_entries.SOURCE_REAUTH,
+                "entry_id": entry.entry_id,
+            },
+            data=entry.data,
+        )
+        assert result["step_id"] == "local"
+        assert _schema_default(result, CONF_PASSWORD) is vol.UNDEFINED
+
+        creds = {CONF_USERNAME: "admin", CONF_PASSWORD: "reauth-secret-pw"}
+        with (
+            patch(
+                "custom_components.lifesmart.core.client.local_tcp_client"
+                ".LifeSmartTCPClient.check_login",
+                autospec=True,
+                side_effect=login,
+            ),
+            patch.object(hass.config_entries, "async_schedule_reload") as reload,
+        ):
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], creds
+            )
+            await hass.async_block_till_done()
+
+        assert result["reason"] == reason
+        assert "reauth-secret-pw" not in caplog.text
+        if reason == "reauth_successful":
+            assert entry.data == {**before, **creds}
+            reload.assert_called_once_with(entry.entry_id)
+        else:
+            assert entry.data == before
+            reload.assert_not_called()
+
+
+class TestReauthSingleReload:
+    """重新认证在已加载/未加载/数据未变三种场景均只重载一次（entry-config-14）。"""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "token",
+        ["fresh", CONFIG_FLOW_TEST_VALUES["existing_token"]],
+        ids=["loaded_changed", "loaded_unchanged"],
+    )
+    async def test_cloud_reauth_loaded_entry_reloads_exactly_once(
+        self, hass: HomeAssistant, mock_client, token: str
+    ):
+        """已加载云端条目带真实更新监听器：数据变与不变都恰好重载 1 次（非 2 次）。"""
+        entry = _add_cloud_entry(hass)
+        loaded_tokens = []
+
+        async def setup_entry(hass_arg, config_entry):
+            in_use = config_entry.data[CONF_LIFESMART_USERTOKEN]
+            hub = LifeSmartHub(hass_arg, config_entry)
+            hub.client = SimpleNamespace(usertoken=in_use)
+            hub._loaded_client_token = in_use
+            config_entry.runtime_data = hub
+            config_entry.async_on_unload(
+                config_entry.add_update_listener(_async_update_listener)
+            )
+            loaded_tokens.append(in_use)
+            return True
+
+        with (
+            patch("custom_components.lifesmart.async_setup_entry", setup_entry),
+            patch(
+                "custom_components.lifesmart.async_unload_entry",
+                AsyncMock(return_value=True),
+            ),
+        ):
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            result = await hass.config_entries.flow.async_init(
+                DOMAIN,
+                context={
+                    "source": config_entries.SOURCE_REAUTH,
+                    "entry_id": entry.entry_id,
+                },
+                data=entry.data,
+            )
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"],
+                {**MOCK_CLOUD_CREDENTIALS, CONF_LIFESMART_AUTH_METHOD: "token"},
+            )
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_LIFESMART_USERTOKEN: token}
+            )
+            await hass.async_block_till_done()
+
+        assert result["reason"] == "reauth_successful"
+        assert entry.state is config_entries.ConfigEntryState.LOADED
+        assert loaded_tokens == [CONFIG_FLOW_TEST_VALUES["existing_token"], token]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "state",
+        [
+            config_entries.ConfigEntryState.SETUP_ERROR,
+            config_entries.ConfigEntryState.SETUP_RETRY,
+            config_entries.ConfigEntryState.NOT_LOADED,
+        ],
+    )
+    async def test_cloud_reauth_unloaded_entry_schedules_reload_once(
+        self, hass: HomeAssistant, mock_client, state
+    ):
+        """未加载云端条目无更新监听器：由流程调度重载一次。"""
+        entry = _add_cloud_entry(hass)
+        entry.mock_state(hass, state)
+
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={
+                "source": config_entries.SOURCE_REAUTH,
+                "entry_id": entry.entry_id,
+            },
+            data=entry.data,
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {**MOCK_CLOUD_CREDENTIALS, CONF_LIFESMART_AUTH_METHOD: "token"},
+        )
+        with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_LIFESMART_USERTOKEN: "fresh"}
+            )
+            await hass.async_block_till_done()
+
+        assert result["reason"] == "reauth_successful"
+        reload.assert_called_once_with(entry.entry_id)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "password",
+        ["changed-pass", MOCK_LOCAL_CREDENTIALS[CONF_PASSWORD]],
+        ids=["loaded_changed", "loaded_unchanged"],
+    )
+    async def test_local_reauth_loaded_entry_reloads_exactly_once(
+        self, hass: HomeAssistant, password: str
+    ):
+        """已加载 8888 条目带真实更新监听器：密码变与不变都恰好重载 1 次。"""
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={
+                **MOCK_LOCAL_CREDENTIALS,
+                CONF_TYPE: config_entries.CONN_CLASS_LOCAL_PUSH,
+            },
+        )
+        entry.add_to_hass(hass)
+        loaded_passwords = []
+
+        async def setup_entry(hass_arg, config_entry):
+            hub = LifeSmartHub(hass_arg, config_entry)
+            hub.devices = [{"agt": "BASE1/me", "me": "dev1"}]
+            config_entry.runtime_data = hub
+            config_entry.async_on_unload(
+                config_entry.add_update_listener(_async_update_listener)
+            )
+            loaded_passwords.append(config_entry.data[CONF_PASSWORD])
+            return True
+
+        async def login(client):
+            client._own_gateways = {"BASE1"}
+            return True
+
+        with (
+            patch("custom_components.lifesmart.async_setup_entry", setup_entry),
+            patch(
+                "custom_components.lifesmart.async_unload_entry",
+                AsyncMock(return_value=True),
+            ),
+            patch(
+                "custom_components.lifesmart.core.client.local_tcp_client"
+                ".LifeSmartTCPClient.check_login",
+                autospec=True,
+                side_effect=login,
+            ),
+        ):
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            result = await hass.config_entries.flow.async_init(
+                DOMAIN,
+                context={
+                    "source": config_entries.SOURCE_REAUTH,
+                    "entry_id": entry.entry_id,
+                },
+                data=entry.data,
+            )
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"],
+                {
+                    CONF_USERNAME: MOCK_LOCAL_CREDENTIALS[CONF_USERNAME],
+                    CONF_PASSWORD: password,
+                },
+            )
+            await hass.async_block_till_done()
+
+        assert result["reason"] == "reauth_successful"
+        assert entry.state is config_entries.ConfigEntryState.LOADED
+        assert loaded_passwords == [MOCK_LOCAL_CREDENTIALS[CONF_PASSWORD], password]
+
+
+class TestRemovedOptionsCleanup:
+    """移除 5 个无效果选项后的表单与老条目兼容（entry-config-17）。"""
+
+    @pytest.mark.asyncio
+    async def test_main_params_cleans_legacy_keys_and_preserves_remotes(
+        self, hass: HomeAssistant
+    ):
+        """老条目含 5 个旧键时可正常打开表单，保存后清理旧键并保留 remotes。"""
+        entry = _add_cloud_entry(hass)
+        hass.config_entries.async_update_entry(
+            entry,
+            options={
+                **EXISTING_OPTIONS,
+                "ai_include_agt": "old_ai_hub",
+                "ai_include_me": "old_ai_dev",
+                "ws_network_mode": "fast",
+                "ws_heartbeat_interval": 15,
+                "ws_max_reconnect_attempts": 10,
+            },
+        )
+
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "main_params"}
+        )
+        assert set(result["data_schema"].schema) == {
+            CONF_EXCLUDE_ITEMS,
+            CONF_EXCLUDE_AGTS,
+        }
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                CONF_EXCLUDE_ITEMS: "dev3",
+                CONF_EXCLUDE_AGTS: "hub3",
+            },
+        )
+        assert result["type"] == FlowResultType.CREATE_ENTRY
+        assert dict(entry.options) == {
+            CONF_EXCLUDE_ITEMS: "dev3",
+            CONF_EXCLUDE_AGTS: "hub3",
+            "remotes": EXISTING_OPTIONS["remotes"],
+        }
