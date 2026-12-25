@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 测试矩阵与 .testing/test_ci_locally.sh 一致：最低支持 HA 2026.8 + 最新版本
+        # 测试矩阵：最低支持 HA 2026.8.0 + 最新版本
         homeassistant-version: [ "2026.8.0", "latest" ]
         include:
           - homeassistant-version: "2026.8.0"
