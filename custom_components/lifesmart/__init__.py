@@ -9,13 +9,15 @@ from collections.abc import Mapping
 from typing import Any
 
 from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH, ConfigEntryState
-from homeassistant.const import Platform
+from homeassistant.const import CONF_REGION, CONF_TYPE, CONF_URL, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.typing import ConfigType
 
 from .core.client_base import ClientCapability
+from .core.config_state import region_from_legacy_url
 from .core.const import (
+    CONF_LIFESMART_USERID,
     CONN_TYPE_LOCAL_WEB,
     DOMAIN,
     HUB_ID_KEY,
@@ -64,10 +66,63 @@ def _get_active_platforms(
     )
 
 
+@callback
+def _migrate_legacy_cloud_entry(
+    hass: HomeAssistant, config_entry: LifeSmartConfigEntry
+) -> None:
+    """在注册更新监听器前幂等迁移历史云端条目的地区与唯一标识。
+
+    兼容三种历史云端条目：
+    - v25.05.01：unique_id 为 appkey，仅有 url 无 region；
+    - v25.07.15：unique_id 为空；
+    - v2026.05.4+：unique_id 为 userid，本函数为无操作。
+
+    在 add_update_listener 之前执行，写入 data / unique_id 不会触发额外重载。
+    若同域其他条目已占用目标 userid，跳过唯一标识迁移并记一条警告，避免撞号覆盖
+    或阻断加载（HA 2026.8.0 config_entries.py:2601-2622）。
+    """
+    data = config_entry.data
+    if data.get(CONF_TYPE, CONN_CLASS_CLOUD_PUSH) != CONN_CLASS_CLOUD_PUSH:
+        return
+
+    updates: dict[str, Any] = {}
+
+    raw_region = data.get(CONF_REGION)
+    has_region = isinstance(raw_region, str) and bool(raw_region.strip())
+    if not has_region and CONF_URL in data:
+        region = region_from_legacy_url(data.get(CONF_URL))
+        if region is None:
+            _LOGGER.warning(
+                "条目 %s 的历史云端地址无法识别为已知区域，已兜底使用 auto。",
+                config_entry.entry_id,
+            )
+            region = "auto"
+        updates["data"] = {**data, CONF_REGION: region}
+
+    raw_userid = data.get(CONF_LIFESMART_USERID)
+    userid = raw_userid.strip() if isinstance(raw_userid, str) else ""
+    if userid and config_entry.unique_id != userid:
+        conflict = any(
+            other.entry_id != config_entry.entry_id and other.unique_id == userid
+            for other in hass.config_entries.async_entries(DOMAIN)
+        )
+        if conflict:
+            _LOGGER.warning(
+                "跳过条目 %s 的唯一标识迁移：同一云端账号已存在其他配置条目。",
+                config_entry.entry_id,
+            )
+        else:
+            updates["unique_id"] = userid
+
+    if updates:
+        hass.config_entries.async_update_entry(config_entry, **updates)
+
+
 async def async_setup_entry(
     hass: HomeAssistant, config_entry: LifeSmartConfigEntry
 ) -> bool:
     """建立 hub，按设备表转发平台。"""
+    _migrate_legacy_cloud_entry(hass, config_entry)
     hub = LifeSmartHub(hass, config_entry)
     await hub.async_setup()
     hub.resolve_devices()

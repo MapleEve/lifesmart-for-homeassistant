@@ -102,21 +102,12 @@ CONF_LIFESMART_SVRURL = "svrurl"
 CONF_LIFESMART_SVRRGNID = "svrrgnid"
 CONF_EXCLUDE_ITEMS = "exclude"
 CONF_EXCLUDE_AGTS = "exclude_agt"
-CONF_AI_INCLUDE_AGTS = "ai_include_agt"
-CONF_AI_INCLUDE_ITEMS = "ai_include_me"
 CONF_LIFESMART_REGION = "region"
 CONF_LIFESMART_AUTHCODE = "auth_code"
 CONF_LIFESMART_LOCAL_SUPPORT = "enable_local"
 CONF_LIFESMART_LOCAL_IP = "local_ip"
 CONF_LIFESMART_LOCAL_PORT = "local_port"
 CONF_LIFESMART_LOCAL_TIMEOUT = "local_timeout"
-
-# WebSocket network optimization configuration items
-CONF_WS_NETWORK_MODE = "ws_network_mode"  # auto, fast, normal, slow
-CONF_WS_HEARTBEAT_INTERVAL = "ws_heartbeat_interval"  # Custom heartbeat interval
-CONF_WS_MAX_RECONNECT_ATTEMPTS = (
-    "ws_max_reconnect_attempts"  # Custom maximum reconnection attempts
-)
 
 
 # ================= IO数据类型常量 (IO Data Type Constants) =================

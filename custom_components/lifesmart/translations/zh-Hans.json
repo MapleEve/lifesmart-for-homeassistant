@@ -85,7 +85,7 @@
     },
     "abort": {
       "already_in_progress": "当前配置流程已经在进行中",
-      "reauth_successful": "重新认证成功，请重新加载集成",
+      "reauth_successful": "重新认证成功",
       "local_web_updated": "此网关已经添加过，已按本次填写更新地址和账号",
       "already_configured": "此设备已经配置过了",
       "reconfigure_successful": "重新配置成功",
@@ -122,9 +122,7 @@
         "description": "配置设备和中枢的排除列表",
         "data": {
           "exclude": "要排除的设备列表 (用逗号分隔)",
-          "exclude_agt": "要排除的中枢列表 (用逗号分隔)",
-          "ai_include_agt": "要在场景中包含的中枢列表 (用逗号分隔)",
-          "ai_include_me": "要在场景中包含的设备列表 (用逗号分隔)"
+          "exclude_agt": "要排除的中枢列表 (用逗号分隔)"
         }
       },
       "auth_params": {
@@ -167,6 +165,7 @@
     },
     "abort": {
       "api_error": "获取数据失败，请检查网关连接和账号",
+      "local_no_auth_params": "本地TCP模式不支持修改认证参数",
       "no_spot": "这台网关下没有超级碗设备",
       "no_remotes": "网关上还没有遥控器，请先在官方 App 中创建"
     }

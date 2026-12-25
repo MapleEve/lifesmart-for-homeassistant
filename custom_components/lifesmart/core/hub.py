@@ -4,7 +4,7 @@
   TCP 或本地 Web），完成认证并在卸载时释放；不认识的类型直接报加载失败。
 - 设备表：setup 时取全量设备并注册网关设备，之后每 10 分钟全量刷新一次。
 - 推送分发：把云端 WebSocket 与本地连接收到的设备状态推送按实体信号分发，
-  按 entry 选项过滤设备与网关、识别 AI 事件；刷新与推送信号都带 entry_id，
+  按 entry 选项过滤设备与网关；刷新与推送信号都带 entry_id，
   多个 entry 并存时互不影响。
 - 可用性：由 device_available 一处计算，设备在表里、设备在线、所属网关在线、通道
   能取数四者都满足才可用。设备表的 stat 为 0 表示设备离线；网关离线只由推送给出，
@@ -60,9 +60,8 @@ from .client.local_tcp_client import gateway_id
 from .client.openapi_client import authorized_server
 from .client_base import LifeSmartClientBase
 from .concurrency_manager import ConcurrencyManager
+from .config_state import resolve_cloud_region
 from .const import (
-    CONF_AI_INCLUDE_AGTS,
-    CONF_AI_INCLUDE_ITEMS,
     CONF_EXCLUDE_AGTS,
     CONF_EXCLUDE_ITEMS,
     CONF_LIFESMART_APPKEY,
@@ -73,9 +72,6 @@ from .const import (
     CONF_LIFESMART_USERID,
     CONF_LIFESMART_USERPASSWORD,
     CONF_LIFESMART_USERTOKEN,
-    CONF_WS_HEARTBEAT_INTERVAL,
-    CONF_WS_MAX_RECONNECT_ATTEMPTS,
-    CONF_WS_NETWORK_MODE,
     CONN_TYPE_LOCAL_WEB,
     LOCAL_WEB_GATEWAY_SUFFIX,
     DEFAULT_LOCAL_WEB_PORT,
@@ -292,12 +288,9 @@ class LifeSmartHub:
         options = config_entry.options
         self._excluded_devices = _parse_id_list(options.get(CONF_EXCLUDE_ITEMS, ""))
         self._excluded_hubs = _parse_id_list(options.get(CONF_EXCLUDE_AGTS, ""))
-        self._ai_include_hubs = _parse_id_list(options.get(CONF_AI_INCLUDE_AGTS, ""))
-        self._ai_include_items = _parse_id_list(options.get(CONF_AI_INCLUDE_ITEMS, ""))
         if self.connection_type == CONN_TYPE_LOCAL_WEB:
             # 用户填的是 App 里的网关标识，本通道的设备表带后缀
             self._excluded_hubs = _with_web_suffix(self._excluded_hubs)
-            self._ai_include_hubs = _with_web_suffix(self._ai_include_hubs)
 
         # 本次加载所用的数据与选项，供 update listener 判断是否需要重载
         self._loaded_data = dict(config_entry.data)
@@ -392,7 +385,7 @@ class LifeSmartHub:
         if self.connection_type == CONN_CLASS_CLOUD_PUSH:
             return LifeSmartOpenAPIClient(
                 self.hass,
-                data.get(CONF_REGION),
+                resolve_cloud_region(data),
                 data.get(CONF_LIFESMART_APPKEY),
                 data.get(CONF_LIFESMART_APPTOKEN),
                 data.get(CONF_LIFESMART_USERTOKEN),
@@ -944,9 +937,8 @@ class LifeSmartHub:
         if self.should_filter_device(device_id, hub_id):
             return
 
-        # 非 IO 事件：AI、上下线、增删等
+        # 非 IO 事件：上下线、增删等
         if sub_device_key == _EVENT_IDX:
-            self._handle_ai_event(data, device_id, hub_id)
             self._handle_device_event(data, device_type, hub_id, device_id)
             return
 
@@ -1037,17 +1029,6 @@ class LifeSmartHub:
             如果应该过滤返回 True
         """
         return device_id in self._excluded_devices or hub_id in self._excluded_hubs
-
-    def _handle_ai_event(self, data: dict, device_id: str, hub_id: str) -> None:
-        """处理 AI 事件。
-
-        Args:
-            data: 事件数据
-            device_id: 设备 ID
-            hub_id: 中枢 ID
-        """
-        if device_id in self._ai_include_items and hub_id in self._ai_include_hubs:
-            _LOGGER.info("触发AI事件: %s", data)
 
     async def async_unload(self) -> None:
         """卸载 Hub，清理所有资源。"""
@@ -1200,9 +1181,8 @@ class LifeSmartStateManager:
         self.max_retries = max_retries
         self._concurrency_manager = concurrency_manager
 
-        # 初始化网络质量检测器
-        network_mode = config_entry.options.get(CONF_WS_NETWORK_MODE, "auto")
-        self._network_detector = NetworkQualityDetector(network_mode)
+        # 使用默认的 normal 级别网络超时、心跳与重连退避参数
+        self._network_detector = NetworkQualityDetector("normal")
 
         # WebSocket连接相关
         self._ws: Optional[aiohttp.ClientWebSocketResponse] = None
@@ -1219,14 +1199,6 @@ class LifeSmartStateManager:
 
         # 网络质量相关状态
         self._current_network_quality = "normal"
-
-        # 获取用户自定义配置
-        self._custom_heartbeat_interval = config_entry.options.get(
-            CONF_WS_HEARTBEAT_INTERVAL
-        )
-        self._custom_max_reconnect_attempts = config_entry.options.get(
-            CONF_WS_MAX_RECONNECT_ATTEMPTS
-        )
 
     def start(self) -> None:
         """启动 WebSocket 连接和令牌刷新管理循环。"""
@@ -1619,17 +1591,13 @@ class LifeSmartStateManager:
         _LOGGER.info("LifeSmart 状态管理器已完全停止。")
 
     def _get_max_reconnect_attempts(self) -> int:
-        """获取最大重连次数（考虑用户自定义配置）。"""
-        if self._custom_max_reconnect_attempts:
-            return self._custom_max_reconnect_attempts
+        """获取最大重连次数。"""
         return self._network_detector.get_max_reconnect_attempts(
             self._current_network_quality
         )
 
     def _get_heartbeat_interval(self) -> int:
-        """获取心跳间隔（考虑用户自定义配置）。"""
-        if self._custom_heartbeat_interval:
-            return self._custom_heartbeat_interval
+        """获取心跳间隔。"""
         return self._network_detector.get_heartbeat_interval(
             self._current_network_quality
         )

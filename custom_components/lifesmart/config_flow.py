@@ -20,10 +20,8 @@ from homeassistant.helpers.selector import SelectSelectorMode
 from .core.client.local_tcp_client import LifeSmartTCPClient, gateway_id
 from .core.client.local_web_client import LifeSmartLocalWebClient
 from .core.client.openapi_client import LifeSmartOpenAPIClient, authorized_server
-from .core.config_state import ConfigFlowStateManager
+from .core.config_state import ConfigFlowStateManager, resolve_cloud_region
 from .core.const import (
-    CONF_AI_INCLUDE_AGTS,
-    CONF_AI_INCLUDE_ITEMS,
     CONF_EXCLUDE_AGTS,
     CONF_EXCLUDE_ITEMS,
     CONF_LIFESMART_APPKEY,
@@ -56,6 +54,15 @@ _LOGGER = get_logger(__name__)
 
 # 能发红外的超级碗型号
 _SPOT_TYPES = frozenset({"MSL_IRCTL", "OD_WE_IRCTL", "SL_SPOT", "SL_P_IR"})
+
+# 已移除的无效果旧选项键；保存通用设置时清理，旧条目加载时静默忽略
+_REMOVED_OPTION_KEYS = (
+    "ai_include_agt",
+    "ai_include_me",
+    "ws_network_mode",
+    "ws_heartbeat_interval",
+    "ws_max_reconnect_attempts",
+)
 
 
 def _auth_error(err: ConfigEntryAuthFailed) -> tuple[str, dict[str, str] | None]:
@@ -115,7 +122,7 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]):
     try:
         client = LifeSmartOpenAPIClient(
             hass,
-            data.get(CONF_REGION),
+            resolve_cloud_region(data),
             data.get(CONF_LIFESMART_APPKEY),
             data.get(CONF_LIFESMART_APPTOKEN),
             data.get(CONF_LIFESMART_USERTOKEN),
@@ -266,6 +273,23 @@ def _connection_schema(values: dict[str, Any], default_port: int) -> vol.Schema:
     )
 
 
+def _local_web_gateways(devices: list[dict[str, Any]]) -> set[str]:
+    """从本地 Web 设备表提取非空网关标识集合。"""
+    return {
+        device[HUB_ID_KEY]
+        for device in devices
+        if isinstance(device, dict) and device.get(HUB_ID_KEY)
+    }
+
+
+def _is_same_local_web_gateway(
+    entry: config_entries.ConfigEntry, gateways: set[str]
+) -> bool:
+    """原条目记录了网关且新结果非空时必须有交集；取不到时不误拒。"""
+    old = set(entry.data.get(CONF_LOCAL_WEB_GATEWAYS, []))
+    return not (old and gateways and not old & gateways)
+
+
 @callback
 def _async_update_and_reload(
     hass: HomeAssistant,
@@ -278,16 +302,17 @@ def _async_update_and_reload(
 
     retitle 时，仍是默认值的标题随新数据更新，用户改过的不动。
 
-    条目已加载且数据有变化时由更新监听器重载。未加载时没有监听器；数据没有变化时
-    监听器不触发，但推送可能因凭据失效暂停。这两种情况在这里重载。
-    监听器在更新时就开始重载并改变条目状态，所以先记下更新前的状态。
+    条目已加载、带更新监听器且数据有变化时由更新监听器重载；未加载、没有监听器或
+    数据没有变化时监听器不会触发重载（但推送可能因凭据失效暂停），在这里调度一次
+    重载。监听器在更新时就开始重载并改变条目状态，所以先记下更新前的状态。
     """
     was_loaded = entry.state is config_entries.ConfigEntryState.LOADED
+    has_listener = bool(entry.update_listeners)
     changes: dict[str, Any] = {"data": data}
     if retitle and entry.title == _default_title(entry.data):
         changes["title"] = _default_title(data)
     changed = hass.config_entries.async_update_entry(entry, **changes)
-    if not (changed and was_loaded):
+    if not (changed and was_loaded and has_listener):
         hass.config_entries.async_schedule_reload(entry.entry_id)
 
 
@@ -311,16 +336,30 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     async def _async_finish_flow(self, validation_result: dict[str, Any]) -> FlowResult:
         """统一处理配置流程的最后一步，区分首次设置、重新认证和重新配置。"""
         if self._reconfigure_entry:
-            return self._async_finish_cloud_reconfigure(validation_result["data"])
+            return self._async_finish_cloud_update(
+                self._reconfigure_entry,
+                validation_result["data"],
+                reason="reconfigure_successful",
+                retitle=True,
+            )
 
         # 检查是否处于重新认证流程
         if self._reauth_entry:
             _LOGGER.info("Re-authentication successful, updating config entry...")
             data = safe_get(validation_result, "data", default={})
-            self.hass.config_entries.async_update_entry(self._reauth_entry, data=data)
-            # 更新后需要重新加载集成以使新凭据生效
-            await self.hass.config_entries.async_reload(self._reauth_entry.entry_id)
-            # 中止流程，并向用户显示成功消息
+            if (
+                self._reauth_entry.data.get(
+                    CONF_TYPE, config_entries.CONN_CLASS_CLOUD_PUSH
+                )
+                == config_entries.CONN_CLASS_CLOUD_PUSH
+            ):
+                return self._async_finish_cloud_update(
+                    self._reauth_entry,
+                    data,
+                    reason="reauth_successful",
+                    retitle=False,
+                )
+            _async_update_and_reload(self.hass, self._reauth_entry, data)
             return self.async_abort(reason="reauth_successful")
 
         # 检查此用户是否已配置
@@ -335,30 +374,45 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             title=validation_result["title"], data=validation_result["data"]
         )
 
-    @callback
-    def _async_finish_cloud_reconfigure(self, data: dict[str, Any]) -> FlowResult:
-        """验证通过的云端新配置：同一账号才保存；条目唯一标识不改写。
+    def _is_same_cloud_account(
+        self, entry: config_entries.ConfigEntry, data: dict[str, Any]
+    ) -> bool:
+        """判断验证通过的云端新配置是否属于原条目的账号。
 
         账号按条目里的用户 ID 判断，不看唯一标识（历史上有 appkey、空、userid 三种）。
         填写值或登录返回的用户 ID 与原值相同即为同一账号；条目没有用户 ID 时判断
         不了，放行。
         """
-        old = self._reconfigure_entry.data.get(CONF_LIFESMART_USERID)
+        old = entry.data.get(CONF_LIFESMART_USERID)
         typed = self._state.config_data.get(CONF_LIFESMART_USERID)
-        if old and old not in (typed, data.get(CONF_LIFESMART_USERID)):
+        return not old or old in (typed, data.get(CONF_LIFESMART_USERID))
+
+    @callback
+    def _async_finish_cloud_update(
+        self,
+        entry: config_entries.ConfigEntry,
+        data: dict[str, Any],
+        *,
+        reason: str,
+        retitle: bool,
+    ) -> FlowResult:
+        """验证通过的云端新配置：同一账号才保存；条目唯一标识不改写，且只重载一次。"""
+        if not self._is_same_cloud_account(entry, data):
             return self.async_abort(reason="wrong_account")
-        _async_update_and_reload(
-            self.hass, self._reconfigure_entry, data, retitle=True
-        )
-        return self.async_abort(reason="reconfigure_successful")
+        _async_update_and_reload(self.hass, entry, data, retitle=retitle)
+        return self.async_abort(reason=reason)
 
     def _cloud_input(self) -> dict[str, Any]:
         """交给 validate_input 的数据。
 
-        它会就地写入登录结果；重新配置时给副本，保留用户填写的账号供比较。
+        它会就地写入登录结果；重新认证与重新配置时给副本，保留用户填写的账号供比较。
         """
         data = self._state.config_data
-        return dict(data) if self._reconfigure_entry else data
+        return (
+            dict(data)
+            if (self._reauth_entry or self._reconfigure_entry)
+            else data
+        )
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
@@ -373,10 +427,15 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         self._state = ConfigFlowStateManager.create_reauth_state(entry)
         return await self.async_step_cloud()
 
-    def _registered_gateways(self) -> set[str]:
-        """重新配置前本条目连接的 8888 网关；取不到时为空。"""
-        entry = self._reconfigure_entry
-        if entry.state is config_entries.ConfigEntryState.LOADED:
+    def _registered_gateways(
+        self, entry: config_entries.ConfigEntry
+    ) -> set[str]:
+        """更新前本条目连接的 8888 网关；取不到时为空。"""
+        if (
+            entry.state is config_entries.ConfigEntryState.LOADED
+            and hasattr(entry, "runtime_data")
+            and entry.runtime_data is not None
+        ):
             agts = [d.get(HUB_ID_KEY) for d in entry.runtime_data.get_devices()]
         else:
             registry = dr.async_get(self.hass)
@@ -389,6 +448,13 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 if identifier[0] == DOMAIN
             ]
         return {gateway_id(agt) for agt in agts if agt}
+
+    def _is_same_local_gateway(
+        self, entry: config_entries.ConfigEntry, gateways: set[str]
+    ) -> bool:
+        """新旧两边的 8888 网关标识都取得到且没有交集时才认定换了网关。"""
+        old = self._registered_gateways(entry)
+        return not (old and gateways and not old & gateways)
 
     async def async_step_reconfigure_local(
         self, user_input: dict[str, Any] | None = None
@@ -408,8 +474,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             except ConfigEntryNotReady as err:
                 errors["base"] = str(err)
             else:
-                old = self._registered_gateways()
-                if old and gateways and not old & gateways:
+                if not self._is_same_local_gateway(entry, gateways):
                     return self.async_abort(reason="wrong_gateway")
                 _async_update_and_reload(self.hass, entry, data, retitle=True)
                 return self.async_abort(reason="reconfigure_successful")
@@ -434,9 +499,8 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             if error is None and not devices:
                 error = "local_web_no_devices"
             if error is None:
-                gateways = {device[HUB_ID_KEY] for device in devices}
-                old = set(entry.data.get(CONF_LOCAL_WEB_GATEWAYS, []))
-                if old and not old & gateways:
+                gateways = _local_web_gateways(devices)
+                if not _is_same_local_web_gateway(entry, gateways):
                     return self.async_abort(reason="wrong_gateway")
                 data[CONF_LOCAL_WEB_GATEWAYS] = sorted(gateways)
                 _async_update_and_reload(self.hass, entry, data, retitle=True)
@@ -488,14 +552,16 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         errors = {}
         entry = self._reauth_entry
         if user_input is not None:
-            if entry:
-                user_input = {**entry.data, **user_input}
+            merged = {**entry.data, **user_input} if entry else user_input
             try:
-                await validate_local_input(self.hass, user_input)
                 if entry:
-                    return await self._async_finish_flow({"data": user_input})
+                    gateways = await _check_local_login(merged)
+                    if not self._is_same_local_gateway(entry, gateways):
+                        return self.async_abort(reason="wrong_gateway")
+                    return await self._async_finish_flow({"data": merged})
+                await validate_local_input(self.hass, merged)
                 data = {
-                    **user_input,
+                    **merged,
                     CONF_TYPE: config_entries.CONN_CLASS_LOCAL_PUSH,
                 }
                 return self.async_create_entry(title=_default_title(data), data=data)
@@ -511,14 +577,18 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             vol.Required(CONF_HOST, default=""): str,
             vol.Required(CONF_PORT, default=DEFAULT_LOCAL_PORT): int,
         }
-        username = entry.data.get(CONF_USERNAME, "admin") if entry else "admin"
+        values = user_input or (entry.data if entry else {})
+        username = values.get(CONF_USERNAME, "admin")
+        password_key = (
+            vol.Required(CONF_PASSWORD)
+            if entry
+            else vol.Required(CONF_PASSWORD, default="admin")
+        )
         local_schema = vol.Schema(
             {
                 **({} if entry else address),
                 vol.Required(CONF_USERNAME, default=username): str,
-                vol.Required(CONF_PASSWORD, default="admin"): selector.TextSelector(
-                    selector.TextSelectorConfig(type="password")
-                ),
+                password_key: _password_selector(),
             }
         )
         return self.async_show_form(
@@ -614,11 +684,15 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> FlowResult:
         """本地 Web 重新登录：只填用户名和密码，地址沿用条目。"""
         errors = {}
-        data = self._reauth_entry.data
+        entry = self._reauth_entry
+        data = entry.data
         if user_input is not None:
             data = {**data, **user_input}
-            _, error = await _validate_local_web(self.hass, data)
+            devices, error = await _validate_local_web(self.hass, data)
             if error is None:
+                gateways = _local_web_gateways(devices)
+                if not _is_same_local_web_gateway(entry, gateways):
+                    return self.async_abort(reason="wrong_gateway")
                 return await self._async_finish_flow({"data": data})
             errors["base"] = error
 
@@ -896,6 +970,8 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
         """处理通用设置。"""
         if user_input is not None:
             self.options_data.update(user_input)
+            for key in _REMOVED_OPTION_KEYS:
+                self.options_data.pop(key, None)
             return self.async_create_entry(title="", data=self.options_data)
 
         schema = vol.Schema(
@@ -907,14 +983,6 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
                 vol.Optional(
                     CONF_EXCLUDE_AGTS,
                     default=self.options_data.get(CONF_EXCLUDE_AGTS, ""),
-                ): str,
-                vol.Optional(
-                    CONF_AI_INCLUDE_AGTS,
-                    default=self.options_data.get(CONF_AI_INCLUDE_AGTS, ""),
-                ): str,
-                vol.Optional(
-                    CONF_AI_INCLUDE_ITEMS,
-                    default=self.options_data.get(CONF_AI_INCLUDE_ITEMS, ""),
                 ): str,
             }
         )
@@ -1055,7 +1123,7 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
             config_data = self.config_entry.data
             client = LifeSmartOpenAPIClient(
                 self.hass,
-                config_data.get(CONF_REGION),
+                resolve_cloud_region(config_data),
                 config_data.get(CONF_LIFESMART_APPKEY),
                 config_data.get(CONF_LIFESMART_APPTOKEN),
                 config_data.get(CONF_LIFESMART_USERTOKEN),
@@ -1111,7 +1179,7 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
             config_data = self.config_entry.data
             client = LifeSmartOpenAPIClient(
                 self.hass,
-                config_data.get(CONF_REGION),
+                resolve_cloud_region(config_data),
                 config_data.get(CONF_LIFESMART_APPKEY),
                 config_data.get(CONF_LIFESMART_APPTOKEN),
                 config_data.get(CONF_LIFESMART_USERTOKEN),
@@ -1173,7 +1241,7 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
             config_data = self.config_entry.data
             client = LifeSmartOpenAPIClient(
                 self.hass,
-                config_data.get(CONF_REGION),
+                resolve_cloud_region(config_data),
                 config_data.get(CONF_LIFESMART_APPKEY),
                 config_data.get(CONF_LIFESMART_APPTOKEN),
                 config_data.get(CONF_LIFESMART_USERTOKEN),

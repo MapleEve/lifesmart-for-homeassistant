@@ -86,7 +86,7 @@
     },
     "abort": {
       "already_in_progress": "A configuration flow is already in progress.",
-      "reauth_successful": "Re-authentication was successful. Please reload the integration.",
+      "reauth_successful": "Re-authentication was successful.",
       "local_web_updated": "This gateway was already added. Its address and account have been updated.",
       "already_configured": "This device is already configured.",
       "reconfigure_successful": "Reconfiguration was successful.",
@@ -123,9 +123,7 @@
         "description": "Configure the exclusion lists for devices and hubs.",
         "data": {
           "exclude": "Devices to exclude (comma separated)",
-          "exclude_agt": "Hubs to exclude (comma separated)",
-          "ai_include_agt": "Hubs to include in scenes (comma separated)",
-          "ai_include_me": "Devices to include in scenes (comma separated)"
+          "exclude_agt": "Hubs to exclude (comma separated)"
         }
       },
       "auth_params": {
@@ -168,6 +166,7 @@
     },
     "abort": {
       "api_error": "Could not fetch data; check the gateway connection and account",
+      "local_no_auth_params": "Local TCP mode does not support changing authentication parameters.",
       "no_spot": "This gateway has no SPOT device",
       "no_remotes": "The gateway has no remotes yet; create one in the official app first"
     }

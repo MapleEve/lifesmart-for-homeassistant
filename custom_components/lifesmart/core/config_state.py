@@ -14,8 +14,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Any, Dict, Optional
+from urllib.parse import urlsplit
 
 import voluptuous as vol
 
@@ -29,9 +31,55 @@ from .const import (
 )
 from .log_redaction import get_logger
 
-from homeassistant.const import CONF_REGION
+from homeassistant.const import CONF_REGION, CONF_URL
 
 _LOGGER = get_logger(__name__)
+
+# v25.05.01 url 子域允许换算出的已知区域（不含 auto）
+_LEGACY_URL_REGIONS = frozenset(LIFESMART_REGION_OPTIONS) - {"auto"}
+
+
+def region_from_legacy_url(url: Any) -> str | None:
+    """把 v25.05.01 云端条目的 url（域名或完整 URL）换算为合法区域代码。
+
+    支持：
+    - 已知区域子域 api.<rgn>.ilifesmart.com（cn0/cn1/cn2/us/eur/jp/apz）
+    - 默认无子域地址 api.ilifesmart.com -> "auto"
+    可带协议（https/http/wss）、端口、路径与首尾空白，大小写不敏感；
+    无法识别或格式非法时返回 None，不抛异常。
+    """
+    if not isinstance(url, str):
+        return None
+    raw = url.strip()
+    if not raw:
+        return None
+    candidate = raw if "://" in raw else f"https://{raw.lstrip('/')}"
+    try:
+        host = urlsplit(candidate).hostname
+    except ValueError:
+        return None
+    if not host:
+        return None
+    host = host.rstrip(".")
+    if host == "api.ilifesmart.com":
+        return "auto"
+    if host.startswith("api.") and host.endswith(".ilifesmart.com"):
+        region = host.removeprefix("api.").removesuffix(".ilifesmart.com")
+        if region in _LEGACY_URL_REGIONS:
+            return region
+    return None
+
+
+def resolve_cloud_region(
+    data: Mapping[str, Any], default: str | None = None
+) -> str | None:
+    """读取云端条目的区域代码；v25.05.01 老条目仅含 url 时换算地区，未知地址兜底 auto。"""
+    region = data.get(CONF_REGION)
+    if isinstance(region, str) and region.strip():
+        return region.strip()
+    if CONF_URL in data:
+        return region_from_legacy_url(data.get(CONF_URL)) or "auto"
+    return default
 
 
 @dataclass
@@ -156,7 +204,9 @@ class ConfigFlowState:
                     CONF_LIFESMART_USERID: self.config_data.get(
                         CONF_LIFESMART_USERID, ""
                     ),
-                    CONF_REGION: self.config_data.get(CONF_REGION, "cn2"),
+                    CONF_REGION: resolve_cloud_region(
+                        self.config_data, default="cn2"
+                    ),
                     CONF_LIFESMART_AUTH_METHOD: self.config_data.get(
                         CONF_LIFESMART_AUTH_METHOD, "token"
                     ),
