@@ -282,7 +282,8 @@ _SIMPLE_IO_SPECS: dict[str, tuple[str, dict[str, Any]]] = {
             "state_class": "measurement",
         },
     ),
-    # §1.3 p5: 甲醛浓度 (R, 实际值=原始值/1000, 单位 ug/m3)
+    # §1.3 p5: 甲醛浓度 (R, 实际值=原始值/1000)；与主规格基线 §2.6.5 p38
+    # （安全区间 [0,0.086]mg/m³ 即 [0,86]μg/m³）一致，除以 1000 后单位为 mg/m³
     "CH2O": (
         "sensor",
         {
@@ -291,7 +292,7 @@ _SIMPLE_IO_SPECS: dict[str, tuple[str, dict[str, Any]]] = {
             "data_type": "formaldehyde_concentration",
             "processor_type": "val_div_1000",
             "device_class": "volatile_organic_compounds",
-            "unit_of_measurement": _CONCENTRATION_UNIT,
+            "unit_of_measurement": "mg/m³",
             "state_class": "measurement",
         },
     ),

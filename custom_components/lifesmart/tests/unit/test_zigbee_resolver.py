@@ -680,11 +680,15 @@ def test_zigbee_numeric_processors_match_pdf_formulas() -> None:
     assert process_io_data({"processor_type": "val_div_10"}, {"val": 65506}) == -3.0
     assert process_io_data({"processor_type": "val_div_10"}, {"val": 31}) == 3.1
 
-    # CH2O (§1.3 p5): 实际值 = val / 1000
-    assert (
-        process_io_data({"processor_type": "val_div_1000"}, {"val": 86})
-        == pytest.approx(0.086)
+    # CH2O (§1.3 p5 + 主规格 §2.6.5 p38): 实际值 = val / 1000，单位为 mg/m³
+    ch2o_spec = build_zigbee_device_spec(
+        _zg_device("ZG#CH2O_SENSOR", {"CH2O1": {"val": 86}})
     )
+    assert ch2o_spec is not None
+    ch2o_cfg = ch2o_spec["platforms"]["sensor"]["CH2O1"]
+    assert ch2o_cfg["processor_type"] == "val_div_1000"
+    assert ch2o_cfg["unit_of_measurement"] == "mg/m³"
+    assert process_io_data(ch2o_cfg, {"val": 86}) == pytest.approx(0.086)
 
     # EE / EP (§1.3 p5): 1024913643 -> 0.03685085
     assert process_io_data(
