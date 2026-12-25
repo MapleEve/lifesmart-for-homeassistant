@@ -797,7 +797,7 @@ class TestLifeSmartStateManager:
                 )
 
         with patch(
-            "custom_components.lifesmart.core.hub.async_get_clientsession",
+            "custom_components.lifesmart.core.client.cloud_ws.async_get_clientsession",
             return_value=CertSession(),
         ):
             with pytest.raises(aiohttp.ClientConnectorCertificateError):
@@ -895,7 +895,10 @@ class TestLifeSmartStateManager:
         async def record_sleep(delay):
             delays.append(delay)
 
-        with patch("custom_components.lifesmart.core.hub.asyncio.sleep", record_sleep):
+        with patch(
+            "custom_components.lifesmart.core.client.cloud_ws.asyncio.sleep",
+            record_sleep,
+        ):
             # 第一次重试
             await manager._schedule_retry()
             assert manager._retry_count == 1
@@ -947,7 +950,8 @@ class TestLifeSmartStateManager:
                 raise asyncio.CancelledError
 
         with patch(
-            "custom_components.lifesmart.core.hub.asyncio.sleep", sleep_then_cancel
+            "custom_components.lifesmart.core.client.cloud_ws.asyncio.sleep",
+            sleep_then_cancel,
         ):
             await manager._token_refresh_handler()
 
@@ -1079,7 +1083,10 @@ class TestLifeSmartStateManager:
                 "async_create_background_task",
                 side_effect=create_background_task,
             ),
-            patch("custom_components.lifesmart.core.hub.asyncio.sleep", record_sleep),
+            patch(
+                "custom_components.lifesmart.core.client.cloud_ws.asyncio.sleep",
+                record_sleep,
+            ),
         ):
             await manager._connection_handler()
 
@@ -1144,7 +1151,10 @@ class TestLifeSmartStateManager:
                 "async_create_background_task",
                 side_effect=create_background_task,
             ),
-            patch("custom_components.lifesmart.core.hub.asyncio.sleep", record_sleep),
+            patch(
+                "custom_components.lifesmart.core.client.cloud_ws.asyncio.sleep",
+                record_sleep,
+            ),
         ):
             await manager._connection_handler()
 
@@ -1397,7 +1407,7 @@ class TestLifeSmartStateManager:
                 return object()
 
         with patch(
-            "custom_components.lifesmart.core.hub.async_get_clientsession",
+            "custom_components.lifesmart.core.client.cloud_ws.async_get_clientsession",
             return_value=_FakeSession(),
         ):
             await manager._create_websocket()
@@ -1984,7 +1994,10 @@ class TestPushRecovery:
 
         manager._create_websocket = AsyncMock(side_effect=[*failed, recovered])
         with (
-            patch("custom_components.lifesmart.core.hub.asyncio.sleep", record_sleep),
+            patch(
+                "custom_components.lifesmart.core.client.cloud_ws.asyncio.sleep",
+                record_sleep,
+            ),
             patch.object(manager.config_entry, "async_start_reauth") as reauth,
         ):
             await manager._connection_handler()
@@ -2038,7 +2051,10 @@ class TestPushRecovery:
         async def record_sleep(delay):
             delays.append(delay)
 
-        with patch("custom_components.lifesmart.core.hub.asyncio.sleep", record_sleep):
+        with patch(
+            "custom_components.lifesmart.core.client.cloud_ws.asyncio.sleep",
+            record_sleep,
+        ):
             await manager._refresh_after_reconnect()
 
         assert manager.refresh_callback.await_count == 3
@@ -2108,7 +2124,7 @@ class TestPushRecovery:
 
         with (
             patch(
-                "custom_components.lifesmart.core.hub.asyncio.sleep",
+                "custom_components.lifesmart.core.client.cloud_ws.asyncio.sleep",
                 stop_on_second_sleep,
             ),
             patch.object(manager.config_entry, "async_start_reauth") as reauth,
@@ -2133,7 +2149,10 @@ class TestPushRecovery:
 
         manager.client.async_refresh_token = refresh
         manager._token_expiry_time = 1
-        with patch("custom_components.lifesmart.core.hub.asyncio.sleep", AsyncMock()):
+        with patch(
+            "custom_components.lifesmart.core.client.cloud_ws.asyncio.sleep",
+            AsyncMock(),
+        ):
             await manager._token_refresh_handler()
 
         assert entry.data[CONF_LIFESMART_USERTOKEN] == "by_user"

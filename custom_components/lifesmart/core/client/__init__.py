@@ -10,6 +10,7 @@ LifeSmart Client Layer - 数据获取层
 """
 
 from ..client_base import LifeSmartClientBase
+from .cloud_ws import LifeSmartStateManager
 from .local_tcp_client import LifeSmartTCPClient
 from .local_web_client import LifeSmartLocalWebClient
 from .openapi_client import LifeSmartOpenAPIClient
@@ -18,5 +19,6 @@ __all__ = [
     "LifeSmartClientBase",
     "LifeSmartLocalWebClient",
     "LifeSmartOpenAPIClient",
+    "LifeSmartStateManager",
     "LifeSmartTCPClient",
 ]

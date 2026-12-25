@@ -15,6 +15,9 @@ API错误处理的核心模块：
 
 from typing import Tuple, Optional, TYPE_CHECKING
 
+from .exceptions import LifeSmartAuthError, LifeSmartCredentialError
+from .validation import parse_api_code
+
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
@@ -235,3 +238,12 @@ def _get_known_error_messages(error_code: int) -> Tuple[str, str]:
     }
 
     return known_error_messages[error_code]
+
+
+def is_credential_error(err: Exception) -> bool:
+    """服务端明确表示凭据失效时为 True：10005、10006，或登录时密码错误。"""
+    return isinstance(err, LifeSmartCredentialError) or (
+        isinstance(err, LifeSmartAuthError)
+        and ERROR_CODE_MAPPING.get(parse_api_code(err.code), (None, None))[1]
+        == "user_authorization"
+    )
