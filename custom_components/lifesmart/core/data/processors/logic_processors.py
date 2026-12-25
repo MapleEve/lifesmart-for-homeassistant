@@ -714,6 +714,64 @@ class CoverDirectionProcessor(DirectProcessor):
         return "cover_direction"
 
 
+# ================= ZigBee 专用处理器 =================
+
+# ZigBeeAPI PDF §1.3 (p7): WW 16 位色温 0（最暖）~ 65535（最冷），对应 HA 2700K ~ 6500K
+_ZIGBEE_WW_MIN_KELVIN = 2700
+_ZIGBEE_WW_MAX_KELVIN = 6500
+_ZIGBEE_WW_MAX_RAW = 0xFFFF
+
+# ZigBeeAPI PDF §2.5.5 (p40): ALM0FA0 当 Byte(AA)==0xFF 时代表告警/失败的 BB 码
+_ZIGBEE_ALM0FA0_ALARM_CODES = frozenset({0xF7, 0xF8, 0xF9, 0xFA, 0xFB, 0xFC})
+
+
+class ColorTemp16BitProcessor(DirectProcessor):
+    """ZigBee WW 16 位色温处理器（ZigBeeAPI PDF §1.3 p7）。
+
+    val 有效范围为 0~65535：值越小越暖（2700K），值越大越冷（6500K）。
+    非整数、bool 或超出 16 位无符号范围时返回 None。
+    """
+
+    def process_value(self, raw_value: Any, type_value: int = 0) -> int | None:
+        """将 16 位色温原始值换算为开尔文色温 [2700, 6500]。"""
+        if raw_value is None or isinstance(raw_value, bool):
+            return None
+        val = _coerce_optional_int(raw_value)
+        if val is None or not 0 <= val <= _ZIGBEE_WW_MAX_RAW:
+            return None
+        span = _ZIGBEE_WW_MAX_KELVIN - _ZIGBEE_WW_MIN_KELVIN
+        return round(_ZIGBEE_WW_MIN_KELVIN + val * span / _ZIGBEE_WW_MAX_RAW)
+
+    def get_processor_type(self) -> str:
+        return "color_temp_16bit"
+
+
+class ZigBeeALM0FA0Processor(DirectProcessor):
+    """FUKI IO 门锁 ALM0FA0 告警判定处理器（ZigBeeAPI PDF §2.5.5 p39-40）。
+
+    val 占 4 字节 0xXXYYAABB：
+    - Byte(AA) 为 0~9 时表示正常 Master/User 操作；
+    - Byte(AA) 为 0xFF 时 Byte(BB) 为辅助/告警码，其中 0xF7~0xFC 为告警或操作失败。
+    """
+
+    def process_value(self, raw_value: Any, type_value: int = 0) -> bool | None:
+        """仅当 AA==0xFF 且 BB 属于告警/失败码（0xF7~0xFC）时返回 True。"""
+        if raw_value is None or isinstance(raw_value, bool):
+            return None
+        val = _coerce_optional_int(raw_value)
+        if val is None:
+            return None
+        if val == 0:
+            return False
+        word = val & 0xFFFFFFFF
+        aa = (word >> 8) & 0xFF
+        bb = word & 0xFF
+        return aa == 0xFF and bb in _ZIGBEE_ALM0FA0_ALARM_CODES
+
+    def get_processor_type(self) -> str:
+        return "zigbee_alm0fa0"
+
+
 # ================= O(1)处理器注册表 =================
 
 
@@ -754,6 +812,9 @@ class ProcessorRegistry:
             CoverPositionProcessor(),
             DooyaCoverPositionProcessor(),
             CoverDirectionProcessor(),
+            # ZigBee 专用处理器
+            ColorTemp16BitProcessor(),
+            ZigBeeALM0FA0Processor(),
         ]
 
         for processor in processors:

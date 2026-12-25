@@ -13,6 +13,12 @@ from .static_device_resolver import (
     ResolutionStatus,
     StaticDeviceResolver,
 )
+from .zigbee_resolver import (
+    build_zigbee_device_spec,
+    is_zigbee_devtype,
+    parse_zigbee_devtype,
+    parse_zigbee_io_key,
+)
 
 
 _global_device_resolver: Optional[StaticDeviceResolver] = None
@@ -62,6 +68,10 @@ __all__ = [
     "ResolutionResult",
     "ResolutionStatus",
     "StaticDeviceResolver",
+    "build_zigbee_device_spec",
     "get_device_resolver",
     "build_test_static_resolver_from_raw_data",
+    "is_zigbee_devtype",
+    "parse_zigbee_devtype",
+    "parse_zigbee_io_key",
 ]
