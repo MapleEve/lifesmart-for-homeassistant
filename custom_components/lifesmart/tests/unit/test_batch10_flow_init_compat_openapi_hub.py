@@ -488,7 +488,10 @@ async def test_state_manager_connection_handler_error_matrix_and_stop_tasks(
         RuntimeError("unknown"),
     ]
     with (
-        patch("custom_components.lifesmart.core.hub.asyncio.sleep", no_sleep),
+        patch(
+            "custom_components.lifesmart.core.client.cloud_ws.asyncio.sleep",
+            no_sleep,
+        ),
         patch.object(cloud_entry, "async_start_reauth") as reauth,
     ):
         for error in errors:
@@ -510,7 +513,7 @@ async def test_state_manager_connection_handler_error_matrix_and_stop_tasks(
         manager, LifeSmartStateManager
     )
     with patch(
-        "custom_components.lifesmart.core.hub.async_get_clientsession",
+        "custom_components.lifesmart.core.client.cloud_ws.async_get_clientsession",
         lambda _hass: CertSession(),
     ):
         with pytest.raises(aiohttp.ClientConnectorCertificateError):
@@ -554,15 +557,24 @@ async def test_state_manager_token_handler_no_expiry_valid_and_generic_error(
         if len(sleeps) >= 2:
             raise asyncio.CancelledError
 
-    with patch("custom_components.lifesmart.core.hub.asyncio.sleep", cancel_after_two):
+    with patch(
+        "custom_components.lifesmart.core.client.cloud_ws.asyncio.sleep",
+        cancel_after_two,
+    ):
         await manager._token_refresh_handler()
     assert sleeps[:2] == [60, 3600]
 
     manager._token_expiry_time = 9999999999
     sleeps.clear()
     with (
-        patch("custom_components.lifesmart.core.hub.asyncio.sleep", cancel_after_two),
-        patch("custom_components.lifesmart.core.hub.time.time", lambda: 1000),
+        patch(
+            "custom_components.lifesmart.core.client.cloud_ws.asyncio.sleep",
+            cancel_after_two,
+        ),
+        patch(
+            "custom_components.lifesmart.core.client.cloud_ws.time.time",
+            lambda: 1000,
+        ),
     ):
         await manager._token_refresh_handler()
     client.async_refresh_token.assert_not_called()
@@ -577,7 +589,13 @@ async def test_state_manager_token_handler_no_expiry_valid_and_generic_error(
             manager._should_stop = True
 
     with (
-        patch("custom_components.lifesmart.core.hub.asyncio.sleep", stop_after_second),
-        patch("custom_components.lifesmart.core.hub.time.time", lambda: 900),
+        patch(
+            "custom_components.lifesmart.core.client.cloud_ws.asyncio.sleep",
+            stop_after_second,
+        ),
+        patch(
+            "custom_components.lifesmart.core.client.cloud_ws.time.time",
+            lambda: 900,
+        ),
     ):
         await manager._token_refresh_handler()

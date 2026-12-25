@@ -320,9 +320,11 @@ async def test_state_manager_message_consumer_process_text_and_retry(monkeypatch
     async def fake_sleep(delay):
         sleeps.append(delay)
 
-    monkeypatch.setattr("custom_components.lifesmart.core.hub.asyncio.sleep", fake_sleep)
     monkeypatch.setattr(
-        "custom_components.lifesmart.core.hub.calculate_reconnect_delay",
+        "custom_components.lifesmart.core.client.cloud_ws.asyncio.sleep", fake_sleep
+    )
+    monkeypatch.setattr(
+        "custom_components.lifesmart.core.client.cloud_ws.calculate_reconnect_delay",
         lambda retry, base: 0.25 + retry,
     )
     await manager._schedule_retry()
@@ -366,7 +368,7 @@ async def test_state_manager_create_websocket_uses_fake_session(monkeypatch, has
             return ws
 
     monkeypatch.setattr(
-        "custom_components.lifesmart.core.hub.async_get_clientsession",
+        "custom_components.lifesmart.core.client.cloud_ws.async_get_clientsession",
         lambda hass_arg: FakeSession(),
     )
     assert await manager._create_websocket() is ws
@@ -623,8 +625,14 @@ async def test_state_manager_start_token_handler_and_connection_error_branches(
             raise asyncio.CancelledError
 
     with (
-        patch("custom_components.lifesmart.core.hub.asyncio.sleep", cancel_after_loop),
-        patch("custom_components.lifesmart.core.hub.time.time", lambda: 900),
+        patch(
+            "custom_components.lifesmart.core.client.cloud_ws.asyncio.sleep",
+            cancel_after_loop,
+        ),
+        patch(
+            "custom_components.lifesmart.core.client.cloud_ws.time.time",
+            lambda: 900,
+        ),
     ):
         await manager._token_refresh_handler()
     client.async_refresh_token.assert_awaited_once()
@@ -636,8 +644,14 @@ async def test_state_manager_start_token_handler_and_connection_error_branches(
     manager._token_expiry_time = 1_000
     sleep_calls.clear()
     with (
-        patch("custom_components.lifesmart.core.hub.asyncio.sleep", cancel_after_loop),
-        patch("custom_components.lifesmart.core.hub.time.time", lambda: 900),
+        patch(
+            "custom_components.lifesmart.core.client.cloud_ws.asyncio.sleep",
+            cancel_after_loop,
+        ),
+        patch(
+            "custom_components.lifesmart.core.client.cloud_ws.time.time",
+            lambda: 900,
+        ),
     ):
         await manager._token_refresh_handler()
     client.async_refresh_token.assert_awaited_once()
@@ -692,7 +706,8 @@ async def test_state_manager_misc_error_edges(monkeypatch, hass, cloud_entry, ca
 
     manager._retry_count = 99
     with patch(
-        "custom_components.lifesmart.core.hub.asyncio.sleep", new_callable=AsyncMock
+        "custom_components.lifesmart.core.client.cloud_ws.asyncio.sleep",
+        new_callable=AsyncMock,
     ) as mock_sleep:
         await manager._schedule_retry()
     assert manager._retry_count == 100
