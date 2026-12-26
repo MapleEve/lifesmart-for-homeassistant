@@ -1,6 +1,9 @@
 {
   "domain": "lifesmart",
   "name": "LifeSmart IoT Integration",
+  "categories": [
+    "hubs_protocols.smart_home_hubs"
+  ],
   "codeowners": [
     "@MapleEve"
   ],
