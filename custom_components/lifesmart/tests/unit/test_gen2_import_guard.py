@@ -313,7 +313,7 @@ def test_spec_data_import_check_rejects_absolute_specs_and_outside_relative_impo
     """The static check must reject an absolute path into specs/, not only
     imports that resolve outside the specs subtree."""
     violations = _spec_data_import_violations(
-        source, f"{SPECS_PACKAGE}.section_2_1_1", "<probe>"
+        source, f"{SPECS_PACKAGE}.outlets", "<probe>"
     )
 
     assert violations == [f"<probe>:1: {reported_module}"]
@@ -353,7 +353,7 @@ def test_device_specs_loads_as_pure_python_data_without_homeassistant(
 
     specs_package = sys.modules[f"{pure_config_package}.specs"]
     assert Path(specs_package.__file__).parent == SPECS_ROOT
-    assert set(specs_package.SECTION_DEVICES) <= set(module.DEVICE_SPECS_DATA)
+    assert set(specs_package.CATEGORY_DEVICES) <= set(module.DEVICE_SPECS_DATA)
 
     assert module.TOTAL_DEVICES == 126
     assert "VIRTUAL_TEST" not in module.DEVICE_SPECS_DATA

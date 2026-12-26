@@ -45,9 +45,9 @@ p76（P7、P9 选项说明）、附录 3.5.1（p86-88）。
 - 〔基线〕p75 P6 可写：只改 (val>>6)&0x7 的 3 位，其它位保留，type 为 0xFF；由配置类
   select 下发；
 - 〔基线〕p57、p60 的阀门状态为 type 0x80 阀门关、0x81 阀门开；
-  section_2_14_4 的阀门 IO 与 SL_NATURE（section_2_14_1 的 _valve_io）一样按
+  panels.DEVICES["SL_FCU"] 的阀门 IO 与 SL_NATURE（panels.DEVICES["SL_NATURE"]）一样按
   type 最低位取开关；
-- sensor.P4（section_2_14_4）声明 state_class 为 measurement，进入长期统计；
+- sensor.P4（panels.DEVICES["SL_FCU"]）声明 state_class 为 measurement，进入长期统计；
   sensor.P4 走 val_div_10（p75：有 v 取 v，缺 v 时 val 除以 10，val 大于 0x7FFF 按有符号
   16 位取负，无效数据为 unknown）；climate 的当前温度走 climate.py 的
   _read_temperature；两者对同一份 P4 数据一致：val 0xFFE7 时同为 -2.5，缺 type 时
@@ -91,10 +91,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from custom_components.lifesmart.core.config.specs import (
-    section_2_14_1,
-    section_2_14_4,
-)
+from custom_components.lifesmart.core.config.specs import panels
 from custom_components.lifesmart.core.const import (
     CMD_TYPE_SET_RAW_ON,
     DOMAIN,
@@ -744,7 +741,7 @@ class TestDeviceLevel:
         """G4 sensor P4（当前温度）：key P4、处理器 val_div_10、device_class
         temperature、单位 °C、state_class measurement；初始：工厂 v 为 23.5 → 23.5。
 
-        〔基线〕p75 P4 的 v 为温度值；设备类、单位与状态类（section_2_14_4，
+        〔基线〕p75 P4 的 v 为温度值；设备类、单位与状态类（panels.DEVICES["SL_FCU"]，
         进入长期统计）〔配置〕。
         """
         entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "P4")
@@ -1451,10 +1448,10 @@ class TestValveBinarySensors:
         〔基线〕p57、p60 阀门状态 type 0x80 阀门关、0x81 阀门开；p72 的 SL_NATURE 与 p74、
         p75 的 SL_FCU 对阀门状态没有写 type 规则，按 type 最低位取开关为〔配置〕。
         """
-        fcu_io = section_2_14_4.DEVICES["SL_FCU"]["platforms"]["binary_sensor"][
+        fcu_io = panels.DEVICES["SL_FCU"]["platforms"]["binary_sensor"][
             "io_configs"
         ]
-        nature_io = section_2_14_1.DEVICES["SL_NATURE"]["climate_mode"][
+        nature_io = panels.DEVICES["SL_NATURE"]["climate_mode"][
             "binary_sensor"
         ]
 
@@ -1527,14 +1524,14 @@ class TestClimateConfig:
     与风速、预设功能位；select 只改这 3 位。"""
 
     def test_c1_p6_spec_declares_raw_on_command_and_gating(self):
-        """C1 section_2_14_4 的 climate 平台 P6：data_type config_bitmask、处理器
+        """C1 panels.DEVICES["SL_FCU"] 的 climate 平台 P6：data_type config_bitmask、处理器
         direct_value、set_config 命令的 type 为 0xFF（CMD_TYPE_SET_RAW_ON）；
         climate_config.cfg_mode_gating 读 P6 的位 6 起 3 位，登记 0 至 5 共 6 项（没有 6）。
 
         〔基线〕p75 P6 下发 type 保持原样或为 0xFF，val 为需要设置的值，(val>>6)&0x7
         指示设备类型 0 至 5；规格声明〔配置〕。
         """
-        spec = section_2_14_4.DEVICES["SL_FCU"]
+        spec = panels.DEVICES["SL_FCU"]
         p6 = spec["platforms"]["climate"]["io_configs"]["P6"]
         gating = spec["climate_config"]["cfg_mode_gating"]
 

@@ -2,14 +2,14 @@
 LifeSmart 设备规格汇总入口
 由 @MapleEve 初始创建和维护
 
-已拆出的规格章节来自 specs/，其余是尚未拆出的余量；本模块把两者按规格章节顺序
-合成为 _RAW_DEVICE_DATA，并导出生产与测试使用的全部规格名字。规格是纯 Python
-数据，不依赖 Home Assistant。
+已归类整理的规格来自 specs/ 的 10 个设备品类模块，其余是未见官方 IO 表的余量；
+本模块把两者合成为 _RAW_DEVICE_DATA，并导出生产与测试使用的全部规格名字。
+规格是纯 Python 数据，不依赖 Home Assistant。
 """
 
 from typing import Dict, Any
 
-from .specs import SECTION_DEVICES
+from .specs import CATEGORY_DEVICES
 from .specs.command_types import (
     CMD_TYPE_OFF,
     CMD_TYPE_ON,
@@ -448,9 +448,9 @@ VIRTUAL_TEST_DEVICE_SPEC: Dict[str, Any] = {
     },
 }
 
-# 原始规格：已拆章节在前、余量在后（都按规格章节顺序），末尾是测试条目。
+# 原始规格：品类模块在前、余量在后，末尾是测试条目。
 _RAW_DEVICE_DATA = {
-    **SECTION_DEVICES,
+    **CATEGORY_DEVICES,
     **_UNSPLIT_DEVICES,
     "VIRTUAL_TEST": VIRTUAL_TEST_DEVICE_SPEC,
 }

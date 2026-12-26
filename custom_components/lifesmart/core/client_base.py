@@ -28,14 +28,11 @@ from .client_capabilities import COMMAND_SENT, ClientCapability, _SentUnconfirme
 from .client_device_commands import DeviceCommandMixin
 from .client_optional_capabilities import OptionalCapabilitiesMixin
 from .const import DOMAIN, HTTP_TIMEOUT
-from .log_redaction import get_logger
 from .platform.platform_detection import (
     get_device_effective_type,
     is_cover,
 )
 from .resolver import get_device_resolver
-
-_LOGGER = get_logger(__name__)
 
 __all__ = [
     "COMMAND_SENT",

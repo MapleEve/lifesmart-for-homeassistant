@@ -24,7 +24,7 @@ p74（2.14.2 与 2.14.3 说明、P5 取值）、附录 3.5.1（p86-88）。
 
 模式与映射：
 - 〔基线〕p72 P5 的 val&0xFF 为 1 是开关面板、2 是 PoE 面板、3 或 6 是温控面板，p74
-  写明不存在 P5 属性时缺省是开关面板；section_2_14_1 的两个 condition 按此选
+  写明不存在 P5 属性时缺省是开关面板；panels.DEVICES["SL_NATURE"] 的两个 condition 按此选
   switch_mode 与 climate_mode，default_when_missing 声明 switch_mode 在缺 P5 时缺省；静态解析器
   static_device_resolver.py:332-359 按位与掩码比较，高字节不影响，:303-310 只在 P5 键
   不存在时取缺省模式（P5 为空字典或 PoE 的 2 都不缺省）；
@@ -86,7 +86,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from custom_components.lifesmart.core.config.specs import section_2_14_1
+from custom_components.lifesmart.core.config.specs import panels
 from custom_components.lifesmart.core.const import (
     CMD_TYPE_SET_RAW_ON,
     DOMAIN,
@@ -770,7 +770,7 @@ class TestDynamicModeResolver:
         （0x0201、0x0103、0x0106）不影响。
 
         〔基线〕p72 P5 val&0xFF 为 3 或 6 是温控面板，p74 val&0xFF 为 1 是开关面板；
-        section_2_14_1 的 condition与静态解析器的位与比较。
+        panels.DEVICES["SL_NATURE"] 的 condition 与静态解析器的位与比较。
         """
         device = create_nature_panel_climate_p5_3()
         device["data"]["P5"] = {"val": p5_val}
@@ -806,7 +806,7 @@ class TestDynamicModeResolver:
         P5；缺省标记只在 switch_mode 上，climate_mode 没有。
 
         〔基线〕p74「若不存在 P5 属性，则缺省认为是超能开关面板」；缺省标记
-        section_2_14_1 的 default_when_missing 与静态解析器 static_device_resolver.py:303-310。
+        panels.DEVICES["SL_NATURE"] 的 default_when_missing 与静态解析器 static_device_resolver.py:303-310。
         """
         device = create_nature_panel_switch_p5_1()
         device["data"] = {"P1": copy.deepcopy(POWER_ON)}
@@ -1730,14 +1730,14 @@ class TestClimateConfig:
     与风速、预设功能位；select 只改这 3 位。"""
 
     def test_c1_p6_spec_declares_raw_on_command_and_gating(self):
-        """C1 section_2_14_1 的 climate_mode.climate.P6：data_type config_bitmask、
+        """C1 panels.DEVICES["SL_NATURE"] 的 climate_mode.climate.P6：data_type config_bitmask、
         处理器 direct_value、set_config 命令的 type 为 0xFF（CMD_TYPE_SET_RAW_ON）；
         climate_config.cfg_mode_gating 读 P6 的位 6 起 3 位，登记 0 至 6 共 7 项。
 
         〔基线〕p72 P6 下发 type 保持原样或为 0xFF，val 为需要设置的值，(val>>6)&0x7
         指示设备类型；规格声明〔配置〕。
         """
-        spec = section_2_14_1.DEVICES["SL_NATURE"]
+        spec = panels.DEVICES["SL_NATURE"]
         p6 = spec["climate_mode"]["climate"]["P6"]
         gating = spec["climate_config"]["cfg_mode_gating"]
 

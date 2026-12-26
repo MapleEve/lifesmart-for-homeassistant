@@ -1,9 +1,9 @@
-"""规格章节模块的配置自检。
+"""设备品类规格模块的配置自检。
 
-只遍历 ``core/config/specs`` 中 ``SECTIONS`` 列出的已拆章节；尚未拆出的余量
-不在自检范围内，各章节批迁入时随之进入。
+只遍历 ``core/config/specs`` 中 ``CATEGORIES`` 列出的 10 个设备品类模块；尚未归类
+的余量不在自检范围内，各型号迁入品类模块时随之进入。
 
-每项检查写成一个只对传入数据断言的函数：正例对已拆章节的全部条目参数化到
+每项检查写成一个只对传入数据断言的函数：正例对品类模块的全部条目参数化到
 (型号, 根级或 Vn, 平台, IO)，反例用 ``copy.deepcopy`` 造坏一份数据，断言检查
 函数报错，防止检查本身写成恒真。
 """
@@ -14,6 +14,7 @@ import copy
 import re
 import types
 from collections.abc import Callable, Collection, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -43,6 +44,9 @@ from custom_components.lifesmart.core.config.extended_static_config_preprocessor
     ExtendedStaticConfigPreprocessor,
 )
 from custom_components.lifesmart.core.config.specs import command_types
+from custom_components.lifesmart.core.config.static_config_validator import (
+    StaticConfigValidator,
+)
 from custom_components.lifesmart.core.data.processors import get_processor_registry
 from custom_components.lifesmart.core.resolver import (
     DeviceConfig,
@@ -150,7 +154,8 @@ _DYNAMIC_MODE_META_KEYS = frozenset({"condition", "default_when_missing"})
 _REQUIRED_ROOT_KEYS = frozenset({"name", "category", "platforms"})
 _VERSION_ITEM_KEYS = frozenset({"name", "platforms"})
 _VERSION_KEY = re.compile(r"V\d+")
-_SECTION_MODULE = re.compile(r"section_(\d+(?:_\d+){1,2})")
+_SPECS_DIR = Path(specs.__file__).resolve().parent
+_NON_CATEGORY_SPEC_FILES = frozenset({"command_types", "setting_fields"})
 
 # 灯 IO 上的状态处理器字段（core/data/processors/io_processors.py:331、:348、
 # :357、:371 按这些字段到处理器注册表取处理器）。
@@ -191,9 +196,9 @@ _SINGLE_IO_DESCRIPTION_BUILDERS: dict[str, Callable[[str, Mapping[str, Any]], An
     "event": build_event_description,
 }
 
-SECTION_DEVICES: Mapping[str, Spec] = specs.SECTION_DEVICES
+CATEGORY_DEVICES: Mapping[str, Spec] = specs.CATEGORY_DEVICES
 VERSIONED_DEVTYPES = [
-    devtype for devtype, spec in SECTION_DEVICES.items() if "version_modes" in spec
+    devtype for devtype, spec in CATEGORY_DEVICES.items() if "version_modes" in spec
 ]
 
 
@@ -244,40 +249,57 @@ def _scoped_platforms(spec: Spec) -> list[tuple[str, dict[str, Any]]]:
 # ============================================================================
 
 
-def _section_number(module: types.ModuleType) -> tuple[int, ...]:
-    match = _SECTION_MODULE.fullmatch(module.__name__.rpartition(".")[2])
-    assert match, f"{module.__name__} 不是 section_<x>_<y>[_<z>] 命名"
-    return tuple(int(part) for part in match.group(1).split("_"))
+def _public_category_module_names(specs_dir: Path) -> set[str]:
+    """specs/ 目录下所有公开品类 .py 文件名（排除下划线模块与公共工具模块）。"""
+    return {
+        path.stem
+        for path in specs_dir.glob("*.py")
+        if not path.stem.startswith("_")
+        and path.stem not in _NON_CATEGORY_SPEC_FILES
+    }
 
 
-def check_section_order(sections: Sequence[types.ModuleType]) -> None:
-    """1. 模块按节号（int 元组）严格升序，docstring 第一行以点分节号加空格开头。"""
-    numbers = [_section_number(module) for module in sections]
-    assert all(
-        earlier < later for earlier, later in zip(numbers, numbers[1:])
-    ), f"章节模块未按节号升序：{numbers}"
-    for module, number in zip(sections, numbers):
-        dotted = ".".join(str(part) for part in number)
-        first_line = module.__doc__.splitlines()[0]
-        assert first_line.startswith(
-            f"{dotted} "
-        ), f"{module.__name__} docstring 第一行应以「{dotted} 」开头：{first_line!r}"
+def check_category_registry(
+    categories: Sequence[types.ModuleType],
+    specs_dir: Path = _SPECS_DIR,
+) -> None:
+    """1. specs/ 下每个公开品类 .py 文件均已唯一登记在 CATEGORIES，且导出非空 DEVICES。"""
+    expected_names = _public_category_module_names(specs_dir)
+    assert expected_names, f"{specs_dir} 未发现任何公开品类模块"
+    registered_names: list[str] = []
+    for module in categories:
+        short_name = module.__name__.rpartition(".")[2]
+        assert short_name not in registered_names, f"品类模块重复登记：{short_name}"
+        registered_names.append(short_name)
+        devices = getattr(module, "DEVICES", None)
+        assert (
+            isinstance(devices, Mapping) and devices
+        ), f"{module.__name__} 必须导出非空 DEVICES 映射"
+    registered_set = set(registered_names)
+    unregistered = sorted(expected_names - registered_set)
+    assert not unregistered, (
+        f"specs/ 存在未登记到 CATEGORIES 的品类模块：{unregistered}"
+    )
+    unknown = sorted(registered_set - expected_names)
+    assert not unknown, (
+        f"CATEGORIES 包含不在 specs/ 公开品类清单中的模块：{unknown}"
+    )
 
 
-def check_sections_disjoint(
-    section_devices: Sequence[Mapping[str, Spec]],
+def check_categories_disjoint(
+    category_devices: Sequence[Mapping[str, Spec]],
     unsplit_devices: Mapping[str, Spec],
     merged_devices: Mapping[str, Spec],
 ) -> None:
-    """2. 各节 DEVICES 两两不相交、与余量不相交，合并结果长度等于各节之和。"""
+    """2. 各品类 DEVICES 两两不相交、与余量不相交，合并结果长度等于各品类之和。"""
     seen: set[str] = set()
-    for devices in section_devices:
+    for devices in category_devices:
         repeated = seen & set(devices)
-        assert not repeated, f"型号在多个章节中出现：{sorted(repeated)}"
+        assert not repeated, f"型号在多个品类模块中出现：{sorted(repeated)}"
         in_unsplit = set(devices) & set(unsplit_devices)
-        assert not in_unsplit, f"型号同时在章节与余量中：{sorted(in_unsplit)}"
+        assert not in_unsplit, f"型号同时在品类模块与余量中：{sorted(in_unsplit)}"
         seen |= set(devices)
-    assert len(merged_devices) == sum(len(devices) for devices in section_devices)
+    assert len(merged_devices) == sum(len(devices) for devices in category_devices)
 
 
 def _check_dynamic_mode(mode_name: str, mode: Any) -> None:
@@ -820,13 +842,13 @@ def check_command_type_copies(copies: Mapping[str, Any]) -> None:
 
 PLATFORM_CASES = [
     pytest.param(platform_config, id=f"{devtype}-{scope}-{platform}")
-    for devtype, spec in SECTION_DEVICES.items()
+    for devtype, spec in CATEGORY_DEVICES.items()
     for scope, platforms in _scoped_platforms(spec)
     for platform, platform_config in platforms.items()
 ]
 IO_CASES = [
     pytest.param(platform, io_config, id=f"{devtype}-{scope}-{platform}-{io_key}")
-    for devtype, spec in SECTION_DEVICES.items()
+    for devtype, spec in CATEGORY_DEVICES.items()
     for scope, platforms in _scoped_platforms(spec)
     for platform, platform_config in platforms.items()
     for io_key, io_config in platform_config["io_configs"].items()
@@ -839,16 +861,16 @@ COMMAND_TYPE_COPIES = {
 
 
 def _io(devtype: str, platform: str, io_key: str) -> Spec:
-    """取一份已拆章节中的 IO 副本，供反例改坏。"""
+    """取一份品类模块中的 IO 副本，供反例改坏。"""
     return copy.deepcopy(
-        SECTION_DEVICES[devtype]["platforms"][platform]["io_configs"][io_key]
+        CATEGORY_DEVICES[devtype]["platforms"][platform]["io_configs"][io_key]
     )
 
 
 def _version_io(devtype: str, version: str, platform: str, io_key: str) -> Spec:
     """取一份版本项中的 IO 副本，供反例改坏。"""
     return copy.deepcopy(
-        SECTION_DEVICES[devtype]["version_modes"][version]["platforms"][platform][
+        CATEGORY_DEVICES[devtype]["version_modes"][version]["platforms"][platform][
             "io_configs"
         ][io_key]
     )
@@ -886,7 +908,7 @@ def _corrupt_io(
 
 
 def _spec(devtype: str) -> Spec:
-    return copy.deepcopy(SECTION_DEVICES[devtype])
+    return copy.deepcopy(CATEGORY_DEVICES[devtype])
 
 
 def _resolver_for(devtype: str, spec: Spec) -> StaticDeviceResolver:
@@ -897,64 +919,93 @@ def _resolver_for(devtype: str, spec: Spec) -> StaticDeviceResolver:
 
 
 # ============================================================================
-# === 1. 章节顺序 ===
+# === 1. 品类模块完整性与防漏注册守卫 ===
 # ============================================================================
 
 
-def test_sections_are_in_section_number_order() -> None:
-    check_section_order(specs.SECTIONS)
+def _fake_category_module(name: str, devices: Any = None) -> types.ModuleType:
+    module = types.ModuleType(f"specs.{name}")
+    if devices is not None:
+        module.DEVICES = devices
+    return module
 
 
-def test_section_order_compares_numbers_as_int_tuples() -> None:
-    sections = [
-        types.ModuleType("specs.section_2_2", "2.2 开关系列"),
-        types.ModuleType("specs.section_2_2_1", "2.2.1 甲"),
-        types.ModuleType("specs.section_2_2_2", "2.2.2 乙"),
-        types.ModuleType("specs.section_2_2_10", "2.2.10 丙"),
-    ]
-    check_section_order(sections)
+def test_categories_registry_is_complete() -> None:
+    check_category_registry(specs.CATEGORIES)
+    assert len(specs.CATEGORIES) == 10
+
+
+def test_category_registry_check_rejects_unregistered_file(tmp_path: Path) -> None:
+    (tmp_path / "outlets.py").write_text("", encoding="utf-8")
+    (tmp_path / "forgotten.py").write_text("", encoding="utf-8")
+    (tmp_path / "_builders.py").write_text("", encoding="utf-8")
+    (tmp_path / "command_types.py").write_text("", encoding="utf-8")
+
+    with pytest.raises(AssertionError, match="未登记"):
+        check_category_registry(
+            [_fake_category_module("outlets", {"SL_OL": {}})],
+            specs_dir=tmp_path,
+        )
+
+
+def test_category_registry_check_rejects_duplicate_registration(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "outlets.py").write_text("", encoding="utf-8")
+    outlets_mod = _fake_category_module("outlets", {"SL_OL": {}})
+
+    with pytest.raises(AssertionError, match="重复登记"):
+        check_category_registry([outlets_mod, outlets_mod], specs_dir=tmp_path)
 
 
 @pytest.mark.parametrize(
-    "sections",
+    "bad_devices",
     [
-        pytest.param(
-            [
-                types.ModuleType("specs.section_2_2_10", "2.2.10 丙"),
-                types.ModuleType("specs.section_2_2_2", "2.2.2 乙"),
-            ],
-            id="two-digit-number-before-one-digit",
-        ),
-        pytest.param(
-            [types.ModuleType("specs.section_2_1_1", "2.1.2 计量插座系列")],
-            id="docstring-number-mismatch",
-        ),
-        pytest.param(
-            [types.ModuleType("specs.outlets", "2.1.1 传统插座系列")],
-            id="module-name-without-section-number",
-        ),
+        pytest.param(None, id="missing-devices-attr"),
+        pytest.param({}, id="empty-devices-dict"),
     ],
 )
-def test_section_order_check_rejects(sections: list[types.ModuleType]) -> None:
-    with pytest.raises(AssertionError):
-        check_section_order(sections)
+def test_category_registry_check_rejects_missing_or_empty_devices(
+    tmp_path: Path, bad_devices: Any
+) -> None:
+    (tmp_path / "outlets.py").write_text("", encoding="utf-8")
+
+    with pytest.raises(AssertionError, match="非空 DEVICES"):
+        check_category_registry(
+            [_fake_category_module("outlets", bad_devices)],
+            specs_dir=tmp_path,
+        )
+
+
+def test_category_registry_check_rejects_unknown_module(tmp_path: Path) -> None:
+    (tmp_path / "outlets.py").write_text("", encoding="utf-8")
+
+    with pytest.raises(AssertionError, match="不在 specs/"):
+        check_category_registry(
+            [
+                _fake_category_module("outlets", {"SL_OL": {}}),
+                _fake_category_module("ghost", {"SL_GHOST": {}}),
+            ],
+            specs_dir=tmp_path,
+        )
 
 
 # ============================================================================
-# === 2. 章节不相交 ===
+# === 2. 品类不相交与总数匹配 ===
 # ============================================================================
 
 
-def test_sections_are_disjoint() -> None:
-    check_sections_disjoint(
-        [section.DEVICES for section in specs.SECTIONS],
+def test_categories_are_disjoint() -> None:
+    check_categories_disjoint(
+        [category.DEVICES for category in specs.CATEGORIES],
         device_specs._UNSPLIT_DEVICES,
-        specs.SECTION_DEVICES,
+        specs.CATEGORY_DEVICES,
     )
+    assert len(specs.CATEGORY_DEVICES) == 118
 
 
 @pytest.mark.parametrize(
-    ("section_devices", "unsplit_devices", "merged_devices"),
+    ("category_devices", "unsplit_devices", "merged_devices"),
     [
         pytest.param(
             [{"SL_OL": {}}, {"SL_OL": {}}], {}, {"SL_OL": {}}, id="same-devtype-in-two"
@@ -965,13 +1016,13 @@ def test_sections_are_disjoint() -> None:
         pytest.param([{"SL_OL": {}}], {}, {}, id="merged-length-mismatch"),
     ],
 )
-def test_sections_disjoint_check_rejects(
-    section_devices: list[dict[str, Spec]],
+def test_categories_disjoint_check_rejects(
+    category_devices: list[dict[str, Spec]],
     unsplit_devices: dict[str, Spec],
     merged_devices: dict[str, Spec],
 ) -> None:
     with pytest.raises(AssertionError):
-        check_sections_disjoint(section_devices, unsplit_devices, merged_devices)
+        check_categories_disjoint(category_devices, unsplit_devices, merged_devices)
 
 
 # ============================================================================
@@ -979,9 +1030,9 @@ def test_sections_disjoint_check_rejects(
 # ============================================================================
 
 
-@pytest.mark.parametrize("devtype", list(SECTION_DEVICES))
+@pytest.mark.parametrize("devtype", list(CATEGORY_DEVICES))
 def test_root_keys(devtype: str) -> None:
-    check_root(SECTION_DEVICES[devtype])
+    check_root(CATEGORY_DEVICES[devtype])
 
 
 def _drop_version_required(spec: Spec) -> None:
@@ -1549,7 +1600,7 @@ def test_entity_attributes_allow_non_numeric_sensor_without_unit() -> None:
 
 @pytest.mark.parametrize("devtype", VERSIONED_DEVTYPES)
 def test_version_modes(devtype: str) -> None:
-    check_version_modes(SECTION_DEVICES[devtype])
+    check_version_modes(CATEGORY_DEVICES[devtype])
 
 
 def _empty_version_modes(spec: Spec) -> None:
@@ -1596,7 +1647,7 @@ def test_version_modes_check_rejects(corrupt: Callable[[Spec], None]) -> None:
 
 @pytest.mark.parametrize("devtype", VERSIONED_DEVTYPES)
 def test_version_items_only_hold_differences(devtype: str) -> None:
-    check_no_copied_io(SECTION_DEVICES[devtype])
+    check_no_copied_io(CATEGORY_DEVICES[devtype])
 
 
 def test_copied_io_check_allows_differing_version_io() -> None:
@@ -1664,7 +1715,7 @@ def test_copied_io_check_rejects(corrupt: Callable[[Spec], None]) -> None:
 
 @pytest.mark.parametrize("devtype", VERSIONED_DEVTYPES)
 def test_version_resolution(devtype: str) -> None:
-    check_version_resolution(get_device_resolver(), devtype, SECTION_DEVICES[devtype])
+    check_version_resolution(get_device_resolver(), devtype, CATEGORY_DEVICES[devtype])
 
 
 def test_version_resolution_check_rejects_required_version() -> None:
@@ -1674,7 +1725,7 @@ def test_version_resolution_check_rejects_required_version() -> None:
 
     assert not resolver.resolve_device_config({"devtype": "SL_SW_IF3"}).success
     with pytest.raises(AssertionError):
-        check_version_resolution(resolver, "SL_SW_IF3", SECTION_DEVICES["SL_SW_IF3"])
+        check_version_resolution(resolver, "SL_SW_IF3", CATEGORY_DEVICES["SL_SW_IF3"])
 
 
 def test_version_resolution_check_rejects_unexpected_platforms() -> None:
@@ -1687,7 +1738,7 @@ def test_version_resolution_check_rejects_unexpected_platforms() -> None:
     resolver = _resolver_for("SL_SW_IF3", spec)
 
     with pytest.raises(AssertionError):
-        check_version_resolution(resolver, "SL_SW_IF3", SECTION_DEVICES["SL_SW_IF3"])
+        check_version_resolution(resolver, "SL_SW_IF3", CATEGORY_DEVICES["SL_SW_IF3"])
 
 
 # ============================================================================
@@ -1710,3 +1761,38 @@ def test_command_type_copies_match_const() -> None:
 def test_command_type_copy_check_rejects(copies: dict[str, Any]) -> None:
     with pytest.raises(AssertionError):
         check_command_type_copies(copies)
+
+
+# ============================================================================
+# === 12. StaticConfigValidator 全量门禁 ===
+# ============================================================================
+
+
+def test_production_static_configs_pass_static_config_validator() -> None:
+    """全量生产规格经预处理后必须通过 StaticConfigValidator 校验。
+
+    生产启动路径 _build_static_resolver() 跳过重复全量校验，由本门禁在 CI 中
+    保障全部生产型号的静态配置结构完整无误。
+    """
+    static_configs = ExtendedStaticConfigPreprocessor(
+        copy.deepcopy(device_specs.DEVICE_SPECS_DATA)
+    ).generate_static_configs()
+
+    result = StaticConfigValidator().validate_all_configs(static_configs)
+
+    assert result.valid is True, f"StaticConfigValidator failed: {result.errors}"
+    assert result.errors == []
+    assert result.total_devices == device_specs.TOTAL_DEVICES
+
+
+def test_static_config_validator_rejects_corrupted_static_config() -> None:
+    """反例：损坏必需字段后 StaticConfigValidator 必须返回 valid=False。"""
+    static_configs = ExtendedStaticConfigPreprocessor(
+        {"SL_OL": _spec("SL_OL")}
+    ).generate_static_configs()
+    del static_configs["SL_OL"]["platforms"]
+
+    result = StaticConfigValidator().validate_all_configs(static_configs)
+
+    assert result.valid is False
+    assert result.errors
