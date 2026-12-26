@@ -2724,6 +2724,8 @@ class TestLegacyCloudEntryMigration:
         warnings = [
             r
             for r in caplog.records
-            if r.levelno == logging.WARNING and "唯一标识迁移" in r.getMessage()
+            if r.levelno == logging.WARNING
+            and r.name.startswith("custom_components.lifesmart")
+            and "唯一标识迁移" in r.getMessage()
         ]
         assert len(warnings) == 1

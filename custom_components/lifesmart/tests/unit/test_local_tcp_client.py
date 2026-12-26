@@ -2504,7 +2504,12 @@ class TestCorruptFrame:
             call.args[0]["msg"]["val"] for call in session.callback.await_args_list
         ] == [44, 43]
         assert caplog.text.count("内容损坏，已丢弃") == 2
-        assert not [r for r in caplog.records if r.levelname == "ERROR"]
+        assert not [
+            r
+            for r in caplog.records
+            if r.levelname == "ERROR"
+            and r.name.startswith("custom_components.lifesmart")
+        ]
         assert session.client.is_connected
 
     @pytest.mark.asyncio

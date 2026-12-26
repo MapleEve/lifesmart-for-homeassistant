@@ -1,4 +1,4 @@
-"""Batch1 validator/platform/runtime consumer contract alignment guards."""
+"""Validator, platform, and runtime consumer contract alignment guards."""
 
 from __future__ import annotations
 

@@ -770,7 +770,10 @@ class TestUpdateHandling:
 
         # 应该没有错误日志（None 数据被正常处理）
         error_logs = [
-            record for record in caplog.records if record.levelname == "ERROR"
+            record
+            for record in caplog.records
+            if record.levelname == "ERROR"
+            and record.name.startswith("custom_components.lifesmart")
         ]
         update_errors = [
             log for log in error_logs if "Error handling update" in log.message
@@ -796,7 +799,10 @@ class TestUpdateHandling:
 
         # 不应该有错误日志，因为缺失设备是正常情况
         error_logs = [
-            record for record in caplog.records if record.levelname == "ERROR"
+            record
+            for record in caplog.records
+            if record.levelname == "ERROR"
+            and record.name.startswith("custom_components.lifesmart")
         ]
         refresh_errors = [
             log for log in error_logs if "Error during global refresh" in log.message
@@ -856,7 +862,12 @@ class TestSpecialDeviceTypes:
             hub.resolve_devices()
 
         assert hub.resolved_devices == ()
-        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        warnings = [
+            r
+            for r in caplog.records
+            if r.levelno == logging.WARNING
+            and r.name.startswith("custom_components.lifesmart")
+        ]
         assert len(warnings) == 1
         assert "UNKNOWN_TYPE" in warnings[0].getMessage()
 

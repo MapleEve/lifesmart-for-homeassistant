@@ -1,4 +1,4 @@
-"""Batch3 high-yield platform/runtime behavior tests without real network/HA live."""
+"""Core platform runtime behavior tests without live HA or network."""
 
 from functools import partial
 from types import SimpleNamespace

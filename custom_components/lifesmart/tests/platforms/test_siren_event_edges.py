@@ -1,4 +1,4 @@
-"""Batch13 edge coverage for siren/event platforms."""
+"""Edge coverage for siren and event platforms."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call, patch

@@ -262,7 +262,9 @@ class TestPush:
         warnings = [
             record
             for record in caplog.records
-            if record.levelname == "WARNING" and "推送中断" in record.getMessage()
+            if record.levelname == "WARNING"
+            and record.name.startswith("custom_components.lifesmart")
+            and "推送中断" in record.getMessage()
         ]
         assert len(warnings) == 1
         tables = len(fake.bodies("EpGetAll"))

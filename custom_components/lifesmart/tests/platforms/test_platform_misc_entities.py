@@ -1,4 +1,4 @@
-"""Batch12 remaining platform modules coverage.
+"""Remaining platform entity setup, state parsing, and command coverage.
 
 These tests exercise setup, command dispatch, entity state parsing, update handlers,
 and event determination without a live Home Assistant instance or LifeSmart network.

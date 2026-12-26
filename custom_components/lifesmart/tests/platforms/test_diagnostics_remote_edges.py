@@ -1,4 +1,4 @@
-"""Batch14 coverage for diagnostics, remote, and fan modules.
+"""Edge coverage for diagnostics, remote, and fan modules.
 
 The tests exercise real entity/control behavior while mocking only Home Assistant,
 HTTP/client, resolver, and dispatcher boundaries. No live network is used.

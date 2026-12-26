@@ -1,4 +1,4 @@
-"""PURE UNIT/SYNTHETIC Batch6 platform runtime branch coverage without real HA live/network."""
+"""PURE UNIT/SYNTHETIC platform runtime branch coverage without live HA or network."""
 
 import copy
 from types import SimpleNamespace

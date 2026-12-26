@@ -1,4 +1,4 @@
-"""Batch2 real-behavior coverage for static config validator helpers."""
+"""Real-behavior coverage for static config validator helpers."""
 
 from __future__ import annotations
 

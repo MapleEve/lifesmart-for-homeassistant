@@ -1,4 +1,4 @@
-"""Batch8 coverage for data processor/resolver leftover real behavior paths."""
+"""Edge-path coverage for data processors and resolver helpers."""
 
 import math
 

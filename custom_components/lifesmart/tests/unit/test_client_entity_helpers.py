@@ -1,4 +1,4 @@
-"""Batch7 high-yield client/protocol/helper/entity behavior tests.
+"""Client, protocol, helper, and entity behavior tests.
 
 These tests exercise real branch behavior while keeping all network and Home
 Assistant boundaries mocked at the edge.

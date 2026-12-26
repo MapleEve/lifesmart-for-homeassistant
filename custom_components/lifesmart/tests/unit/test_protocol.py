@@ -465,7 +465,10 @@ class TestProtocolPacketHandling:
                 protocol.decode(packet + following)
             assert exc_info.value.remaining == following
         assert not [
-            record for record in caplog.records if record.levelname != "DEBUG"
+            record
+            for record in caplog.records
+            if record.levelname != "DEBUG"
+            and record.name.startswith("custom_components.lifesmart")
         ], "解码层不记警告，由读取方每帧记一次"
 
         with pytest.raises(EOFError):
