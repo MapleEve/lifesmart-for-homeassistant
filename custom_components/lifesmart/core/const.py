@@ -210,6 +210,10 @@ TCP_CONNECT_TIMEOUT = 5  # TCP连接超时(秒)
 TCP_READ_TIMEOUT = 10  # TCP读取超时(秒)
 TCP_DEFAULT_TIMEOUT = 10  # TCP默认超时(秒)
 
+# 条目的连接类型：与 HA 旧常量 CONN_CLASS_* 同值，已写进存量条目，不得改
+CONN_TYPE_CLOUD_PUSH = "cloud_push"
+CONN_TYPE_LOCAL_PUSH = "local_push"
+
 # 本地 Web 通道（《智慧中心本地 web 服务接口》PDF p4、p60）
 CONN_TYPE_LOCAL_WEB = "local_web"  # 条目的连接类型
 # 本地 Web 条目数据里记录的网关标识列表，用来认出同一批网关

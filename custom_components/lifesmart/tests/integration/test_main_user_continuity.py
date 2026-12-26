@@ -599,6 +599,25 @@ async def test_missing_main_cp_air_modes_equal_known_differences(
             "auto",
             id="sl_cp_vl_climate",
         ),
+        # 规格 PDF p50-52：EVTLO 的 type%2==1 为打开
+        pytest.param(
+            "cloud SL_LK_LS",
+            "binary_sensor",
+            "EVTLO",
+            "EVTLO",
+            {"type": 0x81, "val": 0x1001},
+            "on",
+            id="cloud_sl_lk_ls_evtlo",
+        ),
+        pytest.param(
+            "8888 SL_LK_YL_V1",
+            "binary_sensor",
+            "EVTLO",
+            "EVTLO",
+            {"type": 0x81, "val": 0x1001},
+            "on",
+            id="8888_sl_lk_yl_v1_evtlo",
+        ),
     ],
 )
 async def test_registered_main_entity_survives_and_receives_push(

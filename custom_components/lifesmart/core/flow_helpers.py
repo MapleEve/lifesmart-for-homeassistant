@@ -40,6 +40,8 @@ from .const import (
     CONF_LIFESMART_USERPASSWORD,
     CONF_LIFESMART_USERTOKEN,
     CONF_LOCAL_WEB_GATEWAYS,
+    CONN_TYPE_CLOUD_PUSH,
+    CONN_TYPE_LOCAL_PUSH,
     CONN_TYPE_LOCAL_WEB,
     DEFAULT_LOCAL_PORT,
     DEFAULT_LOCAL_WEB_PORT,
@@ -110,7 +112,7 @@ def drop_server_address(data: dict[str, Any]) -> None:
 
 def default_title(data: dict[str, Any]) -> str:
     """按连接类型生成条目的默认标题；没有类型键的是云端条目。"""
-    if data.get(CONF_TYPE) == config_entries.CONN_CLASS_LOCAL_PUSH:
+    if data.get(CONF_TYPE) == CONN_TYPE_LOCAL_PUSH:
         return f"Local Hub ({data.get(CONF_HOST)})"
     if data.get(CONF_TYPE) == CONN_TYPE_LOCAL_WEB:
         return f"Local Web ({data.get(CONF_HOST)})"
@@ -318,11 +320,11 @@ def user_step_schema() -> vol.Schema:
     return vol.Schema(
         {
             vol.Required(
-                CONF_TYPE, default=config_entries.CONN_CLASS_CLOUD_PUSH
+                CONF_TYPE, default=CONN_TYPE_CLOUD_PUSH
             ): dropdown_selector(
                 [
-                    config_entries.CONN_CLASS_LOCAL_PUSH,
-                    config_entries.CONN_CLASS_CLOUD_PUSH,
+                    CONN_TYPE_LOCAL_PUSH,
+                    CONN_TYPE_CLOUD_PUSH,
                     CONN_TYPE_LOCAL_WEB,
                 ],
                 translation_key="connection_type",

@@ -1411,8 +1411,8 @@ class TestLifeSmartStateManager:
             return_value=_FakeSession(),
         ):
             await manager._create_websocket()
-        assert (
-            ws_kwargs[0]["receive_timeout"] == WS_TIMEOUT_NORMAL_NETWORK["receive"]
+        assert ws_kwargs[0]["timeout"] == aiohttp.ClientWSTimeout(
+            ws_receive=WS_TIMEOUT_NORMAL_NETWORK["receive"], ws_close=10.0
         )
         assert ws_kwargs[0]["heartbeat"] == WS_HEARTBEAT_CONFIG["normal_network"]
 

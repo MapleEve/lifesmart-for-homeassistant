@@ -24,8 +24,6 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Optional, Dict, Any
 
 from homeassistant.config_entries import (
-    CONN_CLASS_CLOUD_PUSH,
-    CONN_CLASS_LOCAL_PUSH,
     ConfigEntry,
     ConfigEntryState,
 )
@@ -68,6 +66,8 @@ from .const import (
     CONF_LIFESMART_USERID,
     CONF_LIFESMART_USERPASSWORD,
     CONF_LIFESMART_USERTOKEN,
+    CONN_TYPE_CLOUD_PUSH,
+    CONN_TYPE_LOCAL_PUSH,
     CONN_TYPE_LOCAL_WEB,
     LOCAL_WEB_GATEWAY_SUFFIX,
     DEFAULT_LOCAL_WEB_PORT,
@@ -261,7 +261,7 @@ class LifeSmartHub:
         self._refresh_task_unsub: Optional[Callable[[], None]] = None
         self.platforms: list[Platform] = []
         self.connection_type: str = config_entry.data.get(
-            CONF_TYPE, CONN_CLASS_CLOUD_PUSH
+            CONF_TYPE, CONN_TYPE_CLOUD_PUSH
         )
 
         # 选项变化时 update listener 会重载 entry，所以只在构造时解析一次
@@ -323,7 +323,7 @@ class LifeSmartHub:
 
         # 2. 注册中枢设备
         await self._async_register_hubs()
-        if self.connection_type == CONN_CLASS_LOCAL_PUSH:
+        if self.connection_type == CONN_TYPE_LOCAL_PUSH:
             has_devices = self._has_registered_devices()
             self._adopt_devices_from_other_entries()
             if not has_devices:
@@ -348,7 +348,7 @@ class LifeSmartHub:
         config_data = self.config_entry.data.copy()
         auth_response = None
 
-        if self.connection_type == CONN_CLASS_CLOUD_PUSH:
+        if self.connection_type == CONN_TYPE_CLOUD_PUSH:
             # OAPI 模式
             auth_response = await self._setup_oapi_client(config_data)
         else:
@@ -366,7 +366,7 @@ class LifeSmartHub:
             ConfigEntryError: 不认识的连接类型
         """
         data = self.config_entry.data
-        if self.connection_type == CONN_CLASS_CLOUD_PUSH:
+        if self.connection_type == CONN_TYPE_CLOUD_PUSH:
             return LifeSmartOpenAPIClient(
                 self.hass,
                 resolve_cloud_region(data),
@@ -378,7 +378,7 @@ class LifeSmartHub:
                 svrurl=data.get(CONF_LIFESMART_SVRURL),
                 svrrgnid=data.get(CONF_LIFESMART_SVRRGNID),
             )
-        if self.connection_type == CONN_CLASS_LOCAL_PUSH:
+        if self.connection_type == CONN_TYPE_LOCAL_PUSH:
             return LifeSmartTCPClient(
                 data[CONF_HOST],
                 data[CONF_PORT],
@@ -494,7 +494,7 @@ class LifeSmartHub:
         if entry.options != self._loaded_options:
             return True
         data = dict(entry.data)
-        if self.connection_type == CONN_CLASS_CLOUD_PUSH:
+        if self.connection_type == CONN_TYPE_CLOUD_PUSH:
             in_use = self.client.usertoken
             if data.get(CONF_LIFESMART_USERTOKEN) == in_use:
                 data[CONF_LIFESMART_USERTOKEN] = self._loaded_data.get(
@@ -664,7 +664,7 @@ class LifeSmartHub:
             entry
             for entry in self.hass.config_entries.async_loaded_entries(DOMAIN)
             if entry.entry_id != self.config_entry.entry_id
-            and entry.runtime_data.connection_type == CONN_CLASS_LOCAL_PUSH
+            and entry.runtime_data.connection_type == CONN_TYPE_LOCAL_PUSH
         ]
         registry = dr.async_get(self.hass)
         kept = []
@@ -752,7 +752,7 @@ class LifeSmartHub:
             for entry in self.hass.config_entries.async_entries(DOMAIN)
             if entry.entry_id != self.config_entry.entry_id
             and entry.state is not ConfigEntryState.LOADED
-            and entry.data.get(CONF_TYPE) == CONN_CLASS_LOCAL_PUSH
+            and entry.data.get(CONF_TYPE) == CONN_TYPE_LOCAL_PUSH
         ]
         if not sources:
             return
@@ -832,7 +832,7 @@ class LifeSmartHub:
         self.config_entry.async_on_unload(self._cancel_periodic_refresh)
 
         # OAPI 模式下设置 WebSocket 状态管理器
-        if self.connection_type == CONN_CLASS_CLOUD_PUSH:
+        if self.connection_type == CONN_TYPE_CLOUD_PUSH:
             self._state_manager = LifeSmartStateManager(
                 hass=self.hass,
                 config_entry=self.config_entry,

@@ -16,6 +16,8 @@ from .core.const import (
     CONF_LIFESMART_AUTH_METHOD,
     CONF_LIFESMART_USERID,
     CONF_LOCAL_WEB_GATEWAYS,
+    CONN_TYPE_CLOUD_PUSH,
+    CONN_TYPE_LOCAL_PUSH,
     CONN_TYPE_LOCAL_WEB,
     DEFAULT_LOCAL_PORT,
     DEFAULT_LOCAL_WEB_PORT,
@@ -136,9 +138,9 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             data = safe_get(validation_result, "data", default={})
             if (
                 self._reauth_entry.data.get(
-                    CONF_TYPE, config_entries.CONN_CLASS_CLOUD_PUSH
+                    CONF_TYPE, CONN_TYPE_CLOUD_PUSH
                 )
-                == config_entries.CONN_CLASS_CLOUD_PUSH
+                == CONN_TYPE_CLOUD_PUSH
             ):
                 return self._async_finish_cloud_update(
                     self._reauth_entry,
@@ -202,7 +204,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         """HA 的"重新配置"入口：按连接类型进入对应表单。"""
         entry = self._get_reconfigure_entry()
         self._reconfigure_entry = entry
-        if entry.data.get(CONF_TYPE) == config_entries.CONN_CLASS_LOCAL_PUSH:
+        if entry.data.get(CONF_TYPE) == CONN_TYPE_LOCAL_PUSH:
             return await self.async_step_reconfigure_local()
         if entry.data.get(CONF_TYPE) == CONN_TYPE_LOCAL_WEB:
             return await self.async_step_reconfigure_local_web()
@@ -285,7 +287,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> FlowResult:
         """处理配置流程的入口步骤。"""
         if user_input is not None:
-            if user_input[CONF_TYPE] == config_entries.CONN_CLASS_LOCAL_PUSH:
+            if user_input[CONF_TYPE] == CONN_TYPE_LOCAL_PUSH:
                 return await self.async_step_local()
             if user_input[CONF_TYPE] == CONN_TYPE_LOCAL_WEB:
                 return await self.async_step_local_web()
@@ -310,7 +312,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 await validate_local_input(self.hass, merged)
                 data = {
                     **merged,
-                    CONF_TYPE: config_entries.CONN_CLASS_LOCAL_PUSH,
+                    CONF_TYPE: CONN_TYPE_LOCAL_PUSH,
                 }
                 return self.async_create_entry(title=default_title(data), data=data)
             except (asyncio.TimeoutError, ConnectionRefusedError, ConfigEntryNotReady):
@@ -542,7 +544,7 @@ class LifeSmartConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
         # 本地条目只需要网关的用户名和密码，不进入云端表单
         if self._reauth_entry.data.get(CONF_TYPE) == (
-            config_entries.CONN_CLASS_LOCAL_PUSH
+            CONN_TYPE_LOCAL_PUSH
         ):
             return await self.async_step_local()
         if self._reauth_entry.data.get(CONF_TYPE) == CONN_TYPE_LOCAL_WEB:
@@ -592,10 +594,10 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
         # 只有云端模式才显示认证参数选项和遥控器配置
         # 没有类型键的条目是云端条目，与 hub 的判断一致
         connection_type = self.config_entry.data.get(
-            CONF_TYPE, config_entries.CONN_CLASS_CLOUD_PUSH
+            CONF_TYPE, CONN_TYPE_CLOUD_PUSH
         )
 
-        if connection_type == config_entries.CONN_CLASS_CLOUD_PUSH:
+        if connection_type == CONN_TYPE_CLOUD_PUSH:
             menu_options.append("auth_params")
             menu_options.append("add_remote")  # 添加遥控器配置选项
         elif connection_type == CONN_TYPE_LOCAL_WEB:
@@ -628,7 +630,7 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
         # 检查是否为本地TCP模式，如果是则不应该显示认证参数选项
         config_data = self.config_entry.data
 
-        if config_data.get(CONF_TYPE) == config_entries.CONN_CLASS_LOCAL_PUSH:
+        if config_data.get(CONF_TYPE) == CONN_TYPE_LOCAL_PUSH:
             return self.async_abort(reason="local_no_auth_params")
 
         self.temp_data = config_data.copy()

@@ -26,6 +26,7 @@ from custom_components.lifesmart.core.client import (
     LifeSmartTCPClient,
 )
 from custom_components.lifesmart.core.const import (
+    CONF_LIFESMART_APPKEY,
     CONF_LIFESMART_APPTOKEN,
     CONF_LIFESMART_AUTH_METHOD,
     CONF_LIFESMART_USERID,
@@ -244,6 +245,7 @@ class TestBatch14Diagnostics:
             CONF_LIFESMART_USERTOKEN: "FAKE-usertoken",
             CONF_LIFESMART_APPTOKEN: "FAKE-apptoken",
             CONF_LIFESMART_USERID: "FAKE-userid",
+            CONF_LIFESMART_APPKEY: "FAKE-appkey",
         }
         data = {
             **create_mock_config_data(),
@@ -251,7 +253,10 @@ class TestBatch14Diagnostics:
             CONF_LIFESMART_AUTH_METHOD: "password",
         }
         entry = MockConfigEntry(
-            domain=DOMAIN, data=data, entry_id="batch14_password_diag"
+            domain=DOMAIN,
+            data=data,
+            entry_id="batch14_password_diag",
+            title="LifeSmart (FAKE-userid)",
         )
         client = create_mock_oapi_client(spec=LifeSmartOpenAPIClient)
         hub = create_mock_hub([_device(me="FAKE-me", hub="FAKE-agt")], client)
@@ -264,6 +269,7 @@ class TestBatch14Diagnostics:
         for key, secret in secrets.items():
             assert result["config_entry"]["data"][key] == REDACTED
             assert secret not in exported
+        assert result["config_entry"]["title"] == REDACTED
         assert result["config_entry"]["data"][CONF_LIFESMART_AUTH_METHOD] == "password"
         assert result["hubs"] == [{"hub_id": "FAKE-agt"}]
         assert result["devices"][0]["device_id"] == "FAKE-me"

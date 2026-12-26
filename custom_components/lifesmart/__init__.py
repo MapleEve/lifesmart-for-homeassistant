@@ -8,7 +8,7 @@
 from collections.abc import Mapping
 from typing import Any
 
-from homeassistant.config_entries import CONN_CLASS_CLOUD_PUSH, ConfigEntryState
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_REGION, CONF_TYPE, CONF_URL, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, device_registry as dr
@@ -18,6 +18,7 @@ from .core.client_base import ClientCapability
 from .core.config_state import region_from_legacy_url
 from .core.const import (
     CONF_LIFESMART_USERID,
+    CONN_TYPE_CLOUD_PUSH,
     CONN_TYPE_LOCAL_WEB,
     DOMAIN,
     HUB_ID_KEY,
@@ -82,7 +83,7 @@ def _migrate_legacy_cloud_entry(
     或阻断加载（HA 2026.8.0 config_entries.py:2601-2622）。
     """
     data = config_entry.data
-    if data.get(CONF_TYPE, CONN_CLASS_CLOUD_PUSH) != CONN_CLASS_CLOUD_PUSH:
+    if data.get(CONF_TYPE, CONN_TYPE_CLOUD_PUSH) != CONN_TYPE_CLOUD_PUSH:
         return
 
     updates: dict[str, Any] = {}
@@ -204,7 +205,7 @@ async def async_remove_config_entry_device(
         return False
     # 本地条目登录的网关，设备表里一时没有它的设备也仍连着
     return not (
-        hub.connection_type != CONN_CLASS_CLOUD_PUSH
+        hub.connection_type != CONN_TYPE_CLOUD_PUSH
         and hub.available
         and hub.gateway_device_id(hub_id) == device_entry.id
     )

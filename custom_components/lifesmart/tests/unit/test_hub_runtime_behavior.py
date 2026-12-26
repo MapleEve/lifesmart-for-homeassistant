@@ -374,7 +374,7 @@ async def test_state_manager_create_websocket_uses_fake_session(monkeypatch, has
     assert await manager._create_websocket() is ws
     assert calls[0][0] == ("wss://example.invalid/ws",)
     assert calls[0][1]["compress"] == 15
-    assert calls[0][1]["receive_timeout"] == 30
+    assert calls[0][1]["timeout"].ws_receive == 30
 
 
 @pytest.mark.asyncio
