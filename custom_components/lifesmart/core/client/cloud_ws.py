@@ -12,7 +12,7 @@ import json
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
@@ -102,6 +102,8 @@ class LifeSmartStateManager:
             active_operations if active_operations is not None else set()
         )
         self._retry_count = 0
+        # 本次中断是否已告警；认证成功后清零
+        self._warned = False
         self._ws_task: Optional[asyncio.Task] = None
         self._token_task: Optional[asyncio.Task] = None
         self._should_stop = False
@@ -164,10 +166,10 @@ class LifeSmartStateManager:
                 if is_credential_error(e):
                     await self._wait_for_credentials(e)
                     continue
-                _LOGGER.warning("WebSocket 认证未通过，将重试: %s", e)
+                self._log_interruption("WebSocket 认证未通过，将重试: %s", e)
 
             except (aiohttp.ClientError, OSError, json.JSONDecodeError) as e:
-                _LOGGER.warning(
+                self._log_interruption(
                     "WebSocket 连接失败，将进行第 %d 次重试: %s",
                     self._retry_count + 1,
                     e or type(e).__name__,
@@ -183,6 +185,12 @@ class LifeSmartStateManager:
 
             if not self._should_stop:
                 await self._schedule_retry()
+
+    def _log_interruption(self, message: str, *args: Any) -> None:
+        """连接中断只告警一次，认证成功之前的后续重试记 debug。"""
+        log = _LOGGER.debug if self._warned else _LOGGER.warning
+        self._warned = True
+        log(message, *args)
 
     async def _run_connection(self) -> None:
         """建立一条连接，认证后持续接收，直到连接结束；结束时关闭这条连接。"""
@@ -236,7 +244,9 @@ class LifeSmartStateManager:
                 self.ws_url,
                 heartbeat=heartbeat_interval,
                 compress=15,
-                receive_timeout=receive_timeout,
+                timeout=aiohttp.ClientWSTimeout(
+                    ws_receive=receive_timeout, ws_close=10.0
+                ),
             )
         except aiohttp.ClientConnectorCertificateError as e:
             _LOGGER.error("证书验证失败，请检查服务器区域设置: %s", e)
@@ -293,6 +303,7 @@ class LifeSmartStateManager:
         # 连接成功后重置状态
         self._last_disconnect_time = None
         self._retry_count = 0
+        self._warned = False
 
     async def _refresh_after_reconnect(self) -> None:
         """重连后补取设备表；失败时按重连的退避间隔再取，不等定时刷新。"""
@@ -355,7 +366,10 @@ class LifeSmartStateManager:
         delay = calculate_reconnect_delay(self._retry_count, base_delay)
 
         if max_attempts < self._retry_count:
-            _LOGGER.warning(
+            # 只在首次超过时告警，之后记 debug
+            first = self._retry_count == max_attempts + 1
+            log = _LOGGER.warning if first else _LOGGER.debug
+            log(
                 "WebSocket 重试已超过 %s 次，将以封顶退避 %.1f 秒持续重试 (第 %d 次)。",
                 max_attempts,
                 delay,

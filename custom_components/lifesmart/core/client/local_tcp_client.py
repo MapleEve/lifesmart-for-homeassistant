@@ -142,6 +142,8 @@ class LifeSmartTCPClient(LifeSmartClientBase):
         # 首次加载有了结果（取到设备表，或失败并记下原因）
         self._load_settled = asyncio.Event()
         self._load_error: LifeSmartAPIError | None = None
+        # 本次中断是否已告警；取到设备表后清零
+        self._warned = False
         # 登录回包给出的本网关标识（base 与 agt 两种写法都统一后存入）
         self._own_gateways: set[str] = set()
         # 其他网关同步过来的设备：{网关标识: {设备号: 设备}}
@@ -313,7 +315,7 @@ class LifeSmartTCPClient(LifeSmartClientBase):
                     except asyncio.TimeoutError:
                         if self._stage != _LOADED:
                             # 如果在 login 或 loading 阶段超时，说明确实有问题
-                            _LOGGER.error(
+                            self._log_interruption(
                                 "在 '%s' 阶段等待响应超时，将进行重连。", self._stage
                             )
                             reason = f"在 {self._stage} 阶段等待网关响应超时"
@@ -339,7 +341,7 @@ class LifeSmartTCPClient(LifeSmartClientBase):
                             break  # 心跳失败，则重连
 
                     if not buf:
-                        _LOGGER.warning(
+                        self._log_interruption(
                             "Socket 连接被对方关闭 (在 '%s' 阶段)，将进行重连。",
                             self._stage,
                         )
@@ -382,7 +384,7 @@ class LifeSmartTCPClient(LifeSmartClientBase):
                 ConnectionRefusedError,
                 OSError,
             ) as e:
-                _LOGGER.warning(
+                self._log_interruption(
                     "本地连接失败: %s: %s，将稍后重试。", e.__class__.__name__, str(e)
                 )
                 reason = str(e) or type(e).__name__
@@ -413,6 +415,12 @@ class LifeSmartTCPClient(LifeSmartClientBase):
                     if was_loaded:
                         await self._notify(callback, {"type": "disconnected"})
                     await asyncio.sleep(5.0)
+
+    def _log_interruption(self, message: str, *args: Any) -> None:
+        """连接中断只告警一次，取到设备表之前的后续重试记 debug。"""
+        log = _LOGGER.debug if self._warned else _LOGGER.warning
+        self._warned = True
+        log(message, *args)
 
     @staticmethod
     def _drop_corrupt_frame(error: CorruptFrameError) -> bytes:
@@ -506,6 +514,7 @@ class LifeSmartTCPClient(LifeSmartClientBase):
         log = _LOGGER.info if first_of_session else _LOGGER.debug
         log("成功加载 %d 个本地设备。", len(self.devices))
         self._stage = _LOADED
+        self._warned = False
         self._load_error = None
         reloaded = self.device_ready.is_set()
         self.device_ready.set()
