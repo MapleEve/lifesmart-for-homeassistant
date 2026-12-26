@@ -146,7 +146,7 @@ send_ackeys:
               value: "wind"
             - label: "摆风控制"
               value: "swing"
-    keyDetail:
+    key_detail:
       name: "按键详情"
       description: "空调按键详情 (可选)。某些空调支持分离式操作，如仅开机而不设置温度等参数。POWER_ONLY=仅开关机, TEMP_UP=温度上调, TEMP_DOWN=温度下调, MODE_CHANGE=模式切换。"
       example: "POWER_ONLY"

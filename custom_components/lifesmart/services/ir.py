@@ -59,7 +59,8 @@ SEND_ACKEYS_SCHEMA = vol.All(
             **_IR_REMOTE_FIELDS,
             vol.Exclusive("key", "key"): cv.string,
             vol.Exclusive("keys", "key"): cv.string,
-            vol.Optional("keyDetail"): cv.string,
+            vol.Exclusive("key_detail", "key_detail"): cv.string,
+            vol.Exclusive("keyDetail", "key_detail"): cv.string,
             vol.Required("power"): vol.Coerce(int),
             vol.Required("mode"): vol.Coerce(int),
             vol.Required("temp"): cv.match_all,
@@ -331,8 +332,11 @@ async def _async_send_ackeys(call: ServiceCall) -> None:
         ac_options["ai"] = ai
     if idx:
         ac_options["idx"] = idx
-    if "keyDetail" in data:
-        ac_options["keyDetail"] = data["keyDetail"]
+    key_detail = data.get("key_detail")
+    if key_detail is None and "keyDetail" in data:
+        key_detail = data["keyDetail"]
+    if key_detail is not None:
+        ac_options["keyDetail"] = key_detail
 
     entry = service.async_get_config_entry(
         call.hass, DOMAIN, call.data[ATTR_CONFIG_ENTRY_ID]

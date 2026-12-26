@@ -246,7 +246,7 @@
           "name": "Action type",
           "description": "The key operation to send (power, mode, temp, wind, or swing)."
         },
-        "keyDetail": {
+        "key_detail": {
           "name": "Key detail",
           "description": "Optional AC key detail for split operations (for example POWER_ONLY, TEMP_UP, TEMP_DOWN, or MODE_CHANGE)."
         },
@@ -494,7 +494,7 @@
         },
         "optarg": {
           "name": "Optional removal arguments",
-          "description": "Optional removal configuration object (required for ZigBee devices, for example {\"cls\": \"ZG\", \"exarg\": {\"period\": 60}})."
+          "description": "Optional removal configuration object (required for ZigBee devices, for example cls='ZG' with exarg.period=60)."
         }
       }
     },

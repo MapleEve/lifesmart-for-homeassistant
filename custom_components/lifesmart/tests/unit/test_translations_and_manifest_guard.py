@@ -56,6 +56,9 @@ EXPECTED_TRANSLATION_TOP_KEYS = frozenset(
     }
 )
 _PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z0-9_]+)\}")
+_HASSFEST_KEY_RE = re.compile(r"^[a-z0-9]([a-z0-9-_]*[a-z0-9])?$")
+_HASSFEST_IDENT_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+_BRACE_TOKEN_RE = re.compile(r"\{([^{}]*)\}")
 
 
 def load_json_no_duplicates(raw_text: str, label: str = "<json>") -> Any:
@@ -312,9 +315,58 @@ def test_services_yaml_valid_no_response_and_synced_with_translations() -> None:
         raise AssertionError("Expected duplicate YAML keys to be rejected")
 
 
+def check_hassfest_keys_and_braces(data: Any, label: str) -> None:
+    """Assert every key and brace placeholder conforms to HassFest rules."""
+
+    def _walk(node: Any, path: str) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if not isinstance(key, str) or not _HASSFEST_KEY_RE.match(key):
+                    raise AssertionError(
+                        f"Invalid HassFest translation key {key!r} at {label}:{path}"
+                    )
+                child = f"{path}.{key}" if path else key
+                _walk(value, child)
+        elif isinstance(node, str) and ("{" in node or "}" in node):
+            tokens = _BRACE_TOKEN_RE.findall(node)
+            bad = [tok for tok in tokens if not _HASSFEST_IDENT_RE.match(tok)]
+            if bad or "{{" in node or "}}" in node or not tokens:
+                raise AssertionError(
+                    f"Invalid HassFest placeholder brace(s) at {label}:{path}: {node!r}"
+                )
+
+    _walk(data, "")
+
+
+def test_translations_keys_and_placeholders_hassfest_valid() -> None:
+    """All keys and {placeholders} in en.json and zh-Hans.json satisfy HassFest."""
+    en = load_json_no_duplicates(
+        EN_TRANSLATION_PATH.read_text(encoding="utf-8"), "en.json"
+    )
+    zh = load_json_no_duplicates(
+        ZH_HANS_TRANSLATION_PATH.read_text(encoding="utf-8"), "zh-Hans.json"
+    )
+
+    check_hassfest_keys_and_braces(en, "en.json")
+    check_hassfest_keys_and_braces(zh, "zh-Hans.json")
+
+    for bad_data in (
+        {"services": {"a": {"fields": {"keyDetail": {"name": "x"}}}}},
+        {"services": {"a": {"description": 'bad {"cls": "ZG"}'}}},
+        {"services": {"a": {"description": 'bad {"a": {"b": 1}}'}}},
+    ):
+        try:
+            check_hassfest_keys_and_braces(bad_data, "synthetic.json")
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError(f"Expected HassFest guard to reject {bad_data!r}")
+
+
 if __name__ == "__main__":
     test_json_metadata_and_translations_have_no_duplicate_keys()
     test_translations_top_level_keys_valid_and_aligned()
     test_translations_full_flat_keys_and_placeholders_aligned()
+    test_translations_keys_and_placeholders_hassfest_valid()
     test_services_yaml_valid_no_response_and_synced_with_translations()
     print("ALL_TRANSLATION_AND_MANIFEST_GUARDS_PASSED")
