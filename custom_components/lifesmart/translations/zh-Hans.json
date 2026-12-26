@@ -246,7 +246,7 @@
           "name": "操作类型",
           "description": "当前键值操作方式（power/mode/temp/wind/swing）。"
         },
-        "keyDetail": {
+        "key_detail": {
           "name": "按键详情",
           "description": "可选的空调分离式按键详情（如 POWER_ONLY、TEMP_UP、TEMP_DOWN、MODE_CHANGE）。"
         },
@@ -494,7 +494,7 @@
         },
         "optarg": {
           "name": "删除扩展参数",
-          "description": "可选的删除扩展参数对象（删除 ZigBee 设备时需传入 {\"cls\": \"ZG\", \"exarg\": {\"period\": 60}}，可另带 idx）。"
+          "description": "可选的删除扩展参数对象（删除 ZigBee 设备时需传入 cls 为 ZG 及 exarg.period 等字段，可另带 idx）。"
         }
       }
     },

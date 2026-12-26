@@ -946,6 +946,38 @@ class TestAgtServiceSchema:
 
         mock_client.async_ir_control.assert_not_called()
 
+    async def test_ackeys_key_detail_and_legacy_alias_send_wire_key(
+        self, hass: HomeAssistant, loaded_entry, mock_client
+    ):
+        """key_detail 与旧别名 keyDetail 均映射为线缆键 keyDetail，不可同时传。"""
+        with_canonical = {
+            **_ackeys_data(loaded_entry.entry_id),
+            "key_detail": "POWER_ONLY",
+        }
+        with_legacy = {
+            **_ackeys_data(loaded_entry.entry_id),
+            "keyDetail": "POWER_ONLY",
+        }
+
+        await hass.services.async_call(
+            DOMAIN, "send_ackeys", with_canonical, blocking=True
+        )
+        await hass.services.async_call(
+            DOMAIN, "send_ackeys", with_legacy, blocking=True
+        )
+
+        first, second = mock_client.async_ir_control.call_args_list
+        assert first == second
+        assert first.args[1]["keyDetail"] == "POWER_ONLY"
+
+        with pytest.raises(vol.Invalid):
+            await hass.services.async_call(
+                DOMAIN,
+                "send_ackeys",
+                {**with_canonical, "keyDetail": "TEMP_UP"},
+                blocking=True,
+            )
+
 
 class TestAgtServiceRouting:
     """按 config_entry_id 的路由。"""
