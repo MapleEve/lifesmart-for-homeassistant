@@ -119,7 +119,7 @@ INVALID_TYPES = (0x1E, 0x1F, 0x9E, 0x9F)
         "type_bit_0_switch",
         "type_bit_0_gated_value",
         "motion_sensor",
-        "security_alarm",
+        "lock_event",
         "water_leak_sensor",
         "door_window_sensor",
         "dooya_cover_position",
@@ -130,6 +130,61 @@ def test_invalid_data_type_has_no_value_or_state(processor_type, io_type):
     config = {"processor_type": processor_type}
 
     assert process_io_data(config, {"type": io_type, "val": 42}) is None
+
+
+@pytest.mark.parametrize("io_type", [*INVALID_TYPES, "0x1E"])
+@pytest.mark.parametrize(
+    ("processor_type", "idle", "active"),
+    [("security_alarm", False, True), ("bitmask_alarm_value", 0, 4)],
+)
+def test_bitmask_alarm_processors_allow_invalid_type_0x1e(
+    processor_type, idle, active, io_type
+):
+    """实机位掩码告警无告警时上报 type=0x1E，val 仍按位掩码处理；缺 val 仍未知。"""
+    config = {"processor_type": processor_type}
+
+    idle_result = process_io_data(config, {"type": io_type, "val": 0})
+    active_result = process_io_data(config, {"type": io_type, "val": 4})
+
+    assert idle_result == idle and type(idle_result) is type(idle)
+    assert active_result == active and type(active_result) is type(active)
+    assert process_io_data(config, {"type": io_type}) is None
+
+
+@pytest.mark.parametrize(
+    ("io_data", "expected"),
+    [
+        ({"type": 95, "val": 8194}, True),
+        ({"type": 1, "val": 0}, False),
+        ({"type": "0x81", "val": 0x1001}, True),
+        ({"type": 1, "val": (((1 << 12) | 7) << 16) | ((2 << 12) | 42)}, True),
+        ({"type": 1, "val": (((1 << 12) | 7) << 16) | ((15 << 12) | 42)}, False),
+        ({"type": 1, "val": 2 << 12}, False),
+        ({"type": 0, "val": 8194}, False),
+        ({"val": 8194}, None),
+        ({"type": 1}, None),
+        ({"type": 1, "val": True}, None),
+        ({"type": 1, "val": False}, None),
+        ({"type": 1, "val": "bad"}, None),
+    ],
+    ids=[
+        "real-unlock",
+        "real-reset",
+        "string-type",
+        "dual-unlock",
+        "dual-first-method-15",
+        "user-0",
+        "even-type",
+        "missing-type",
+        "missing-val",
+        "val-true",
+        "val-false",
+        "val-bad",
+    ],
+)
+def test_lock_event_processor_real_hardware_and_dual_mask(io_data, expected):
+    """门锁开锁判定：实机开锁与复位包、双开按第一组方式掩码、缺数据为未知。"""
+    assert process_io_data({"processor_type": "lock_event"}, io_data) is expected
 
 
 @pytest.mark.parametrize(

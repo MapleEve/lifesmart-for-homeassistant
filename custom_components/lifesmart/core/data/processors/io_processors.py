@@ -132,8 +132,9 @@ class DoorLockAttributeGenerator(AttributeGenerator):
     """门锁实时开锁（EVTLO）属性。
 
     五个属性名与取值沿用 main，取不到 val 时按 0 处理；方式取 bit12-15。
-    实体状态只看 type 最低位（PDF 第 50 页）；unlocking_success PDF 没有定义，
-    沿用 main：打开、用户编号非 0 且方式不是 15，双开时看第一组。
+    实体状态由 lock_event 处理器给出：type 最低位为 1（PDF 第 50 页）、用户编号
+    非 0 且方式不是 15，双开时看第一组；实机复位包 {"type": 1, "val": 0} 为关闭。
+    unlocking_success PDF 没有定义，取实体打开且用户编号、方式同上有效。
     """
 
     def generate_attributes(
@@ -173,7 +174,8 @@ class DoorLockAlarmAttributeGenerator(AttributeGenerator):
         self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
     ) -> dict[str, Any]:
         """生成门锁报警属性"""
-        val = _lock_val(raw_data)
+        # 实机无告警时上报 type=0x1E，告警位只看 val，不按无效数据丢弃
+        val = _coerce_optional_int(raw_data.get("val"))
         attr_config = io_config.get("attribute_config") or {}
         attributes = {
             attr_config.get("alarm_type_field", "alarm_type"): raw_data.get("val", 0)
@@ -189,7 +191,10 @@ class DoorLockAlarmAttributeGenerator(AttributeGenerator):
 
 
 class DoorLockHistoryAttributeGenerator(AttributeGenerator):
-    """最近一次开锁（HISLK）属性；没有可用的 val 时不给属性。"""
+    """最近一次开锁（HISLK）属性；没有可用的 val 时不给属性。
+
+    HISLK 是常驻历史记录，不暴露 door_open，避免与实时门状态混淆。
+    """
 
     def generate_attributes(
         self, io_config: dict[str, Any], raw_data: dict[str, Any], current_state: Any
@@ -197,11 +202,9 @@ class DoorLockHistoryAttributeGenerator(AttributeGenerator):
         val = _lock_val(raw_data)
         if val is None:
             return {}
-        io_type = normalize_io_type(raw_data.get("type"))
         return {
             "unlocking_method": _unlock_method(val, 12),
             "unlocking_user": val & 0xFFF,
-            "door_open": None if io_type is None else bool(io_type & 1),
             **_second_unlock(val),
         }
 

@@ -19,11 +19,16 @@ SL_LK_SG、SL_LK_YL 续在 p82）。五个型号共用同一张 IO 表，IO 全�
 - 〔配置〕5 个型号都出 binary_sensor 的 EVTLO、ALM 与 5 个 sensor，共 7 个实体；
   EVTLO 与 ALM 各出现在两个平台，unique_id 相同，一次逐实体推送同时更新两个实体；
 - 〔基线〕p50 EVTLO 的 type 为奇数表示打开、偶数表示关闭，val 为开锁信息；IO 全为
-  只读，binary_sensor.EVTLO 打开为 on，属性名沿用 main；
+  只读，属性名沿用 main；
+- 〔配置〕binary_sensor.EVTLO 用 lock_event：type 为奇数且用户编号非 0、开锁方式
+  不是 15 为 on；实机 SL_LK_YL 开锁后以 {type 1, val 0} 复位为 off；缺 type 或 val
+  为 unknown；
 - 〔基线〕p50 ALM 的 val 按位定义：bit0 错误报警、bit1 劫持报警、bit2 防撬报警、
   bit3 机械钥匙报警、bit4 低电压报警、bit5 异动告警、bit6 门铃、bit7 火警、
   bit8 入侵告警、bit11 恢复出厂告警；binary_sensor.ALM 只看 val 是否大于 0，各位以
   状态属性给出；
+- 〔配置〕实机 ALM 无告警时上报 type=0x1E，两个平台仍按 val 处理；
+- 〔配置〕HISLK 是历史记录，属性不含 door_open；
 - 〔基线〕p50 EVTLO 与 p51 HISLK 的 val：bit0-11 为用户编号，bit12-15 为开锁方式，
   双开时 bit16-27 与 bit28-31 为第二组；除 BAT 外的 sensor 没有设备类、单位与状态类，
   整数值原样显示为字符串，不经数值过滤；
@@ -52,6 +57,7 @@ from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
+from custom_components.lifesmart.core.config.alm_config import ALM_BIT_CONFIG
 from custom_components.lifesmart.core.const import (
     DOMAIN,
 )
@@ -434,13 +440,13 @@ class TestSmartLockDeviceLevel:
 
 @pytest.mark.usefixtures("setup_integration_locks_2_8")
 class TestSmartLockEvtlo:
-    """binary_sensor.EVTLO：type 为奇数表示打开（on），为偶数表示关闭（off），
-    与 val 无关；开锁方式与用户编号在状态属性里。"""
+    """binary_sensor.EVTLO：type 为奇数且开锁信息有效（用户非 0、方式非 15）为
+    on，否则 off；开锁方式与用户编号在状态属性里。"""
 
     async def test_l1_description_and_initial_state(
         self, hass: HomeAssistant, device: dict[str, Any]
     ):
-        """L1 实体描述：key EVTLO、device_class lock、处理器 type_bit_0_switch、
+        """L1 实体描述：key EVTLO、device_class lock、处理器 lock_event、
         属性生成器 door_lock_attributes；初始：工厂 type 0 → off。
 
         〔基线〕p50 type%2==0 表示关闭；设备类与处理器〔配置〕。
@@ -451,23 +457,42 @@ class TestSmartLockEvtlo:
 
         assert description.key == "EVTLO"
         assert description.device_class == "lock"
-        assert description.ios["EVTLO"].processor_type == "type_bit_0_switch"
+        assert description.ios["EVTLO"].processor_type == "lock_event"
         assert description.attribute_generator == "door_lock_attributes"
         assert _state(hass, entity_id).state == STATE_OFF
 
     @pytest.mark.parametrize(
         ("io_type", "val", "expected_state"),
         [
-            (1, 0, STATE_ON),
-            (3, SINGLE_UNLOCK, STATE_ON),
-            (0x81, 0, STATE_ON),
+            (1, SINGLE_UNLOCK, STATE_ON),
+            (3, DUAL_UNLOCK, STATE_ON),
+            (0x81, SINGLE_UNLOCK, STATE_ON),
+            (95, 8194, STATE_ON),
+            (1, 0, STATE_OFF),
+            (0x81, 0, STATE_OFF),
+            (1, 2 << 12, STATE_OFF),
+            (1, (15 << 12) | 42, STATE_OFF),
+            (1, (((1 << 12) | 7) << 16) | ((15 << 12) | 42), STATE_OFF),
             (0, SINGLE_UNLOCK, STATE_OFF),
             (2, 0, STATE_OFF),
             (0x80, SINGLE_UNLOCK, STATE_OFF),
         ],
-        ids=["type-1", "type-3", "type-0x81", "type-0", "type-2", "type-0x80"],
+        ids=[
+            "type-1",
+            "type-3-dual",
+            "type-0x81",
+            "real-unlock",
+            "real-reset",
+            "type-0x81-val-0",
+            "user-0",
+            "method-15",
+            "dual-first-method-15",
+            "type-0",
+            "type-2",
+            "type-0x80",
+        ],
     )
-    async def test_l2_entity_update_follows_type_parity(
+    async def test_l2_entity_update_follows_lock_event(
         self,
         hass: HomeAssistant,
         device: dict[str, Any],
@@ -475,15 +500,18 @@ class TestSmartLockEvtlo:
         val: int,
         expected_state: str,
     ):
-        """L2 逐实体信号 EVTLO {type, val}：type 为奇数 → on，为偶数 →
-        off，与 val 无关。
+        """L2 逐实体信号 EVTLO {type, val}：type 为奇数且开锁信息有效 → on；
+        type 为偶数、val 0、用户 0 或第一组方式 15 → off。
 
-        先推送与期望相反的 type，确保每条用例都观察到一次状态变化。〔基线〕p50
-        type%2==1 表示打开，type%2==0 表示关闭。
+        先推送与期望相反的数据，确保每条用例都观察到一次状态变化。〔基线〕p50
+        type%2==0 表示关闭；〔配置〕开锁信息判定与实机复位包。
         """
         entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "EVTLO")
-        seed_type = 0 if expected_state == STATE_ON else 1
-        await _push_entity_update(hass, device, "EVTLO", {"type": seed_type, "val": 0})
+        if expected_state == STATE_ON:
+            seed = {"type": 0, "val": SINGLE_UNLOCK}
+        else:
+            seed = {"type": 1, "val": SINGLE_UNLOCK}
+        await _push_entity_update(hass, device, "EVTLO", seed)
         assert _state(hass, entity_id).state != expected_state
 
         await _push_entity_update(hass, device, "EVTLO", {"type": io_type, "val": val})
@@ -494,22 +522,25 @@ class TestSmartLockEvtlo:
         "io_data",
         [
             {},
+            {"val": SINGLE_UNLOCK},
             {"type": "bad", "val": 0},
             {"type": 0x1E, "val": 0},
             {"type": 0x1F, "val": 0},
         ],
-        ids=["empty", "bad-type", "invalid-0x1e", "invalid-0x1f"],
+        ids=["empty", "no-type", "bad-type", "invalid-0x1e", "invalid-0x1f"],
     )
     async def test_l3_without_usable_type_is_unknown(
         self, hass: HomeAssistant, device: dict[str, Any], io_data: dict[str, Any]
     ):
         """L3 逐实体信号 EVTLO 没有可用的 type → unknown，不能显示成关闭。
 
-        〔基线〕p50 开关只由 type%2 决定，p86 type 的 bit6-1 为 001111 是无效数据；
-        〔推论〕没有 type 时无从判断。先推送 type 1 使状态为 on。
+        〔基线〕p50 开关取决于 type%2，p86 type 的 bit6-1 为 001111 是无效数据；
+        〔推论〕没有 type 时无从判断。先推送有效开锁使状态为 on。
         """
         entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "EVTLO")
-        await _push_entity_update(hass, device, "EVTLO", {"type": 1, "val": 0})
+        await _push_entity_update(
+            hass, device, "EVTLO", {"type": 1, "val": SINGLE_UNLOCK}
+        )
         assert _state(hass, entity_id).state == STATE_ON
 
         await _push_entity_update(hass, device, "EVTLO", io_data)
@@ -568,12 +599,20 @@ class TestSmartLockEvtlo:
         ("io_data", "expected_state", "expected_success"),
         [
             ({"type": 1, "val": SINGLE_UNLOCK}, STATE_ON, True),
-            ({"type": 1, "val": (15 << 12) | 42}, STATE_ON, False),
-            ({"type": 1, "val": 2 << 12}, STATE_ON, False),
+            ({"type": 1, "val": (15 << 12) | 42}, STATE_OFF, False),
+            ({"type": 1, "val": 2 << 12}, STATE_OFF, False),
             ({"type": 0, "val": SINGLE_UNLOCK}, STATE_OFF, False),
-            ({"type": 1}, STATE_ON, False),
+            ({"type": 1}, STATE_UNKNOWN, False),
+            ({"type": 1, "val": 0}, STATE_OFF, False),
         ],
-        ids=["fingerprint", "method-15", "user-0", "even-type", "missing-val"],
+        ids=[
+            "fingerprint",
+            "method-15",
+            "user-0",
+            "even-type",
+            "missing-val",
+            "reset",
+        ],
     )
     async def test_l6b_unlocking_success_follows_main(
         self,
@@ -583,9 +622,9 @@ class TestSmartLockEvtlo:
         expected_state: str,
         expected_success: bool,
     ):
-        """L6b 实体状态只看 type 最低位。〔基线〕p50 type%2==1 表示打开。
-        unlocking_success PDF 没有定义，沿用 main：打开、用户编号非 0 且方式
-        不是 15。"""
+        """L6b 实体状态与 unlocking_success 同一口径：type 为奇数、用户编号
+        非 0 且方式不是 15；缺 val 时状态未知。〔基线〕p50 type%2==1 表示打开；
+        unlocking_success PDF 没有定义，沿用 main。"""
         entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "EVTLO")
 
         await _push_entity_update(hass, device, "EVTLO", io_data)
@@ -621,9 +660,10 @@ class TestSmartLockEvtlo:
         )
 
         state = _state(hass, entity_id)
-        assert state.state == STATE_ON
+        assert state.state == STATE_UNKNOWN
         assert state.attributes["unlocking_method"] == "None"
         assert state.attributes["unlocking_user"] == 0
+        assert state.attributes["unlocking_success"] is False
 
 
 # ============================================================================
@@ -772,6 +812,41 @@ class TestSmartLockAlarm:
         attributes = _state(hass, entity_id).attributes
         assert attributes["doorbell"] is True
         assert attributes["tamper_alarm"] is False
+
+    async def test_a9_type_0x1e_real_hardware_idle_and_alarm(
+        self, hass: HomeAssistant, device: dict[str, Any]
+    ):
+        """A9 实机 ALM 以 type=0x1E（30）上报：val 0 → off 且各告警位为假；
+        val 4 → on 且防撬为真；没有 val → unknown。sensor.ALM 同步按 val 显示。
+        〔配置〕实机行为；〔基线〕p50 bit2 为防撬报警。"""
+        binary_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "ALM")
+        sensor_id = _entity_id(hass, SENSOR_DOMAIN, device, "ALM")
+        bit_names = [config["name"] for config in ALM_BIT_CONFIG.values()]
+        assert len(bit_names) == 10
+        await _push_entity_update(hass, device, "ALM", {"val": 4})
+        assert _state(hass, binary_id).state == STATE_ON
+
+        await _push_entity_update(hass, device, "ALM", {"type": 30, "val": 0})
+
+        state = _state(hass, binary_id)
+        assert state.state == STATE_OFF
+        assert state.attributes["alarm_type"] == 0
+        assert all(state.attributes[name] is False for name in bit_names)
+        assert _state(hass, sensor_id).state == "0"
+
+        await _push_entity_update(hass, device, "ALM", {"type": 30, "val": 4})
+
+        state = _state(hass, binary_id)
+        assert state.state == STATE_ON
+        assert state.attributes["tamper_alarm"] is True
+        assert _state(hass, sensor_id).state == "4"
+
+        await _push_entity_update(hass, device, "ALM", {"type": 30})
+
+        state = _state(hass, binary_id)
+        assert state.state == STATE_UNKNOWN
+        assert all(state.attributes[name] is None for name in bit_names)
+        assert _state(hass, sensor_id).state == STATE_UNKNOWN
 
 
 # ============================================================================
@@ -935,8 +1010,8 @@ class TestSmartLockNonNumericSensors:
         devtype: str,
         io_key: str,
     ):
-        """N1 实体描述：key 为 IO 键、没有设备类、单位与状态类、处理器
-        direct_value；初始：工厂 val 原样显示。
+        """N1 实体描述：key 为 IO 键、没有设备类、单位与状态类、处理器 ALM 为
+        bitmask_alarm_value、其余为 direct_value；初始：工厂 val 原样显示。
 
         〔基线〕pp.50-51 val 为位域定义，没有数值单位；设备类、单位与状态类〔配置〕。
         """
@@ -950,7 +1025,9 @@ class TestSmartLockNonNumericSensors:
         assert description.device_class is None
         assert description.native_unit_of_measurement is None
         assert description.state_class is None
-        assert description.ios[io_key].processor_type == "direct_value"
+        assert description.ios[io_key].processor_type == (
+            "bitmask_alarm_value" if io_key == "ALM" else "direct_value"
+        )
         assert state.state == str(_factory_value(devtype, io_key))
         assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
         assert "device_class" not in state.attributes
@@ -1177,11 +1254,19 @@ class TestSmartLockBitfields:
         assert dual == HISLK_DUAL
         assert ((dual >> 16) & 0xFFF, (dual >> 28) & 0xF) == (9, 2)
         attributes = _state(hass, entity_id).attributes
-        assert attributes["door_open"] is True
+        assert "door_open" not in attributes
         assert attributes["unlocking_method"] == "Password"
         assert attributes["unlocking_user"] == 5
         assert attributes["second_unlocking_method"] == "Fingerprint"
         assert attributes["second_unlocking_user"] == 9
+
+        # 实机 SL_LK_YL 的历史记录
+        await _push_entity_update(hass, device, "HISLK", {"type": 95, "val": 8194})
+
+        attributes = _state(hass, entity_id).attributes
+        assert attributes["unlocking_method"] == "Fingerprint"
+        assert attributes["unlocking_user"] == 2
+        assert "door_open" not in attributes
 
 
 # ============================================================================

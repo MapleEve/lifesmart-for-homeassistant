@@ -6,7 +6,8 @@
 - V_IND_S：没有规格依据，依据是 main 的行为（L 口与 P 口开关，命令 0x81/1、0x80/0，
   点动 0x89、val 为时长除以 100 毫秒）；issue #137 的设备清单里有这个型号，但没有
   IO 数据；
-- LSSSMINIV1、SL_SC_B1、SL_P_B：规格 PDF 没有 IO 表，只核对已声明的口取 v。
+- LSSSMINIV1、SL_SC_B1、SL_P_B：规格 PDF 没有 IO 表，只核对已声明的口取 v，以及
+  LSSSMINIV1 的 P2 移动检测按 motion_sensor 处理。
 """
 
 from contextlib import asynccontextmanager
@@ -224,3 +225,27 @@ async def test_devices_without_table_take_v(hass: HomeAssistant):
         assert float(_state(hass, SENSOR_DOMAIN, env, "CO2")) == 800
         assert float(_state(hass, SENSOR_DOMAIN, env, "V")) == 80
         assert float(_state(hass, SENSOR_DOMAIN, button, "V")) == 60
+
+
+@pytest.mark.usefixtures("mock_hub_for_testing")
+async def test_lsssminiv1_motion_binary_sensor_uses_motion_sensor(
+    hass: HomeAssistant,
+):
+    """P2 移动检测：val 非 0 为 on；非数值与无效数据 type 为 unknown。"""
+    device = _device("LSSSMINIV1", {"P2": {"type": 0, "val": 0}})
+    async with _loaded(hass, [device]) as (entry_id, _):
+        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "P2")
+        entity = hass.data["entity_components"][BINARY_SENSOR_DOMAIN].get_entity(
+            entity_id
+        )
+        assert entity.entity_description.ios["P2"].processor_type == "motion_sensor"
+        assert hass.states.get(entity_id).state == STATE_OFF
+
+        for io_data, expected in (
+            ({"type": 0, "val": 1}, STATE_ON),
+            ({"type": 0, "val": "bad"}, STATE_UNKNOWN),
+            ({"type": 0, "val": 0}, STATE_OFF),
+            ({"type": 0x1E, "val": 1}, STATE_UNKNOWN),
+        ):
+            await _push(hass, entry_id, device, "P2", io_data)
+            assert hass.states.get(entity_id).state == expected, io_data

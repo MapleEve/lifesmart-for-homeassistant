@@ -172,14 +172,15 @@ def build_lock_features() -> dict[str, Any]:
 def build_lock_binary_ios() -> dict[str, dict[str, Any]]:
     """门锁二元实体 EVTLO、ALM（PDF 第 50-52 页）；每次调用返回全新的 dict。
 
-    EVTLO 的开关只看 type 最低位（打开为 on），ALM 的 val 大于 0 为 on，
-    各告警位与开锁方式、用户编号以状态属性给出。
+    EVTLO 由 lock_event 判定：type 最低位为 1 且开锁信息有效为 on；实机 SL_LK_YL
+    的复位包 {"type": 1, "val": 0} 为 off。ALM 的 val 大于 0 为 on，实机无告警时
+    上报 type=0x1E，照常按 val 判定。各告警位与开锁方式、用户编号以状态属性给出。
     """
     return {
         "EVTLO": {
             "description": "real_time_unlock",
             "data_type": "door_lock",
-            "processor_type": "type_bit_0_switch",
+            "processor_type": "lock_event",
             "attribute_generator": "door_lock_attributes",
             "device_class": "lock",
         },
@@ -207,7 +208,7 @@ def _base_lock_sensor_ios() -> dict[str, dict[str, Any]]:
         "ALM": {
             "description": "alarm",
             "data_type": "alarm_status",
-            "processor_type": "direct_value",
+            "processor_type": "bitmask_alarm_value",
         },
         "EVTLO": {
             "description": "real_time_unlock",

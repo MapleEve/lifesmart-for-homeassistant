@@ -667,8 +667,8 @@ class TestC100C200NonNumericSensors:
         devtype: str,
         io_key: str,
     ):
-        """N1 实体描述：key 为 IO 键、没有设备类、单位与状态类、处理器
-        direct_value；初始：工厂 val 原样显示。
+        """N1 实体描述：key 为 IO 键、没有设备类、单位与状态类、处理器 ALM 为
+        bitmask_alarm_value、其余为 direct_value；初始：工厂 val 原样显示。
 
         〔基线〕pp.51-52 val 为位域定义，没有数值单位；设备类、单位与状态类〔配置〕。
         """
@@ -682,7 +682,9 @@ class TestC100C200NonNumericSensors:
         assert description.device_class is None
         assert description.native_unit_of_measurement is None
         assert description.state_class is None
-        assert description.ios[io_key].processor_type == "direct_value"
+        assert description.ios[io_key].processor_type == (
+            "bitmask_alarm_value" if io_key == "ALM" else "direct_value"
+        )
         assert state.state == str(FACTORY_VALUES[devtype][io_key])
         assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
         assert "device_class" not in state.attributes

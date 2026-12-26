@@ -57,6 +57,9 @@ def _finite_v(raw_io: dict[str, Any]) -> float | None:
 class DirectProcessor(ABC):
     """直接处理器基类 - 零字符串匹配架构"""
 
+    # 为 True 时 type 是无效数据码也照常处理 val（仅位掩码告警使用）
+    allow_invalid_io_type: bool = False
+
     @abstractmethod
     def process_value(self, raw_value: Any, type_value: int = 0) -> Any:
         """处理原始值并返回处理后的值 - 纯计算逻辑"""
@@ -449,16 +452,30 @@ class VFieldProcessor(DirectProcessor):
 
 
 class LockEventProcessor(DirectProcessor):
-    """门锁事件处理器 - O(1)实现"""
+    """门锁事件处理器 - O(1)实现
+
+    开锁为 on 需同时满足：type 最低位为 1、val 非 0、用户编号（bit0-11）非 0、
+    开锁方式（bit12-15）不是 15。双开时高 16 位非零，方式只看第一组，必须按
+    0xF 掩码取。实机 SL_LK_YL 开锁约 21 秒后推送 {"type": 1, "val": 0} 复位。
+    缺 type 或 val 时状态未知，不能当作关闭。
+    """
+
+    requires_type = True
 
     def process_value(self, raw_value: Any, type_value: int = 0) -> bool | None:
         """处理门锁事件逻辑"""
+        if isinstance(raw_value, bool):
+            return None
         val = _coerce_optional_int(raw_value)
         if val is None:
             return None
         unlock_user = val & 0xFFF
+        unlock_method = (val >> 12) & 0xF
         return (
-            val != 0 and type_value & 0x01 == 1 and unlock_user != 0 and val >> 12 != 15
+            val != 0
+            and (type_value & 0x01) == 1
+            and unlock_user != 0
+            and unlock_method != 15
         )
 
     def get_processor_type(self) -> str:
@@ -565,6 +582,9 @@ class MotionSensorProcessor(DirectProcessor):
 class SecurityAlarmProcessor(DirectProcessor):
     """安防报警处理器 - O(1)实现"""
 
+    # 实机门锁 ALM、阀门 P5 未初始化或无告警时上报 type=0x1E，val 仍然有效
+    allow_invalid_io_type = True
+
     def process_value(self, raw_value: Any, type_value: int = 0) -> bool | None:
         """处理安防报警逻辑"""
         val = _coerce_optional_int(raw_value)
@@ -574,6 +594,15 @@ class SecurityAlarmProcessor(DirectProcessor):
 
     def get_processor_type(self) -> str:
         return "security_alarm"
+
+
+class BitmaskAlarmValueProcessor(DirectValueProcessor):
+    """位掩码告警的原始值处理器：取值同 direct_value，但放行无效数据 type 码。"""
+
+    allow_invalid_io_type = True
+
+    def get_processor_type(self) -> str:
+        return "bitmask_alarm_value"
 
 
 class WaterLeakSensorProcessor(DirectProcessor):
@@ -805,6 +834,7 @@ class ProcessorRegistry:
             DoorWindowSensorProcessor(),
             MotionSensorProcessor(),
             SecurityAlarmProcessor(),
+            BitmaskAlarmValueProcessor(),
             WaterLeakSensorProcessor(),
             BitmaskAlarmProcessor(),
             BitmaskConfigProcessor(),
@@ -879,7 +909,11 @@ def process_io_data(io_config: dict[str, Any], raw_data: dict[str, Any]) -> Any:
             )
         elif io_type is None and getattr(processor, "requires_type", False):
             return None
-        elif io_type is not None and is_invalid_io_type(io_type):
+        elif (
+            io_type is not None
+            and is_invalid_io_type(io_type)
+            and not getattr(processor, "allow_invalid_io_type", False)
+        ):
             # 第 86 页：无效数据的 val 与开关位都没有意义，状态为未知
             return None
         else:

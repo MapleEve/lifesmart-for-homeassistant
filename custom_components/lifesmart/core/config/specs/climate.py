@@ -529,7 +529,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "P5": {
                         "description": "alarm",
                         "data_type": "alarm_status",
-                        "processor_type": "direct_value",
+                        "processor_type": "bitmask_alarm_value",
                     },
                     "P6": battery_sensor_io(),
                 },
