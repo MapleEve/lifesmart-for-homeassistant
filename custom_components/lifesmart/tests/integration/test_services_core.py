@@ -56,7 +56,6 @@ from ._services_helpers import (
     _attach_entry,
     _attach_cloud_entry,
     _reauth_flows,
-    setup_services,  # noqa: F401
 )
 
 
@@ -64,7 +63,7 @@ class TestServiceRegistration:
     """服务注册。"""
 
     async def test_service_registration(self, hass: HomeAssistant, setup_services):
-        """集成加载后四个服务存在，不依赖任何 entry。"""
+        """集成加载后 SERVICES 中的服务都已注册，不依赖任何 entry。"""
         assert not hass.config_entries.async_entries(DOMAIN)
         for service in SERVICES:
             assert hass.services.has_service(DOMAIN, service), f"应注册 {service}"

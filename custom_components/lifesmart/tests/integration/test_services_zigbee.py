@@ -27,7 +27,6 @@ from ._services_helpers import (
     _assert_no_secret_in_invalid_chain,
     _attach_entry,
     _attach_cloud_entry,
-    setup_services,  # noqa: F401
 )
 
 

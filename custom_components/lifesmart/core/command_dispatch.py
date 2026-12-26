@@ -10,8 +10,8 @@ from homeassistant.exceptions import HomeAssistantError
 
 from . import const as lifesmart_const
 from .const import DOMAIN
+from .error_mapping import is_credential_error
 from .exceptions import LifeSmartAPIError
-from .hub import is_credential_error
 
 if TYPE_CHECKING:
     from .hub import LifeSmartConfigEntry

@@ -26,16 +26,15 @@ from homeassistant.components.siren import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .core.command_dispatch import resolve_command_type
-from .core.const import DEVICE_DATA_KEY, DEVICE_NAME_KEY
+from .core.const import DEVICE_DATA_KEY
 from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_siren_subdevices
 from .entity import (
-    LifeSmartCommand,
     LifeSmartDeviceEntity,
     LifeSmartEntityDescription,
     LifeSmartIO,
     bit_field,
+    build_command,
     read_bits,
     valid_io_val,
     write_bits,
@@ -61,11 +60,7 @@ def build_siren_description(
     if not processor_type:
         raise ValueError(f"Missing processor_type in siren IO config for {io_key}")
     commands = {
-        cmd_name: LifeSmartCommand(
-            idx=cmd_meta.get("idx", io_key),
-            cmd_type=resolve_command_type(cmd_meta["type"]),
-            val=cmd_meta.get("val"),
-        )
+        cmd_name: build_command(io_key, cmd_name, cmd_meta)
         for cmd_name, cmd_meta in io_config.get("commands", {}).items()
     }
     params = io_config.get("turn_on_params", {})
@@ -127,11 +122,7 @@ class LifeSmartSiren(LifeSmartDeviceEntity, SirenEntity):
     ) -> None:
         super().__init__(entry, device, model, description)
         io_key = description.key
-        io = device.get(DEVICE_DATA_KEY, {}).get(io_key)
-        sub_name = io.get(DEVICE_NAME_KEY) if io else None
-        self._attr_name = (
-            sub_name if sub_name and sub_name != io_key else io_key.upper()
-        )
+        self._attr_name = self._entity_name(device)
         features = SirenEntityFeature(0)
         if self._supports(io_key, "on"):
             features |= SirenEntityFeature.TURN_ON

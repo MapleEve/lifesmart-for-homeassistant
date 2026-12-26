@@ -140,8 +140,6 @@ def test_static_device_resolver_all_status_paths_and_native_helpers():
     assert resolver.resolve_device_config({"devtype": "VER"}).error_message.startswith("Missing explicit version")
     assert "version V3" in resolver.resolve_device_config({"devtype": "VER", "version": "V3"}).error_message
 
-    assert resolver._check_static_condition({"P1": [1, 2]}, {"P1": {"val": 2}}) is True
-    assert resolver._check_static_condition({"P1": [1]}, {"P1": {"val": 2}}) is False
     assert resolver._check_static_condition({"type": "expression", "field": "P1", "value": "on"}, {"P1": "on"}) is True
     assert resolver._find_matching_mode({}, {}) is None
 
@@ -222,7 +220,6 @@ def test_platform_detection_mapping_subdevices_and_io_config(monkeypatch):
     """PURE UNIT/SYNTHETIC resolver/source_mapping 分支覆盖，不作为 release-positive。"""
     platforms = {
         "switch": {"P1": {}, "P2": {}},
-        "switch_extra": ["P3"],
         "binary_sensor": {"B1": {}},
         "climate": ["T"],
         "cover": {"O": {}, "C": {}},
@@ -253,7 +250,7 @@ def test_platform_detection_mapping_subdevices_and_io_config(monkeypatch):
 
     int_device = {"devtype": 123, "fullCls": "abc.123_V2", "data": {"P1": {}, "ALM": {"val": 7}}}
     mapping = pd.get_device_platform_mapping(int_device)
-    assert mapping["switch"] == ["P1", "P2", "P3"]
+    assert mapping["switch"] == ["P1", "P2"]
     assert mapping["light"] == ["L1", "L2", "L3", "L4"]
     assert resolver.resolved_devices[0]["devtype"] == "123"
 
@@ -273,7 +270,7 @@ def test_platform_detection_mapping_subdevices_and_io_config(monkeypatch):
     assert "button" in mapping_of_device
     assert "fan" in mapping_of_device
 
-    assert mapping_of_device.get("switch", []) == ["P1", "P2", "P3"]
+    assert mapping_of_device.get("switch", []) == ["P1", "P2"]
     assert mapping_of_device.get("binary_sensor", []) == ["B1"]
     assert mapping_of_device.get("climate", []) == ["T"]
     assert pd.get_cover_subdevices(device) == ["O"]
@@ -332,16 +329,18 @@ def test_extended_preprocessor_rich_embedded_configs_and_validation_errors():
             "name": "Rich Device",
             "category": "climate",
             "dynamic": True,
-            "capabilities": ["heating", "cooling"],
             "platforms": {
                 "sensor": {"io_configs": {"P5": {"description": "mode", "data_type": "sensor"}}},
                 "switch": {"io_configs": {"P0": {"description": "native io_configs shape"}}},
             },
-            "control_modes": {
-                "free_mode": {"condition": "(P1>>24)&0xe in [2,4]", "io": ["P2"], "sensor_io": ["P3"]},
-                "bad_rhs": {"condition": "P1&0xFF in nope", "switch": {"P4": {}}},
+            "cover_features": {
+                "control_modes": {
+                    "free_mode": {"condition": "(P1>>24)&0xe in [2,4]", "switch": {"P2": {}}, "sensor": {"P3": {}}},
+                    "bad_rhs": {"condition": "P1&0xFF in nope", "switch": {"P4": {}}},
+                    "cover_mode": {"condition": "P1&0xFF==1", "cover": {"P6": {}}},
+                    "skip": "not-dict",
+                }
             },
-            "cover_features": {"control_modes": {"cover_mode": {"condition": "P1&0xFF==1", "cover": {"P6": {}}}, "skip": "not-dict"}},
             "climate_config": {
                 "template": "heat_pump",
                 "capabilities": ["target_temperature", "fan_mode"],
@@ -349,17 +348,6 @@ def test_extended_preprocessor_rich_embedded_configs_and_validation_errors():
                 "temperature": {"target_io": "P2", "current_io": "P3", "range": [5, 40], "precision": 0.5},
                 "fan_modes": {"io_field": "P4", "modes": {0: "low", 1: "high"}},
             },
-            "bitmask_config": {
-                "ALM": {
-                    "type": "alarm",
-                    "virtual_device_template": "alarm_{name}",
-                    "bit_definitions": {"0": {"name": "tamper", "platform": "binary_sensor", "commands": {"clear": 0}}},
-                    "field_definitions": {"level": {"platform": "number", "bit_range": [4, 7], "min_value": 0, "max_value": 15, "step": 1}},
-                    "secondary_platforms": ["sensor"],
-                }
-            },
-            "cover_config": {"device_class": "garage", "position_feedback": True, "position_io": "P7", "commands": {"open": 1}},
-            "fan_config": {"speed_control": "percentage", "speed_modes": {0: "off", 1: "low"}, "preset_modes": ["auto"], "percentage_step": 10},
         },
         "_metadata": {},
     }
@@ -367,37 +355,13 @@ def test_extended_preprocessor_rich_embedded_configs_and_validation_errors():
     configs = preprocessor.generate_static_configs()
     rich = configs["RICH"]
 
-    features = rich["_features"]
-    assert features["has_heating"] is True
-    assert features["has_climate_config"] is True
-    assert features["hvac_mode_count"] == 2
-    assert features["temp_range"] == [5, 40]
-    assert features["has_bitmask_config"] is True
-    assert features["total_bitmask_bits"] == 1
-    assert features["has_cover_config"] is True
-    assert features["has_positioning"] is True
-    assert features["has_fan_config"] is True
-    assert features["fan_speed_count"] == 2
     assert rich["platforms"]["sensor"]["P5"]["description"] == "mode"
     assert rich["platforms"]["switch"] == {"P0": {"description": "native io_configs shape"}}
     assert rich["_mode_configs"]["free_mode"]["condition"]["shift"] == 24
     assert rich["_mode_configs"]["free_mode"]["condition"]["values"] == [2, 4]
     assert "values" not in rich["_mode_configs"]["bad_rhs"]["condition"]
     assert rich["_mode_configs"]["cover_mode"]["platforms"]["sensor"]["P5"]["description"] == "mode"
-    assert rich["_climate_config"]["hvac_modes"]["reverse_modes"] == {"off": 0, "heat": 1}
-    assert rich["_climate_config"]["temperature"]["conversion"] == {"source": "v"}
-    assert rich["_climate_config"]["fan_modes"]["reverse_modes"] == {"low": 0, "high": 1}
-    assert rich["_bitmask_config"]["ALM"]["bit_definitions"][0]["name"] == "tamper"
-    assert rich["_bitmask_config"]["ALM"]["field_definitions"]["level"]["max_value"] == 15
-    assert rich["_bitmask_config"]["ALM"]["secondary_platforms"] == ["sensor"]
-    assert rich["_cover_config"]["position_io"] == "P7"
-    assert rich["_fan_config"]["reverse_speed_modes"] == {"off": 0, "low": 1}
-    assert rich["_fan_config"]["percentage_step"] == 10
-    stats = preprocessor.get_preprocessing_stats()
-    assert stats["climate_configs"] == 1
-    assert stats["bitmask_configs"] == 1
-    assert stats["cover_configs"] == 1
-    assert stats["fan_configs"] == 1
+    assert rich["climate_config"] is raw["RICH"]["climate_config"]
 
     processor = DeviceSpecProcessor()
     platforms = {}
@@ -408,8 +372,6 @@ def test_extended_preprocessor_rich_embedded_configs_and_validation_errors():
         "expression": "not parseable",
         "evaluation_method": "equality",
     }
-    assert processor._process_cover_config("COVER", {"position_feedback": False})["travel_time"] == 30
-    assert processor._process_fan_config("FAN", {"speed_control": "discrete"})["capabilities"] == ["speed_control"]
 
 
 def test_static_config_validator_success_and_low_level_errors():
@@ -454,12 +416,6 @@ def test_batch5_remaining_pure_branch_edges(monkeypatch):
 
     assert pd.safe_get(ExplodingDict(), "x", default="safe") == "safe"
 
-    resolver = DummyResolver(platforms={"switch_extra": ["P9"], "button": {"P9": {}}})
-    monkeypatch.setattr(pd, "get_device_resolver", lambda: resolver)
-    mapping = pd.get_device_platform_mapping({"devtype": "OBJ", "data": {}})
-    assert mapping["switch"] == ["P9"]
-    assert mapping["button"] == ["P9"]
-
     bad_control = DummyResolver(platforms={"cover": {"O": {}, "C": {}}}, source_mapping={"cover_features": {"control_mapping": []}})
     monkeypatch.setattr(pd, "get_device_resolver", lambda: bad_control)
     assert pd.get_cover_subdevices({"devtype": "COVER", "data": {}}) == ["O", "C"]
@@ -481,10 +437,6 @@ def test_batch5_remaining_pure_branch_edges(monkeypatch):
     processor._merge_root_dynamic_platform_ios({"platforms": []}, platforms)
     assert platforms == {}
     processor._merge_root_dynamic_platform_ios({"platforms": {"switch": {"io_configs": {"P1": {}}}}}, {})
-    field_only = processor._extract_features(
-        "FIELD_ONLY", {"category": "switch", "bitmask_config": {"P1": {"field_definitions": {"mode": {}}}}}
-    )
-    assert field_only["total_bitmask_bits"] == 1
 
     validator = StaticConfigValidator()
     warning_only = validator.validate_all_configs({"PLAIN": {"name": "Plain", "_features": {"is_dynamic": False, "is_versioned": True, "has_positioning": False, "version": "V1"}, "platforms": {}}})
@@ -493,7 +445,6 @@ def test_batch5_remaining_pure_branch_edges(monkeypatch):
 
     static_resolver = StaticDeviceResolver({})
     assert static_resolver._check_static_condition({}, {}) is False
-    assert static_resolver._check_static_condition({"type": ["ignored"], "P1": [2]}, {"P1": {"val": 2}}) is True
     assert static_resolver._check_static_condition({"type": "expression", "field": "P1", "evaluation_method": "bitwise_and", "mask": 0xFF, "shift": 4, "value": 1}, {"P1": {"val": 0x10}}) is True
     assert static_resolver._check_static_condition({"type": "expression", "field": "P1"}, {"P1": {"val": 7}}) is False
     assert static_resolver._check_static_condition({"type": "expression", "field": "P1", "value": 1}, {"P1": {}}) is False

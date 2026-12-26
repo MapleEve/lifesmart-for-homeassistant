@@ -41,6 +41,7 @@ from custom_components.lifesmart.climate import build_climate_description
 from custom_components.lifesmart.core import const
 from custom_components.lifesmart.core.config import device_specs, specs
 from custom_components.lifesmart.core.config.extended_static_config_preprocessor import (
+    DeviceSpecProcessor,
     ExtendedStaticConfigPreprocessor,
 )
 from custom_components.lifesmart.core.config.specs import command_types
@@ -312,6 +313,10 @@ def _check_dynamic_mode(mode_name: str, mode: Any) -> None:
     assert (
         isinstance(condition, str) and condition
     ), f"{mode_name}.condition 须为非空 str"
+    descriptor = DeviceSpecProcessor()._extract_static_condition(mode)
+    assert descriptor.get("field") and (
+        "value" in descriptor or descriptor.get("values")
+    ), f"{mode_name}.condition 解析不出 IO 或取值：{condition}"
     if "default_when_missing" in mode:
         flag = mode["default_when_missing"]
         assert type(flag) is bool, f"{mode_name}.default_when_missing 须为 bool：{flag!r}"

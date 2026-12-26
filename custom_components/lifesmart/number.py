@@ -28,7 +28,6 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .core.const import (
     DEVICE_DATA_KEY,
-    DEVICE_NAME_KEY,
     NUMBER_MAX_VALUE,
     NUMBER_MIN_VALUE,
     NUMBER_STEP,
@@ -217,13 +216,7 @@ class LifeSmartNumber(LifeSmartDeviceEntity, NumberEntity):
         super().__init__(entry, device, model, description)
         if description.translation_key is not None:
             return
-        io = device.get(DEVICE_DATA_KEY, {}).get(description.key)
-        sub_name = io.get(DEVICE_NAME_KEY) if io else None
-        self._attr_name = (
-            sub_name
-            if sub_name and sub_name != description.key
-            else description.key.upper()
-        )
+        self._attr_name = self._entity_name(device)
 
     def _apply_io(self, io_key: str, io: dict[str, Any] | None) -> None:
         """保存本 IO 的最新原始数据，并据此更新数值；无数据或非数值为 None。"""

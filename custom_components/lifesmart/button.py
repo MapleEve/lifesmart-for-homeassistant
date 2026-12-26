@@ -19,15 +19,13 @@ from homeassistant.components.button import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .core.command_dispatch import resolve_command_type
-from .core.const import DEVICE_DATA_KEY, DEVICE_NAME_KEY
 from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_button_subdevices
 from .entity import (
-    LifeSmartCommand,
     LifeSmartDeviceEntity,
     LifeSmartEntityDescription,
     LifeSmartIO,
+    build_command,
 )
 
 PARALLEL_UPDATES = 0
@@ -53,11 +51,7 @@ def build_button_description(
     declared_class = io_config.get("device_class")
     device_class = ButtonDeviceClass(declared_class) if declared_class else None
     commands = {
-        cmd_name: LifeSmartCommand(
-            idx=cmd_meta.get("idx", io_key),
-            cmd_type=resolve_command_type(cmd_meta["type"]),
-            val=cmd_meta.get("val"),
-        )
+        cmd_name: build_command(io_key, cmd_name, cmd_meta)
         for cmd_name, cmd_meta in io_config.get("commands", {}).items()
     }
     return LifeSmartButtonEntityDescription(
@@ -110,13 +104,7 @@ class LifeSmartButton(LifeSmartDeviceEntity, ButtonEntity):
         description: LifeSmartButtonEntityDescription,
     ) -> None:
         super().__init__(entry, device, model, description)
-        io = device.get(DEVICE_DATA_KEY, {}).get(description.key)
-        sub_name = io.get(DEVICE_NAME_KEY) if io else None
-        self._attr_name = (
-            sub_name
-            if sub_name and sub_name != description.key
-            else description.key.upper()
-        )
+        self._attr_name = self._entity_name(device)
 
     def _update_from_device(self, device: dict[str, Any]) -> None:
         return

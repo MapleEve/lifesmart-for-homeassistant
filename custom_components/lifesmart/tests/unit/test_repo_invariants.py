@@ -72,7 +72,9 @@ DELETED_LEGACY_SYMBOLS: dict[str, str] = {
     "LIFESMART_STATE_MANAGER": (
         "hub.state_manager on config_entry.runtime_data (A2a 7866be4)"
     ),
-    "LifeSmartServiceManager": "async_setup_services in services.py (A2b 7c5c5ca)",
+    "LifeSmartServiceManager": (
+        "async_setup_services in services/__init__.py (A2b 7c5c5ca)"
+    ),
     "safe_device_update": "direct boundary normalization in hub.py (A2c-2 1790f5a)",
     "problematic_devices": "removed fault-recovery state (A2c-2 1790f5a)",
     "get_network_stats": "removed hub helper (A2c-2 1790f5a)",

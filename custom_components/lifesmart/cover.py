@@ -26,18 +26,16 @@ from homeassistant.components.cover import (
     CoverEntityFeature,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .core.command_dispatch import resolve_command_type
-from .core.const import DEVICE_DATA_KEY, DEVICE_NAME_KEY, DOMAIN
+from .core.const import DEVICE_DATA_KEY
 from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_cover_subdevices
 from .entity import (
-    LifeSmartCommand,
     LifeSmartDeviceEntity,
     LifeSmartEntityDescription,
     LifeSmartIO,
+    build_command,
 )
 
 PARALLEL_UPDATES = 0
@@ -89,11 +87,7 @@ def build_cover_description(
             processor_type=processor_type,
             conversion=io_config.get("conversion"),
             commands={
-                cmd_name: LifeSmartCommand(
-                    idx=cmd_meta.get("idx", io_key),
-                    cmd_type=resolve_command_type(cmd_meta["type"]),
-                    val=cmd_meta.get("val"),
-                )
+                cmd_name: build_command(io_key, cmd_name, cmd_meta)
                 for cmd_name, cmd_meta in io_config.get("commands", {}).items()
             },
         )
@@ -209,13 +203,6 @@ class LifeSmartCover(LifeSmartDeviceEntity, CoverEntity):
             features |= CoverEntityFeature.SET_POSITION
         self._attr_supported_features = features
 
-    def _entity_name(self, device: dict[str, Any]) -> str:
-        """IO 有自己的名称就用它，否则用 IO 键的大写。"""
-        key = self.entity_description.key
-        io = device.get(DEVICE_DATA_KEY, {}).get(key)
-        sub_name = io.get(DEVICE_NAME_KEY) if io else None
-        return sub_name if sub_name and sub_name != key else key.upper()
-
     def _update_from_device(self, device: dict[str, Any]) -> None:
         data = device.get(DEVICE_DATA_KEY, {})
         previous = self._io_data
@@ -330,14 +317,7 @@ class LifeSmartCover(LifeSmartDeviceEntity, CoverEntity):
     ) -> None:
         """下发动作命令；该动作没有对应 IO 时抛 ServiceValidationError。"""
         if io_key is None:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="command_not_supported",
-                translation_placeholders={
-                    "entity_id": self.entity_id or self._attr_unique_id or "",
-                    "command": name,
-                },
-            )
+            raise self._not_supported(name)
         await self._async_send(io_key, name, value)
 
     async def async_open_cover(self, **kwargs: Any) -> None:

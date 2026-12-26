@@ -254,10 +254,6 @@ def _deep_copy_dict(original: dict) -> dict:
     return result
 
 
-# 废弃函数已删除 - 使用新的逻辑处理器系统
-# apply_enhanced_conversion 和 get_enhanced_io_value 已被 process_io_data 替代
-
-
 def get_io_friendly_val_spec(io_type: int, io_val: int) -> float | None:
     """
     规格基线附录 3.5.1 IO 实际值换算，等同 ``get_io_friendly_val``。

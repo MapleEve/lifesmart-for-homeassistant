@@ -2,12 +2,7 @@
 LifeSmart 集成的业务协调辅助函数模块。
 
 此模块专注于业务协调层逻辑，包括实体ID生成、更新信号与平台检查。
-数据转换和平台检测功能已迁移到utils/模块。
-
-重构说明:
-- 平台检测功能 -> utils/platform_detection.py
-- 数据转换功能 -> utils/conversion.py
-- 保留业务协调和实体生成功能
+数据转换在 core/data/conversion.py，平台检测在 core/platform/platform_detection.py。
 """
 
 import re

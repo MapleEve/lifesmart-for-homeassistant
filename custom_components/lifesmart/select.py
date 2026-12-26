@@ -20,7 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .core.const import DEVICE_DATA_KEY, DEVICE_NAME_KEY, DOMAIN
+from .core.const import DEVICE_DATA_KEY, DOMAIN
 from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_device_platform_mapping
 from .entity import (
@@ -154,13 +154,7 @@ class LifeSmartSelect(LifeSmartDeviceEntity, SelectEntity):
         super().__init__(entry, device, model, description)
         if description.translation_key is not None:
             return
-        io = device.get(DEVICE_DATA_KEY, {}).get(description.key)
-        sub_name = io.get(DEVICE_NAME_KEY) if io else None
-        self._attr_name = (
-            sub_name
-            if sub_name and sub_name != description.key
-            else description.key.upper()
-        )
+        self._attr_name = self._entity_name(device)
 
     def _current_code(self) -> int | None:
         """当前 val 的位段；val 未知时为 None。"""
@@ -206,14 +200,7 @@ class LifeSmartSelect(LifeSmartDeviceEntity, SelectEntity):
         name = desc.set_command_name
         codes = [code for code, value in desc.option_map.items() if value == option]
         if not codes:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="command_not_supported",
-                translation_placeholders={
-                    "entity_id": self.entity_id or self._attr_unique_id or "",
-                    "command": f"{name}({option})",
-                },
-            )
+            raise self._not_supported(f"{name}({option})")
         async with self._io_lock(desc.io):
             self._check_write_enabled()
             current = self._current_code()

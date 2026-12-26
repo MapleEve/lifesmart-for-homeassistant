@@ -36,7 +36,6 @@ from ._services_helpers import (
     _attach_entry,
     _attach_local_web_entry,
     _reauth_flows,
-    setup_services,  # noqa: F401
 )
 
 
