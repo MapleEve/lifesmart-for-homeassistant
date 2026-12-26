@@ -1,12 +1,28 @@
-"""2.8.1 智能门锁（Smart Door Lock）
+"""智能门锁系列设备规格（PDF v2.32 §2.8、附录 §3.1）。
 
-仓库规格 md「#### 2.8.1 智能门锁（Smart Door Lock）」一节的设备规格。
+包含 2 个规格小节共 11 个型号：
+- §2.8.1 智能门锁（Smart Door Lock）（5 个正表型号 + 附录 §3.1 4 个型号，共 9 个）
+- §2.8.2 C100/C200 门锁（Smart Door Lock C100/C200）（2 个型号）
 
 附录 3.1 的门锁 SL_LK_SWIFTE、OD_JIUWANLI_LOCK1、SL_P_BDLK、V_DUNJIA_P（PDF v2.32
-第 82 页）无独立 IO 表，按 PM 2026-12-21 裁定沿用本节门锁规格，排在 DEVICES 末尾。
+第 82 页）无独立 IO 表，按 PM 2026-12-21 裁定沿用 §2.8.1 门锁规格，排在
+``DOOR_LOCK_2_8_1_DEVTYPES`` 末尾。
 """
 
 from typing import Any, Final
+
+# PDF v2.32 §2.8.1（5 款）+ 附录 §3.1（4 款，排在末尾）
+DOOR_LOCK_2_8_1_DEVTYPES: Final[tuple[str, ...]] = (
+    "SL_LK_LS",
+    "SL_LK_GTM",
+    "SL_LK_AG",
+    "SL_LK_SG",
+    "SL_LK_YL",
+    "SL_LK_SWIFTE",
+    "OD_JIUWANLI_LOCK1",
+    "SL_P_BDLK",
+    "V_DUNJIA_P",
+)
 
 
 def build_lock_features() -> dict[str, Any]:
@@ -177,16 +193,8 @@ def build_lock_binary_ios() -> dict[str, dict[str, Any]]:
     }
 
 
-def _lock_platforms() -> dict[str, dict[str, Any]]:
-    """2.8.1 门锁的 platforms；每次调用返回全新的 dict。"""
-    return {
-        "binary_sensor": {"io_configs": build_lock_binary_ios()},
-        "sensor": {"io_configs": _lock_sensor_ios()},
-    }
-
-
-def _lock_sensor_ios() -> dict[str, dict[str, Any]]:
-    """门锁 sensor 平台的 IO 配置；每次调用返回全新的 dict。"""
+def _base_lock_sensor_ios() -> dict[str, dict[str, Any]]:
+    """门锁 sensor 公共 IO（BAT、ALM、EVTLO、HISLK）；每次调用返回全新的 dict。"""
     return {
         "BAT": {
             "description": "energy",
@@ -212,68 +220,94 @@ def _lock_sensor_ios() -> dict[str, dict[str, Any]]:
             "processor_type": "direct_value",
             "attribute_generator": "door_lock_history_attributes",
         },
-        "EVTOP": {
-            "description": "operation_record",
-            "data_type": "operation_record",
-            "processor_type": "direct_value",
-            "attribute_generator": "door_lock_record_attributes",
+    }
+
+
+def _lock_2_8_1_platforms() -> dict[str, dict[str, Any]]:
+    """§2.8.1 门锁的 platforms；每次调用返回全新的 dict。"""
+    sensors = _base_lock_sensor_ios()
+    sensors["EVTOP"] = {
+        "description": "operation_record",
+        "data_type": "operation_record",
+        "processor_type": "direct_value",
+        "attribute_generator": "door_lock_record_attributes",
+    }
+    return {
+        "binary_sensor": {"io_configs": build_lock_binary_ios()},
+        "sensor": {"io_configs": sensors},
+    }
+
+
+def _lock_2_8_1(name: str) -> dict[str, Any]:
+    """构造 §2.8.1 智能门锁设备规格；每次调用返回全新的 dict。"""
+    return {
+        "name": name,
+        "category": "lock",
+        "lock_features": build_lock_features(),
+        "platforms": _lock_2_8_1_platforms(),
+    }
+
+
+def _c_series_platforms() -> dict[str, dict[str, Any]]:
+    """§2.8.2 C100/C200 的 platforms；每次调用返回全新的 dict。"""
+    return {
+        "binary_sensor": {
+            "io_configs": {
+                **build_lock_binary_ios(),
+                "EVTBELL": {
+                    "description": "doorbell_message",
+                    "data_type": "doorbell_message",
+                    "processor_type": "type_bit_0_switch",
+                    "device_class": "sound",
+                },
+            },
+        },
+        "sensor": {
+            "io_configs": _base_lock_sensor_ios(),
         },
     }
 
 
 DEVICES: Final[dict[str, dict[str, Any]]] = {
-    "SL_LK_LS": {
-        "name": "智能门锁",
+    # ================= PDF v2.32 §2.8.1 智能门锁（Smart Door Lock） =================
+    # PDF v2.32 §2.8.1 智能门锁
+    "SL_LK_LS": _lock_2_8_1("智能门锁"),
+    # PDF v2.32 §2.8.1 智能门锁 耶鲁门锁
+    "SL_LK_GTM": _lock_2_8_1("智能门锁 耶鲁门锁"),
+    # PDF v2.32 §2.8.1 智能门锁 西勒奇锁模块
+    "SL_LK_AG": _lock_2_8_1("智能门锁 西勒奇锁模块"),
+    # PDF v2.32 §2.8.1 思哥智能门锁
+    "SL_LK_SG": _lock_2_8_1("思哥智能门锁"),
+    # PDF v2.32 §2.8.1 Yale/Gateman门锁模块
+    "SL_LK_YL": _lock_2_8_1("Yale/Gateman门锁模块"),
+    # PDF v2.32 §2.8.1 / 附录 §3.1（p.82）SWIFTE门锁模块
+    "SL_LK_SWIFTE": _lock_2_8_1("SWIFTE门锁模块"),
+    # PDF v2.32 §2.8.1 / 附录 §3.1（p.82）九万里门锁
+    "OD_JIUWANLI_LOCK1": _lock_2_8_1("九万里门锁"),
+    # PDF v2.32 §2.8.1 / 附录 §3.1（p.82）必达门锁模块
+    "SL_P_BDLK": _lock_2_8_1("必达门锁模块"),
+    # PDF v2.32 §2.8.1 / 附录 §3.1（p.82）X100人脸识别可视门锁
+    "V_DUNJIA_P": _lock_2_8_1("X100人脸识别可视门锁"),
+    # ================= PDF v2.32 §2.8.2 C100/C200门锁 =================
+    # PDF v2.32 §2.8.2 智能门锁C100
+    "SL_LK_TY": {
+        "name": "智能门锁C100",
         "category": "lock",
         "lock_features": build_lock_features(),
-        "platforms": _lock_platforms(),
+        "platforms": _c_series_platforms(),
     },
-    "SL_LK_GTM": {
-        "name": "智能门锁 耶鲁门锁",
+    # PDF v2.32 §2.8.2 智能门锁C200
+    # 附录（p.82）另列 SL_LK_DJ_V1（C210）与 SL_LK_DJ_V2（C200），没有各自的规格表，
+    # 两个版本共用这一张；没有版本信息时按基础型号解析。
+    "SL_LK_DJ": {
+        "name": "智能门锁C200",
         "category": "lock",
+        "version_required": False,
+        "version_modes": {
+            "V1": {"name": "智能门锁C210"},
+            "V2": {"name": "智能门锁C200"},
+        },
         "lock_features": build_lock_features(),
-        "platforms": _lock_platforms(),
-    },
-    "SL_LK_AG": {
-        "name": "智能门锁 西勒奇锁模块",
-        "category": "lock",
-        "lock_features": build_lock_features(),
-        "platforms": _lock_platforms(),
-    },
-    "SL_LK_SG": {
-        "name": "思哥智能门锁",
-        "category": "lock",
-        "lock_features": build_lock_features(),
-        "platforms": _lock_platforms(),
-    },
-    "SL_LK_YL": {
-        "name": "Yale/Gateman门锁模块",
-        "category": "lock",
-        "lock_features": build_lock_features(),
-        "platforms": _lock_platforms(),
-    },
-    "SL_LK_SWIFTE": {
-        "name": "SWIFTE门锁模块",
-        "category": "lock",
-        "lock_features": build_lock_features(),
-        "platforms": _lock_platforms(),
-    },
-    "OD_JIUWANLI_LOCK1": {
-        "name": "九万里门锁",
-        "category": "lock",
-        "lock_features": build_lock_features(),
-        "platforms": _lock_platforms(),
-    },
-    "SL_P_BDLK": {
-        "name": "必达门锁模块",
-        "category": "lock",
-        "lock_features": build_lock_features(),
-        "platforms": _lock_platforms(),
-    },
-    "V_DUNJIA_P": {
-        "name": "X100人脸识别可视门锁",
-        "category": "lock",
-        "lock_features": build_lock_features(),
-        "platforms": _lock_platforms(),
+        "platforms": _c_series_platforms(),
     },
 }

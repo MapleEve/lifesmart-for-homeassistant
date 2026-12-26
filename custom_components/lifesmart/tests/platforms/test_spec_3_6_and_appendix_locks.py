@@ -65,7 +65,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from custom_components.lifesmart.core.config.specs import section_2_8_1
+from custom_components.lifesmart.core.config.specs import locks
 from custom_components.lifesmart.core.const import (
     DOMAIN,
 )
@@ -564,21 +564,22 @@ def thermo(request: pytest.FixtureRequest, devices: list[dict[str, Any]]):
 
 
 class TestUnlockMethodSpecData:
-    """p50 开锁方式取值在 section_2_8_1 全部 9 个型号与 EVTLO 位掩码配置里一致。"""
+    """p50 开锁方式取值在 §2.8.1 全部 9 个门锁型号与 EVTLO 位掩码配置里一致。"""
 
-    def test_s1_section_2_8_1_has_nine_lock_models(self):
-        """S1 section_2_8_1 共 9 个门锁型号：2.8.1 的 5 个加附录 3.1 的 4 个，附录
+    def test_s1_door_lock_2_8_1_has_nine_lock_models(self):
+        """S1 §2.8.1 共 9 个门锁型号：2.8.1 的 5 个加附录 3.1 的 4 个，附录
         门锁排在末尾。〔配置〕附录门锁沿用 2.8.1 的规格（PM 2026-12-21 裁定）。"""
-        devtypes = list(section_2_8_1.DEVICES)
+        devtypes = list(locks.DOOR_LOCK_2_8_1_DEVTYPES)
 
         assert len(devtypes) == 9
         assert devtypes[-4:] == LOCK_DEVTYPES
+        assert all(devtype in locks.DEVICES for devtype in devtypes)
 
-    @pytest.mark.parametrize("devtype", list(section_2_8_1.DEVICES))
+    @pytest.mark.parametrize("devtype", list(locks.DOOR_LOCK_2_8_1_DEVTYPES))
     def test_s2_unlock_method_mapping_matches_pdf(self, devtype: str):
         """S2 每个型号的 lock_features unlock_method 映射恰为 p50 的 0-9 与 15，
         位段为 bit12-15。〔基线〕p50 EVTLO 开锁方式取值。"""
-        spec = section_2_8_1.DEVICES[devtype]
+        spec = locks.DEVICES[devtype]
         definition = spec["lock_features"]["virtual_entities"]["evtlo_data"][
             "data_definitions"
         ]["unlock_method"]
@@ -592,7 +593,7 @@ class TestUnlockMethodSpecData:
         """S4 附录门锁的规格名称、类别与平台：名称取 p82 原文，类别为 lock，
         binary_sensor 为 EVTLO、ALM，sensor 为 5 个 IO。〔基线〕p82 附录 3.1
         名称；平台归属〔配置〕。"""
-        spec = section_2_8_1.DEVICES[devtype]
+        spec = locks.DEVICES[devtype]
 
         assert spec["name"] == PDF_LOCK_NAMES[devtype]
         assert spec["category"] == "lock"
@@ -607,10 +608,10 @@ class TestUnlockMethodSpecData:
         """S5 4 个附录门锁的 lock_features 与 sensor io_configs 是各自独立的 dict，
         改动一个不会影响其他型号。〔配置〕每个型号取全新的 dict。"""
         features = [
-            section_2_8_1.DEVICES[devtype]["lock_features"] for devtype in LOCK_DEVTYPES
+            locks.DEVICES[devtype]["lock_features"] for devtype in LOCK_DEVTYPES
         ]
         sensors = [
-            section_2_8_1.DEVICES[devtype]["platforms"][SENSOR_DOMAIN]["io_configs"]
+            locks.DEVICES[devtype]["platforms"][SENSOR_DOMAIN]["io_configs"]
             for devtype in LOCK_DEVTYPES
         ]
 
