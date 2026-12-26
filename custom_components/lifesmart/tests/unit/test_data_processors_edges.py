@@ -70,6 +70,16 @@ def test_logic_processors_cover_registered_processor_values_and_types(monkeypatc
     assert processors["lock_event"].process_value(0, 1) is False
     assert processors["lock_event"].process_value(None, 1) is None
     assert processors["lock_event"].process_value("bad", 1) is None
+    dual_first_error = (((1 << 12) | 7) << 16) | ((15 << 12) | 42)
+    dual_valid = (((1 << 12) | 7) << 16) | ((2 << 12) | 42)
+    assert processors["lock_event"].process_value(dual_first_error, 1) is False
+    assert processors["lock_event"].process_value(dual_valid, 1) is True
+    assert processors["lock_event"].process_value(True, 1) is None
+    assert processors["lock_event"].process_value(False, 1) is None
+    assert processors["bitmask_alarm_value"].process_value(0) == 0
+    assert processors["bitmask_alarm_value"].process_value(4) == 4
+    assert processors["bitmask_alarm_value"].process_value("raw") == "raw"
+    assert processors["bitmask_alarm_value"].process_value(None) is None
     assert processors["evtlo_lock"].process_value(0)["is_valid"] is False
     assert processors["evtlo_lock"].process_value(None) is None
     assert processors["evtlo_lock"].process_value("bad") is None
@@ -262,6 +272,29 @@ def test_io_attribute_generators_and_light_state(monkeypatch):
     assert alarm_attrs["alarm_type"] == 3
     assert alarm_attrs["error_alarm"] is True
     assert alarm_attrs["tamper_alarm"] is False
+    # 实机无告警时上报 type=0x1E（30），告警位仍按 val 解码
+    idle_alarm_attrs = io_mod.process_io_attributes(
+        {"attribute_generator": "door_lock_alarm_attributes"},
+        {"type": 30, "val": 0},
+        False,
+    )
+    assert idle_alarm_attrs.pop("alarm_type") == 0
+    assert len(idle_alarm_attrs) == 10
+    assert all(value is False for value in idle_alarm_attrs.values())
+    tamper_alarm_attrs = io_mod.process_io_attributes(
+        {"attribute_generator": "door_lock_alarm_attributes"},
+        {"type": 30, "val": 4},
+        True,
+    )
+    assert tamper_alarm_attrs["tamper_alarm"] is True
+    history_attrs = io_mod.process_io_attributes(
+        {"attribute_generator": "door_lock_history_attributes"},
+        {"type": 95, "val": 8194},
+        8194,
+    )
+    assert history_attrs["unlocking_method"] == "Fingerprint"
+    assert history_attrs["unlocking_user"] == 2
+    assert "door_open" not in history_attrs
     water_attrs = io_mod.process_io_attributes(
         {"attribute_generator": "water_sensor_attributes"}, {"val": 5}, False
     )

@@ -30,6 +30,7 @@ from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lifesmart.core.client.protocol import LifeSmartProtocol
+from custom_components.lifesmart.core.config.alm_config import ALM_BIT_CONFIG
 from custom_components.lifesmart.core.const import DOMAIN
 from custom_components.lifesmart.core.hub import LifeSmartStateManager
 from ..utils.main_entity_baseline import (
@@ -599,7 +600,7 @@ async def test_missing_main_cp_air_modes_equal_known_differences(
             "auto",
             id="sl_cp_vl_climate",
         ),
-        # 规格 PDF p50-52：EVTLO 的 type%2==1 为打开
+        # 实机 EVTLO：type%2==1（规格 PDF p50-52）且用户编号非 0、方式非 15 才为打开
         pytest.param(
             "cloud SL_LK_LS",
             "binary_sensor",
@@ -671,5 +672,58 @@ async def test_registered_main_entity_survives_and_receives_push(
             }
         )
     await _wait_for_state(hass, entity_id, expected_state)
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_sl_lk_yl_real_hardware_evtlo_reset_alm_type30_and_hislk(
+    hass: HomeAssistant, mock_client: MagicMock
+):
+    """8888 SL_LK_YL_V1 实机序列：开锁、21 秒复位、type=30 的 ALM、HISLK 记录。"""
+    case = MAIN_ENTITY_CASES_BY_NAME["8888 SL_LK_YL_V1"]
+    entry = _make_entry(hass, is_local=True)
+    reader = await _setup_local(hass, entry, [case])
+    registry = er.async_get(hass)
+
+    def entity_id(platform: str, io_key: str) -> str:
+        unique_id = case.main_unique_id(LOCAL_AGT, io_key)
+        return registry.async_get_entity_id(platform, DOMAIN, unique_id)
+
+    async def push(io_key: str, change: dict[str, Any]) -> None:
+        reader.feed_data(_push_packet(case.me, io_key, change))
+
+    unlock_id = entity_id("binary_sensor", "EVTLO")
+    alarm_id = entity_id("binary_sensor", "ALM")
+    alarm_sensor_id = entity_id("sensor", "ALM")
+    history_id = entity_id("sensor", "HISLK")
+
+    await push("EVTLO", {"type": 95, "val": 8194})
+    await _wait_for_state(hass, unlock_id, "on")
+    assert hass.states.get(unlock_id).attributes["unlocking_success"] is True
+
+    await push("EVTLO", {"type": 1, "val": 0})
+    await _wait_for_state(hass, unlock_id, "off")
+    assert hass.states.get(unlock_id).attributes["unlocking_success"] is False
+
+    # 先置告警，使随后的无告警包能观察到状态变化
+    await push("ALM", {"type": 0, "val": 4})
+    await _wait_for_state(hass, alarm_id, "on")
+    await _wait_for_state(hass, alarm_sensor_id, "4")
+
+    await push("ALM", {"type": 30, "val": 0})
+    await _wait_for_state(hass, alarm_id, "off")
+    await _wait_for_state(hass, alarm_sensor_id, "0")
+    attributes = hass.states.get(alarm_id).attributes
+    bit_names = [config["name"] for config in ALM_BIT_CONFIG.values()]
+    assert len(bit_names) == 10
+    assert all(attributes[name] is False for name in bit_names)
+
+    await push("HISLK", {"type": 95, "val": 8194})
+    await _wait_for_state(hass, history_id, "8194")
+    attributes = hass.states.get(history_id).attributes
+    assert attributes["unlocking_method"] == "Fingerprint"
+    assert attributes["unlocking_user"] == 2
+    assert "door_open" not in attributes
 
     assert await hass.config_entries.async_unload(entry.entry_id)

@@ -56,6 +56,7 @@ from homeassistant.const import (
     ATTR_UNIT_OF_MEASUREMENT,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
+    STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -712,7 +713,9 @@ class TestAppendixLockBinary:
     async def test_e1_push_updates_binary_entities(
         self, hass: HomeAssistant, devices: list[dict[str, Any]], devtype: str
     ):
-        """E1 EVTLO {type 1, val 8234} → on，指纹用户 42；ALM 64 → 门铃。〔基线〕p50。"""
+        """E1 EVTLO {type 1, val 8234} → on，指纹用户 42；ALM 64 → 门铃。〔基线〕p50。
+        复位包 EVTLO {type 1, val 0} → off；ALM {type 30, val 0} → off。〔配置〕实机行为。
+        """
         device = _find_device(devices, devtype)
         lock_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "EVTLO")
         alarm_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "ALM")
@@ -728,6 +731,13 @@ class TestAppendixLockBinary:
         assert _state(hass, alarm_id).state == STATE_ON
         assert _state(hass, alarm_id).attributes["doorbell"] is True
         assert _state(hass, alarm_id).attributes["tamper_alarm"] is False
+
+        await _push_entity_update(hass, device, "EVTLO", {"type": 1, "val": 0})
+        await _push_entity_update(hass, device, "ALM", {"type": 30, "val": 0})
+
+        assert _state(hass, lock_id).state == STATE_OFF
+        assert _state(hass, alarm_id).state == STATE_OFF
+        assert _state(hass, alarm_id).attributes["doorbell"] is False
 
 
 # ============================================================================
@@ -849,8 +859,8 @@ class TestAppendixLockNonNumericSensors:
         devtype: str,
         io_key: str,
     ):
-        """N1 实体描述：key 为 IO 键、没有设备类、单位与状态类、处理器
-        direct_value；初始：工厂 val 原样显示。
+        """N1 实体描述：key 为 IO 键、没有设备类、单位与状态类、处理器 ALM 为
+        bitmask_alarm_value、其余为 direct_value；初始：工厂 val 原样显示。
 
         〔基线〕pp.50-51 val 为位域定义，没有数值单位；设备类、单位与状态类〔配置〕。
         """
@@ -864,7 +874,9 @@ class TestAppendixLockNonNumericSensors:
         assert description.device_class is None
         assert description.native_unit_of_measurement is None
         assert description.state_class is None
-        assert description.ios[io_key].processor_type == "direct_value"
+        assert description.ios[io_key].processor_type == (
+            "bitmask_alarm_value" if io_key == "ALM" else "direct_value"
+        )
         assert state.state == str(_factory_value(devtype, io_key))
         assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
         assert "device_class" not in state.attributes

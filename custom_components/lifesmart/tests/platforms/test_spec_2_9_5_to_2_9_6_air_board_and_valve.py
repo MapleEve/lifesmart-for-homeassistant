@@ -29,6 +29,7 @@
   探头故障、bit3 外置探头故障、bit4 低电量、bit5 设备掉线；〔配置〕P5 同时出 sensor
   （原样显示 val，没有设备类）与 binary_sensor（device_class problem，val 大于 0 为
   on，六个位各有一个状态属性），两者订阅同一个逐实体信号，一次推送同时更新两个实体；
+- 〔配置〕P5 无告警时可能以 type=0x1E 上报，两个实体仍按 val 处理；
 - 〔基线〕p59 SL_CP_VL 的 P6 的 val 为原始电压值，v 为剩余电量百分比（0 至 100），本
   文件按 v 取值，初始 85.0 而不是原始电压 3000；
 - 〔基线〕附录 3.5.1：带实际值 v 的 sensor 有 v 取 v（0 也算存在），缺 v 由 type、val
@@ -1517,6 +1518,48 @@ class TestValveAlarm:
 
         assert _state(hass, sensor_id).state == "0"
         assert _state(hass, binary_id).state == STATE_OFF
+
+    async def test_p6_type_0x1e_idle_and_alarm(
+        self, hass: HomeAssistant, valve_device: dict[str, Any]
+    ):
+        """P6 P5 以 type=0x1E（30）上报：val 0 → sensor "0"、off、各位为假；val 4 →
+        "4"、on、内置探头故障为真；没有 val → 两者 unknown、各位为 None。
+
+        〔配置〕实机行为；〔基线〕p59 bit2 为内置探头故障。
+        """
+        sensor_id = _entity_id(hass, SENSOR_DOMAIN, valve_device, "P5")
+        binary_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, valve_device, "P5")
+        bit_names = (
+            "high_temp_protection",
+            "low_temp_protection",
+            "internal_sensor_fault",
+            "external_sensor_fault",
+            "low_battery",
+            "device_offline",
+        )
+        await _push_entity_update(hass, valve_device, "P5", {"val": 4})
+        assert _state(hass, binary_id).state == STATE_ON
+
+        await _push_entity_update(hass, valve_device, "P5", {"type": 30, "val": 0})
+
+        state = _state(hass, binary_id)
+        assert state.state == STATE_OFF
+        assert all(state.attributes[name] is False for name in bit_names)
+        assert _state(hass, sensor_id).state == "0"
+
+        await _push_entity_update(hass, valve_device, "P5", {"type": 30, "val": 4})
+
+        state = _state(hass, binary_id)
+        assert state.state == STATE_ON
+        assert state.attributes["internal_sensor_fault"] is True
+        assert _state(hass, sensor_id).state == "4"
+
+        await _push_entity_update(hass, valve_device, "P5", {"type": 30})
+
+        state = _state(hass, binary_id)
+        assert state.state == STATE_UNKNOWN
+        assert all(state.attributes[name] is None for name in bit_names)
+        assert _state(hass, sensor_id).state == STATE_UNKNOWN
 
 
 # ============================================================================

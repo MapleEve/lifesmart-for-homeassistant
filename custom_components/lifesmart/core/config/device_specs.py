@@ -279,8 +279,7 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                     "P2": {
                         "description": "motion",
                         "data_type": "motion_status",
-                        "conversion": "direct_value",
-                        "processor_type": "direct_value",
+                        "processor_type": "motion_sensor",
                         "device_class": "motion",
                     },
                 }
