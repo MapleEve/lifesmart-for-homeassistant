@@ -38,7 +38,6 @@ from homeassistant.components.climate import (
 from homeassistant.components.climate.const import ATTR_HVAC_MODE, FAN_OFF
 from homeassistant.const import ATTR_TEMPERATURE, PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .core.config.device_specs import (
@@ -48,7 +47,6 @@ from .core.const import (
     CMD_TYPE_OFF,
     CMD_TYPE_ON,
     DEVICE_DATA_KEY,
-    DOMAIN,
     IO_TYPE_FLOAT_MASK,
     IO_TYPE_FLOAT_VALUE,
     IO_TYPE_PRECISION_BASE,
@@ -714,16 +712,6 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
         )
         self._attr_target_temperature = self._read_temperature(
             self._io_data.get(desc.target_temp_io)
-        )
-
-    def _not_supported(self, command: str) -> ServiceValidationError:
-        return ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="command_not_supported",
-            translation_placeholders={
-                "entity_id": self.entity_id or self._attr_unique_id or "",
-                "command": command,
-            },
         )
 
     def _reported_io(self, io_key: str) -> dict[str, Any]:

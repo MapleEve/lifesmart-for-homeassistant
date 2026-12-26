@@ -315,7 +315,7 @@ class StaticDeviceResolver:
         O(1)静态条件检查 - 无表达式解析
 
         Args:
-            condition: 静态条件字典，格式: {"field": [expected_values]}
+            condition: 预处理器给出的条件描述，解析不出 field 时一律不匹配
             device_data: 设备数据
 
         Returns:
@@ -324,7 +324,7 @@ class StaticDeviceResolver:
         if not condition:
             return False
 
-        # 新预处理表达式描述，例如：
+        # 预处理器的条件描述，例如：
         # {"type":"expression", "field":"P5", "value":1} 表示 P5&0xFF==1，
         # {"values":[3,6]} 表示 P5&0xFF in [3,6]。
         if condition.get("type") == "expression" and condition.get("field"):
@@ -356,25 +356,7 @@ class StaticDeviceResolver:
                 return actual_value == condition.get("value")
             return False
 
-        for field, expected_values in condition.items():
-            if field in {
-                "type",
-                "expression",
-                "evaluation_method",
-                "field",
-                "value",
-                "values",
-            }:
-                continue
-            # 获取设备字段的实际值
-            io_data = device_data.get(field, {})
-            actual_value = io_data.get("val")
-
-            # 检查值是否在期望列表中
-            if actual_value not in expected_values:
-                return False
-
-        return True
+        return False
 
     def get_platform_config(
         self, device: Dict[str, Any], platform_type: str

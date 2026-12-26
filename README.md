@@ -117,6 +117,7 @@ Example service call (YAML):
 ```yaml
 service: lifesmart.send_ir_keys
 data:
+  config_entry_id: "<LifeSmart config entry ID>"
   agt: "_xXXXXXXXXXXXXXXXXX"
   me: "sl_spot_xxxxxxxx"
   ai: "AI_IR_xxxx_xxxxxxxx"
@@ -155,7 +156,7 @@ SPOT Devices: MSL_IRCTL, OD_WE_IRCTL, SL_SPOT, SL_P_IR, SL_P_IR_V2
 Cameras: LSCAM:LSICAMGOS1, LSCAM:LSICAMEZ2
 
 For a full and up-to-date list, see
-the [supported devices section in the codebase](https://github.com/MapleEve/lifesmart-for-homeassistant/blob/main/custom_components/lifesmart/const.py).
+the [supported devices section in the codebase](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart/core/config/specs).
 
 ---
 

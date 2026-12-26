@@ -36,6 +36,7 @@ from homeassistant.helpers.entity import Entity, EntityDescription
 
 from .core.command_dispatch import async_run_command, resolve_command_type
 from .core.const import (
+    DEVICE_DATA_KEY,
     DEVICE_ID_KEY,
     DEVICE_NAME_KEY,
     DEVICE_TYPE_KEY,
@@ -345,6 +346,24 @@ class LifeSmartDeviceEntity(LifeSmartEntity):
                 await stack.enter_async_context(self._io_locks[io_key])
             yield
 
+    def _entity_name(self, device: dict[str, Any]) -> str:
+        """IO 有自己的名称就用它，否则用 IO 键的大写。"""
+        key = self.entity_description.key
+        io = device.get(DEVICE_DATA_KEY, {}).get(key)
+        sub_name = io.get(DEVICE_NAME_KEY) if io else None
+        return sub_name if sub_name and sub_name != key else key.upper()
+
+    def _not_supported(self, command: str) -> ServiceValidationError:
+        """该 IO 没有这条命令，或命令缺值、缺类型。"""
+        return ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="command_not_supported",
+            translation_placeholders={
+                "entity_id": self.entity_id or self._attr_unique_id or "",
+                "command": command,
+            },
+        )
+
     def _io_state_unknown(self, io_key: str) -> ServiceValidationError:
         """该 IO 的当前 type 或 val 未知，不能下发配置。"""
         return ServiceValidationError(
@@ -437,14 +456,7 @@ class LifeSmartDeviceEntity(LifeSmartEntity):
             else (None if command is None else command.cmd_type)
         )
         if command is None or val is None or resolved_type is None:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="command_not_supported",
-                translation_placeholders={
-                    "entity_id": self.entity_id or self._attr_unique_id or "",
-                    "command": name,
-                },
-            )
+            raise self._not_supported(name)
         if command.non_volatile:
             send = self._client.async_send_single_command(
                 self._agt,

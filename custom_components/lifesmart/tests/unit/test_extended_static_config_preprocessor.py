@@ -40,7 +40,7 @@ class TestExtendedStaticConfigPreprocessor:
                 "platforms": {},
                 "switch_mode": {
                     "condition": "P5&0xFF==1",
-                    "io": ["P1"],
+                    "switch": {"P1": {"data_type": "binary_switch"}},
                 },
                 "climate_mode": {
                     "condition": "P5&0xFF in [3,6]",

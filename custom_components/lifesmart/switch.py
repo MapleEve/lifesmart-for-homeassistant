@@ -23,7 +23,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .core.const import DEVICE_DATA_KEY, DEVICE_NAME_KEY
+from .core.const import DEVICE_DATA_KEY
 from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import (
     expand_wildcard_ios,
@@ -153,13 +153,7 @@ class LifeSmartSwitch(LifeSmartDeviceEntity, SwitchEntity):
         super().__init__(entry, device, model, description)
         if description.translation_key is not None:
             return
-        io = device.get(DEVICE_DATA_KEY, {}).get(description.key)
-        sub_name = io.get(DEVICE_NAME_KEY) if io else None
-        self._attr_name = (
-            sub_name
-            if sub_name and sub_name != description.key
-            else description.key.upper()
-        )
+        self._attr_name = self._entity_name(device)
 
     def _apply_io(self, io: dict[str, Any] | None) -> None:
         """保存本 IO 的最新原始数据，并据此更新开关状态。"""

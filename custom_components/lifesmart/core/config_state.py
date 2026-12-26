@@ -172,12 +172,12 @@ class ConfigFlowState:
         # 验证区域设置 - 使用项目正确的常量
         region = data.get(CONF_REGION)
         if region and region not in LIFESMART_REGION_OPTIONS:
-            raise vol.Invalid("invalid_region")  # 需要添加到translations
+            raise vol.Invalid("invalid_region")
 
         # 验证认证方法
         auth_method = data.get(CONF_LIFESMART_AUTH_METHOD)
         if auth_method and auth_method not in ["token", "password"]:
-            raise vol.Invalid("invalid_auth_method")  # 需要添加到translations
+            raise vol.Invalid("invalid_auth_method")
 
         return validated_data
 
@@ -222,16 +222,6 @@ class ConfigFlowState:
             )
 
         return defaults
-
-    def reset_state(self) -> None:
-        """重置状态管理器。"""
-        self.config_data.clear()
-        self.temp_data.clear()
-        self.reauth_entry = None
-
-    def is_reauth_flow(self) -> bool:
-        """检查是否为重认证流程。"""
-        return self.reauth_entry is not None
 
     def set_reauth_entry(self, entry: Any) -> None:
         """设置重认证条目。

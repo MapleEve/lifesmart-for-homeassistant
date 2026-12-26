@@ -78,6 +78,7 @@ class LifeSmartClientBase(OptionalCapabilitiesMixin, DeviceCommandMixin, ABC):
         - ``{"type": "io", "msg": …}``：一个 IO 的取值变化；
         - ``{"type": "refresh", "devices": […]}``：首次加载之后又取到设备表；
         - ``{"type": "disconnected"}``：已取到设备表的连接断开，不能再取数；
+        - ``{"type": "resync"}``：推送中断后恢复，hub 随后补取一次全量；
         - ``{"type": "login_rejected"}``：运行中登录被拒，不再重连；
         - ``{"reload": True}``：网关上有设备增删，hub 随后调用 async_request_devices。
         """
@@ -92,8 +93,8 @@ class LifeSmartClientBase(OptionalCapabilitiesMixin, DeviceCommandMixin, ABC):
     def push_connected(self) -> bool | None:
         """推送连接是否建立；客户端不掌握推送连接时为 None。
 
-        云端目前返回 None：它的 WebSocket 仍由 hub 的状态管理器维护，这里查不到
-        推送状态。把它收进本接口留给 E1。
+        云端返回 None：它的 WebSocket 由 hub 创建的 ``LifeSmartStateManager``
+        （``core/client/cloud_ws.py``）维护，这里查不到推送状态。
         """
         return None
 

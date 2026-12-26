@@ -1,4 +1,4 @@
-"""Shared helpers, constants and fixtures for LifeSmart service integration tests."""
+"""Shared helpers and constants for LifeSmart service integration tests."""
 
 from pathlib import Path
 from unittest.mock import (
@@ -6,13 +6,10 @@ from unittest.mock import (
     MagicMock,
 )
 
-import pytest
 import voluptuous as vol
 from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import ATTR_CONFIG_ENTRY_ID
-from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.lifesmart.core.const import (
@@ -197,12 +194,6 @@ def _switch_entity_id(hass, device, sub_key):
     )
     assert entity_id is not None, f"{device[DEVICE_ID_KEY]} {sub_key} 应生成开关实体"
     return entity_id
-
-
-@pytest.fixture
-async def setup_services(hass: HomeAssistant):
-    """经真实 async_setup 加载集成（不挂任何 entry）。"""
-    assert await async_setup_component(hass, DOMAIN, {})
 
 
 def _attach_entry(hass, index, client, devices=None):

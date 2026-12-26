@@ -71,7 +71,6 @@ from custom_components.lifesmart.light import (
     DEFAULT_MAX_KELVIN,
     DEFAULT_MIN_KELVIN,
     LifeSmartBaseLight,
-    LifeSmartCoverLight,
     LifeSmartDualIORGBWLight,
     LifeSmartLight,
     LifeSmartLightEntityDescription,
@@ -1205,22 +1204,6 @@ class TestLifeSmartSPOTRGBWLight(TestLifeSmartDualIORGBWLight):
     HALF_BRIGHTNESS_VAL = 0x00800040
 
 
-class TestLifeSmartCoverLight:
-    """Obsolete cover-light fixture has no current Gen2 light entity."""
-
-    ENTITY_ID = "light.cover_light_p1"
-
-    @pytest.mark.asyncio
-    async def test_no_current_gen2_cover_light_fixture(
-        self, hass: HomeAssistant, setup_integration_light_only
-    ):
-        assert hass.states.get(self.ENTITY_ID) is None
-
-
-class TestLifeSmartOutdoorLight:
-    """Outdoor light coverage is provided by TestLifeSmartSingleIORGBWLight."""
-
-
 class TestLightObsoleteLegacyGuards:
     """Active Gen2-only assertions replacing obsolete pre-Gen2 light fixtures."""
 
@@ -1493,7 +1476,6 @@ class TestBuildLightDescription:
             "spot_rgb_light",
             "single_io_rgbw_light",
             "indicator_light",
-            "cover_light",
             "binary_switch",
             "generic",
         ],
@@ -1664,7 +1646,6 @@ class TestBuildLightDescription:
 
         assert issubclass(LifeSmartLight, LifeSmartBaseLight)
         assert issubclass(LifeSmartSPOTRGBWLight, LifeSmartDualIORGBWLight)
-        assert issubclass(LifeSmartCoverLight, LifeSmartLight)
 
     def test_every_spec_light_io_builds_a_description(self):
         """规格表里所有根级 light IO 都能构造描述，整机灯 key 为空串。

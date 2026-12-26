@@ -104,6 +104,7 @@ App 设置中获取 User ID。
 ```yaml
 service: lifesmart.send_ir_keys
 data:
+  config_entry_id: "<LifeSmart 配置条目 ID>"
   agt: "_xXXXXXXXXXXXXXXXXX"
   me: "sl_spot_xxxxxxxx"
   ai: "AI_IR_xxxx_xxxxxxxx"
@@ -136,7 +137,7 @@ SPOT 超级碗：MSL_IRCTL、OD_WE_IRCTL、SL_SPOT、SL_P_IR、SL_P_IR_V2
 
 摄像头类：LSCAM:LSICAMGOS1、LSCAM:LSICAMEZ2
 
-完整设备列表请参考 [代码库 const.py 文件](https://github.com/MapleEve/lifesmart-for-homeassistant/blob/main/custom_components/lifesmart/const.py)。
+完整设备列表请参考 [代码库 const.py 文件](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart/core/config/specs)。
 
 ---
 

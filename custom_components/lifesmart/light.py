@@ -33,10 +33,8 @@ from homeassistant.components.light import (
     LightEntityFeature,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .core.command_dispatch import resolve_command_type
 from .core.config.effect_mappings import (
     ALL_EFFECT_LIST,
     ALL_EFFECT_MAP,
@@ -48,17 +46,15 @@ from .core.const import (
     CMD_TYPE_ON,
     CMD_TYPE_SET_RAW_ON,
     DEVICE_DATA_KEY,
-    DEVICE_NAME_KEY,
-    DOMAIN,
 )
 from .core.data.conversion import is_invalid_io_type, normalize_io_type
 from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_light_subdevices
 from .entity import (
-    LifeSmartCommand,
     LifeSmartDeviceEntity,
     LifeSmartEntityDescription,
     LifeSmartIO,
+    build_command,
 )
 
 PARALLEL_UPDATES = 0
@@ -111,11 +107,7 @@ def _build_io(io_key: str, io_config: Mapping[str, Any]) -> LifeSmartIO:
         processor_type=processor_type,
         conversion=io_config.get("conversion"),
         commands={
-            name: LifeSmartCommand(
-                idx=meta.get("idx", io_key),
-                cmd_type=resolve_command_type(meta["type"]),
-                val=meta.get("val"),
-            )
+            name: build_command(io_key, name, meta)
             for name, meta in io_config.get("commands", {}).items()
         },
     )
@@ -284,13 +276,6 @@ class LifeSmartBaseLight(LifeSmartDeviceEntity, LightEntity):
         else:
             self._attr_name = self._entity_name(device)
 
-    def _entity_name(self, device: dict[str, Any]) -> str:
-        """IO 有自己的名称就用它，否则用 IO 键的大写。"""
-        key = self.entity_description.key
-        io = device.get(DEVICE_DATA_KEY, {}).get(key)
-        sub_name = io.get(DEVICE_NAME_KEY) if io else None
-        return sub_name if sub_name and sub_name != key else key.upper()
-
     def _update_from_device(self, device: dict[str, Any]) -> None:
         data = device.get(DEVICE_DATA_KEY, {})
         self._io_data = {
@@ -329,16 +314,6 @@ class LifeSmartBaseLight(LifeSmartDeviceEntity, LightEntity):
         io = self._io_data.get(self.entity_description.primary_io)
         io_type = None if io is None else normalize_io_type(io.get("type"))
         return io_type is not None and bool(io_type & 1)
-
-    def _not_supported(self, command: str) -> ServiceValidationError:
-        return ServiceValidationError(
-            translation_domain=DOMAIN,
-            translation_key="command_not_supported",
-            translation_placeholders={
-                "entity_id": self.entity_id or self._attr_unique_id or "",
-                "command": command,
-            },
-        )
 
     def _first_command(self, io_key: str, names: tuple[str, ...]) -> str | None:
         commands = self.entity_description.ios[io_key].commands
@@ -496,10 +471,6 @@ class LifeSmartBaseLight(LifeSmartDeviceEntity, LightEntity):
 
 class LifeSmartLight(LifeSmartBaseLight):
     """通用开关灯：binary_switch、infrared_light、generic。"""
-
-
-class LifeSmartCoverLight(LifeSmartLight):
-    """车库门、窗帘附属灯。"""
 
 
 class LifeSmartBrightnessLight(LifeSmartBaseLight):
@@ -1100,7 +1071,6 @@ _LIGHT_CLASS_MAP: dict[str, type[LifeSmartBaseLight]] = {
     "spot_rgb_light": LifeSmartSPOTRGBLight,
     "single_io_rgbw_light": LifeSmartSingleIORGBWLight,
     "indicator_light": LifeSmartIndicatorLight,
-    "cover_light": LifeSmartCoverLight,
     "zigbee_color_temp_light": LifeSmartZigBeeColorTempLight,
     "zigbee_rgb_ww_light": LifeSmartZigBeeRGBWWLight,
 }

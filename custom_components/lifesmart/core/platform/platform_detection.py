@@ -4,7 +4,7 @@ LifeSmart 平台检测工具模块。
 此模块专门负责设备平台检测和映射功能。
 按照HA规范，将工具函数从业务逻辑中分离出来。
 
-现在使用新的mapping引擎，消除了硬编码的业务逻辑。
+平台映射取自 core/resolver 的解析结果。
 由 @MapleEve 初始创建和维护
 
 主要功能:
@@ -22,8 +22,6 @@ from ..resolver import get_device_resolver
 def safe_get(data: dict | list, *path, default: Any = None) -> Any:
     """
     安全地从嵌套字典/列表中获取值。
-
-    从helpers.py迁移，用于安全地访问嵌套数据结构。
 
     Args:
         data: 要访问的数据结构
@@ -59,7 +57,6 @@ def get_device_platform_mapping(device: dict) -> dict[str, list[str]]:
     """
     根据设备的IO特征获取它支持的平台映射。
 
-    这个函数现在使用新的mapping引擎，支持动态分类设备和复杂业务逻辑。
     单个物理设备可以使用不同IO口支持多个平台。
 
     严格依赖 Gen2 resolver 输出；未知设备或未匹配动态模式返回空映射。
@@ -80,7 +77,7 @@ def get_device_platform_mapping(device: dict) -> dict[str, list[str]]:
         device_type = str(device_type)
         device = {**device, "devtype": device_type}
 
-    # 使用新的mapping引擎解析设备映射
+    # 解析设备配置
     resolver = get_device_resolver()
     resolution_result = resolver.resolve_device_config(device)
 
@@ -88,7 +85,7 @@ def get_device_platform_mapping(device: dict) -> dict[str, list[str]]:
     device_config = resolution_result.device_config if resolution_result else None
     mapping_result = device_config.platforms if device_config else {}
 
-    # 处理映射结果，合并 switch 和 switch_extra 到 switch 平台
+    # 处理映射结果
     if mapping_result:
         final_platforms = {}
 
@@ -101,18 +98,11 @@ def get_device_platform_mapping(device: dict) -> dict[str, list[str]]:
             elif isinstance(ios, list):
                 final_platforms[platform_name] = ios
 
-        # 特殊处理: 合并 switch_extra 到 switch
-        if "switch_extra" in final_platforms:
-            if "switch" not in final_platforms:
-                final_platforms["switch"] = []
-            final_platforms["switch"].extend(final_platforms["switch_extra"])
-            del final_platforms["switch_extra"]
-
         # 如果有结果，返回
         if final_platforms:
             return final_platforms
 
-    # 完全依赖映射引擎；未匹配时返回空映射。
+    # 未匹配时返回空映射
     return {}
 
 
@@ -242,8 +232,6 @@ def get_button_subdevices(device: dict) -> list[str]:
 def expand_wildcard_ios(io_pattern: str, device_data: dict) -> list[str]:
     """
     展开IO通配符模式。
-
-    从helpers.py迁移，用于处理IO口通配符扩展。
 
     规格中的 ``Lx`` / ``EPx`` 的 x 取值为数字：``*`` 只匹配前缀后的纯 ASCII
     数字后缀，不匹配前缀本身（``EP``）或带字母后缀的 IO（``EPF``、``EPF1``）。

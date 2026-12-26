@@ -24,15 +24,14 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceNotSupported
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .core.command_dispatch import resolve_command_type
-from .core.const import DEVICE_DATA_KEY, DEVICE_NAME_KEY
+from .core.const import DEVICE_DATA_KEY
 from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_device_platform_mapping
 from .entity import (
-    LifeSmartCommand,
     LifeSmartDeviceEntity,
     LifeSmartEntityDescription,
     LifeSmartIO,
+    build_command,
 )
 
 PARALLEL_UPDATES = 0
@@ -53,11 +52,7 @@ def build_lock_description(
     if not processor_type:
         raise ValueError(f"Missing processor_type in lock IO config for {io_key}")
     commands = {
-        cmd_name: LifeSmartCommand(
-            idx=cmd_meta.get("idx", io_key),
-            cmd_type=resolve_command_type(cmd_meta["type"]),
-            val=cmd_meta.get("val"),
-        )
+        cmd_name: build_command(io_key, cmd_name, cmd_meta)
         for cmd_name, cmd_meta in io_config.get("commands", {}).items()
     }
     return LifeSmartLockEntityDescription(
@@ -110,13 +105,7 @@ class LifeSmartLock(LifeSmartDeviceEntity, LockEntity):
     ) -> None:
         super().__init__(entry, device, model, description)
         self._attr_supported_features = LockEntityFeature(0)
-        io = device.get(DEVICE_DATA_KEY, {}).get(description.key)
-        sub_name = io.get(DEVICE_NAME_KEY) if io else None
-        self._attr_name = (
-            sub_name
-            if sub_name and sub_name != description.key
-            else description.key.upper()
-        )
+        self._attr_name = self._entity_name(device)
 
     def _apply_io(self, io_key: str, io: dict[str, Any] | None) -> None:
         raw = self._io_value(io_key, io)

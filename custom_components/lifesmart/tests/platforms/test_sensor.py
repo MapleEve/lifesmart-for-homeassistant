@@ -357,7 +357,7 @@ class TestSensorEntity:
         entity_id = "sensor.living_room_env_t"
         assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
 
-        # 模拟 hub 刷新整表替换（core/hub.py:450、:605 的 self.devices = new_devices）：
+        # 模拟 hub 刷新整表替换（core/hub.py 中的 self.devices = new_devices）：
         # 全局刷新读 hub 当前设备表，装载时交给 hub 的设备列表（夹具对象）保持不动。
         hub = get_attached_hub(setup_integration_sensor_only)
         hub.get_devices.return_value = [
@@ -479,7 +479,7 @@ class TestSensorEntity:
     ):
         """D7b：设备仍在但缺少该 IO 时状态为未知，实体保持可用。"""
         entity_id = "sensor.living_room_env_h"
-        # 模拟 hub 刷新整表替换（core/hub.py:450、:605 的 self.devices = new_devices）：
+        # 模拟 hub 刷新整表替换（core/hub.py 中的 self.devices = new_devices）：
         # 新表是 hub 当前表的深拷贝，旧表中的设备数据不被就地修改。
         hub = get_attached_hub(setup_integration_sensor_only)
         new_devices = copy.deepcopy(hub.get_devices())

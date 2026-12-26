@@ -12,7 +12,6 @@
 遵循单一职责原则，仅定义纯常量。符合万人协作级别的代码规范。
 
 📁 功能模块迁移路径:
-- 工具函数 -> utils/ 目录（实用工具函数模块）
 - 设备规格定义 -> core/config/device_specs.py（基于官方文档的设备规格）
 - 平台检测逻辑 -> core/platform/platform_detection.py（动态平台检测）
 
@@ -64,7 +63,7 @@ from .reconnect import (
 4. [多平台设备支持] - 设备功能映射
    单个物理设备可支持多个Home Assistant平台：
    - 示例 SL_OE_3C：同时支持switch（开关功能）、sensor（功耗、功率）
-   - 平台映射通过 core/config/device_specs.py 和 mapping_engine.py 定义
+   - 平台映射在 core/config/specs/ 各品类模块中定义，由 core/resolver/ 解析
    - 动态平台检测通过 core/platform/platform_detection.py 实现
    - 每个平台的实体创建都有独立的逻辑和验证
 
@@ -108,12 +107,6 @@ CONF_LIFESMART_SVRURL = "svrurl"
 CONF_LIFESMART_SVRRGNID = "svrrgnid"
 CONF_EXCLUDE_ITEMS = "exclude"
 CONF_EXCLUDE_AGTS = "exclude_agt"
-CONF_LIFESMART_REGION = "region"
-CONF_LIFESMART_AUTHCODE = "auth_code"
-CONF_LIFESMART_LOCAL_SUPPORT = "enable_local"
-CONF_LIFESMART_LOCAL_IP = "local_ip"
-CONF_LIFESMART_LOCAL_PORT = "local_port"
-CONF_LIFESMART_LOCAL_TIMEOUT = "local_timeout"
 
 
 # ================= IO数据类型常量 (IO Data Type Constants) =================
@@ -171,10 +164,7 @@ IR_CODE_TYPE_STANDARD = 1  # 标准红外码数据类型 (用于SendCodes API的
 
 # ================= 认证配置常量 (Authentication Configuration Constants) =================
 # 默认配置值
-DEFAULT_REGION = "auto"
-DEFAULT_AUTH_METHOD = "password"
 DEFAULT_LOCAL_PORT = 8888
-DEFAULT_LOCAL_TIMEOUT = 30
 
 # ================= 网络通信常量 (Network Communication Constants) =================
 
@@ -261,7 +251,7 @@ NUMBER_STEP = 1
 # 设备类型到平台的映射已迁移到配置层，遵循"所有的东西以doc为准，不要信const"原则：
 # - 设备规格定义: core/config/device_specs.py (基于官方文档《LifeSmart智慧设备规格属性说明.md》)
 # - 动态平台检测: core/platform/platform_detection.py (运行时检测)
-# - 映射引擎转换: core/config/mapping_engine.py (自动生成HA格式)
+# - 规格解析: core/config/extended_static_config_preprocessor.py 与 core/resolver/
 # - 设备数据处理: core/data/processors/ (数据处理和验证)
 #
 # 生产路径使用 Home Assistant 原生 API 和 Gen2 静态配置，不保留兼容 facade。

@@ -22,7 +22,6 @@ from homeassistant.components.event import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .core.const import DEVICE_DATA_KEY, DEVICE_NAME_KEY
 from .core.hub import LifeSmartConfigEntry
 from .core.platform.platform_detection import get_device_platform_mapping
 from .entity import (
@@ -134,13 +133,7 @@ class LifeSmartEvent(LifeSmartDeviceEntity, EventEntity):
         description: LifeSmartEventEntityDescription,
     ) -> None:
         super().__init__(entry, device, model, description)
-        io = device.get(DEVICE_DATA_KEY, {}).get(description.key)
-        sub_name = io.get(DEVICE_NAME_KEY) if io else None
-        self._attr_name = (
-            sub_name
-            if sub_name and sub_name != description.key
-            else description.key.upper()
-        )
+        self._attr_name = self._entity_name(device)
 
     @staticmethod
     def _to_map_key(processed_value: Any) -> int | None:
