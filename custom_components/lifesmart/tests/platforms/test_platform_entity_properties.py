@@ -1,4 +1,4 @@
-"""Batch11 remaining platform entity runtime/property coverage.
+"""Platform entity runtime and property coverage.
 
 These tests exercise entity internals, command dispatch, state updates, and strict
 unsupported paths without real Home Assistant live runtime or network calls.

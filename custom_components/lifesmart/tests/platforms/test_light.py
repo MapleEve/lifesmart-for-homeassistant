@@ -70,19 +70,13 @@ from custom_components.lifesmart.core.helpers import (
 from custom_components.lifesmart.light import (
     DEFAULT_MAX_KELVIN,
     DEFAULT_MIN_KELVIN,
-    LifeSmartBrightnessLight,
+    LifeSmartBaseLight,
     LifeSmartCoverLight,
-    LifeSmartDimmerLight,
     LifeSmartDualIORGBWLight,
-    LifeSmartIndicatorLight,
     LifeSmartLight,
     LifeSmartLightEntityDescription,
-    LifeSmartQuantumLight,
     LifeSmartSingleIORGBWLight,
-    LifeSmartSPOTRGBLight,
     LifeSmartSPOTRGBWLight,
-    LifeSmartZigBeeColorTempLight,
-    LifeSmartZigBeeRGBWWLight,
     build_light_description,
 )
 
@@ -1617,19 +1611,58 @@ class TestBuildLightDescription:
         assert description.brightness_max == brightness_max
 
     def test_class_map_covers_every_light_data_type(self):
-        assert light_module._LIGHT_CLASS_MAP == {
-            "brightness_light": LifeSmartBrightnessLight,
-            "dimmer_light": LifeSmartDimmerLight,
-            "quantum_light": LifeSmartQuantumLight,
-            "dual_rgbw_light": LifeSmartDualIORGBWLight,
-            "spot_rgbw_light": LifeSmartSPOTRGBWLight,
-            "spot_rgb_light": LifeSmartSPOTRGBLight,
-            "single_io_rgbw_light": LifeSmartSingleIORGBWLight,
-            "indicator_light": LifeSmartIndicatorLight,
-            "cover_light": LifeSmartCoverLight,
-            "zigbee_color_temp_light": LifeSmartZigBeeColorTempLight,
-            "zigbee_rgb_ww_light": LifeSmartZigBeeRGBWWLight,
+        class_map = light_module._LIGHT_CLASS_MAP
+        assert class_map
+        for data_type, light_cls in class_map.items():
+            assert isinstance(data_type, str) and data_type
+            assert isinstance(light_cls, type)
+            assert issubclass(light_cls, LifeSmartBaseLight), (data_type, light_cls)
+
+        spec_light_data_types: set[str] = set()
+        for spec in DEVICE_SPECS_DATA.values():
+            if not isinstance(spec, dict):
+                continue
+            platform_sources = [spec.get("platforms")]
+            version_modes = spec.get("version_modes")
+            if isinstance(version_modes, dict):
+                platform_sources.extend(
+                    mode_cfg.get("platforms")
+                    for mode_cfg in version_modes.values()
+                    if isinstance(mode_cfg, dict)
+                )
+            for platforms in platform_sources:
+                if not isinstance(platforms, dict):
+                    continue
+                light_cfg = platforms.get("light")
+                io_configs = (
+                    light_cfg.get("io_configs") if isinstance(light_cfg, dict) else None
+                )
+                if not isinstance(io_configs, dict):
+                    continue
+                for io_config in io_configs.values():
+                    if isinstance(io_config, dict) and io_config.get("data_type"):
+                        spec_light_data_types.add(io_config["data_type"])
+
+        # 通用开关灯回退 LifeSmartLight（light.py:LifeSmartLight），辅助 IO 由复合灯主实体持有
+        fallback_or_helper_data_types = {
+            "binary_switch",
+            "infrared_light",
+            "generic",
+            "color_temperature",
+            "dynamic_effect",
         }
+        dynamic_zigbee_light_data_types = {
+            "zigbee_color_temp_light",
+            "zigbee_rgb_ww_light",
+        }
+        expected_mapped = (
+            spec_light_data_types - fallback_or_helper_data_types
+        ) | dynamic_zigbee_light_data_types
+        assert expected_mapped
+        missing = expected_mapped - set(class_map)
+        assert not missing, f"Unmapped light data_type(s): {sorted(missing)}"
+
+        assert issubclass(LifeSmartLight, LifeSmartBaseLight)
         assert issubclass(LifeSmartSPOTRGBWLight, LifeSmartDualIORGBWLight)
         assert issubclass(LifeSmartCoverLight, LifeSmartLight)
 

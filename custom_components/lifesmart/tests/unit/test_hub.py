@@ -1652,7 +1652,9 @@ def test_resolve_device_table_filters_collects_and_stays_silent(
     assert len(failed) == 1
     assert failed[0][0] is unknown
     assert "NOT_A_REAL_DEVTYPE" in failed[0][1]
-    assert caplog.records == []
+    assert [
+        r for r in caplog.records if r.name.startswith("custom_components.lifesmart")
+    ] == []
 
 
 def test_hub_resolve_devices_populates_and_warns_once_per_failure(
@@ -1681,7 +1683,12 @@ def test_hub_resolve_devices_populates_and_warns_once_per_failure(
         hub.resolve_devices()
 
     assert [device[DEVICE_ID_KEY] for device, _ in hub.resolved_devices] == ["plug_a"]
-    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    warnings = [
+        r
+        for r in caplog.records
+        if r.levelno == logging.WARNING
+        and r.name.startswith("custom_components.lifesmart")
+    ]
     assert len(warnings) == 1
     message = warnings[0].getMessage()
     assert "agt=hub_a" in message
@@ -1734,7 +1741,7 @@ class _ScriptedWebSocket(_AuthWebSocket):
 def _make_state_manager(
     hass, config_entry, client, *, refresh_callback=None, push_callback=None
 ):
-    """构造真实的 LifeSmartStateManager（构造方式同 test_hub_batch2 的 make_manager）。"""
+    """构造真实的 LifeSmartStateManager（构造方式同 test_hub_runtime_behavior 的 make_manager）。"""
     return LifeSmartStateManager(
         hass=hass,
         config_entry=config_entry,

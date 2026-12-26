@@ -1,4 +1,4 @@
-"""Batch10 coverage for config_flow/__init__/openapi/hub real branches.
+"""Edge-branch coverage for config_flow, __init__, openapi, and hub.
 
 No real network: OpenAPI/WebSocket/HA service boundaries are mocked while real
 control flow and error handling branches execute.

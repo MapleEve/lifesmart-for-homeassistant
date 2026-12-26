@@ -1,4 +1,4 @@
-"""Batch2 real-behavior coverage for hub.py without real network."""
+"""Real-behavior runtime coverage for hub.py without real network."""
 
 from __future__ import annotations
 

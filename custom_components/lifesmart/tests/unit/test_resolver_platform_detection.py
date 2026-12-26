@@ -1,4 +1,4 @@
-"""Batch5 PURE UNIT/SYNTHETIC 覆盖 Gen2 resolver/platform 分支。
+"""PURE UNIT/SYNTHETIC 覆盖 Gen2 resolver 与 platform 检测分支。
 
 这里的 synthetic resolver/source_mapping fixture 仅用于分支隔离，不作为
 release-positive 元数据；release-positive 必须走真实 DEVICE_SPECS_DATA 和

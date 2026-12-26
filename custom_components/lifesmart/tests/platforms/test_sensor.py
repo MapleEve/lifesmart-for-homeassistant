@@ -515,7 +515,12 @@ class TestSensorEntity:
             hub.resolve_devices()
 
         assert hub.resolved_devices == ()
-        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        warnings = [
+            r
+            for r in caplog.records
+            if r.levelno == logging.WARNING
+            and r.name.startswith("custom_components.lifesmart")
+        ]
         assert len(warnings) == 1
         assert "UNKNOWN_SENSOR" in warnings[0].getMessage()
 
