@@ -17,25 +17,11 @@ on:
         required: true
         type: boolean
         default: false
-  release:
-    types: [published]
 
 permissions:
   contents: read
 
 jobs:
-  legacy-release-published-blocker:
-    name: "Block legacy post-publish release packaging"
-    if: github.event_name == 'release'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Explain manual source-archive gate requirement
-        run: |
-          echo "❌ Do not use release:published as a post-publish packaging gate."
-          echo "This release line uses standard HACS source-archive mode: no custom release asset upload."
-          echo "Run this workflow manually with workflow_dispatch before publishing the GitHub Release."
-          exit 1
-
   release-gate:
     name: "Validate HACS source-archive release metadata"
     if: github.event_name == 'workflow_dispatch'

@@ -1,0 +1,93 @@
+# Changelog
+
+## v2026.12.25-rc.1 - Gen2 release candidate
+
+This is a pre-release with breaking changes. Back up Home Assistant before you upgrade. If you need a stable version, stay on `v2026.05.4`.
+
+Breaking changes:
+- Home Assistant `2026.8.0` or later and Python `3.14` or later are required.
+- 59 of the 60 actions now require `config_entry_id`. The only exception is `press_switch`, which targets a switch entity.
+- Failed actions raise an error instead of only writing a log line.
+- Some entities are removed or replaced. For example, `SL_P_V2` is now one cover, and `SL_SC_BB_V2` buttons are event entities. See the release notes for the list.
+- Entities no longer carry the `agt`, `me` and `devtype` attributes.
+- Color temperature is no longer reversed on `SL_LI_WW`, `SL_SW_WW` and `SL_LI_IR`. Set it again in automations and scenes.
+- The two "include in Scenes" options are removed. They only wrote a log line.
+
+Release scope:
+- Rebuild device support from the official device specification v2.32: 126 static models, plus dynamic recognition of ZigBee models.
+- Add the Local Web API as a third connection type (HTTP `8008` with TCP `8083` push), next to cloud OpenAPI and local TCP `8888`.
+- Add 8 platforms, for 15 in total: `alarm_control_panel`, `button`, `event`, `lock`, `number`, `scene`, `select` and `siren`.
+- Provide 60 actions for devices, IR remotes, ZigBee, LifeSmart automations, security and door locks. The connection type decides which ones are available.
+- Keep retrying after a dropped connection, do a full sync on recovery, and ask for a new sign-in when credentials are rejected.
+- Keep hubs separate: updates are isolated per config entry, and devices are matched by both `agt` and `me`.
+- Mask passwords and tokens in logs and diagnostics.
+- Closes #127, #87, #85 and #84.
+- Refs #142, #141, #137, #136, #124, #121, #119, #118, #117, #101, #100, #99, #91, #90, #86 and #81. These still need confirmation on real hardware or more work.
+- No custom release asset is uploaded for this release; HACS should use the repository/source archive mode.
+
+Validation notes:
+- CI run `51983681766` on commit `88fc48d`: 14,612 passed and 0 failed on both Home Assistant 2026.8.0 and 2026.10.4 with Python 3.14.
+- Verified on production hardware: one hub and one `SL_LK_YL_V1` door lock. All other models and connection types have not been verified on real hardware yet.
+
+## v2026.05.4 - Local mode numeric enum fix
+
+Release scope:
+- Fix local mode get-config numeric enum packing so values such as `enum:91` are encoded as protocol numeric enum bytes instead of raw string payloads.
+- Keep non-numeric enum values on the existing string-safe path.
+- Refs #117 and #119.
+- No custom release asset is uploaded for this release; HACS should use the repository/source archive mode.
+
+Known CI note:
+- PR #120 had a non-code `Issue Auto Comment` setup failure: `Repository access blocked`.
+
+## v2026.05.3 - HACS release packaging repair
+
+Release scope:
+- Restore the historical HACS repository/source-archive release mode.
+- Remove the unintended `zip_release` / `filename` configuration from `hacs.json`.
+- Disable the legacy `release: published` uploader so releases do not attach `lifesmart.zip` or `RELEASE_NOTES.md` after publication.
+- Keep the integration in the standard repository path `custom_components/lifesmart`.
+
+No feature changes are included in this release.
+
+## Unreleased - v2026.05.2 (main/current patch release candidate)
+
+Release branch context:
+- Prepared on `fix/main-doc-backed-issue-patch` after `664c07f7605547cb434a0abbee6b938653f2832a`.
+- This is a main/current patch release candidate. Gen2 / `v25.08.1` architecture work is not part of this release line.
+- `custom_components/lifesmart/manifest.json` now reports `v2026.05.2` for the main/current patch release candidate.
+- `v2026.05.2` non-destructively supersedes failed `v2026.05.1`, which did not produce usable assets because the release workflow was blocked by HassFest.
+- Local tag `v2026.05.0` points at `4fd1d1c`, before the later main feedback fixes in `664c07f`; publish these notes as the next patch (`v2026.05.2`).
+
+### Highlights
+
+- Cloud password login: use the authentication region returned by `/auth.login` during `/auth.do_auth`, and persist returned `usertoken`, `userid`, and region data when available.
+- Local protocol decoding: normalize non-hashable parsed keys before building dictionaries, avoiding `TypeError: unhashable type: 'dict'` from unusual nested local packets.
+- Device discovery aliases: recognize runtime-reported `SL_SC_BG_V1` and `SL_P_V1` as their documented base device families.
+- RGBW / SPOT lighting: restore single-IO RGBW entity creation when devices do not expose a DYN endpoint, and improve SPOT brightness / color-temperature state handling where P1/P2 data exists.
+- DOOYA curtains: correct movement direction interpretation and merge partial websocket updates without dropping existing cover state.
+- Climate / thermostat state: improve `SL_NATURE` thermostat detection, temperature parsing fallback, fan mode fallback, hub-aware refresh, and partial websocket state merging.
+
+### Issue handling notes
+
+Do not auto-close every issue below purely from this changelog. The table distinguishes direct fix candidates from partial refs or items that still need reporter validation/hardware confirmation.
+
+| Issue | Status for this release candidate | Suggested PR keyword | Notes |
+| --- | --- | --- | --- |
+| #92 | Direct fix candidate | `Fixes #92` | Local protocol dict/list decoding now normalizes non-hashable keys before building dictionaries. This matches the reported `TypeError: unhashable type: 'dict'`, but should still be validated against the reporter's smoke sensor/local packet if possible. |
+| #95 | Direct fix candidate | `Fixes #95` | Cloud password login now carries the region returned by step 1 into step 2 and stores returned token/user/region data. Live credential-specific validation is required before claiming universal cloud-login coverage. |
+| #93 | Direct fix candidate | `Fixes #93` | Adds runtime aliases for `SL_SC_BG_V1` and `SL_P_V1`, including generic controller non-positional cover mapping for `SL_P_V1`. |
+| #98 | Direct/partial fix candidate | `Fixes #98` if validated; otherwise `Refs #98` | Restores single-IO RGBW entity creation and improves SPOT brightness/color-temperature handling. This addresses the RGBW/SPOT control path, but local device-list failure mentioned in the same issue belongs with #96/#99 and is not fully resolved here. |
+| #91 | Direct/partial fix candidate | `Fixes #91` if validated; otherwise `Refs #91` | Climate temperature and fan-mode parsing were improved, including raw `val / 10` fallback and additional `SL_NATURE` thermostat mode handling. Needs reporter-device validation for the exact AC/Nature variant. |
+| #90 | Partial reference | `Refs #90` | Broad smart-panel / downstream-device issue. This release improves climate/control state handling but does not prove every smart-panel-attached switch, VRF, floor-heating, or fresh-air case is fixed. |
+| #94 | Direct fix candidate | `Fixes #94` | DOOYA direction bit handling and partial websocket merge were corrected for curtain position/state feedback. Hardware validation is still recommended. |
+| #87 | Direct/partial fix candidate | `Fixes #87` if validated; otherwise `Refs #87` | Climate websocket partial-update merging and hub-aware refresh reduce stale frontend state after cloud commands. Reporter validation is recommended before closure. |
+| #99 | Partial reference | `Refs #99` | Cloud token/login handling and local websocket/state merge paths improved. The broader local polling-delay and token-expiry report is not fully proven resolved. |
+| #101 | Partial reference | `Refs #101` | Cloud password login and some model support overlap with this aggregate request. Door-lock support, dynamic sensor extra entities, and automatic cloud remote import remain outside this main/current patch scope. |
+| #96 | Reference / not fixed | `Refs #96` | Local mode remains best-effort; this patch does not claim a full fix for local device-list retrieval failures on affected hub firmware. |
+
+### Validation notes
+
+- Focused code/test fixes were already present before this documentation commit.
+- A full main/current regression was running separately in `tmp/2026-05-06-main-664c07f-full-regression.log` at documentation-preparation time; this docs commit did not start or interrupt that regression.
+- This documentation-only release-preparation commit only ran lightweight markdown/content checks.
