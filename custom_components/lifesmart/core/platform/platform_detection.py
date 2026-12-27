@@ -1,0 +1,293 @@
+"""
+LifeSmart 平台检测工具模块。
+
+此模块专门负责设备平台检测和映射功能。
+按照HA规范，将工具函数从业务逻辑中分离出来。
+
+平台映射取自 core/resolver 的解析结果。
+由 @MapleEve 初始创建和维护
+
+主要功能:
+- 设备平台检测和映射
+- 动态分类设备处理
+- 多平台设备支持
+- 子设备检测和过滤
+"""
+
+from typing import Any
+
+from ..resolver import get_device_resolver
+
+
+def safe_get(data: dict | list, *path, default: Any = None) -> Any:
+    """
+    安全地从嵌套字典/列表中获取值。
+
+    Args:
+        data: 要访问的数据结构
+        *path: 访问路径，可以是多个键/索引
+        default: 找不到时返回的默认值
+
+    Returns:
+        找到的值或默认值
+
+    Example:
+        safe_get({"a": {"b": 1}}, "a", "b") -> 1
+        safe_get({"a": {"b": 1}}, "a", "c", default=0) -> 0
+    """
+    try:
+        current = data
+        for key in path:
+            if isinstance(current, dict) and key in current:
+                current = current[key]
+            elif (
+                isinstance(current, list)
+                and isinstance(key, int)
+                and -len(current) <= key < len(current)
+            ):
+                current = current[key]
+            else:
+                return default
+        return current
+    except (KeyError, IndexError, TypeError):
+        return default
+
+
+def get_device_platform_mapping(device: dict) -> dict[str, list[str]]:
+    """
+    根据设备的IO特征获取它支持的平台映射。
+
+    单个物理设备可以使用不同IO口支持多个平台。
+
+    严格依赖 Gen2 resolver 输出；未知设备或未匹配动态模式返回空映射。
+
+    Args:
+        device: 设备字典，包含设备的基本信息和数据。
+
+    Returns:
+        返回平台名称到IO口列表的映射，例如:
+        {
+            "switch": ["P1"],
+            "sensor": ["P2"]
+        }
+    """
+    # 处理 int 类型的 devtype
+    device_type = device.get("devtype", "")
+    if isinstance(device_type, int):
+        device_type = str(device_type)
+        device = {**device, "devtype": device_type}
+
+    # 解析设备配置
+    resolver = get_device_resolver()
+    resolution_result = resolver.resolve_device_config(device)
+
+    # 从ResolutionResult中提取DeviceConfig
+    device_config = resolution_result.device_config if resolution_result else None
+    mapping_result = device_config.platforms if device_config else {}
+
+    # 处理映射结果
+    if mapping_result:
+        final_platforms = {}
+
+        for platform_name, ios in mapping_result.items():
+            if platform_name in ["name", "_device_mode", "_error"]:
+                continue
+
+            if isinstance(ios, dict):
+                final_platforms[platform_name] = list(ios.keys())
+            elif isinstance(ios, list):
+                final_platforms[platform_name] = ios
+
+        # 如果有结果，返回
+        if final_platforms:
+            return final_platforms
+
+    # 未匹配时返回空映射
+    return {}
+
+
+def is_cover(device: dict) -> bool:
+    """检查设备是否支持cover平台。"""
+    platforms = get_device_platform_mapping(device)
+    return "cover" in platforms
+
+
+def _get_cover_features(device: dict) -> dict[str, Any]:
+    """取当前设备配置声明的 cover_features，未声明时为空。"""
+    resolver = get_device_resolver()
+    resolution_result = resolver.resolve_device_config(device)
+    device_config = resolution_result.device_config if resolution_result else None
+    raw_mapping = device_config.source_mapping if device_config else None
+    if not isinstance(raw_mapping, dict):
+        return {}
+    return raw_mapping.get("cover_features", {})
+
+
+def _get_cover_control_mapping(device: dict) -> dict[str, str]:
+    """从当前设备配置解析 cover 控制映射。"""
+    control_mapping = _get_cover_features(device).get("control_mapping", {})
+    if isinstance(control_mapping, dict):
+        return {
+            action: io_key
+            for action, io_key in control_mapping.items()
+            if isinstance(action, str) and isinstance(io_key, str)
+        }
+
+    return {}
+
+
+def get_cover_subdevices(device: dict) -> list[str]:
+    """获取设备的cover子设备列表。
+
+    对于无位置反馈的窗帘设备，只返回主控制实体对应的开启控制口；
+    状态口与控制口分开的设备（配置声明了 status_io），只返回状态口。
+    """
+    platforms = get_device_platform_mapping(device)
+    cover_subdevices = platforms.get("cover", [])
+
+    status_io = _get_cover_features(device).get("status_io")
+    if status_io in cover_subdevices:
+        return [status_io]
+
+    control_mapping = _get_cover_control_mapping(device)
+    if control_mapping:
+        open_io = control_mapping.get("open")
+        if open_io and open_io in cover_subdevices:
+            return [open_io]
+        return []
+
+    return cover_subdevices
+
+
+def get_light_subdevices(device: dict) -> list[str]:
+    """获取设备的light子设备列表。
+
+    统一处理所有灯光设备，从平台映射中获取子设备列表。
+    对于由多个IO共同组成单个灯实体的设备，仅返回主实体IO，
+    同时保留不属于辅助控制口的独立灯光IO。
+    """
+    platforms = get_device_platform_mapping(device)
+    light_subdevices = platforms.get("light", [])
+
+    if not light_subdevices:
+        return []
+
+    resolver = get_device_resolver()
+    platform_config = resolver.get_platform_config(device, "light")
+    if not isinstance(platform_config, dict) or not platform_config:
+        return light_subdevices
+
+    composite_data_types = {
+        "dual_rgbw_light",
+        "spot_rgbw_light",
+        "spot_rgb_light",
+        "quantum_light",
+        "dimmer_light",
+        "zigbee_rgb_ww_light",
+    }
+    helper_only_data_types = {
+        "dynamic_effect",
+        "generic",
+        "color_temperature",
+    }
+
+    composite_keys = [
+        io_key
+        for io_key, io_config in platform_config.items()
+        if isinstance(io_config, dict)
+        and io_config.get("data_type") in composite_data_types
+        and io_key in light_subdevices
+    ]
+    if not composite_keys:
+        return light_subdevices
+
+    filtered_keys = [
+        io_key
+        for io_key, io_config in platform_config.items()
+        if io_key in light_subdevices
+        and isinstance(io_config, dict)
+        and io_config.get("data_type") not in helper_only_data_types
+    ]
+    return filtered_keys or composite_keys
+
+
+def get_sensor_subdevices(device: dict) -> list[str]:
+    """获取设备的sensor子设备列表。"""
+    platforms = get_device_platform_mapping(device)
+    return platforms.get("sensor", [])
+
+
+def get_siren_subdevices(device: dict) -> list[str]:
+    """获取设备的siren子设备列表。"""
+    platforms = get_device_platform_mapping(device)
+    return platforms.get("siren", [])
+
+
+def get_button_subdevices(device: dict) -> list[str]:
+    """获取设备的button子设备列表。"""
+    platforms = get_device_platform_mapping(device)
+    return platforms.get("button", [])
+
+
+def expand_wildcard_ios(io_pattern: str, device_data: dict) -> list[str]:
+    """
+    展开IO通配符模式。
+
+    规格中的 ``Lx`` / ``EPx`` 的 x 取值为数字：``*`` 只匹配前缀后的纯 ASCII
+    数字后缀，不匹配前缀本身（``EP``）或带字母后缀的 IO（``EPF``、``EPF1``）。
+
+    Args:
+        io_pattern: IO模式，如"P*"或"L*"
+        device_data: 设备数据字典
+
+    Returns:
+        匹配的IO口列表
+
+    Example:
+        expand_wildcard_ios("P*", {"P1": {}, "P2": {}, "L1": {}}) -> ["P1", "P2"]
+        expand_wildcard_ios("EP*", {"EP": {}, "EP1": {}, "EPF1": {}}) -> ["EP1"]
+    """
+    if "*" not in io_pattern:
+        return [io_pattern] if io_pattern in device_data else []
+
+    prefix = io_pattern.rstrip("*")
+    matching_ios = []
+
+    for io_key in device_data.keys():
+        if not io_key.startswith(prefix):
+            continue
+        suffix = io_key[len(prefix) :]
+        if suffix.isascii() and suffix.isdigit():
+            matching_ios.append(io_key)
+
+    return sorted(matching_ios)
+
+
+def get_device_effective_type(device: dict) -> str:
+    """
+    获取设备的有效类型。
+
+    从helpers.py迁移，用于处理版本化设备类型。
+
+    Args:
+        device: 设备字典
+
+    Returns:
+        有效的设备类型字符串
+    """
+    device_type = device.get("devtype", "")
+
+    # 检查是否是版本化设备
+    if device_type and "_V" in device_type.upper():
+        return device_type
+
+    # 检查fullCls字段以确定版本
+    full_cls = device.get("fullCls", "")
+    normalized_full_cls = str(full_cls).upper()
+    if full_cls and device_type:
+        if f"{device_type}_V1".upper() in normalized_full_cls:
+            return f"{device_type}_V1"
+        elif f"{device_type}_V2".upper() in normalized_full_cls:
+            return f"{device_type}_V2"
+
+    return device_type

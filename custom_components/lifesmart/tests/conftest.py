@@ -1,12 +1,12 @@
 """
 共享的 pytest fixtures，用于 LifeSmart 集成测试。 @MapleEve
 
-此文件是整个测试框架的基石，旨在提供可复用的、一致的模拟数据和环境。
-将所有核心的模拟设备、客户端和配置项统一定义在此处，以确保所有测试用例都在可预测和标准化的基础上运行。
+此文件是整个测试框架的基石，提供跨目录（unit / platforms / integration）共享的
+核心模拟客户端、配置项、安全防护（禁用 socket / 线程泄漏）及通用平台装载辅助函数。
+仅用于 platforms/ 的设备夹具与平台装载夹具已下沉至 tests/platforms/conftest.py。
 """
 
-import logging
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 import pytest
@@ -14,19 +14,17 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.lifesmart.const import (
-    DOMAIN,
-    CONF_EXCLUDE_ITEMS,
+from custom_components.lifesmart.core.const import (
     CONF_EXCLUDE_AGTS,
+    CONF_EXCLUDE_ITEMS,
+    DOMAIN,
 )
-
-_LOGGER = logging.getLogger(__name__)
-
-
-# 设置兼容性支持
-from custom_components.lifesmart.compatibility import setup_logging
-
-setup_logging()
+from .utils.constants import (
+    REGION_IDENTIFIERS,
+    TEST_CONFIG_ENTRY,
+    TEST_EXCLUSION_CONFIG,
+)
+from .utils.helpers import create_mock_hub, patched_hub_setup
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -69,26 +67,14 @@ def prevent_socket_access():
 @pytest.fixture(autouse=True)
 def expected_lingering_timers() -> bool:
     """
-    为旧版本HA提供兼容性：允许定时器残留以避免兼容性问题。
+    严格执行测试清理检查。
 
-    这是因为旧版本HA (如2024.2.0及以下) 没有提供get_scheduled_timer_handles函数，
-    而pytest-homeassistant-custom-component插件的verify_cleanup directly访问loop._scheduled，
-    这可能在某些情况下导致测试性能问题。
-
-    通过返回True，我们允许定时器残留，让插件的verify_cleanup只是警告而不是失败。
+    no-degrade 测试语义下，lingering timer 检查始终严格执行；
+    出现残留定时器时应暴露真实清理问题，而不是静默允许残留。
     """
-    try:
-        # 检查是否有新版本的定时器处理函数
-        from homeassistant.util.async_ import get_scheduled_timer_handles
-
-        # 新版本HA有官方支持，可以进行严格检查
-        return False
-    except ImportError:
-        # 旧版本HA没有官方支持，允许定时器残留以避免兼容性问题
-        return True
+    return False
 
 
-# --- 统一的模拟配置 ---
 @pytest.fixture(name="mock_config_data")
 def mock_config_data_fixture():
     """
@@ -97,28 +83,20 @@ def mock_config_data_fixture():
     这个 Fixture 封装了一套标准的云端模式配置信息，用于在测试中创建
     `MockConfigEntry`。这确保了所有测试都使用一致的凭据，简化了测试的编写。
     """
-    from .test_utils import create_mock_config_data
+    from .utils.typed_factories import create_mock_config_data
 
     return create_mock_config_data()
 
 
-# --- 统一的模拟设备列表 ---
-@pytest.fixture(name="mock_lifesmart_devices")
-def mock_lifesmart_devices_fixture():
+@pytest.fixture
+def mock_sensor_devices_only():
     """
-    一个全面的模拟设备列表，覆盖所有平台的测试需求。
-
-    这个 Fixture 是许多集成测试的核心。它提供了一个包含各种设备类型
-    （开关、灯、传感器、温控器等）的列表，模拟了一个真实用户的完整家庭环境。
-
-    用途:
-    - 用于 `setup_integration` Fixture，以在 Home Assistant 中创建所有这些设备对应的实体。
-    - 用于测试平台级别的功能，例如，确保 `climate` 平台在初始化时不会错误地创建 `switch` 实体。
-    - 用于测试设备排除逻辑。
+    创建仅包含数值传感器设备的模拟数据列表。
+    使用create_gen2_devices来测试传感器分类功能。
     """
-    from .test_utils import create_mock_lifesmart_devices
+    from .utils.typed_factories import create_gen2_devices
 
-    return create_mock_lifesmart_devices()
+    return create_gen2_devices(["SL_SC_THL", "SL_SC_THL", "SL_SC_THL"])
 
 
 @pytest.fixture(autouse=True)
@@ -133,7 +111,7 @@ def auto_enable_custom_integrations(enable_custom_integrations):
 
 
 @pytest.fixture
-def mock_client_class(mock_lifesmart_devices):
+def mock_client_class(mock_sensor_devices_only):
     """
     一个高级 fixture，它 patch LifeSmartOAPIClient 类并返回这个类的 Mock。
 
@@ -143,25 +121,23 @@ def mock_client_class(mock_lifesmart_devices):
     调用都会返回一个我们可以控制的新实例。
     """
     with patch(
-        "custom_components.lifesmart.core.openapi_client.LifeSmartOAPIClient",
+        "custom_components.lifesmart.core.hub.LifeSmartOpenAPIClient",
         autospec=True,
     ) as mock_class:
         # 配置默认的实例行为
         instance = mock_class.return_value
-        instance.async_get_all_devices.return_value = mock_lifesmart_devices
+        instance.async_get_all_devices.return_value = mock_sensor_devices_only
         instance.login_async.return_value = {
             "usertoken": "mock_new_usertoken",
             "userid": "mock_userid",
-            "region": "cn2",
+            "region": REGION_IDENTIFIERS["china_region"],
         }
         instance.async_refresh_token.return_value = {
             "usertoken": "mock_refreshed_usertoken",
             "expiredtime": 9999999999,
         }
 
-        # 为所有设备控制方法预设一个异步 mock，以捕获调用
-        instance.turn_on_light_switch_async = AsyncMock(return_value=0)
-        instance.turn_off_light_switch_async = AsyncMock(return_value=0)
+        # 为底层 Gen2-native 控制方法预设异步 mock，以捕获调用
         instance.set_single_ep_async = AsyncMock(return_value=0)
         instance.set_multi_eps_async = AsyncMock(return_value=0)
         instance.open_cover_async = AsyncMock(return_value=0)
@@ -178,6 +154,9 @@ def mock_client_class(mock_lifesmart_devices):
         # 为灯光测试中使用的底层命令方法提供 mock
         instance.async_send_single_command = AsyncMock(return_value=0)
         instance.async_send_multi_command = AsyncMock(return_value=0)
+
+        # 云端 entry 会转发 scene 平台并拉取场景列表，默认返回空列表
+        instance.async_get_scene_list = AsyncMock(return_value=[])
 
         yield mock_class
 
@@ -205,11 +184,11 @@ def mock_config_entry(mock_config_data) -> MockConfigEntry:
     return MockConfigEntry(
         domain=DOMAIN,
         data=mock_config_data,
-        entry_id="mock_entry_id_12345",
-        title="LifeSmart Mock",
+        entry_id=TEST_CONFIG_ENTRY["mock_entry_id"],
+        title=TEST_CONFIG_ENTRY["mock_title"],
         options={
-            CONF_EXCLUDE_ITEMS: "excluded_device",
-            CONF_EXCLUDE_AGTS: "excluded_hub",
+            CONF_EXCLUDE_ITEMS: TEST_EXCLUSION_CONFIG["excluded_device"],
+            CONF_EXCLUDE_AGTS: TEST_EXCLUSION_CONFIG["excluded_hub"],
         },
     )
 
@@ -222,17 +201,8 @@ def mock_hub_class():
     这允许我们验证其方法（如 `async_setup`, `async_unload`）是否在集成的生命周期中
     （设置、卸载、重载）被正确调用。
     """
-    with patch(
-        "custom_components.lifesmart.hub.LifeSmartHub", autospec=True
-    ) as mock_class:
-        # 获取实例的 mock，以便我们可以配置和断言它的方法
-        instance = mock_class.return_value
-        instance.async_setup = AsyncMock(return_value=True)
-        instance.async_unload = AsyncMock()
-        instance.get_devices = MagicMock()
-        instance.get_client = MagicMock()
-        instance.get_exclude_config = MagicMock(return_value=(set(), set()))
-        instance.data_update_handler = AsyncMock()
+    with patch("custom_components.lifesmart.LifeSmartHub", autospec=True) as mock_class:
+        mock_class.return_value = create_mock_hub([], MagicMock())
         yield mock_class
 
 
@@ -271,13 +241,13 @@ def auto_prevent_thread_creation(request):
         with (
             patch(
                 # 防止创建真实的定时器任务（线程残留的根源）
-                "homeassistant.helpers.event.async_track_time_interval",
+                "custom_components.lifesmart.core.hub.async_track_time_interval",
                 return_value=MagicMock(),
             ),
             patch(
                 # 防止创建真实的WebSocket状态管理器（异步任务残留的根源）
-                "custom_components.lifesmart.hub.LifeSmartStateManager",
-                return_value=MagicMock(),
+                "custom_components.lifesmart.core.hub.LifeSmartStateManager",
+                return_value=AsyncMock(),
             ),
         ):
             yield
@@ -298,358 +268,71 @@ def mock_hub_for_testing():
     - 这个是显式使用，那个是自动应用
     """
     with (
+        patched_hub_setup() as (mock_hub_setup, mock_get_devices, mock_get_client),
         patch(
-            "custom_components.lifesmart.hub.LifeSmartHub.async_setup",
-            return_value=True,
-        ) as mock_hub_setup,
-        patch(
-            "custom_components.lifesmart.hub.LifeSmartHub.get_devices",
-            return_value=[],
-        ) as mock_get_devices,
-        patch(
-            "custom_components.lifesmart.hub.LifeSmartHub.get_client",
-            return_value=MagicMock(),
-        ) as mock_get_client,
-        patch(
-            "custom_components.lifesmart.hub.LifeSmartHub.async_unload",
+            "custom_components.lifesmart.core.hub.LifeSmartHub.async_unload",
             return_value=True,
         ) as mock_hub_unload,
     ):
         yield mock_hub_setup, mock_get_devices, mock_get_client, mock_hub_unload
 
 
-@pytest.fixture
-async def setup_integration(
+async def _setup_integration_platform_generic(
     hass: HomeAssistant,
     mock_config_entry: ConfigEntry,
     mock_client: AsyncMock,
     mock_hub_class: MagicMock,
-    mock_lifesmart_devices: list,
+    devices_list: list,
+    platform_name: str,
 ):
     """
-    一个统一的 fixture，用于完整地设置和加载 LifeSmart 集成及其所有平台。
+    通用的平台专用集成设置函数。
 
-    这是绝大多数集成测试的入口点。它执行了以下操作：
-    1. 将模拟的 `ConfigEntry` 添加到 Home Assistant。
-    2. Patch 掉真实的 Hub 创建过程，注入模拟数据。
-    3. 触发 `async_setup` 流程。
-    4. 验证集成是否成功加载。
-    5. 将控制权交给测试用例。
-    6. 在测试结束后，自动执行卸载流程，并验证卸载是否成功。
+    这个函数封装了所有setup_integration_*_only fixtures的共同逻辑，
+    消除95%的代码重复，提高维护效率。
+
+    Args:
+        hass: HomeAssistant实例
+        mock_config_entry: 模拟配置条目
+        mock_client: 模拟客户端
+        mock_hub_class: 模拟Hub类
+        devices_list: 平台特定的设备列表
+        platform_name: 平台名称(用于调试)
+
+    Yields:
+        ConfigEntry: 配置好的集成条目
     """
     mock_config_entry.add_to_hass(hass)
 
-    # 配置 mock hub 实例
-    hub_instance = mock_hub_class.return_value
-    hub_instance.get_devices.return_value = mock_lifesmart_devices
-    hub_instance.get_client.return_value = mock_client
-    hub_instance.get_exclude_config.return_value = (
-        {"excluded_device"},
-        {"excluded_hub"},
-    )
+    # 使用工厂函数创建mock hub实例
+    hub_instance = create_mock_hub(devices_list, mock_client)
 
-    with patch(
-        "custom_components.lifesmart.LifeSmartHub",
-        new=mock_hub_class,
-    ):
-        await hass.config_entries.async_setup(mock_config_entry.entry_id)
-        await hass.async_block_till_done()
+    # Configure mock_hub_class to return our hub_instance
+    mock_hub_class.return_value = hub_instance
 
-    # 验证集成已成功加载
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
     assert mock_config_entry.state == ConfigEntryState.LOADED
-
-    # 验证 Hub 被正确设置
     mock_hub_class.assert_called_once()
     hub_instance.async_setup.assert_called_once()
 
-    # 将控制权交给测试用例
     yield mock_config_entry
 
-    # --- 测试结束后的清理 ---
-    # 卸载集成
+    # 清理
     await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
-
-    # 验证集成已成功卸载
     assert mock_config_entry.state == ConfigEntryState.NOT_LOADED
 
 
-# ============================================================================
-# === 为隔离测试专用的原子设备 Fixtures ===
-#
-# 设计说明:
-# 以下 Fixtures 是对您现有 `mock_lifesmart_devices` 的补充，而非替代。
-# 它们提供了独立的、可按需注入的“原材料”，专门用于对特定设备进行深度、
-# 隔离的测试，确保测试的纯净性，不受其他设备干扰。
-#
-# 这种分离的设计，使得测试的意图更加清晰，维护也更加方便。
-# ============================================================================
-
-
 @pytest.fixture
-def mock_device_climate_fancoil() -> dict:
-    """
-    提供一个标准的风机盘管设备 (SL_CP_AIR) 的模拟数据。
+def local_protocol_frames():
+    """提供已脱敏的本地协议真实帧（登录回包、get-config 请求与回包、推送等）及 AGT 占位。"""
+    from .utils.local_protocol_frames import LOCAL_PROTOCOL_FRAMES
 
-    此设备的状态由一个位掩码 (bitmask) `P1` 控制，这是测试的重点。
-    - 初始状态: 制热模式 (Heat) + 低风速 (Low)。
-      - `val` 的第 13 位为 1: 代表制热模式 (HEAT)。
-      - `val` 的第 15 位为 1: 代表低风速 (FAN_LOW)。
-      - 计算: `(1 << 15) | (1 << 13)`
-    - 初始温度:
-      - `P4`: 目标温度 (target_temperature) 为 24.0。
-      - `P5`: 当前温度 (current_temperature) 为 26.0。
-    """
-    from .test_utils import create_mock_device_climate_fancoil
-
-    return create_mock_device_climate_fancoil()
+    return LOCAL_PROTOCOL_FRAMES
 
 
-@pytest.fixture
-def mock_device_climate_floor_heat() -> dict:
-    """
-    提供一个标准的地暖设备 (SL_CP_DN) 的模拟数据。
-
-    - 初始状态: 自动模式 (Auto)。
-      - `P1` 的 `val` 为 `2147483648` (0x80000000)，根据协议，这代表自动模式。
-    - 初始温度:
-      - `P3`: 目标温度 (target_temperature) 为 25.0。
-      - `P4`: 当前温度 (current_temperature) 为 22.5。
-    """
-    return {
-        "agt": "hub_climate",
-        "me": "climate_floor_heat",
-        "devtype": "SL_CP_DN",
-        "name": "Floor Heating",
-        "data": {
-            "P1": {"type": 1, "val": 2147483648},
-            "P3": {"v": 25.0},
-            "P4": {"v": 22.5},
-        },
-    }
-
-
-@pytest.fixture
-def mock_device_climate_nature_fancoil() -> dict:
-    """
-    提供一个 SL_NATURE 面板的模拟数据，该面板被配置为控制"风机盘管"。
-
-    SL_NATURE 面板是一个多功能设备，其具体功能由内部数据点决定。
-    - `P5` 的 `val` 为 3: 表示此面板工作在"温控器"模式下。
-    - `P6` 的 `val` 为 `(4 << 6)`: 这是最关键的配置，定义了其控制的设备类型为
-      "风机盘管(双阀)"，这将决定实体支持的 `hvac_modes` 和 `fan_modes`。
-    """
-    return {
-        "agt": "hub_climate",
-        "me": "climate_nature_thermo",
-        "devtype": "SL_NATURE",
-        "name": "Nature Panel Thermo",
-        "data": {
-            "P1": {"type": 129, "val": 1},
-            "P4": {"v": 28.0},
-            "P5": {"val": 3},
-            "P6": {"val": (4 << 6)},
-            "P7": {"val": 1},
-            "P8": {"v": 26.0},
-            "P10": {"val": 15},
-        },
-    }
-
-
-@pytest.fixture
-def mock_device_climate_nature_freshair() -> dict:
-    """
-    提供一个 SL_NATURE 面板的模拟数据，该面板被配置为控制"新风"。
-
-    - `P6` 的 `val` 为 `(0 << 6)`: 定义了其控制的设备类型为"新风"。
-    """
-    return {
-        "agt": "hub_climate",
-        "me": "climate_nature_thermo",
-        "devtype": "SL_NATURE",
-        "name": "Nature Panel Thermo",
-        "data": {
-            "P1": {"type": 129, "val": 1},
-            "P4": {"v": 28.0},
-            "P5": {"val": 3},
-            "P6": {"val": (0 << 6)},
-            "P7": {"val": 1},
-            "P8": {"v": 26.0},
-            "P10": {"val": 15},
-        },
-    }
-
-
-@pytest.fixture
-def mock_device_climate_nature_floorheat() -> dict:
-    """
-    提供一个 SL_NATURE 面板的模拟数据，该面板被配置为控制"水地暖"。
-
-    - `P6` 的 `val` 为 `(2 << 6)`: 定义了其控制的设备类型为"水地暖"。
-    """
-    return {
-        "agt": "hub_climate",
-        "me": "climate_nature_thermo",
-        "devtype": "SL_NATURE",
-        "name": "Nature Panel Thermo",
-        "data": {
-            "P1": {"type": 129, "val": 1},
-            "P4": {"v": 28.0},
-            "P5": {"val": 3},
-            "P6": {"val": (2 << 6)},
-            "P7": {"val": 1},
-            "P8": {"v": 26.0},
-            "P10": {"val": 15},
-        },
-    }
-
-
-@pytest.fixture
-def mock_device_spot_rgb_light() -> dict:
-    """
-    提供一个 SPOT RGB 灯 (SL_SPOT) 的模拟数据。
-
-    - 初始状态: 开，颜色为 (255, 128, 64)。
-      - `val` 为 `0xFF8040`。
-    """
-    from .test_utils import create_mock_device_spot_rgb_light
-
-    return create_mock_device_spot_rgb_light()
-
-
-@pytest.fixture
-def mock_device_dual_io_rgbw_light() -> dict:
-    """
-    提供一个双 IO 口 RGBW 灯 (SL_CT_RGBW) 的模拟数据。
-
-    - 初始状态: 开，但颜色和效果均未激活。
-      - `RGBW` 口为开 (`type: 129`)，但值为 0。
-      - `DYN` 口为关 (`type: 128`)。
-    """
-    from .test_utils import create_mock_device_dual_io_rgbw_light
-
-    return create_mock_device_dual_io_rgbw_light()
-
-
-@pytest.fixture
-def mock_device_single_io_rgbw_light() -> dict:
-    """
-    提供一个单 IO 口 RGB 灯 (SL_SC_RGB) 的模拟数据。
-
-    此 Fixture 用于对该特定设备类型的协议进行精确测试。
-    - 初始状态: 开，颜色为 (1, 2, 3)，亮度为 100%。
-      - `val` 为 `0x64010203` (亮度100, R=1, G=2, B=3)。
-    """
-    from .test_utils import create_mock_device_single_io_rgb_light
-
-    return create_mock_device_single_io_rgb_light()
-
-
-# ============================================================================
-# === 为隔离测试专用的 Setup Fixtures ===
-# ============================================================================
-
-
-@pytest.fixture
-async def setup_integration_spot_rgb_only(
-    hass: HomeAssistant,
-    mock_config_entry: ConfigEntry,
-    mock_client: AsyncMock,
-    mock_hub_class: MagicMock,
-    mock_device_spot_rgb_light: dict,
-):
-    """
-    一个专用的 setup fixture，只加载 SPOT RGB 灯。
-
-    此 fixture 创建一个只包含单个 SPOT RGB 灯的纯净测试环境，
-    用于对该设备的颜色和亮度逻辑进行精确的边缘情况测试。
-    """
-    mock_config_entry.add_to_hass(hass)
-
-    # 配置 mock hub 实例
-    hub_instance = mock_hub_class.return_value
-    devices = [mock_device_spot_rgb_light]
-    hub_instance.get_devices.return_value = devices
-    hub_instance.get_client.return_value = mock_client
-    hub_instance.get_exclude_config.return_value = (set(), set())
-
-    with patch(
-        "custom_components.lifesmart.LifeSmartHub",
-        new=mock_hub_class,
-    ):
-        await hass.config_entries.async_setup(mock_config_entry.entry_id)
-        await hass.async_block_till_done()
-    assert mock_config_entry.state == ConfigEntryState.LOADED
-    yield mock_config_entry
-
-
-@pytest.fixture
-async def setup_integration_dual_io_light_only(
-    hass: HomeAssistant,
-    mock_config_entry: ConfigEntry,
-    mock_client: AsyncMock,
-    mock_hub_class: MagicMock,
-    mock_device_dual_io_rgbw_light: dict,
-):
-    """
-    一个专用的 setup fixture，只加载双 IO 口灯。
-
-    此 fixture 创建一个只包含单个双 IO 口灯的纯净测试环境，
-    用于对该设备颜色和效果的互斥逻辑进行精确的联合测试。
-    """
-    mock_config_entry.add_to_hass(hass)
-
-    # 配置 mock hub 实例
-    hub_instance = mock_hub_class.return_value
-    devices = [mock_device_dual_io_rgbw_light]
-    hub_instance.get_devices.return_value = devices
-    hub_instance.get_client.return_value = mock_client
-    hub_instance.get_exclude_config.return_value = (set(), set())
-
-    with patch(
-        "custom_components.lifesmart.LifeSmartHub",
-        new=mock_hub_class,
-    ):
-        await hass.config_entries.async_setup(mock_config_entry.entry_id)
-        await hass.async_block_till_done()
-    assert mock_config_entry.state == ConfigEntryState.LOADED
-    yield mock_config_entry
-
-
-@pytest.fixture
-async def setup_integration_single_io_rgbw_only(
-    hass: HomeAssistant,
-    mock_config_entry: ConfigEntry,
-    mock_client: AsyncMock,
-    mock_hub_class: MagicMock,
-    mock_device_single_io_rgbw_light: dict,
-):
-    """
-    一个专用的 setup fixture，只加载单 IO 口 RGB 灯。
-
-    此 fixture 创建一个只包含单个 SL_SC_RGB 灯的纯净测试环境，
-    用于对该设备的服务调用与设备协议的精确匹配进行测试。
-    """
-    mock_config_entry.add_to_hass(hass)
-
-    # 配置 mock hub 实例
-    hub_instance = mock_hub_class.return_value
-    devices = [mock_device_single_io_rgbw_light]
-    hub_instance.get_devices.return_value = devices
-    hub_instance.get_client.return_value = mock_client
-    hub_instance.get_exclude_config.return_value = (set(), set())
-
-    with patch(
-        "custom_components.lifesmart.LifeSmartHub",
-        new=mock_hub_class,
-    ):
-        await hass.config_entries.async_setup(mock_config_entry.entry_id)
-        await hass.async_block_till_done()
-    assert mock_config_entry.state == ConfigEntryState.LOADED
-    yield mock_config_entry
-
-
-# 全局标志，确保banner只显示一次
 _BANNER_SHOWN = False
 
 
@@ -665,7 +348,7 @@ def _show_banner_once():
         from .pytest_maple_banner import pytest_sessionstart as banner_sessionstart
 
         banner_sessionstart(None)
-    except Exception as e:
+    except Exception:
         # 如果banner导入失败，使用简单的版本显示
         try:
             import homeassistant.const as ha_const
@@ -684,9 +367,21 @@ def pytest_sessionstart(session):
     _show_banner_once()
 
 
-# Alternative hook registration for older pytest-homeassistant-custom-component versions
-def pytest_configure(config):
-    """Alternative hook that might work better with older versions"""
-    # This hook is called after command line options have been parsed
-    # and all plugins and initial conftest files been loaded
-    _show_banner_once()
+@pytest.fixture(autouse=True)
+def reset_global_singletons():
+    """
+    在每次测试后自动重置核心组件的全局单例。
+
+    这是确保 Phase 2 DeviceResolver 测试隔离性的关键步骤，
+    防止状态从一个测试泄漏到另一个测试中。
+    """
+    yield  # 运行测试
+
+    # 在测试结束后执行清理。Gen2 production exposes only the package static resolver.
+    try:
+        import custom_components.lifesmart.core.resolver as resolver_module
+
+        resolver_module._global_device_resolver = None
+    except ImportError:
+        # 如果模块还未导入，跳过清理
+        pass

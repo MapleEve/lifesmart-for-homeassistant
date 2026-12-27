@@ -7,8 +7,11 @@ max-line-length = 88
 # E202: 'whitespace before ')'
 # E203: 'whitespace before ':'` - 与 Black 格式化工具冲突
 # W503: 'line break before binary operator' - 与 Black 格式化工具冲突
-# F401: "'module' imported but unused" - 导入了但未使用的模块 —— 通常在 Home Assistant 中会有这种情况
-ignore = E201, E202, E203, W503, F401
+ignore = E201, E202, E203, W503
+
+# 包重导出入口放行 F401（其余生产模块严格拦截未使用导入）
+per-file-ignores =
+    */__init__.py:F401
 
 # 指定要排除检查的目录和文件
 # 排除常见的虚拟环境目录、git目录、依赖目录和测试目录

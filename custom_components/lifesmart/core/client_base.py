@@ -1,91 +1,256 @@
-"""
-此模块定义了 LifeSmart 客户端的抽象基类 (Abstract Base Class)。
+"""LifeSmart 客户端抽象基类模块 (Abstract Base Class Module)。
+
+本模块定义所有 LifeSmart 客户端实现（云端 OpenAPI、本地 Web、本地 TCP）的统一契约
+``LifeSmartClientBase``，并与以下高内聚模块分层协作：
+- ``client_capabilities.py``：``ClientCapability`` 枚举与 ``COMMAND_SENT`` 哨兵；
+- ``client_optional_capabilities.py``：可选扩展能力声明式转发与默认未支持桩；
+- ``client_device_commands.py``：窗帘与温控高层设备命令构造 Mixin。
+
+核心设计原则：
+1. 协议无关性：基类封装统一设备/场景/能力契约，具体传输由子类实现。
+2. 必须实现的抽象方法保持最小集合（6 个核心 ``_async_*`` 方法）；其余能力按
+   ``ClientCapability`` 按需覆盖并用 ``supports()`` 探测。
+3. 由客户端维护推送连接的通道覆盖 ``async_connect`` / ``disconnect`` /
+   ``push_connected``；取数状态与推送状态分开上报。
+4. 新通道需自行给出不与其他通道相撞的网关标识（设备的 ``agt``），避免跨通道
+   实体与设备标识冲突。
 
 由 @MapleEve 设计和实现。
-
-核心设计思想:
-- 将与协议无关的设备控制业务逻辑（例如，“打开窗帘”意味着向特定IO口发送特定值）
-  集中到这个基类中，以遵循 DRY (Don't Repeat Yourself) 原则。
-- 定义一组底层的、必须由具体客户端（如云端、本地）实现的抽象方法
-  （如 `_async_send_single_command`），从而将“做什么”与“怎么做”分离。
-- 为所有客户端提供一个统一、稳定的接口，便于上层平台（light, cover, climate等）调用。
 """
 
-import logging
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
-from homeassistant.components.climate import HVACMode
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
-from ..const import (
-    # --- 命令类型常量 ---
-    CMD_TYPE_ON,
-    CMD_TYPE_OFF,
-    CMD_TYPE_PRESS,
-    CMD_TYPE_SET_VAL,
-    CMD_TYPE_SET_CONFIG,
-    CMD_TYPE_SET_TEMP_DECIMAL,
-    CMD_TYPE_SET_RAW,
-    CMD_TYPE_SET_TEMP_FCU,
-    # --- 设备类型和映射 ---
-    DOOYA_TYPES,
-    GARAGE_DOOR_TYPES,
-    NON_POSITIONAL_COVER_CONFIG,
-    REVERSE_F_HVAC_MODE_MAP,
-    LIFESMART_F_FAN_MAP,
-    LIFESMART_TF_FAN_MAP,
-    LIFESMART_ACIPM_FAN_MAP,
-    LIFESMART_CP_AIR_FAN_MAP,
-    REVERSE_LIFESMART_HVAC_MODE_MAP,
-    REVERSE_LIFESMART_CP_AIR_HVAC_MODE_MAP,
+from .client_capabilities import COMMAND_SENT, ClientCapability, _SentUnconfirmed
+from .client_device_commands import DeviceCommandMixin
+from .client_optional_capabilities import OptionalCapabilitiesMixin
+from .const import DOMAIN, HTTP_TIMEOUT
+from .platform.platform_detection import (
+    get_device_effective_type,
+    is_cover,
 )
-from ..helpers import safe_get
+from .resolver import get_device_resolver
 
-_LOGGER = logging.getLogger(__name__)
+__all__ = [
+    "COMMAND_SENT",
+    "ClientCapability",
+    "LifeSmartClientBase",
+    "_SentUnconfirmed",
+]
 
 
-class LifeSmartClientBase(ABC):
+class LifeSmartClientBase(OptionalCapabilitiesMixin, DeviceCommandMixin, ABC):
+    """LifeSmart 客户端抽象基类 - 智能家居系统的核心通信契约。
+
+    子类必须实现以下 6 个核心抽象方法：
+    - ``_async_get_all_devices``
+    - ``_async_send_single_command``
+    - ``_async_send_multi_command``
+    - ``_async_set_scene``
+    - ``_async_send_ir_key``
+    - ``_async_ir_control``
+
+    其余扩展能力见 ``ClientCapability``，按需覆盖 ``_async_<capability>`` 即可。
     """
-    LifeSmart 客户端的抽象基类，定义了通用的设备控制接口和共享的业务逻辑。
-    """
 
-    # --- 公共接口 (Public API) ---
-    async def async_get_all_devices(self, timeout=10) -> list[dict[str, Any]]:
+    # ==========================================================================
+    # 连接生命周期与能力查询
+    #
+    # 取数状态与推送状态分开给出：取数能否进行由推送回调里的 disconnected、refresh
+    # 表达（hub 据此决定实体是否可用），推送连接是否建立看 push_connected。8888 两者
+    # 是同一条连接。只是推送中断、仍能取数的通道不得发 disconnected。
+    #
+    # 凭据失效上报：取数时抛 LifeSmartAuthError；推送任务运行中被拒时回调
+    # login_rejected。
+    # ==========================================================================
+
+    async def async_connect(
+        self, callback: Callable[[dict[str, Any]], Awaitable[None]] | None
+    ) -> None:
+        """启动客户端自己维护的推送连接：长任务，持续到 disconnect() 或被取消。
+
+        默认立即返回（云端的推送连接由 hub 的状态管理器维护）。
+
+        回调收到的消息：
+        - ``{"type": "io", "msg": …}``：一个 IO 的取值变化；
+        - ``{"type": "refresh", "devices": […]}``：首次加载之后又取到设备表；
+        - ``{"type": "disconnected"}``：已取到设备表的连接断开，不能再取数；
+        - ``{"type": "resync"}``：推送中断后恢复，hub 随后补取一次全量；
+        - ``{"type": "login_rejected"}``：运行中登录被拒，不再重连；
+        - ``{"reload": True}``：网关上有设备增删，hub 随后调用 async_request_devices。
         """
-        获取所有设备信息的公共接口。
 
-        此方法为上层代码（如 hub.py）提供一个稳定的调用入口。
-        它会调用内部的、由具体子类实现的 _async_get_all_devices 方法。
+    def disconnect(self) -> None:
+        """停止 async_connect；可重复调用。"""
+
+    async def async_request_devices(self) -> None:
+        """重新取设备表，结果以 refresh 回调给出；发 reload 消息的客户端须覆盖。"""
+
+    @property
+    def push_connected(self) -> bool | None:
+        """推送连接是否建立；客户端不掌握推送连接时为 None。
+
+        云端返回 None：它的 WebSocket 由 hub 创建的 ``LifeSmartStateManager``
+        （``core/client/cloud_ws.py``）维护，这里查不到推送状态。
+        """
+        return None
+
+    def foreign_devices(self, gateway: str) -> dict[str, dict[str, Any]]:
+        """设备表里属于其他网关、因此没有计入本机的设备：{设备号: 设备}。"""
+        return {}
+
+    _send_remotes_keys_requires_brand: bool = True
+
+    def supports(self, capability: ClientCapability) -> bool:
+        """本通道是否实现了某项可选能力。"""
+        name = f"_async_{capability}"
+        return getattr(type(self), name) is not getattr(LifeSmartClientBase, name)
+
+    @staticmethod
+    def _unsupported(capability: ClientCapability) -> HomeAssistantError:
+        return HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="capability_unsupported",
+            translation_placeholders={"capability": capability.value},
+        )
+
+    # ==========================================================================
+    # 解析器与平台识别钩子（供 DeviceCommandMixin 调用并保持测试 patch 兼容）
+    # ==========================================================================
+
+    def _get_device_resolver(self) -> Any:
+        """返回全局 Gen2 设备解析器（保持 client_base.get_device_resolver 可 patch）。"""
+        return get_device_resolver()
+
+    def _is_cover(self, device: dict[str, Any]) -> bool:
+        """判断设备是否属于覆盖类平台（保持 client_base.is_cover 可 patch）。"""
+        return is_cover(device)
+
+    def _get_device_effective_type(self, device: dict[str, Any]) -> str:
+        """获取设备有效类型（保持 client_base.get_device_effective_type 可 patch）。"""
+        return get_device_effective_type(device)
+
+    # ==========================================================================
+    # 核心公共接口层 (Core Public API Layer)
+    # ==========================================================================
+
+    async def async_get_all_devices(self, timeout=HTTP_TIMEOUT) -> list[dict[str, Any]]:
+        """获取所有设备信息的公共接口 - 设备发现的统一入口。
+
+        Returns:
+            list[dict[str, Any]]: 设备信息字典列表；空列表只表示账号或网关下确实无设备。
+
+        Raises:
+            LifeSmartAuthError: 凭据失败。
+            LifeSmartAPIError: 传输失败，或应答里没有设备表。
         """
         return await self._async_get_all_devices()
 
     async def async_send_single_command(
-        self, agt: str, me: str, idx: str, command_type: int, val: Any
+        self,
+        agt: str,
+        me: str,
+        idx: str,
+        command_type: int,
+        val: Any,
+        *,
+        non_volatile: bool = False,
     ) -> int:
-        """
-        发送单个IO口命令的公共接口。
+        """发送单个 IO 口命令的公共接口 - 设备控制核心原子操作。
 
-        由具体客户端子类实现的 _async_send_single_command 方法完成实际操作。
+        Args:
+            agt: 智慧中心 ID。
+            me: 设备 ID。
+            idx: IO 口标识符（如 P1、P2、L1 等）。
+            command_type: 命令类型（``const.py`` 中定义的 ``CMD_TYPE_*`` 常量）。
+            val: 命令参数值。
+            non_volatile: 仅关键字参数，默认 False。为 True 时要求设备掉电保存该配置
+                （EpSet 的 ``nonVolatile``）；不支持的通道须拒绝而不是静默忽略。
+
+        Returns:
+            int: 操作状态码（0 或 ``COMMAND_SENT`` 表示成功，非 0 表示错误）。
         """
+        if non_volatile:
+            return await self._async_send_single_command(
+                agt, me, idx, command_type, val, non_volatile=True
+            )
         return await self._async_send_single_command(agt, me, idx, command_type, val)
 
     async def async_send_multi_command(
         self, agt: str, me: str, io_list: list[dict]
     ) -> int:
-        """
-        同时发送多个IO口命令的公共接口。
-
-        由具体客户端子类实现的 _async_send_multi_command 方法完成实际操作。
-        """
+        """同时发送单个设备多个 IO 口命令的公共接口。"""
         return await self._async_send_multi_command(agt, me, io_list)
 
-    async def async_set_scene(self, agt: str, scene_name: str) -> int:
-        """
-        激活一个场景的公共接口。
+    async def async_set_scene(
+        self,
+        agt: str,
+        scene_id: str,
+        *,
+        scene_type: int | None = None,
+        rgbw: int | None = None,
+    ) -> int:
+        """激活场景的公共接口。
 
-        由具体客户端子类实现的 _async_set_scene 方法完成实际操作。
+        Args:
+            agt: 智慧中心 ID。
+            scene_id: 场景 ID；只有名称时先用 ``async_get_scene_id`` 查出 ID。
+            scene_type: 可选的场景控制 type（云平台 PDF p47-49）。
+            rgbw: 可选的 4 字节 WRGB 颜色值（云平台 PDF p47-49）。
         """
-        return await self._async_set_scene(agt, scene_name)
+        if scene_type is None and rgbw is None:
+            return await self._async_set_scene(agt, scene_id)
+        return await self._async_set_scene_with_args(
+            agt, scene_id, scene_type=scene_type, rgbw=rgbw
+        )
+
+    async def async_get_scene_id(self, agt: str, scene_name: str) -> str:
+        """按名称查出场景 ID；没有匹配或有多个同名场景时报错，不任选其一。"""
+        return self._scene_id_by_name(await self._async_get_scene_list(agt), scene_name)
+
+    async def async_resolve_scene_id(self, agt: str, scene: str) -> str:
+        """把服务的 id 字段换成场景 ID：先按真实 ID 匹配，再按名称唯一匹配。
+
+        main 把 id 字段当名称查找（origin/main core/openapi_client.py:530-559），
+        老用户的自动化在 id 里填的是名称。
+        """
+        scenes = await self._async_get_scene_list(agt)
+        if any(
+            isinstance(item, Mapping) and item.get("id") and str(item["id"]) == scene
+            for item in scenes
+        ):
+            return scene
+        return self._scene_id_by_name(scenes, scene)
+
+    @staticmethod
+    def _scene_id_by_name(scenes: list[dict[str, Any]], scene_name: str) -> str:
+        """在场景列表中按名称唯一匹配。"""
+        scene_ids = {
+            str(scene["id"])
+            for scene in scenes
+            if isinstance(scene, Mapping)
+            and scene.get("name") == scene_name
+            and scene.get("id")
+        }
+        if not scene_ids:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="scene_not_found",
+                translation_placeholders={"name": scene_name},
+            )
+        if len(scene_ids) > 1:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="scene_name_ambiguous",
+                translation_placeholders={
+                    "name": scene_name,
+                    "ids": ", ".join(sorted(scene_ids)),
+                },
+            )
+        return scene_ids.pop()
 
     async def async_send_ir_key(
         self,
@@ -93,148 +258,61 @@ class LifeSmartClientBase(ABC):
         me: str,
         category: str,
         brand: str,
-        keys: str,
+        keys: str | list[str],
         ai: str = "",
         idx: str = "",
     ) -> int:
-        """
-        发送红外按键命令的公共接口。
-
-        Args:
-            agt: 智慧中心ID
-            me: 设备ID
-            category: 设备类别
-            brand: 品牌
-            keys: 按键列表(JSON字符串)
-            ai: 虚拟遥控器ID (与idx二选一)
-            idx: 通用码库索引 (与ai二选一)
-
-        Returns:
-            操作结果码，0表示成功
-
-        由具体客户端子类实现的 _async_send_ir_key 方法完成实际操作。
-        """
+        """发送红外按键命令的公共接口。"""
         return await self._async_send_ir_key(agt, me, category, brand, keys, ai, idx)
 
-    async def async_add_scene(self, agt: str, scene_name: str, actions: str) -> int:
-        """
-        创建新场景的公共接口。
-
-        由具体客户端子类实现的 _async_add_scene 方法完成实际操作。
-        """
-        return await self._async_add_scene(agt, scene_name, actions)
-
-    async def async_delete_scene(self, agt: str, scene_name: str) -> int:
-        """
-        删除场景的公共接口。
-
-        由具体客户端子类实现的 _async_delete_scene 方法完成实际操作。
-        """
-        return await self._async_delete_scene(agt, scene_name)
-
-    async def async_get_scene_list(self, agt: str) -> list[dict[str, Any]]:
-        """
-        获取场景列表的公共接口。
-
-        由具体客户端子类实现的 _async_get_scene_list 方法完成实际操作。
-        """
-        return await self._async_get_scene_list(agt)
-
-    async def async_get_room_list(self, agt: str) -> list[dict[str, Any]]:
-        """
-        获取房间列表的公共接口。
-
-        由具体客户端子类实现的 _async_get_room_list 方法完成实际操作。
-        """
-        return await self._async_get_room_list(agt)
-
-    async def async_get_hub_list(self) -> list[dict[str, Any]]:
-        """
-        获取中枢列表的公共接口。
-
-        由具体客户端子类实现的 _async_get_hub_list 方法完成实际操作。
-        """
-        return await self._async_get_hub_list()
-
-    async def async_change_device_icon(self, device_id: str, icon: str) -> int:
-        """
-        修改设备图标的公共接口。
-
-        由具体客户端子类实现的 _async_change_device_icon 方法完成实际操作。
-        """
-        return await self._async_change_device_icon(device_id, icon)
-
-    async def async_set_device_eeprom(
-        self, device_id: str, key: str, value: Any
-    ) -> int:
-        """
-        设置设备EEPROM的公共接口。
-
-        由具体客户端子类实现的 _async_set_device_eeprom 方法完成实际操作。
-        """
-        return await self._async_set_device_eeprom(device_id, key, value)
-
-    async def async_add_device_timer(
-        self, device_id: str, cron_info: str, key: str
-    ) -> int:
-        """
-        为设备添加定时器的公共接口。
-
-        由具体客户端子类实现的 _async_add_device_timer 方法完成实际操作。
-        """
-        return await self._async_add_device_timer(device_id, cron_info, key)
-
     async def async_ir_control(self, device_id: str, options: dict) -> int:
-        """
-        通过场景控制红外设备的公共接口。
-
-        由具体客户端子类实现的 _async_ir_control 方法完成实际操作。
-        """
+        """通过场景/空调参数控制红外设备的公共接口。"""
         return await self._async_ir_control(device_id, options)
 
-    async def async_send_ir_code(self, device_id: str, ir_data: list | bytes) -> int:
-        """
-        发送原始红外码的公共接口。
+    # ==========================================================================
+    # 受保护的核心抽象方法 (Protected Abstract Methods)
+    # ==========================================================================
 
-        由具体客户端子类实现的 _async_send_ir_code 方法完成实际操作。
-        """
-        return await self._async_send_ir_code(device_id, ir_data)
-
-    async def async_ir_raw_control(self, device_id: str, raw_data: str) -> int:
-        """
-        发送原始红外控制数据的公共接口。
-
-        由具体客户端子类实现的 _async_ir_raw_control 方法完成实际操作。
-        """
-        return await self._async_ir_raw_control(device_id, raw_data)
-
-    async def async_get_ir_remote_list(self, agt: str) -> dict[str, Any]:
-        """
-        获取红外遥控器列表的公共接口。
-
-        由具体客户端子类实现的 _async_get_ir_remote_list 方法完成实际操作。
-        """
-        return await self._async_get_ir_remote_list(agt)
-
-    # --- 受保护的抽象方法 (Protected Abstract Methods) ---
     @abstractmethod
-    async def _async_get_all_devices(self, timeout=10) -> list[dict[str, Any]]:
-        """
-        [抽象方法] 获取所有设备信息，带超时控制
+    async def _async_get_all_devices(
+        self, timeout=HTTP_TIMEOUT
+    ) -> list[dict[str, Any]]:
+        """[抽象方法] 获取所有设备信息的底层实现。
 
-        每个具体的客户端（云端、本地TCP等）都必须实现此方法。
-        它应该返回一个包含所有设备信息的列表。
-        如果获取失败，应返回一个空列表或引发适当的异常。
+        Returns:
+            list[dict[str, Any]]: 设备信息字典列表；空列表只表示确实没有设备。
+
+        Raises:
+            LifeSmartAuthError: 凭据失败。
+            LifeSmartAPIError: 传输失败，或应答里没有设备表。hub 保留上一次的设备表，
+                不会把失败当成设备全部消失。
         """
         pass
 
     @abstractmethod
     async def _async_send_single_command(
-        self, agt: str, me: str, idx: str, command_type: int, val: Any
+        self,
+        agt: str,
+        me: str,
+        idx: str,
+        command_type: int,
+        val: Any,
+        *,
+        non_volatile: bool = False,
     ) -> int:
-        """
-        [抽象方法] 发送单个IO口命令。
-        必须由具体的客户端子类（云端/本地）实现。
+        """[抽象方法] 发送单个 IO 口命令的底层实现。
+
+        Args:
+            agt: 智慧中心 ID。
+            me: 设备 ID。
+            idx: IO 口标识。
+            command_type: 命令类型（有效的 ``CMD_TYPE_*`` 常量）。
+            val: 命令参数值。
+            non_volatile: 仅关键字参数；基类仅在为 True 时才传入。为 True 时通道须
+                掉电保存该配置，做不到则须拒绝。
+
+        Returns:
+            int: 0 或 ``COMMAND_SENT`` 表示成功，非 0 表示错误。
         """
         pass
 
@@ -242,15 +320,12 @@ class LifeSmartClientBase(ABC):
     async def _async_send_multi_command(
         self, agt: str, me: str, io_list: list[dict]
     ) -> int:
-        """
-        [抽象方法] 同时发送多个IO口的命令。
-        必须由具体的客户端子类（云端/本地）实现。
-        """
+        """[抽象方法] 同时发送多个 IO 口的命令，由具体客户端子类实现。"""
         pass
 
     @abstractmethod
-    async def _async_set_scene(self, agt: str, scene_name: str) -> int:
-        """[抽象方法] 激活一个场景。"""
+    async def _async_set_scene(self, agt: str, scene_id: str) -> int:
+        """[抽象方法] 按场景 ID 激活一个场景。"""
         pass
 
     @abstractmethod
@@ -260,293 +335,14 @@ class LifeSmartClientBase(ABC):
         me: str,
         category: str,
         brand: str,
-        keys: str,
+        keys: str | list[str],
         ai: str = "",
         idx: str = "",
     ) -> int:
-        """
-        [抽象方法] 发送红外按键命令。
-
-        Args:
-            agt: 智慧中心ID
-            me: 设备ID
-            category: 设备类别
-            brand: 品牌
-            keys: 按键列表(JSON字符串)
-            ai: 虚拟遥控器ID (与idx二选一)
-            idx: 通用码库索引 (与ai二选一)
-
-        Returns:
-            操作结果码，0表示成功
-        """
-        pass
-
-    @abstractmethod
-    async def _async_add_scene(self, agt: str, scene_name: str, actions: str) -> int:
-        """[抽象方法] 创建新场景。"""
-        pass
-
-    @abstractmethod
-    async def _async_delete_scene(self, agt: str, scene_name: str) -> int:
-        """[抽象方法] 删除场景。"""
-        pass
-
-    @abstractmethod
-    async def _async_get_scene_list(self, agt: str) -> list[dict[str, Any]]:
-        """[抽象方法] 获取场景列表。"""
-        pass
-
-    @abstractmethod
-    async def _async_get_room_list(self, agt: str) -> list[dict[str, Any]]:
-        """[抽象方法] 获取房间列表。"""
-        pass
-
-    @abstractmethod
-    async def _async_get_hub_list(self) -> list[dict[str, Any]]:
-        """[抽象方法] 获取中枢列表。"""
-        pass
-
-    @abstractmethod
-    async def _async_change_device_icon(self, device_id: str, icon: str) -> int:
-        """[抽象方法] 修改设备图标。"""
-        pass
-
-    @abstractmethod
-    async def _async_set_device_eeprom(
-        self, device_id: str, key: str, value: Any
-    ) -> int:
-        """[抽象方法] 设置设备EEPROM。"""
-        pass
-
-    @abstractmethod
-    async def _async_add_device_timer(
-        self, device_id: str, cron_info: str, key: str
-    ) -> int:
-        """[抽象方法] 为设备添加定时器。"""
+        """[抽象方法] 发送红外按键命令。"""
         pass
 
     @abstractmethod
     async def _async_ir_control(self, device_id: str, options: dict) -> int:
-        """[抽象方法] 通过场景控制红外设备。"""
+        """[抽象方法] 通过场景/空调参数控制红外设备。"""
         pass
-
-    @abstractmethod
-    async def _async_send_ir_code(self, device_id: str, ir_data: list | bytes) -> int:
-        """[抽象方法] 发送原始红外码。"""
-        pass
-
-    @abstractmethod
-    async def _async_ir_raw_control(self, device_id: str, raw_data: str) -> int:
-        """[抽象方法] 发送原始红外控制数据。"""
-        pass
-
-    @abstractmethod
-    async def _async_get_ir_remote_list(self, agt: str) -> dict[str, Any]:
-        """[抽象方法] 获取红外遥控器列表。"""
-        pass
-
-    # --- 通用开关/灯光控制 ---
-
-    async def turn_on_light_switch_async(self, idx: str, agt: str, me: str) -> int:
-        """开启一个灯或开关。"""
-        return await self._async_send_single_command(agt, me, idx, CMD_TYPE_ON, 1)
-
-    async def turn_off_light_switch_async(self, idx: str, agt: str, me: str) -> int:
-        """关闭一个灯或开关。"""
-        return await self._async_send_single_command(agt, me, idx, CMD_TYPE_OFF, 0)
-
-    async def press_switch_async(
-        self, idx: str, agt: str, me: str, duration_ms: int
-    ) -> int:
-        """执行点动操作（按下后在指定时间后自动弹起）。"""
-        val = max(1, round(duration_ms / 100))
-        return await self._async_send_single_command(agt, me, idx, CMD_TYPE_PRESS, val)
-
-    # --- 窗帘/覆盖物控制 ---
-
-    async def open_cover_async(self, agt: str, me: str, device_type: str) -> int:
-        """开启窗帘或车库门。"""
-        if device_type in GARAGE_DOOR_TYPES:
-            return await self._async_send_single_command(
-                agt, me, "P3", CMD_TYPE_SET_VAL, 100
-            )
-        if device_type in DOOYA_TYPES:
-            return await self._async_send_single_command(
-                agt, me, "P2", CMD_TYPE_SET_VAL, 100
-            )
-        if device_type in NON_POSITIONAL_COVER_CONFIG:
-            cmd_idx = safe_get(NON_POSITIONAL_COVER_CONFIG, device_type, "open")
-            if cmd_idx is None:
-                _LOGGER.warning("设备类型 %s 缺少 'open' 配置", device_type)
-                return -1
-            return await self._async_send_single_command(
-                agt, me, cmd_idx, CMD_TYPE_ON, 1
-            )
-        _LOGGER.warning("设备类型 %s 的 'open_cover' 操作未被支持。", device_type)
-        return -1
-
-    async def close_cover_async(self, agt: str, me: str, device_type: str) -> int:
-        """关闭窗帘或车库门。"""
-        if device_type in GARAGE_DOOR_TYPES:
-            return await self._async_send_single_command(
-                agt, me, "P3", CMD_TYPE_SET_VAL, 0
-            )
-        if device_type in DOOYA_TYPES:
-            return await self._async_send_single_command(
-                agt, me, "P2", CMD_TYPE_SET_VAL, 0
-            )
-        if device_type in NON_POSITIONAL_COVER_CONFIG:
-            cmd_idx = safe_get(NON_POSITIONAL_COVER_CONFIG, device_type, "close")
-            if cmd_idx is None:
-                _LOGGER.warning("设备类型 %s 缺少 'close' 配置", device_type)
-                return -1
-            return await self._async_send_single_command(
-                agt, me, cmd_idx, CMD_TYPE_ON, 1
-            )
-        _LOGGER.warning("设备类型 %s 的 'close_cover' 操作未被支持。", device_type)
-        return -1
-
-    async def stop_cover_async(self, agt: str, me: str, device_type: str) -> int:
-        """停止窗帘或车库门。"""
-        if device_type in GARAGE_DOOR_TYPES:
-            return await self._async_send_single_command(
-                agt, me, "P3", CMD_TYPE_SET_CONFIG, CMD_TYPE_OFF
-            )
-        if device_type in DOOYA_TYPES:
-            return await self._async_send_single_command(
-                agt, me, "P2", CMD_TYPE_SET_CONFIG, CMD_TYPE_OFF
-            )
-        if device_type in NON_POSITIONAL_COVER_CONFIG:
-            cmd_idx = safe_get(NON_POSITIONAL_COVER_CONFIG, device_type, "stop")
-            if cmd_idx is None:
-                _LOGGER.warning("设备类型 %s 缺少 'stop' 配置", device_type)
-                return -1
-            return await self._async_send_single_command(
-                agt, me, cmd_idx, CMD_TYPE_ON, 1
-            )
-        _LOGGER.warning("设备类型 %s 的 'stop_cover' 操作未被支持。", device_type)
-        return -1
-
-    async def set_cover_position_async(
-        self, agt: str, me: str, position: int, device_type: str
-    ) -> int:
-        """设置窗帘或车库门到指定位置。"""
-        if device_type in GARAGE_DOOR_TYPES:
-            return await self._async_send_single_command(
-                agt, me, "P3", CMD_TYPE_SET_VAL, position
-            )
-        if device_type in DOOYA_TYPES:
-            return await self._async_send_single_command(
-                agt, me, "P2", CMD_TYPE_SET_VAL, position
-            )
-        _LOGGER.warning("设备类型 %s 不支持设置位置。", device_type)
-        return -1
-
-    # --- 温控设备控制 ---
-
-    async def async_set_climate_hvac_mode(
-        self,
-        agt: str,
-        me: str,
-        device_type: str,
-        hvac_mode: HVACMode,
-        current_val: int = 0,
-    ) -> int:
-        """设置温控设备的HVAC模式。"""
-        if hvac_mode == HVACMode.OFF:
-            return await self._async_send_single_command(agt, me, "P1", CMD_TYPE_OFF, 0)
-
-        await self._async_send_single_command(agt, me, "P1", CMD_TYPE_ON, 1)
-
-        mode_val = None
-        idx = None
-
-        if device_type == "V_AIR_P":
-            mode_val = REVERSE_F_HVAC_MODE_MAP.get(hvac_mode)
-            idx = "MODE"
-        elif device_type in {"SL_NATURE", "SL_FCU"}:
-            mode_val = REVERSE_LIFESMART_HVAC_MODE_MAP.get(hvac_mode)
-            idx = "P7"
-        elif device_type == "SL_UACCB":
-            mode_val = REVERSE_LIFESMART_HVAC_MODE_MAP.get(hvac_mode)
-            idx = "P2"
-
-        if mode_val is not None and idx is not None:
-            return await self._async_send_single_command(
-                agt, me, idx, CMD_TYPE_SET_CONFIG, mode_val
-            )
-
-        if device_type == "SL_CP_AIR":
-            mode_val = REVERSE_LIFESMART_CP_AIR_HVAC_MODE_MAP.get(hvac_mode)
-            if mode_val is not None:
-                new_val = (current_val & ~(0b11 << 13)) | (mode_val << 13)
-                return await self._async_send_single_command(
-                    agt, me, "P1", CMD_TYPE_SET_RAW, new_val
-                )
-
-        if device_type == "SL_CP_DN":
-            is_auto = 1 if hvac_mode == HVACMode.AUTO else 0
-            new_val = (current_val & ~(1 << 31)) | (is_auto << 31)
-            return await self._async_send_single_command(
-                agt, me, "P1", CMD_TYPE_SET_RAW, new_val
-            )
-
-        if device_type == "SL_CP_VL":
-            mode_map = {HVACMode.HEAT: 0, HVACMode.AUTO: 2}
-            mode_val = mode_map.get(hvac_mode, 0)
-            new_val = (current_val & ~(0b11 << 1)) | (mode_val << 1)
-            return await self._async_send_single_command(
-                agt, me, "P1", CMD_TYPE_SET_RAW, new_val
-            )
-
-        return 0
-
-    async def async_set_climate_temperature(
-        self, agt: str, me: str, device_type: str, temp: float
-    ) -> int:
-        """设置温控设备的目标温度。"""
-        temp_val = int(temp * 10)
-        idx_map = {
-            "V_AIR_P": ("tT", CMD_TYPE_SET_TEMP_DECIMAL),
-            "SL_UACCB": ("P3", CMD_TYPE_SET_TEMP_DECIMAL),
-            "SL_CP_DN": ("P3", CMD_TYPE_SET_RAW),
-            "SL_CP_AIR": ("P4", CMD_TYPE_SET_RAW),
-            "SL_NATURE": ("P8", CMD_TYPE_SET_TEMP_DECIMAL),
-            "SL_FCU": ("P8", CMD_TYPE_SET_TEMP_FCU),
-            "SL_CP_VL": ("P3", CMD_TYPE_SET_RAW),
-        }
-        if device_type in idx_map:
-            idx, cmd_type = idx_map[device_type]
-            return await self._async_send_single_command(
-                agt, me, idx, cmd_type, temp_val
-            )
-        return -1
-
-    async def async_set_climate_fan_mode(
-        self, agt: str, me: str, device_type: str, fan_mode: str, current_val: int = 0
-    ) -> int:
-        """设置温控设备的风扇模式。"""
-        if device_type == "V_AIR_P":
-            if (fan_val := LIFESMART_F_FAN_MAP.get(fan_mode)) is not None:
-                return await self._async_send_single_command(
-                    agt, me, "F", CMD_TYPE_SET_CONFIG, fan_val
-                )
-        elif device_type == "SL_TR_ACIPM":
-            if (fan_val := LIFESMART_ACIPM_FAN_MAP.get(fan_mode)) is not None:
-                return await self._async_send_single_command(
-                    agt, me, "P2", CMD_TYPE_SET_RAW, fan_val
-                )
-        elif device_type in {"SL_NATURE", "SL_FCU"}:
-            if (fan_val := LIFESMART_TF_FAN_MAP.get(fan_mode)) is not None:
-                return await self._async_send_single_command(
-                    agt, me, "P9", CMD_TYPE_SET_CONFIG, fan_val
-                )
-        elif device_type == "SL_CP_AIR":
-            if (fan_val := LIFESMART_CP_AIR_FAN_MAP.get(fan_mode)) is not None:
-                new_val = (current_val & ~(0b11 << 15)) | (fan_val << 15)
-                return await self._async_send_single_command(
-                    agt, me, "P1", CMD_TYPE_SET_RAW, new_val
-                )
-
-        _LOGGER.warning("设备类型 %s 不支持风扇模式: %s", device_type, fan_mode)
-        return -1
