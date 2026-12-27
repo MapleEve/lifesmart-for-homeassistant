@@ -1,400 +1,363 @@
+"""LifeSmart 窗帘与车库门平台。
+
+- 一台设备的状态口、控制口合为一个实体，配置取自 hub 已解析的设备配置；描述里带有
+  该设备全部 cover IO，实体按 IO 订阅推送并响应全局刷新。
+- 有位置反馈（cover_features.position_feedback）的设备，位置与移动方向来自状态 IO
+  经处理器的结果；规格书 v2.32 第 27、69 页，位置大于 100 视为未知。
+- 无位置反馈的设备由开、关、停 IO 的 type%2==1 推断（规格书第 25-27 页）：三者以最后
+  发生的为准，运行中为 opening 或 closing，停止后按最后一次运行方向判断是否关闭，
+  没有任何 IO 数据时状态未知。规格书没有写三个 IO 是否互相清零，所以不能只看某个 IO
+  当前为奇数。
+- 命令按 IO 配置里声明的 open、close、stop、set_position 下发，成功之后才更新状态。
+
+作者: @MapleEve
 """
-此模块为 LifeSmart 平台提供窗帘、车库门等覆盖物 (Cover) 设备支持。
 
-由 @MapleEve 初始创建和维护。
-
-主要功能:
-- 定义 LifeSmartBaseCover、LifeSmartPositionalCover 和 LifeSmartNonPositionalCover
-  三个类，分别代表覆盖物设备的基类、支持位置控制的设备和不支持位置控制的设备。
-- 在 `async_setup_entry` 中，根据设备类型和IO口配置，智能地创建正确的实体。
-- 对通用控制器 (Generic Controller) 进行特殊处理，仅当其工作在窗帘模式时才创建实体。
-- 实现乐观更新 (Optimistic Update)，在用户发出指令后立即更新UI状态，提升响应体验。
-- 精确处理非定位窗帘在“移动中停止”后的最终状态判断。
-"""
-
-import logging
+from collections.abc import Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 from homeassistant.components.cover import (
     ATTR_POSITION,
     CoverDeviceClass,
     CoverEntity,
+    CoverEntityDescription,
     CoverEntityFeature,
 )
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import (
-    DEVICE_DATA_KEY,
-    DEVICE_ID_KEY,
-    DEVICE_NAME_KEY,
-    DEVICE_TYPE_KEY,
-    DEVICE_VERSION_KEY,
-    DOMAIN,
-    DOOYA_TYPES,
-    GARAGE_DOOR_TYPES,
-    GENERIC_CONTROLLER_TYPES,
-    HUB_ID_KEY,
-    LIFESMART_SIGNAL_UPDATE_ENTITY,
-    MANUFACTURER,
-    NON_POSITIONAL_COVER_CONFIG,
+from .core.const import DEVICE_DATA_KEY
+from .core.hub import LifeSmartConfigEntry
+from .core.platform.platform_detection import get_cover_subdevices
+from .entity import (
+    LifeSmartDeviceEntity,
+    LifeSmartEntityDescription,
+    LifeSmartIO,
+    build_command,
 )
-from .entity import LifeSmartEntity
-from .helpers import generate_unique_id, get_cover_subdevices, safe_get
 
-# 初始化模块级日志记录器
-_LOGGER = logging.getLogger(__name__)
+PARALLEL_UPDATES = 0
+
+_POSITION_PROCESSOR = "dooya_cover_position"
+_STATUS_DESCRIPTIONS = ("status", "curtain_status")
+
+
+@dataclass(frozen=True, kw_only=True)
+class LifeSmartCoverEntityDescription(
+    CoverEntityDescription, LifeSmartEntityDescription
+):
+    """LifeSmart cover 实体描述；各 *_io 为对应动作所用的 IO 键，缺失为 None。"""
+
+    position_feedback: bool = False
+    optimistic_mode: bool = False
+    status_io: str | None = None
+    open_io: str | None = None
+    close_io: str | None = None
+    stop_io: str | None = None
+    set_position_io: str | None = None
+
+
+def build_cover_description(
+    sub_key: str,
+    platform_ios: Mapping[str, Mapping[str, Any]],
+    cover_features: Mapping[str, Any] | None = None,
+) -> LifeSmartCoverEntityDescription:
+    """由设备全部 cover IO 配置构造实体描述；配置不合法时抛 ValueError。"""
+    if not platform_ios:
+        raise ValueError("Missing cover IO configs")
+    if sub_key not in platform_ios:
+        raise ValueError(f"Cover IO {sub_key} is not in the cover IO configs")
+
+    features = cover_features or {}
+    scoped_ios = (
+        {sub_key: platform_ios[sub_key]}
+        if features.get("per_io_entities")
+        else platform_ios
+    )
+
+    ios: dict[str, LifeSmartIO] = {}
+    for io_key, io_config in scoped_ios.items():
+        processor_type = io_config.get("processor_type")
+        if not processor_type:
+            raise ValueError(f"Missing processor_type in cover IO config for {io_key}")
+        ios[io_key] = LifeSmartIO(
+            key=io_key,
+            processor_type=processor_type,
+            conversion=io_config.get("conversion"),
+            commands={
+                cmd_name: build_command(io_key, cmd_name, cmd_meta)
+                for cmd_name, cmd_meta in io_config.get("commands", {}).items()
+            },
+        )
+
+    raw_class = scoped_ios[sub_key].get("device_class")
+    device_class = (
+        CoverDeviceClass.CURTAIN if raw_class is None else CoverDeviceClass(raw_class)
+    )
+
+    position_feedback = bool(features.get("position_feedback", False))
+    optimistic_mode = bool(features.get("optimistic_mode", False))
+    control_mapping = features.get("control_mapping") or {}
+
+    def find_command_io(action: str) -> str | None:
+        mapped = control_mapping.get(action)
+        if mapped in ios and action in ios[mapped].commands:
+            return mapped
+        return next((key for key, io in ios.items() if action in io.commands), None)
+
+    status_io = features.get("status_io")
+    if status_io is not None and status_io not in ios:
+        raise ValueError(f"Cover status IO {status_io} is not in the cover IO configs")
+    if position_feedback and status_io is None:
+        status_io = next(
+            (
+                key
+                for key, config in scoped_ios.items()
+                if config.get("processor_type") == _POSITION_PROCESSOR
+                or config.get("description") in _STATUS_DESCRIPTIONS
+            ),
+            sub_key,
+        )
+
+    return LifeSmartCoverEntityDescription(
+        key=sub_key,
+        device_class=device_class,
+        ios=MappingProxyType(ios),
+        position_feedback=position_feedback,
+        optimistic_mode=optimistic_mode,
+        status_io=status_io,
+        open_io=find_command_io("open"),
+        close_io=find_command_io("close"),
+        stop_io=find_command_io("stop"),
+        set_position_io=find_command_io("set_position"),
+    )
+
+
+def _valid_position(value: Any) -> int | None:
+    """处理器结果里的位置只认 0..100 的数；其余（含规格书里的大于 100）为未知。"""
+    # process_io_data 的返回类型是 Any，这里是外部载荷边界
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if value < 0 or value > 100:
+        return None
+    return int(value)
+
+
+def _valts(raw: Mapping[str, Any]) -> int | None:
+    """IO 数据里的 valts；没有或不是整数时为 None。"""
+    value = raw.get("valts")
+    return value if type(value) is int else None
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """
-    从配置条目异步设置 LifeSmart 覆盖物设备。
-
-    此函数负责筛选出所有覆盖物设备，并为每个设备的有效控制点创建实体。
-    它包含对通用控制器的特殊处理逻辑。
-    """
-    hub = hass.data[DOMAIN][config_entry.entry_id]["hub"]
-    exclude_devices, exclude_hubs = hub.get_exclude_config()
-
-    covers = []
-    for device in hub.get_devices():
-        # 如果设备或其所属网关在排除列表中，则跳过
-        if (
-            device[DEVICE_ID_KEY] in exclude_devices
-            or device[HUB_ID_KEY] in exclude_hubs
-        ):
-            continue
-
-        # 使用helpers中的统一逻辑获取所有有效的窗帘子设备
-        subdevice_keys = get_cover_subdevices(device)
-        for sub_key in subdevice_keys:
-            device_type = device.get(DEVICE_TYPE_KEY)
-
-            # 根据设备是否支持位置，创建不同类型的实体
-            if device_type in GARAGE_DOOR_TYPES or device_type in DOOYA_TYPES:
-                covers.append(
-                    LifeSmartPositionalCover(
-                        raw_device=device,
-                        client=hub.get_client(),
-                        entry_id=config_entry.entry_id,
-                        sub_device_key=sub_key,
-                    )
+    """为每台已解析设备的每个 cover 子设备创建实体。"""
+    covers: list[LifeSmartCover] = []
+    for device, config in config_entry.runtime_data.resolved_devices:
+        platform_ios = config.platforms.get("cover", {})
+        cover_features = (config.source_mapping or {}).get("cover_features")
+        for sub_key in get_cover_subdevices(device):
+            covers.append(
+                LifeSmartCover(
+                    config_entry,
+                    device,
+                    config.model,
+                    build_cover_description(sub_key, platform_ios, cover_features),
                 )
-            elif (
-                device_type in NON_POSITIONAL_COVER_CONFIG
-                or device_type in GENERIC_CONTROLLER_TYPES
-            ):
-                covers.append(
-                    LifeSmartNonPositionalCover(
-                        raw_device=device,
-                        client=hub.get_client(),
-                        entry_id=config_entry.entry_id,
-                        sub_device_key=sub_key,
-                    )
-                )
-
+            )
     async_add_entities(covers)
 
 
-class LifeSmartBaseCover(LifeSmartEntity, CoverEntity):
-    """
-    LifeSmart 覆盖物设备的基类。
+class LifeSmartCover(LifeSmartDeviceEntity, CoverEntity):
+    """LifeSmart 窗帘实体：描述内的全部 cover IO 共同决定状态。"""
 
-    实现了所有覆盖物设备共有的逻辑，如设备信息、实体唯一ID、
-    更新处理机制和基础的开/关/停服务调用。
-    """
+    entity_description: LifeSmartCoverEntityDescription
 
     def __init__(
         self,
-        raw_device: dict[str, Any],
-        client: Any,
-        entry_id: str,
-        sub_device_key: str,
+        entry: LifeSmartConfigEntry,
+        device: dict[str, Any],
+        model: str,
+        description: LifeSmartCoverEntityDescription,
     ) -> None:
-        """初始化覆盖物基类。"""
-        super().__init__(raw_device, client)
-        self._entry_id = entry_id
-        self._sub_key = sub_device_key
+        self._io_data: dict[str, dict[str, Any]] = {}
+        # 无位置反馈设备正在运行的开或关 IO，停止时为 None
+        self._running_io: str | None = None
+        self._last_known_is_opening: bool | None = None
+        super().__init__(entry, device, model, description)
+        self._attr_name = self._entity_name(device)
+        self._attr_assumed_state = description.optimistic_mode
+        features = CoverEntityFeature(0)
+        if description.open_io:
+            features |= CoverEntityFeature.OPEN
+        if description.close_io:
+            features |= CoverEntityFeature.CLOSE
+        if description.stop_io:
+            features |= CoverEntityFeature.STOP
+        if description.position_feedback and description.set_position_io:
+            features |= CoverEntityFeature.SET_POSITION
+        self._attr_supported_features = features
 
-        # --- 实体命名逻辑 ---
-        base_name = self._name
-        # 尝试从IO口数据中获取更具体的名称
-        sub_name_from_data = safe_get(
-            raw_device, DEVICE_DATA_KEY, self._sub_key, DEVICE_NAME_KEY
+    def _update_from_device(self, device: dict[str, Any]) -> None:
+        data = device.get(DEVICE_DATA_KEY, {})
+        previous = self._io_data
+        self._io_data = {
+            io_key: dict(data[io_key])
+            for io_key in self.entity_description.ios
+            if io_key in data
+        }
+        if not self.entity_description.position_feedback:
+            self._track_snapshot(previous)
+        self._recompute_state()
+
+    def _update_from_push(self, io_key: str, io: dict[str, Any]) -> None:
+        self._io_data[io_key] = dict(io)
+        if not self.entity_description.position_feedback:
+            if self._is_active(io_key, io):
+                self._set_running(io_key)
+            elif io_key == self._running_io:
+                self._running_io = None
+        self._recompute_state()
+
+    def _is_active(self, io_key: str, raw: dict[str, Any] | None) -> bool:
+        """开、关、停 IO 是否为 type%2==1；没有该 IO 的数据时为 False。"""
+        return bool(self._io_value(io_key, raw))
+
+    def _set_running(self, io_key: str | None) -> None:
+        """io_key 是最后发生的动作：开、关为正在运行，停为已停止。"""
+        desc = self.entity_description
+        if io_key in (desc.open_io, desc.close_io):
+            self._running_io = io_key
+            self._last_known_is_opening = io_key == desc.open_io
+        elif io_key == desc.stop_io:
+            self._running_io = None
+
+    def _track_snapshot(self, previous: dict[str, dict[str, Any]]) -> None:
+        """按整表数据更新运行状态，补上断线期间漏掉的推送。
+
+        整表没有先后，只看比 previous 新变为奇数，或一直是奇数但 valts（取值的时间）更新
+        的 IO。同时有几个时按 valts 排先后；缺少 valts 时无法判断先后，开优先于关、关优先
+        于停。
+        """
+        desc = self.entity_description
+        started = []
+        for io_key in (desc.stop_io, desc.close_io, desc.open_io):
+            raw = self._io_data.get(io_key)
+            if not self._is_active(io_key, raw):
+                continue
+            before = previous.get(io_key)
+            if not self._is_active(io_key, before) or (
+                _valts(before) is not None
+                and _valts(raw) is not None
+                and _valts(raw) > _valts(before)
+            ):
+                started.append(io_key)
+        if all(_valts(self._io_data[io_key]) is not None for io_key in started):
+            started.sort(key=lambda io_key: _valts(self._io_data[io_key]))
+        for io_key in started:
+            self._set_running(io_key)
+        if self._running_io is not None and not self._is_active(
+            self._running_io, self._io_data.get(self._running_io)
+        ):
+            self._running_io = None
+
+    def _recompute_state(self) -> None:
+        if self.entity_description.position_feedback:
+            self._recompute_positional()
+        else:
+            self._recompute_non_positional()
+
+    def _recompute_positional(self) -> None:
+        status_io = self.entity_description.status_io
+        raw = self._io_data.get(status_io)
+        if raw is None:
+            self._attr_current_cover_position = None
+            self._attr_is_opening = False
+            self._attr_is_closing = False
+            self._attr_is_closed = None
+            return
+        result = self._io_value(status_io, raw)
+        # 位置处理器返回含 position、is_opening、is_closing 的映射，其余处理器返回标量
+        if isinstance(result, Mapping):
+            position = _valid_position(result.get("position"))
+            self._attr_is_opening = bool(result.get("is_opening"))
+            self._attr_is_closing = bool(result.get("is_closing"))
+        else:
+            position = _valid_position(result)
+            self._attr_is_opening = False
+            self._attr_is_closing = False
+        self._attr_current_cover_position = position
+        self._attr_is_closed = None if position is None else position == 0
+
+    def _recompute_non_positional(self) -> None:
+        desc = self.entity_description
+        is_moving = self._running_io is not None
+        self._attr_current_cover_position = None
+        self._attr_is_opening = is_moving and self._running_io == desc.open_io
+        self._attr_is_closing = is_moving and self._running_io == desc.close_io
+        self._attr_is_closed = (
+            self._idle_is_closed(is_moving) if self._io_data else None
         )
-        # 如果没有具体名称，则使用IO口键名作为后缀
-        suffix = (
-            sub_name_from_data
-            if sub_name_from_data and sub_name_from_data != self._sub_key
-            else self._sub_key.upper()
-        )
-        self._attr_name = f"{base_name} {suffix}"
 
-        # --- 实体ID生成逻辑 ---
-        device_name_slug = self._name.lower().replace(" ", "_")
-        sub_key_slug = self._sub_key.lower()
-        self._attr_object_id = f"{device_name_slug}_{sub_key_slug}"
+    def _idle_is_closed(self, is_moving: bool) -> bool | None:
+        """运行中为未关闭；停止后按最后一次运行方向，从未运行过则未知。"""
+        if is_moving:
+            return False
+        if self._last_known_is_opening is None:
+            return None
+        return not self._last_known_is_opening
 
-        self._attr_unique_id = generate_unique_id(
-            self.devtype, self.agt, self.me, self._sub_key
-        )
-
-        # 初始化状态
-        self._initialize_state()
-
-    @callback
-    def _initialize_state(self) -> None:
-        """初始化状态的抽象方法，由子类实现。"""
-        raise NotImplementedError
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """返回设备信息，用于在 Home Assistant UI 中将实体链接到物理设备。"""
-        return DeviceInfo(
-            identifiers={(DOMAIN, self.agt, self.me)},
-            name=self._device_name,
-            manufacturer=MANUFACTURER,
-            model=self.devtype,
-            sw_version=self._raw_device.get(DEVICE_VERSION_KEY, "unknown"),
-            via_device=(DOMAIN, self.agt),
-        )
-
-    async def async_added_to_hass(self) -> None:
-        """当实体被添加到 Home Assistant 时，注册更新监听器。"""
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                f"{LIFESMART_SIGNAL_UPDATE_ENTITY}_{self._attr_unique_id}",
-                self._handle_update,
-            )
-        )
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass, LIFESMART_SIGNAL_UPDATE_ENTITY, self._handle_global_refresh
-            )
-        )
-
-    @callback
-    def _handle_update(self, new_data: dict) -> None:
-        """处理来自 WebSocket 的实时状态更新。"""
-        if new_data:
-            device_data = safe_get(self._raw_device, DEVICE_DATA_KEY, default={}).copy()
-            first_key = next(iter(new_data), None)
-            is_raw_io_update = first_key in ("type", "val", "v")
-
-            if is_raw_io_update:
-                sub_data = safe_get(device_data, self._sub_key, default={}).copy()
-                sub_data.update(new_data)
-                device_data[self._sub_key] = sub_data
-            else:
-                for sub_key, sub_data in new_data.items():
-                    if isinstance(sub_data, dict) and isinstance(
-                        device_data.get(sub_key), dict
-                    ):
-                        merged = device_data[sub_key].copy()
-                        merged.update(sub_data)
-                        device_data[sub_key] = merged
-                    else:
-                        device_data[sub_key] = sub_data
-
-            self._raw_device[DEVICE_DATA_KEY] = device_data
-            self._initialize_state()
-            self.async_write_ha_state()
-
-    @callback
-    def _handle_global_refresh(self) -> None:
-        """处理来自 API 轮询的全局设备列表刷新。"""
-        try:
-            devices = self.hass.data[DOMAIN][self._entry_id]["devices"]
-            current_device = next(
-                (
-                    d
-                    for d in devices
-                    if d[HUB_ID_KEY] == self.agt and d[DEVICE_ID_KEY] == self.me
-                ),
-                None,
-            )
-            if current_device:
-                self._raw_device = current_device
-                self._initialize_state()
-                self.async_write_ha_state()
-        except (KeyError, StopIteration):
-            _LOGGER.warning("在全局刷新期间未能找到设备 %s。", self._attr_unique_id)
+    async def _async_send_action(
+        self, io_key: str | None, name: str, value: int | None = None
+    ) -> None:
+        """下发动作命令；该动作没有对应 IO 时抛 ServiceValidationError。"""
+        if io_key is None:
+            raise self._not_supported(name)
+        await self._async_send(io_key, name, value)
 
     async def async_open_cover(self, **kwargs: Any) -> None:
-        """
-        打开覆盖物，并进行乐观更新。
-
-        在向设备发送命令的同时，立即将实体状态更新为 'opening'，
-        为用户提供即时反馈。
-        """
+        await self._async_send_action(self.entity_description.open_io, "open")
+        if not self.entity_description.position_feedback:
+            self._set_running(self.entity_description.open_io)
         self._attr_is_opening = True
         self._attr_is_closing = False
+        self._attr_is_closed = False
         self.async_write_ha_state()
-        await self._client.open_cover_async(self.agt, self.me, self.devtype)
 
     async def async_close_cover(self, **kwargs: Any) -> None:
-        """
-        关闭覆盖物，并进行乐观更新。
-
-        立即将实体状态更新为 'closing'。
-        """
+        await self._async_send_action(self.entity_description.close_io, "close")
+        if not self.entity_description.position_feedback:
+            self._set_running(self.entity_description.close_io)
         self._attr_is_closing = True
         self._attr_is_opening = False
+        self._attr_is_closed = False
         self.async_write_ha_state()
-        await self._client.close_cover_async(self.agt, self.me, self.devtype)
 
     async def async_stop_cover(self, **kwargs: Any) -> None:
-        """
-        停止覆盖物移动，并进行乐观更新。
-
-        立即将实体的 'is_opening' 和 'is_closing' 标志位设为 False。
-        最终状态（open/closed）将由下一次设备状态更新来确定。
-        """
+        await self._async_send_action(self.entity_description.stop_io, "stop")
         self._attr_is_opening = False
         self._attr_is_closing = False
+        if not self.entity_description.position_feedback:
+            self._set_running(self.entity_description.stop_io)
+            self._attr_is_closed = self._idle_is_closed(False)
         self.async_write_ha_state()
-        await self._client.stop_cover_async(self.agt, self.me, self.devtype)
-
-
-class LifeSmartPositionalCover(LifeSmartBaseCover):
-    """代表支持位置控制的 LifeSmart 覆盖物设备。"""
-
-    def __init__(
-        self,
-        raw_device: dict[str, Any],
-        client: Any,
-        entry_id: str,
-        sub_device_key: str,
-    ) -> None:
-        """初始化定位覆盖物。"""
-        super().__init__(raw_device, client, entry_id, sub_device_key)
-        self._attr_supported_features = (
-            CoverEntityFeature.OPEN
-            | CoverEntityFeature.CLOSE
-            | CoverEntityFeature.STOP
-            | CoverEntityFeature.SET_POSITION
-        )
-        self._attr_device_class = (
-            CoverDeviceClass.GARAGE
-            if self.devtype in GARAGE_DOOR_TYPES
-            else CoverDeviceClass.CURTAIN
-        )
-
-    @callback
-    def _initialize_state(self) -> None:
-        """
-        从设备数据中解析并更新实体的状态。
-
-        此方法解析包含位置和移动方向的 'val' 值。
-        - val 的低7位 (val & 0x7F) 代表当前位置 (0-100)。
-        - val 的最高位 (val & 0x80) 代表移动方向 (0=开, 1=关)。
-        - 'type' 值的奇偶性代表是否正在移动。
-        """
-        status_data = safe_get(
-            self._raw_device, DEVICE_DATA_KEY, self._sub_key, default={}
-        )
-        if not status_data:
-            return  # 如果没有状态数据，则不进行更新
-
-        val = status_data.get("val", 0)
-        self._attr_current_cover_position = val & 0x7F
-        is_moving = status_data.get("type", 0) % 2 == 1
-        if self.devtype in DOOYA_TYPES:
-            # SL_DOOYA 文档定义：移动中 val 的 0x80 方向位为 1 表示正在开，否则正在关。
-            is_opening_direction = (val & 0x80) == 0x80
-        else:
-            # 其他既有定位覆盖物沿用原运行时约定：0 表示正在开，1 表示正在关。
-            is_opening_direction = (val & 0x80) == 0
-
-        self._attr_is_opening = is_moving and is_opening_direction
-        self._attr_is_closing = is_moving and not is_opening_direction
-        self._attr_is_closed = (
-            self.current_cover_position is not None and self.current_cover_position <= 0
-        )
 
     async def async_set_cover_position(self, **kwargs: Any) -> None:
-        """设置覆盖物到指定位置。"""
-        position = kwargs[ATTR_POSITION]
-        # 乐观更新：假设窗帘会朝目标位置移动
-        if self.current_cover_position is not None:
-            if position > self.current_cover_position:
-                self._attr_is_opening = True
-                self._attr_is_closing = False
-            else:
-                self._attr_is_closing = True
-                self._attr_is_opening = False
-            self.async_write_ha_state()
-
-        await self._client.set_cover_position_async(
-            self.agt, self.me, position, self.devtype
+        position = int(kwargs[ATTR_POSITION])
+        await self._async_send_action(
+            self.entity_description.set_position_io, "set_position", position
         )
-
-
-class LifeSmartNonPositionalCover(LifeSmartBaseCover):
-    """代表仅支持开/关/停的 LifeSmart 覆盖物设备。"""
-
-    def __init__(
-        self,
-        raw_device: dict[str, Any],
-        client: Any,
-        entry_id: str,
-        sub_device_key: str,
-    ) -> None:
-        """初始化非定位覆盖物。"""
-        # 用于在停止时判断最终状态
-        self._last_known_is_opening = False
-
-        super().__init__(raw_device, client, entry_id, sub_device_key)
-        self._attr_supported_features = (
-            CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | CoverEntityFeature.STOP
-        )
-        self._attr_device_class = CoverDeviceClass.CURTAIN
-
-    @callback
-    def _initialize_state(self) -> None:
-        """
-        从设备数据中解析并更新实体的状态。
-
-        此方法通过检查开（OP）、关（CL）IO口的 'type' 值的奇偶性来判断
-        窗帘是否正在移动。
-        """
-        self._attr_current_cover_position = None
-        config_key = (
-            "SL_P" if self.devtype in GENERIC_CONTROLLER_TYPES else self.devtype
-        )
-        config = NON_POSITIONAL_COVER_CONFIG.get(config_key, {})
-        data = safe_get(self._raw_device, DEVICE_DATA_KEY, default={})
-
-        # 如果没有配置或数据，则不更新
-        if not config or not data:
-            return
-
-        is_opening = data.get(config["open"], {}).get("type", 0) % 2 == 1
-        is_closing = data.get(config["close"], {}).get("type", 0) % 2 == 1
-
-        # 记录最后一次的移动方向
-        if is_opening:
-            self._last_known_is_opening = True
-        elif is_closing:
-            self._last_known_is_opening = False
-
-        self._attr_is_opening = is_opening
-        self._attr_is_closing = is_closing
-
-        # 判断是否关闭
-        if not is_opening and not is_closing:
-            # 如果停止移动，根据最后一次的移动方向来判断最终状态
-            # 如果最后是打开方向，则认为最终是打开状态 (is_closed = False)
-            # 如果最后是关闭方向，则认为最终是关闭状态 (is_closed = True)
-            self._attr_is_closed = not self._last_known_is_opening
-        else:
-            # 如果正在移动，则肯定不是关闭状态
-            self._attr_is_closed = False
+        current = self.current_cover_position
+        self._attr_is_opening = False
+        self._attr_is_closing = False
+        if current is not None:
+            self._attr_is_opening = position > current
+            self._attr_is_closing = position < current
+            if self._attr_is_opening or self._attr_is_closing:
+                self._attr_is_closed = False
+        self.async_write_ha_state()

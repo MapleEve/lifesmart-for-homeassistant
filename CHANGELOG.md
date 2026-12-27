@@ -1,5 +1,34 @@
 # Changelog
 
+## v2026.12.25-rc.1 - Gen2 release candidate
+
+This is a pre-release with breaking changes. Back up Home Assistant before you upgrade. If you need a stable version, stay on `v2026.05.4`.
+
+Breaking changes:
+- Home Assistant `2026.8.0` or later and Python `3.14` or later are required.
+- 59 of the 60 actions now require `config_entry_id`. The only exception is `press_switch`, which targets a switch entity.
+- Failed actions raise an error instead of only writing a log line.
+- Some entities are removed or replaced. For example, `SL_P_V2` is now one cover, and `SL_SC_BB_V2` buttons are event entities. See the release notes for the list.
+- Entities no longer carry the `agt`, `me` and `devtype` attributes.
+- Color temperature is no longer reversed on `SL_LI_WW`, `SL_SW_WW` and `SL_LI_IR`. Set it again in automations and scenes.
+- The two "include in Scenes" options are removed. They only wrote a log line.
+
+Release scope:
+- Rebuild device support from the official device specification v2.32: 126 static models, plus dynamic recognition of ZigBee models.
+- Add the Local Web API as a third connection type (HTTP `8008` with TCP `8083` push), next to cloud OpenAPI and local TCP `8888`.
+- Add 8 platforms, for 15 in total: `alarm_control_panel`, `button`, `event`, `lock`, `number`, `scene`, `select` and `siren`.
+- Provide 60 actions for devices, IR remotes, ZigBee, LifeSmart automations, security and door locks. The connection type decides which ones are available.
+- Keep retrying after a dropped connection, do a full sync on recovery, and ask for a new sign-in when credentials are rejected.
+- Keep hubs separate: updates are isolated per config entry, and devices are matched by both `agt` and `me`.
+- Mask passwords and tokens in logs and diagnostics.
+- Closes #127, #87, #85 and #84.
+- Refs #142, #141, #137, #136, #124, #121, #119, #118, #117, #101, #100, #99, #91, #90, #86 and #81. These still need confirmation on real hardware or more work.
+- No custom release asset is uploaded for this release; HACS should use the repository/source archive mode.
+
+Validation notes:
+- CI run `51983681766` on commit `88fc48d`: 14,612 passed and 0 failed on both Home Assistant 2026.8.0 and 2026.10.4 with Python 3.14.
+- Verified on production hardware: one hub and one `SL_LK_YL_V1` door lock. All other models and connection types have not been verified on real hardware yet.
+
 ## v2026.05.4 - Local mode numeric enum fix
 
 Release scope:

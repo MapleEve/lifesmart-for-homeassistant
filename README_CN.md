@@ -1,4 +1,18 @@
-# LifeSmart for Home Assistant 集成
+<sub>🌐 <a href="README.md">English</a> · <b>简体中文</b> · <a href="docs/README.ja.md">日本語</a> · <a href="docs/README.ko.md">한국어</a> · <a href="docs/README.ru.md">Русский</a></sub>
+
+> [!WARNING]
+> **`v2026.12.25-rc.1` 是 Gen2 预发布版，包含破坏性变更（Breaking Changes）。**
+>
+> 1. **先备份**：升级前完整备份 Home Assistant。
+> 2. **检查版本**：需要 Home Assistant `2026.8.0+` 和 Python `3.14+`。Home Assistant OS 与 Container 已自带 Python。
+> 3. **在 HACS 中开启 Beta**：打开本仓库的预发布开关实体（默认禁用），或在「重新下载」（Redownload）的「需要其他版本？」（Need a different version?）中直接选择该版本。
+> 4. **修改自动化**：60 个服务中有 59 个必须填写 `config_entry_id`，部分实体也有变化。
+>
+> 完整清单见[发布说明](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2026.12.25-rc.1)。需要稳定使用请留在 `v2026.05.4`。
+
+<div align="center">
+
+# LifeSmart 智能家居 Home Assistant 集成
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Default-orange.svg)](https://github.com/hacs/integration)
 ![GitHub License](https://img.shields.io/github/license/MapleEve/lifesmart-for-homeassistant)
@@ -7,256 +21,272 @@
 [![issues](https://img.shields.io/github/issues/MapleEve/lifesmart-for-homeassistant)](https://github.com/MapleEve/lifesmart-for-homeassistant/issues)
 ![haasfestworkflow](https://github.com/MapleEve/lifesmart-for-homeassistant/actions/workflows/haas-vali.yml/badge.svg)
 ![hacsworkflow](https://github.com/MapleEve/lifesmart-for-homeassistant/actions/workflows/hacs-vali.yml/badge.svg)
+[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FMapleEve%2Flifesmart-for-homeassistant.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2FMapleEve%2Flifesmart-for-homeassistant?ref=badge_shield)
 
-> 这是中文版文档。如需英文版，请参见 [README.md](./README.md)。
+<br>
+<br>
+
+<img src="./docs/assets/zh-CN/hero.gif" alt="LifeSmart 智能家居 Home Assistant 集成" width="100%" />
+
+<br>
+
+通过云端或局域网，把 LifeSmart 智能家居设备接入 Home Assistant。<br>
+3 种连接方式、15 个平台、60 个服务、126 个设备型号。<br>
+14,612 个自动化测试在 Home Assistant 2026.8.0 与 2026.10.4 上全部通过。
+
+
+<br>
+
+[概述](#概述) · [功能特性](#功能特性) · [安装方法](#安装方法) · [初始化配置](#初始化配置) · [使用说明](#使用说明) · [支持的设备](#支持的设备) · [兼容性与测试](#兼容性与测试) · [开发与贡献](#开发与贡献)
+
+</div>
 
 ---
 
 ## 概述
 
-LifeSmart for Home Assistant 是一款强大的智能家居集成插件，可将 LifeSmart 设备无缝接入 Home
-Assistant。支持云端与本地两种模式，自动发现设备，并通过 Home Assistant 服务实现高级自动化。插件支持丰富的 LifeSmart
-设备类型，包括开关、传感器、门锁、控制器、SPOT 超级碗、摄像头等。支持 HACS 一键安装与升级。
+<img src="./docs/assets/zh-CN/overview.gif" alt="LifeSmart 集成概述" width="100%" />
+
+LifeSmart for Home Assistant 把 LifeSmart 中枢及其设备接入 Home Assistant。设备会自动识别，状态变化由中枢或云端主动推送。支持开关、插座、灯光、窗帘、传感器、温控、门锁、安防设备和超级碗遥控器，也可以通过 Home Assistant 服务使用更多 LifeSmart 功能。可通过 HACS 安装和更新。
 
 ---
 
-## 主要特性
+## 功能特性
 
-- **双连接模式**：云端与本地模式（可选 LifeSmart API 或本地中枢）
-- **全面设备支持**：开关、传感器、门锁、控制器、插座、窗帘电机、灯光、SPOT、摄像头
-- **高级服务功能**：红外遥控（包括空调）、场景触发、开关点动
-- **多区域支持**：中国、北美、欧洲、日本、亚太、全球自动
-- **双语界面**：中英文 UI 支持
-- **强力测试**：704+ 全面测试确保可靠性
-- **版本兼容**：Home Assistant 2023.6.3+ 自动兼容层
+<img src="./docs/assets/zh-CN/features.gif" alt="功能特性" width="100%" />
 
-### 近期重大改进 (2026年5月)
+- **云端与本地**：3 种连接方式，见下表
+- **15 个平台**：`alarm_control_panel`、`binary_sensor`、`button`、`climate`、`cover`、`event`、`light`、`lock`、`number`、`remote`、`scene`、`select`、`sensor`、`siren`、`switch`。不支持摄像头和热水器
+- **60 个服务**：场景、红外与空调遥控、ZigBee、LifeSmart 自动化、安防和门锁
+- **126 个设备型号**：另外会动态识别 ZigBee 型号
+- **断线自动恢复**：自动重连，恢复后立即全量同步
+- **凭据遮盖**：日志和诊断文件中的密码与令牌会被遮盖
+- **界面配置**：不需要写 YAML，界面有中文和英文
+- **服务器区域**：中国、北美、欧洲、日本、亚太，或自动选择
 
-详细发布说明与 issue 处理建议见 [CHANGELOG.md](./CHANGELOG.md)。
+### 连接方式
 
-- **📦 2026.05 main/current patch 发布准备**：文档已按待发布 `v2026.05.2` patch candidate 准备，manifest 版本已提升到 `v2026.05.2`，用于下一次 main/current 发布。该非破坏性 patch 取代失败的 `v2026.05.1`；后者因 release workflow 被 HassFest 阻塞，未产出可用 assets。
-- **☁️ 云端认证**：密码登录流程会使用 LifeSmart 认证第一步返回的区域，并保存返回的 token/user/region 数据。
-- **🏠 本地协议稳健性**：增强本地协议嵌套包解析，避免异常数据键触发 `TypeError: unhashable type: 'dict'`。
-- **💡 设备反馈修复**：补充 `SL_SC_BG_V1`、`SL_P_V1` 运行时别名，恢复单 IO RGBW 灯创建，改善 SPOT 亮度/色温状态映射，修正杜亚窗帘方向/位置更新，并改善 climate 局部状态合并。
-- **⚠️ 范围说明**：Gen2 / `v25.08.1` 架构线不参与本次 main/current 发布。
-- **🔧 兼容性层**：新增 Home Assistant 2023.6.3 到 2026.05+ 版本的全面兼容支持
-- **🧪 增强测试**：全面重写兼容性测试，包含14个专用测试用例
-- **🏗️ 代码架构**：重大重构 -
-  统一客户端接口，分离本地/OAPI客户端 ([#66](https://github.com/MapleEve/lifesmart-HACS-for-hass/pull/66))
-- **🐛 Bug修复**：修复 OAPI 场景激活和删除功能 ([#73](https://github.com/MapleEve/lifesmart-HACS-for-hass/pull/73))
-- **🐛 本地模式修复**：修复本地模式下设备状态更新问题 ([#65](https://github.com/MapleEve/lifesmart-HACS-for-hass/pull/65))
-- **⚡ 性能优化**：用集合替换列表以提高查找速度 ([#55](https://github.com/MapleEve/lifesmart-HACS-for-hass/pull/55))
-- **🛠️ 开发体验**：添加全面的 PR 模板和自动 PR 摘要
-- **📊 代码质量**：集成 Black 代码格式化和 Flake8 代码检查，行长度88
-- **🏷️ 许可证合规**：添加 FOSSA 许可证扫描和徽章 ([#60](https://github.com/MapleEve/lifesmart-HACS-for-hass/pull/60))
+| 方式 | 如何连接 | 需要准备 |
+|------|---------|---------|
+| **云端** | LifeSmart OpenAPI，WebSocket 推送 | App Key、App Token、User ID，以及用户令牌或 APP 密码 |
+| **本地** | 中枢的 TCP `8888` 端口 | 中枢 IP 地址和本地账号密码 |
+| **本地 Web** | 中枢的 HTTP `8008` 端口，TCP `8083` 推送 | 2025 年及以后的网关版本并已开启 WebAPI，以及本地账号密码 |
+
+本地 Web 还支持安防面板、云防键盘、RF4CE 卷帘门和门锁管理。
+
+### Gen2 的变化
+
+- **设备支持重写**：依据官方设备规格 v2.32
+- **新增本地 Web API**：第三种连接方式
+- **新增 8 个平台**：`alarm_control_panel`、`button`、`event`、`lock`、`number`、`scene`、`select`、`siren`
+- **错误更清楚**：服务失败会报错，登录失败会显示服务器给出的原因
+- **更新更稳定**：断线自动恢复，多个中枢互不干扰
+
+详细更新日志请参见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ---
 
 ## 安装方法
 
-### HACS 安装
+<img src="./docs/assets/zh-CN/installation.gif" alt="通过 HACS 安装" width="100%" />
 
-1. 在 Home Assistant 中进入 HACS > 集成 > 搜索“LifeSmart for Home Assistant”。
-2. 点击“安装”。
-3. 安装完成后，点击“添加集成”，搜索“LifeSmart”。
+### 通过 HACS 安装
 
-[![通过HACS添加集成](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
+1. 在 Home Assistant 中打开 **HACS**，搜索「LifeSmart」并进入仓库页面。
+2. 点击**下载**（Download）。要安装本预发布版，请在「需要其他版本？」（Need a different version?）中选择 `v2026.12.25-rc.1`。
+3. 重启 Home Assistant。
+4. 进入**设置 → 设备与服务 → 添加集成**，搜索「LifeSmart」。
+
+[![通过 HACS 添加](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
 [![添加集成](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart)
+
+### 从 v2026.05.x 升级
+
+1. 完整备份 Home Assistant，并保存一份到其他设备。
+2. 在 HACS 中打开 LifeSmart 的 ⋮ 菜单，选择「重新下载」（Redownload），再在「需要其他版本？」（Need a different version?）中选择 `v2026.12.25-rc.1`。
+3. 重启 Home Assistant，然后查看**设置 → 系统 → 修复**和日志。
+4. 给自动化和脚本补上 `config_entry_id`，并按[发布说明](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2026.12.25-rc.1)替换有变化的实体。
+
+如果装过 zip 版本（`v2026.05.0`–`v2026.05.2`），请在第 2 步之前删除 `/config/custom_components/lifesmart` 文件夹，集成配置不会丢失。需要回退时，恢复第 1 步的备份。
 
 ---
 
 ## 初始化配置
 
-### 前置条件
+<img src="./docs/assets/zh-CN/initialization.gif" alt="初始化配置" width="100%" />
 
-云端模式：需在 [LifeSmart 开放平台](http://www.ilifesmart.com/open/login) 注册新应用，获取 App Key 和 App Token，并在手机
-App 设置中获取 User ID。  
-本地模式：需获取中枢网关的本地 IP、端口（默认 8888）、用户名（默认 admin）、密码（默认 admin）。
+### 前提条件
+
+- **云端**：在 [LifeSmart 开放平台](http://www.ilifesmart.com/open/login) 注册应用，获取 App Key 和 App Token；User ID 在 LifeSmart 手机 App 中查看。
+- **本地**：需要中枢的 IP 地址、端口（默认 `8888`）、账号和密码（默认都是 `admin`）。
+- **本地 Web**：需要 2025 年及以后的网关版本。该接口默认关闭，请先用官方 App 扫描「开启 WebAPI」二维码。还需要网关的 IP 地址、端口（默认 `8008`）和本地账号密码。
 
 ### 配置步骤
 
-#### 云端模式
+#### 云端
 
-1. 选择“云端”作为连接方式。
-2. 输入 App Key、App Token、User ID，选择区域，并选择认证方式（令牌或密码）。
-3. 若选择密码认证，需输入 LifeSmart App 密码，Home Assistant 会自动刷新令牌。
+1. 选择**云端连接**。
+2. 填写 App Key、App Token 和 User ID，选择服务器区域和认证方式。
+3. 填写用户令牌或 APP 密码。集成会自动续期令牌。
 
-#### 本地模式
+#### 本地
 
-1. 选择“本地”作为连接方式。
-2. 输入网关 IP、端口（默认 8888）、用户名（默认 admin）、密码（默认 admin）。
+1. 选择**本地连接**。
+2. 填写中枢的 IP 地址、端口、账号和密码。
+
+#### 本地 Web
+
+1. 选择**本地 Web 连接**。
+2. 选择搜索到的网关或直接填写 IP 地址，再填写端口、账号和密码。
+
+以后要修改登录信息，在集成的 ⋮ 菜单中选择**重新配置**。要排除设备或添加遥控器，点击**配置**（⚙️）。
 
 ---
 
 ## 使用说明
 
+<img src="./docs/assets/zh-CN/usage.gif" alt="Home Assistant 服务" width="100%" />
+
 ### Home Assistant 服务
 
-发送红外按键（如电视、空调）、发送空调按键（支持电源、模式、温度、风速、摆风）、触发场景（指定中枢和场景 ID）、点动开关（指定持续时间）。
+新版 Home Assistant 界面把服务称为「动作」。
 
-服务调用示例（YAML）：
+| 类别 | 数量 | 代表服务 |
+|------|------|---------|
+| 设备与场景 | 17 | `trigger_scene`、`batch_set`、`get_device_attrs`、`add_device`、`ep_cmd` |
+| 红外遥控 | 14 | `send_ir_keys`、`send_ackeys`、`send_ir_codes`、`learn_ir_code` |
+| ZigBee | 4 | `zigbee_set_command`、`zigbee_door_lock_command`、`zigbee_refresh_node_info` |
+| LifeSmart 自动化与区域组 | 11 | `get_all_ais`、`create_ai`、`control_ai`、`get_all_favorites` |
+| 安防与门锁 | 13 | `get_security_area`、`query_keypad_users`、`rf4ce_shutter_command`、`unlock_door` |
+| 开关 | 1 | `press_switch` |
+
+- **59 个服务必须填写 `config_entry_id`**，用来指定使用哪个 LifeSmart 连接。打开**开发者工具 → 动作**，选好服务和 LifeSmart 条目，再切换到 YAML 模式就能看到。
+- **`press_switch` 是唯一的例外**，它直接选择开关实体。
+- **可用服务取决于连接方式**：三种都能用的有 5 个（`trigger_scene`、`send_ir_keys`、`send_ackeys`、`send_ir_codes`、`press_switch`），仅云端 8 个，云端和本地 Web 共用 15 个，仅本地 Web 32 个。当前连接不支持时会报错。
+- **服务失败会中断脚本**。允许失败的步骤请加 `continue_on_error: true`。
+
+发送红外按键：
 
 ```yaml
-service: lifesmart.send_ir_keys
+action: lifesmart.send_ir_keys
 data:
+  config_entry_id: "你的配置条目 ID" # 必填
   agt: "_xXXXXXXXXXXXXXXXXX"
   me: "sl_spot_xxxxxxxx"
   ai: "AI_IR_xxxx_xxxxxxxx"
   category: "tv"
   brand: "custom"
-  keys: [ "power" ]
+  keys: ["POWER"]
 ```
+
+点动开关一秒：
+
+```yaml
+action: lifesmart.press_switch
+target:
+  entity_id: switch.your_switch
+data:
+  duration: 1000 # 毫秒，可省略
+```
+
+遇到问题请先看[故障排查指南](./troubleshooting_cn.md)。
 
 ---
 
-## 支持设备
+## 支持的设备
 
-插件支持丰富的 LifeSmart 设备类型，包括但不限于：
+<img src="./docs/assets/zh-CN/devices.gif" alt="支持的设备" width="100%" />
 
-开关类：SL_MC_ND1、SL_MC_ND2、SL_MC_ND3、SL_NATURE、SL_P_SW、SL_S、SL_SF_IF1、SL_SF_IF2、SL_SF_IF3、SL_SF_RC、SL_SPWM、SL_SW_CP1、SL_SW_CP2、SL_SW_CP3、SL_SW_DM1、SL_SW_FE1、SL_SW_FE2、SL_SW_IF1、SL_SW_IF2、SL_SW_IF3、SL_SW_MJ1、SL_SW_MJ2、SL_SW_MJ3、SL_SW_ND1、SL_SW_ND2、SL_SW_ND3、SL_SW_RC、SL_SW_RC1、SL_SW_RC2、SL_SW_RC3、SL_SW_NS1、SL_SW_NS2、SL_SW_NS3、V_IND_S
+全部 126 个设备型号：
 
-门锁类：SL_LK_LS、SL_LK_GTM、SL_LK_AG、SL_LK_SG、SL_LK_YL、SL_P_BDLK、OD_JIUWANLI_LOCK1
+| 类别 | 设备型号 |
+|------|---------|
+| **开关与调光** | SL_SW_RC、SL_SW_RC1/2/3、SL_SF_RC、SL_SW_IF1/2/3、SL_SF_IF1/2/3、SL_SW_CP1/2/3、SL_SW_FE1/2、SL_SW_ND1/2/3、SL_MC_ND1/2/3、SL_SW_NS1/2/3、SL_SW_BS1/2/3、SL_SW_MJ1/2/3、SL_SW_DM1、SL_SW_WW、SL_SPWM、SL_S、SL_P_SW、V_IND_S、V_HG_L、V_HG_XX |
+| **按键与情景面板** | SL_SC_BB、SL_SC_BB_V2、SL_P_B、SL_SW_NS6 |
+| **插座** | SL_OL、SL_OL_3C、SL_OL_DE、SL_OL_UK、SL_OL_UL、SL_OL_W、SL_OE_3C、SL_OE_DE、SL_OE_W、OD_WE_OT1 |
+| **灯光** | SL_LI_WW、SL_LI_RGBW、SL_CT_RGBW、SL_SC_RGB、OD_WE_QUAN、SL_LI_GD1、SL_LI_UG1、SL_LI_IR |
+| **窗帘与车库门** | SL_SW_WIN、SL_CN_IF、SL_CN_FE、SL_DOOYA、SL_P_V2、SL_ETDOOR |
+| **传感器** | SL_SC_G、SL_SC_BG、SL_SC_GS、SL_SC_MHW、SL_SC_BM、SL_SC_CM、SL_BP_MZ、SL_P_RM、SL_SC_THL、SL_SC_BE、SL_SC_B1、SL_SC_CA、SL_SC_CQ、SL_SC_CH、SL_SC_CP、SL_SC_CN、SL_SC_WA、SL_P_A、LSSSMINIV1、ELIQ_EM、V_DLT645_P |
+| **温控与空气** | SL_NATURE、SL_FCU、V_AIR_P、SL_UACCB、SL_CP_AIR、SL_CP_DN、SL_DN、SL_CP_VL、V_T8600_P、SL_TR_ACIPM、V_FRESH_P、V_SZJSXR_P、OD_MFRESH_M8088 |
+| **门锁** | SL_LK_LS、SL_LK_GTM、SL_LK_AG、SL_LK_SG、SL_LK_YL、SL_LK_SWIFTE、SL_LK_TY、SL_LK_DJ、SL_P_BDLK、OD_JIUWANLI_LOCK1、V_DUNJIA_P |
+| **安防** | SL_DF_GG、SL_DF_MM、SL_DF_SR、SL_DF_BB、SL_DF_KP、SL_ALM |
+| **超级碗与红外** | MSL_IRCTL、OD_WE_IRCTL、SL_SPOT、SL_P_IR |
+| **控制器** | SL_P、SL_JEMA、V_485_P |
+| **语音** | SL_SC_CV（能识别，但目前不生成实体） |
 
-控制器类：SL_P、SL_JEMA
+- 带版本后缀的型号如果没有单独列出，就按基础型号处理，例如 `SL_LK_YL_V1` 对应表中的 SL_LK_YL。
+- ZigBee 型号按官方命名规则动态识别，不在表中列出。
+- 门锁显示为传感器和二元传感器，没有门锁实体。远程开锁是本地 Web 连接下的服务。
 
-插座类：SL_OE_DE、SL_OE_3C、SL_OL_W、OD_WE_OT1、SL_OL、SL_OL_3C、SL_OL_DE、SL_OL_UK、SL_OL_UL
-
-窗帘电机类：SL_SW_WIN、SL_CN_IF、SL_CN_FE、SL_DOOYA、SL_P_V2
-
-灯光类：SL_LI_RGBW、SL_CT_RGBW、SL_SC_RGB、OD_WE_QUAN、SL_LI_WW、SL_LI_GD1、SL_LI_UG1、MSL_IRCTL、OD_WE_IRCTL、SL_SPOT、SL_P_IR
-
-传感器类：SL_SC_G、SL_SC_BG、SL_SC_MHW、SL_SC_CM、SL_SC_BM、SL_P_RM、SL_SC_THL、SL_SC_BE、SL_SC_CQ、SL_SC_CA、SL_SC_B1、SL_SC_WA、SL_SC_CH、SL_SC_CP、ELIQ_EM、SL_P_A、SL_DF_GG、SL_DF_MM、SL_DF_SR、SL_DF_BB、SL_SC_CN
-
-SPOT 超级碗：MSL_IRCTL、OD_WE_IRCTL、SL_SPOT、SL_P_IR、SL_P_IR_V2
-
-摄像头类：LSCAM:LSICAMGOS1、LSCAM:LSICAMEZ2
-
-完整设备列表请参考 [代码库 const.py 文件](https://github.com/MapleEve/lifesmart-for-homeassistant/blob/main/custom_components/lifesmart/const.py)。
+完整定义请参见[设备规格配置](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart/core/config/specs)。
 
 ---
 
 ## 兼容性与测试
 
+<img src="./docs/assets/zh-CN/compatibility.gif" alt="兼容性与测试" width="100%" />
+
 ### Home Assistant 版本支持
 
-本集成已在多个 Home Assistant 版本中使用conda环境进行全面测试：
+| Home Assistant | Python | 测试结果 |
+|----------------|--------|---------|
+| **2026.8.0**（最低版本） | 3.14 | ✅ `14,612 passed / 0 failed` |
+| **2026.10.4**（测试时的最新版本） | 3.14 | ✅ `14,612 passed / 0 failed` |
 
-| 环境       | Python  | Home Assistant | pytest | pytest-ha-custom | aiohttp | 测试状态               |
-|----------|---------|----------------|--------|------------------|---------|--------------------|
-| **环境1**  | 3.11.13 | **2023.6.0**   | 7.3.1  | 0.13.36          | 3.8.4   | ✅ **704/704 测试通过** |
-| **环境2**  | 3.12.11 | **2024.2.0**   | 7.4.4  | 0.13.99          | 3.9.3   | ✅ **704/704 测试通过** |
-| **环境3**  | 3.13.5  | **2024.12.0**  | 8.3.3  | 0.13.190         | 3.11.9  | ✅ **704/704 测试通过** |
-| **当前环境** | 3.13.5  | **2026.05** | 8.4.1  | 0.13.266         | 3.12.15 | ✅ **704/704 测试通过** |
+结果来自提交 `88fc48d` 的 [CI Run 51983681766](https://github.com/MapleEve/lifesmart-for-homeassistant/actions/runs/51983681766)。
 
-### 测试基础设施
+### 实机验证
 
-- **Conda环境**: 为每个HA版本预配置的conda环境
-- **自动化测试**: 本地CI脚本 (`.testing/test_ci_locally.sh`) 提供交互式界面
-- **全面覆盖**: 704+ 单元测试，包含14个专用兼容性测试
-- **CI/CD流水线**: 跨多个Python和Home Assistant版本的自动化测试
+目前只有 1 台中枢和 1 把 `SL_LK_YL_V1` 门锁在生产环境的 Home Assistant 上验证过。其余型号和连接方式只有自动化测试，需要大家反馈。
 
-### 兼容性特性
-
-- **自动版本检测**：无缝适配不同的 Home Assistant 和 aiohttp 版本
-- **WebSocket 超时处理**：同时支持旧版本 float 超时和现代 ClientWSTimeout 对象
-- **气候实体功能**：为 TURN_ON/TURN_OFF 属性提供向后兼容性
-- **服务调用兼容**：处理新旧版本 Home Assistant 服务调用构造函数
+无论能否正常使用，都欢迎[提交 issue](https://github.com/MapleEve/lifesmart-for-homeassistant/issues)，并附上 Home Assistant 版本、连接方式、设备型号、诊断文件和 debug 日志。公开前请删掉日志里的 App Key 和 User ID；两种文件都会保留网关 ID 和设备 ID。
 
 ### 代码质量标准
 
-- **Black 代码格式化**：一致的代码风格，行长度88字符
-- **Flake8 代码检查**：全面的代码质量检查
-- **全面测试**：667+ 单元测试，包含14个专用兼容性测试
-- **CI/CD 流水线**：跨多个 Python 和 Home Assistant 版本的自动化测试
+- **Black**：行长 88 字符
+- **Flake8**：集成代码零告警
+- **CI**：每个 Pull Request 都会在最低和最新的 Home Assistant 版本上测试
 
 ---
 
 ## 开发与贡献
 
-### 开发环境设置
+<img src="./docs/assets/zh-CN/contributing.gif" alt="开发与贡献" width="100%" />
+
+### 开发环境搭建
+
+需要 Python 3.14。
 
 ```bash
-# 克隆仓库
-git clone https://github.com/MapleEve/lifesmart-HACS-for-hass.git
-cd lifesmart-HACS-for-hass
+git clone https://github.com/MapleEve/lifesmart-for-homeassistant.git
+cd lifesmart-for-homeassistant
 
-# 设置conda测试环境（推荐）
-# 首先安装conda/anaconda，然后创建测试环境：
-conda create -n ci-test-ha2023.6.0-py3.11 python=3.11
-conda create -n ci-test-ha2024.2.0-py3.12 python=3.12
-conda create -n ci-test-ha2024.12.0-py3.13 python=3.13
-conda create -n ci-test-ha-latest-py3.13 python=3.13
-
-# 为每个环境安装依赖（以HA 2023.6.0为例）：
-conda activate ci-test-ha2023.6.0-py3.11
-pip install "pytest>=7.2.1,<8.0.0" "pytest-homeassistant-custom-component==0.13.36"
-pip install pytest-asyncio pytest-cov flake8 black
+python3.14 -m venv .venv
+source .venv/bin/activate
+pip install "pytest-homeassistant-custom-component==0.13.354" "habluetooth<10"
+pip install flake8 black
 ```
 
 ### 测试
 
-项目使用支持conda环境的综合测试脚本：
-
 ```bash
-# 运行交互式测试脚本
-./.testing/test_ci_locally.sh
-
-# 可用选项：
-# 1) ci-test-ha2023.6.0-py3.11  (HA 2023.6.0 + Python 3.11)
-# 2) ci-test-ha2024.2.0-py3.12  (HA 2024.2.0 + Python 3.12)  
-# 3) ci-test-ha2024.12.0-py3.13 (HA 2024.12.0 + Python 3.13)
-# 4) ci-test-ha-latest-py3.13   (HA latest + Python 3.13)
-# 5) 完整CI矩阵测试（所有环境）
-
-# 在指定环境运行测试
-conda activate ci-test-ha2023.6.0-py3.11
-./.testing/test_ci_locally.sh --current
-
-# 运行所有环境测试
-./.testing/test_ci_locally.sh --all
-```
-
-### 代码质量
-
-```bash
-# 使用Black格式化代码（行长度88）
-black custom_components/lifesmart/ --line-length 88
-
-# 运行代码检查
-flake8 custom_components/lifesmart/
-
-# 运行测试
-pytest custom_components/lifesmart/tests/
-
-# 格式化代码
-black custom_components/lifesmart/
-
-# 检查代码质量
-flake8 custom_components/lifesmart/
+PYTHONPATH=. pytest -v custom_components/lifesmart/tests/  # 运行测试
+flake8 custom_components/lifesmart                         # 代码检查
+black custom_components/lifesmart/                         # 格式化代码
 ```
 
 ### 贡献指南
 
-- 遵循现有代码风格（Black 格式化，88字符行长度）
-- 为新功能添加全面测试
-- 为面向用户的更改更新文档
-- 使用约定式提交消息
-- 在拉取请求中引用相关问题
+- 遵循 Black 格式化规范（行长 88 字符）
+- 为新功能添加测试
+- 为面向用户的变更更新文档
+- 使用规范化提交信息
+- 在 Pull Request 中引用相关 Issue
 
-详细的贡献指南请参见我们的 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)。
+详见 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)。
 
 ---
 
-## 图例
+## 许可证
 
-**README 动态图例**
-
-<img src="./docs/assets/zh-CN/hero.gif" alt="LifeSmart 智能家居 Home Assistant 集成" width="100%" />
-<img src="./docs/assets/zh-CN/overview.gif" alt="LifeSmart 集成概述" width="100%" />
-<img src="./docs/assets/zh-CN/features.gif" alt="功能特性" width="100%" />
-<img src="./docs/assets/zh-CN/installation.gif" alt="通过 HACS 安装" width="100%" />
-<img src="./docs/assets/zh-CN/initialization.gif" alt="初始化配置" width="100%" />
-<img src="./docs/assets/zh-CN/usage.gif" alt="Home Assistant 服务" width="100%" />
-<img src="./docs/assets/zh-CN/devices.gif" alt="支持的设备" width="100%" />
-<img src="./docs/assets/zh-CN/compatibility.gif" alt="兼容性与测试" width="100%" />
-<img src="./docs/assets/zh-CN/contributing.gif" alt="开发与贡献" width="100%" />
+[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FMapleEve%2Flifesmart-for-homeassistant.svg?type=large)](https://app.fossa.com/projects/git%2Bgithub.com%2FMapleEve%2Flifesmart-for-homeassistant?ref=badge_large)

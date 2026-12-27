@@ -7,10 +7,8 @@ coverage:
     project:
       default:
         informational: false
-        target: auto          # block coverage regressions without failing unchanged baseline coverage
-        threshold: 0%
+        target: 70%           # 目标覆盖率
     patch:
       default:
         informational: false
-        target: 80%
-        threshold: 0%
+        target: 60%

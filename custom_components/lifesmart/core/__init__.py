@@ -1,1 +1,1 @@
-# 'core'目录是一个核心包
+"""LifeSmart core package."""

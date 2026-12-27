@@ -24,7 +24,15 @@ nosetests.xml
 
 # Virtual environments
 /venv/
+/.venv/
 .env
+.env.*
+!.env.example
+CLAUDE.local.md
+*.key
+*.pem
+*.p12
+*.pfx
 
 # IDE
 .idea/
@@ -66,13 +74,13 @@ Thumbs.db
 # Project specific
 /out/
 
-# Testing artifacts (allow core scripts, exclude generated files)
+# Testing artifacts
 *logs*.txt
-/.testing/**
+/tmp
 
-# But keep important testing scripts
-!/.testing/test_ci_locally.sh
-!/.testing/version_mapping.sh
+# Backup files
+*.bak
+*.bak2
 
 # Auto-generated .gitignore files
 **/.gitignore
@@ -83,4 +91,4 @@ Thumbs.db
 /.claude/
 /htmlcov/
 /CLAUDE.md
-
+.serena/**

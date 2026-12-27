@@ -1,116 +1,188 @@
 {
+  "title": "LifeSmart Smart Home",
   "config": {
     "flow_title": "LifeSmart: {name}",
     "step": {
       "user": {
         "title": "LifeSmart Integration Setup",
-        "description": "Choose the connection method for your LifeSmart Hub.",
+        "description": "Select how to connect to your LifeSmart hub.",
         "data": {
-          "type": "Connection Method"
+          "type": "Connection type"
         }
       },
       "local": {
-        "title": "Local Hub Setup",
-        "description": "Enter your LifeSmart Hub's local credentials.",
+        "title": "LifeSmart Local Hub Setup",
+        "description": "Enter the local login credentials of your LifeSmart hub.",
         "data": {
-          "host": "IP Address",
-          "port": "Port (Default 8888)",
-          "username": "Local Username (Default admin)",
-          "password": "Local Password (Default admin)"
+          "host": "Hub LAN IP address",
+          "port": "Port (default 8888)",
+          "username": "Local username (default admin)",
+          "password": "Local password (default admin)"
         }
       },
       "cloud": {
-        "title": "Cloud Setup (Step 1 of 2)",
-        "description": "Enter your LifeSmart platform credentials and choose an authentication method.",
+        "title": "LifeSmart Cloud Setup (Step 1/2)",
+        "description": "Enter your LifeSmart platform credentials and select an authentication method.",
         "data": {
-          "appkey": "Web App Key",
-          "apptoken": "Web App Token",
-          "userid": "Mobile App User ID",
-          "region": "Server Region",
-          "auth_method": "Authentication Method"
+          "appkey": "Open platform App Key",
+          "apptoken": "Open platform App Token",
+          "userid": "Mobile app User ID",
+          "region": "Authorized LifeSmart server region",
+          "auth_method": "Authentication method"
         }
       },
       "cloud_token": {
-        "title": "Cloud Setup (Step 2 of 2)",
-        "description": "Please enter your User Token.",
+        "title": "LifeSmart Cloud Setup (Step 2/2)",
+        "description": "Enter your User Token.",
         "data": {
           "usertoken": "User Token"
         }
       },
       "cloud_password": {
-        "title": "Cloud Setup (Step 2 of 2)",
-        "description": "Please enter your account password. The password will be stored securely within Home Assistant to refresh the token.",
+        "title": "LifeSmart Cloud Setup (Step 2/2)",
+        "description": "Enter the password of your app account. The password will be stored securely in Home Assistant and used to refresh the token.",
         "data": {
-          "userpassword": "Mobile App User Password"
+          "userpassword": "App account password"
+        }
+      },
+      "local_web": {
+        "title": "Add a local Web gateway",
+        "description": "Only gateway versions from 2025 onwards support the local Web API, and it is off by default: enable it first by scanning the \"enable WebAPI\" QR code with the official app. Gateways found on the network are listed in the address field; you can also type an address. Use the gateway's local login and password.",
+        "data": {
+          "host": "Gateway LAN IP",
+          "port": "Port (default 8008)",
+          "username": "Local username",
+          "password": "Local password"
+        }
+      },
+      "local_web_reauth": {
+        "title": "Sign in to the local Web gateway again",
+        "description": "Enter the gateway's local username and password.",
+        "data": {
+          "username": "Local username",
+          "password": "Local password"
+        }
+      },
+      "reconfigure_local": {
+        "title": "Reconfigure the local hub",
+        "description": "Change the hub address or login. You will be refused if the new address belongs to another gateway.",
+        "data": {
+          "host": "Hub LAN IP address",
+          "port": "Port (default 8888)",
+          "username": "Local username",
+          "password": "Local password"
+        }
+      },
+      "reconfigure_local_web": {
+        "title": "Reconfigure the local Web gateway",
+        "description": "Change the gateway address or login. You will be refused if the new address belongs to another gateway.",
+        "data": {
+          "host": "Gateway LAN IP",
+          "port": "Port (default 8008)",
+          "username": "Local username",
+          "password": "Local password"
         }
       }
     },
     "abort": {
-      "already_in_progress": "Configuration is already in progress.",
-      "reauth_successful": "Re-authentication successful. Please reload the integration.",
+      "already_in_progress": "A configuration flow is already in progress.",
+      "reauth_successful": "Re-authentication was successful.",
+      "local_web_updated": "This gateway was already added. Its address and account have been updated.",
       "already_configured": "This device is already configured.",
-      "reauth_entry_not_found": "Re-authentication failed, config entry not found",
-      "local_no_auth_params": "Local TCP mode does not support authentication parameter modification",
+      "reconfigure_successful": "Reconfiguration was successful.",
+      "wrong_account": "These credentials belong to a different account. To use another account, add a new integration entry.",
+      "wrong_gateway": "This address belongs to a different gateway. To use another gateway, add a new integration entry.",
+      "reauth_entry_not_found": "Re-authentication failed: the config entry was not found.",
+      "local_no_auth_params": "Local TCP mode does not support changing authentication parameters.",
       "unknown_error": "An unknown error occurred. Please check the logs."
     },
     "error": {
-      "cannot_connect": "Failed to connect. Please check your network and IP address.",
-      "invalid_auth": "Authentication failed. Please check your credentials.",
+      "local_web_no_devices": "No devices under this gateway yet. Add a device in the official app first, then try again.",
+      "cannot_connect": "Connection failed. Please check your network and IP address.",
+      "invalid_auth": "Authentication failed. Please check that your credentials are correct.",
       "unknown": "An unknown error occurred. Please check the logs.",
-      "invalid_response": "The API returned an invalid response. Please check your credentials and network."
+      "login_rejected": "LifeSmart rejected the login: {reason}",
+      "invalid_response": "The API returned an invalid response. Please check your credentials and network.",
+      "invalid_region": "Invalid server region. Please select a valid region.",
+      "invalid_auth_method": "Invalid authentication method. Please select token or password."
     }
   },
   "options": {
     "step": {
       "init": {
         "title": "LifeSmart Integration Options",
-        "description": "Select which settings you want to edit for Hub.",
+        "description": "Select the settings to edit for your LifeSmart integration.",
         "menu_options": {
-          "main_params": "General Settings",
-          "auth_params": "Authentication Settings"
+          "main_params": "Main parameters",
+          "auth_params": "Authentication parameters",
+          "add_remote": "Add a remote"
         }
       },
       "main_params": {
         "title": "General Settings",
-        "description": "Configure exclusion lists for devices and hubs.",
+        "description": "Configure the exclusion lists for devices and hubs.",
         "data": {
-          "exclude": "List of devices to be excluded (comma-separated)",
-          "exclude_agt": "List of hubs to be excluded (comma-separated)",
-          "ai_include_agt": "List of hubs to be included in Scenes (comma-separated)",
-          "ai_include_me": "List of devices to be included in Scenes (comma-separated)"
+          "exclude": "Devices to exclude (comma separated)",
+          "exclude_agt": "Hubs to exclude (comma separated)"
         }
       },
       "auth_params": {
-        "title": "Authentication Settings",
-        "description": "You can update your authentication method or credentials here. This will trigger a reload of the integration.",
+        "title": "Edit LifeSmart Authentication Parameters",
+        "description": "Update your authentication method or credentials here. This will reload the integration.",
         "data": {
-          "auth_method": "Authentication Method"
+          "auth_method": "Authentication method"
         }
       },
       "auth_token": {
-        "title": "Hub Setup",
-        "description": "Please enter your User Token.",
+        "title": "LifeSmart Hub Configuration",
+        "description": "Enter your User Token.",
         "data": {
           "usertoken": "User Token"
         }
       },
       "auth_password": {
-        "title": "Hub Setup",
-        "description": "Please enter your account password. The password will be stored securely within Home Assistant to refresh the token.",
+        "title": "LifeSmart Hub Configuration",
+        "description": "Enter the password of your app account. The password will be stored securely in Home Assistant and used to refresh the token.",
         "data": {
-          "userpassword": "Mobile App User Password"
+          "userpassword": "App account password"
+        }
+      },
+      "local_remote": {
+        "title": "Add a remote",
+        "description": "Choose a remote already created on the gateway and the SPOT that sends it.",
+        "data": {
+          "ai": "Remote",
+          "spot": "SPOT",
+          "remote_name": "Name (leave empty to keep the gateway name)"
         }
       }
+    },
+    "error": {
+      "cannot_connect": "Connection failed. Please check your network and IP address.",
+      "invalid_auth": "Authentication failed. Please check that your credentials are correct.",
+      "unknown": "An unknown error occurred. Please check the logs.",
+      "login_rejected": "LifeSmart rejected the login: {reason}",
+      "invalid_response": "The API returned an invalid response. Please check your credentials and network."
+    },
+    "abort": {
+      "api_error": "Could not fetch data; check the gateway connection and account",
+      "local_no_auth_params": "Local TCP mode does not support changing authentication parameters.",
+      "no_spot": "This gateway has no SPOT device",
+      "no_remotes": "The gateway has no remotes yet; create one in the official app first"
     }
   },
   "services": {
     "send_ir_keys": {
-      "name": "Send IR Keys",
-      "description": "Sends IR keys to a remote device.",
+      "name": "Send IR keys",
+      "description": "Send the specified infrared keys to a remote device.",
       "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart config entry (integration instance) to use."
+        },
         "me": {
           "name": "Device ID",
-          "description": "The 'me' identifier of the device containing the IR blaster."
+          "description": "The 'me' identifier of the device that contains the infrared emitter."
         },
         "agt": {
           "name": "Hub ID",
@@ -120,9 +192,13 @@
           "name": "Remote ID",
           "description": "The 'ai' identifier of the virtual remote."
         },
+        "idx": {
+          "name": "Universal code library index",
+          "description": "The remote index in the universal IR code library (alternative to 'ai')."
+        },
         "category": {
           "name": "Category",
-          "description": "The category of the target device (e.g., 'tv')."
+          "description": "The category of the target device (for example 'tv')."
         },
         "brand": {
           "name": "Brand",
@@ -130,17 +206,21 @@
         },
         "keys": {
           "name": "Keys",
-          "description": "The command key to be sent (e.g., 'power')."
+          "description": "The command keys to send (for example 'power')."
         }
       }
     },
     "send_ackeys": {
-      "name": "Send A/C Keys",
-      "description": "Sends IR keys to an A/C device.",
+      "name": "Send AC keys",
+      "description": "Send infrared key commands to an air conditioner.",
       "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart config entry (integration instance) to use."
+        },
         "me": {
           "name": "Device ID",
-          "description": "The 'me' identifier of the device containing the IR blaster."
+          "description": "The 'me' identifier of the device that contains the infrared emitter."
         },
         "agt": {
           "name": "Hub ID",
@@ -150,17 +230,25 @@
           "name": "Remote ID",
           "description": "The 'ai' identifier of the virtual remote."
         },
+        "idx": {
+          "name": "AC remote index",
+          "description": "The AC remote index in the universal IR code library (alternative to 'ai')."
+        },
         "category": {
           "name": "Category",
           "description": "The category of the target device ('ac')."
         },
         "brand": {
           "name": "Brand",
-          "description": "The brand of the target A/C."
+          "description": "The brand of the target air conditioner."
         },
-        "keys": {
-          "name": "Keys",
-          "description": "The command key to be sent."
+        "key": {
+          "name": "Action type",
+          "description": "The key operation to send (power, mode, temp, wind, or swing)."
+        },
+        "key_detail": {
+          "name": "Key detail",
+          "description": "Optional AC key detail for split operations (for example POWER_ONLY, TEMP_UP, TEMP_DOWN, or MODE_CHANGE)."
         },
         "power": {
           "name": "Power",
@@ -168,47 +256,1355 @@
         },
         "mode": {
           "name": "Mode",
-          "description": "Operating mode (e.g., cool, heat)."
+          "description": "Operating mode (for example cooling or heating)."
         },
         "temp": {
           "name": "Temperature",
           "description": "The temperature to set."
         },
         "wind": {
-          "name": "Wind Level",
-          "description": "The fan speed level."
+          "name": "Fan speed",
+          "description": "The fan speed."
         },
         "swing": {
-          "name": "Swing Mode",
-          "description": "The swing/louver mode."
+          "name": "Swing mode",
+          "description": "The swing or vane mode."
         }
       }
     },
     "trigger_scene": {
-      "name": "Trigger Scene",
-      "description": "Activates a LifeSmart scene.",
+      "name": "Trigger scene",
+      "description": "Activate a LifeSmart scene.",
       "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart config entry (integration instance) to use."
+        },
         "agt": {
           "name": "Hub ID",
-          "description": "The 'agt' identifier of the hub where the scene is defined."
+          "description": "The 'agt' identifier of the hub that defines the scene."
+        },
+        "name": {
+          "name": "Scene name",
+          "description": "The name of the scene to trigger (id takes precedence if both are provided)."
         },
         "id": {
           "name": "Scene ID",
           "description": "The identifier of the scene to trigger."
+        },
+        "type": {
+          "name": "Scene control type",
+          "description": "Optional cloud scene control type (0x81 on, 0x80 off, 0xff color on, 0xfe color off)."
+        },
+        "rgbw": {
+          "name": "RGBW color value",
+          "description": "Optional 4-byte WRGB color integer for cloud RGBW group scenes."
         }
       }
     },
     "press_switch": {
-      "name": "Press Switch",
-      "description": "Performs a momentary press on a switch entity (turns on, then off after a duration).",
+      "name": "Press switch",
+      "description": "Momentarily press a switch entity (it turns off automatically after the specified time).",
       "fields": {
-        "entity_id": {
-          "name": "Entity ID",
-          "description": "The entity_id of the switch entity to press."
-        },
         "duration": {
           "name": "Duration",
-          "description": "Duration of the press in milliseconds. Defaults to 1000ms (1 second)."
+          "description": "The press duration in milliseconds. Defaults to 1000 milliseconds (1 second). The resolution is 100 milliseconds, for example 30000 is 30 seconds."
+        }
+      }
+    },
+    "batch_set": {
+      "name": "Batch set device IOs",
+      "description": "Rapidly set multiple device IO attributes on a hub via cloud or local Web EpBatchSet.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud or local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "io_items": {
+          "name": "IO items",
+          "description": "List of IO command items, each containing me, idx, type, and val."
+        },
+        "speed": {
+          "name": "Speed level",
+          "description": "Execution speed level: 0 (normal), 1 (fast), or 2 (extreme)."
+        },
+        "retry": {
+          "name": "Retry count",
+          "description": "Number of retries on timeout in normal/fast mode (0-5)."
+        },
+        "check_io_stat": {
+          "name": "Check IO state",
+          "description": "Set to 1 to skip commands when current IO state matches target (normal/fast mode)."
+        },
+        "uid": {
+          "name": "Command UID",
+          "description": "Optional deduplication identifier for this batch request."
+        }
+      }
+    },
+    "ep_cmd": {
+      "name": "Send advanced device command",
+      "description": "Send a composite device command via cloud EpCmd (for example audio/siren control).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub."
+        },
+        "me": {
+          "name": "Device ID",
+          "description": "The 'me' identifier of the target device."
+        },
+        "cmd": {
+          "name": "Command",
+          "description": "The command directive name, such as 'audio'."
+        },
+        "cmdargs": {
+          "name": "Command arguments",
+          "description": "Optional command argument object (mapping or JSON object string)."
+        }
+      }
+    },
+    "get_device_attrs": {
+      "name": "Get device extended attributes",
+      "description": "Query extended attributes of a device via cloud or local Web EpGetAttrs (such as PairCfg).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud or local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub."
+        },
+        "me": {
+          "name": "Device ID",
+          "description": "The 'me' identifier of the target device."
+        },
+        "attr_names": {
+          "name": "Attribute names",
+          "description": "Attribute name or list of attribute names to query, for example PairCfg."
+        }
+      }
+    },
+    "nature_control": {
+      "name": "Control Nature panel configuration",
+      "description": "Query or update Nature panel favorites, shortcut pages, and theme via cloud NatureCtl.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the Nature panel hub."
+        },
+        "act": {
+          "name": "Action",
+          "description": "NatureCtl action: QueryFavs, QueryFavsOnAgt, or SetFavs."
+        },
+        "actargs": {
+          "name": "Action arguments",
+          "description": "Optional action argument object (for example favId and items for SetFavs)."
+        }
+      }
+    },
+    "get_gateways": {
+      "name": "Get gateways",
+      "description": "List all gateways bound to the cloud account via EpGetAllAgts.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud config entry to use."
+        }
+      }
+    },
+    "get_gateway_state": {
+      "name": "Get gateway state",
+      "description": "Query online status, firmware version, and name of a gateway via cloud or local Web EpGetAgtState.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud or local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the gateway to query."
+        }
+      }
+    },
+    "add_gateway": {
+      "name": "Add gateway",
+      "description": "Bind a gateway to the cloud account using its serial number or barcode via EpAddAgt.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud config entry to use."
+        },
+        "sn": {
+          "name": "Serial number",
+          "description": "The gateway serial barcode or discovered AGT string."
+        },
+        "name": {
+          "name": "Gateway name",
+          "description": "Display name for the added gateway."
+        }
+      }
+    },
+    "add_device": {
+      "name": "Add RF or ZigBee sub-device",
+      "description": "Put a gateway into pairing mode to add an RF or ZigBee sub-device via cloud or local Web EpAdd.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud or local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "optarg": {
+          "name": "Optional pairing arguments",
+          "description": "Optional pairing configuration object (such as cls and exarg)."
+        }
+      }
+    },
+    "remove_device": {
+      "name": "Remove device",
+      "description": "Remove an RF or ZigBee sub-device from a hub via cloud or local Web EpRemove.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud or local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub."
+        },
+        "me": {
+          "name": "Device ID",
+          "description": "The 'me' identifier of the device to remove."
+        },
+        "optarg": {
+          "name": "Optional removal arguments",
+          "description": "Optional removal configuration object (required for ZigBee devices, for example cls='ZG' with exarg.period=60)."
+        }
+      }
+    },
+    "search_smart_devices": {
+      "name": "Search nearby smart devices",
+      "description": "Discover nearby Wi-Fi smart devices found by a hub via cloud or local Web EpSearchSmart.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud or local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub."
+        },
+        "mode": {
+          "name": "Search mode",
+          "description": "Use 'notexist' for unadded devices only or 'auto' for all discovered devices."
+        }
+      }
+    },
+    "add_smart_device": {
+      "name": "Add nearby smart device",
+      "description": "Add a discovered Wi-Fi smart device to a hub via cloud or local Web EpAddSmart.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud or local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "lsid": {
+          "name": "Device UUID (lsid)",
+          "description": "The LifeSmart UUID returned by search_smart_devices."
+        },
+        "ip": {
+          "name": "Device IP",
+          "description": "The LAN IP address of the smart device."
+        },
+        "name": {
+          "name": "Device name",
+          "description": "Display name for the added smart device."
+        },
+        "user": {
+          "name": "Username",
+          "description": "Optional (local Web EpAddSmart): login username used by the hub to connect to the smart device."
+        },
+        "pwd": {
+          "name": "Password",
+          "description": "Optional (local Web EpAddSmart): login password used by the hub to connect to the smart device."
+        }
+      }
+    },
+    "search_idev": {
+      "name": "Search nearby IP network devices",
+      "description": "Discover nearby IP network devices (such as IP cameras) via EpSearchIDev.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub."
+        },
+        "mode": {
+          "name": "Search mode",
+          "description": "Use 'notexist' for unadded devices only or 'auto' for all discovered devices."
+        }
+      }
+    },
+    "add_idev": {
+      "name": "Add nearby IP network device",
+      "description": "Add a discovered IP network device to a hub via EpAddIDev.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "uuid": {
+          "name": "Device UUID",
+          "description": "The network device UUID returned by search_idev."
+        },
+        "dev_type": {
+          "name": "Device type",
+          "description": "The devType value returned by search_idev."
+        },
+        "host": {
+          "name": "Host",
+          "description": "Host address of the network device."
+        },
+        "port": {
+          "name": "Port",
+          "description": "Port number of the network device (1-65535)."
+        },
+        "name": {
+          "name": "Device name",
+          "description": "Display name for the added network device."
+        },
+        "user": {
+          "name": "Username",
+          "description": "Optional login username for the network device."
+        },
+        "pwd": {
+          "name": "Password",
+          "description": "Optional login password for the network device."
+        }
+      }
+    },
+    "add_ir_remote": {
+      "name": "Add SPOT IR remote",
+      "description": "Create an infrared remote on a SPOT device via cloud AddRemote.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the SPOT hub."
+        },
+        "me": {
+          "name": "SPOT device ID",
+          "description": "The 'me' identifier of the SPOT device."
+        },
+        "category": {
+          "name": "Category",
+          "description": "Remote category (for example tv, ac, fan, stb)."
+        },
+        "brand": {
+          "name": "Brand",
+          "description": "Remote brand name."
+        },
+        "idx": {
+          "name": "Library index",
+          "description": "IR library remote index (for example 005.irxs)."
+        },
+        "name": {
+          "name": "Remote name",
+          "description": "Display name for the new remote."
+        },
+        "ext_loc": {
+          "name": "Extended location config",
+          "description": "Optional ext_loc extended metadata for the remote."
+        }
+      }
+    },
+    "delete_ir_remote": {
+      "name": "Delete SPOT IR remote",
+      "description": "Delete an infrared remote from a SPOT device via cloud or local Web DelRemote.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud or local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the SPOT hub."
+        },
+        "id": {
+          "name": "Remote ID",
+          "description": "The identifier of the remote to delete."
+        }
+      }
+    },
+    "rename_ir_remote": {
+      "name": "Rename SPOT IR remote",
+      "description": "Update the name or ext_loc metadata of a SPOT remote via cloud or local Web SetRemoteName.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud or local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the SPOT hub."
+        },
+        "id": {
+          "name": "Remote ID",
+          "description": "The identifier of the remote to update."
+        },
+        "name": {
+          "name": "New name",
+          "description": "New display name for the remote (provide name, ext_loc, or both)."
+        },
+        "ext_loc": {
+          "name": "Extended location config",
+          "description": "Extended ext_loc metadata for the remote (provide name, ext_loc, or both)."
+        }
+      }
+    },
+    "send_multi_ir_keys": {
+      "name": "Send multi-remote IR keys",
+      "description": "Send key commands for multiple remotes in a single call via cloud or local Web SendRemotesKeys (cloud also supports AC state items and requires brand).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud or local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the SPOT hub."
+        },
+        "me": {
+          "name": "SPOT device ID",
+          "description": "The 'me' identifier of the SPOT device."
+        },
+        "keys": {
+          "name": "Remote command items",
+          "description": "List of remote command entries (each with category, brand, ai, optional delay, and keys or AC fields)."
+        }
+      }
+    },
+    "get_ir_remote": {
+      "name": "Get SPOT IR remote details",
+      "description": "Fetch metadata and optional keys/codes of a SPOT remote via cloud or local Web GetRemote.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud or local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the SPOT hub."
+        },
+        "ai": {
+          "name": "Remote ID",
+          "description": "The 'ai' identifier of the remote to query."
+        },
+        "need_keys": {
+          "name": "Key detail level",
+          "description": "0: metadata only, 1: include key names, 2: include key names and IR codes."
+        }
+      }
+    },
+    "get_ac_remote_state": {
+      "name": "Get AC remote current state",
+      "description": "Query the current power, mode, temperature, wind, and swing state of a SPOT AC remote via cloud or local Web GetACRemoteState.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud or local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the SPOT hub."
+        },
+        "ai": {
+          "name": "Remote ID",
+          "description": "The 'ai' identifier of the AC remote to query."
+        }
+      }
+    },
+    "zigbee_door_lock_command": {
+      "name": "Execute ZigBee door lock command",
+      "description": "Run ZigBeeCtl.ExecuteDoorLockCommand over cloud or local Web to manage door lock PIN/RFID users or query lock info and settings.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart config entry (cloud or local Web) to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub owning the ZigBee door lock."
+        },
+        "me": {
+          "name": "Device ID",
+          "description": "The 'me' identifier of the ZigBee door lock (provide me or idx; me takes precedence)."
+        },
+        "idx": {
+          "name": "ZigBee node ID",
+          "description": "The ZigBee nodeId (zg_nodeid from EpGetAll; provide me or idx)."
+        },
+        "zcl": {
+          "name": "ZCL cluster ID",
+          "description": "ZCL cluster ID as integer or hex string (for example 0x0101 for standard door locks or 0x0fa0 for FUKI)."
+        },
+        "endpoint": {
+          "name": "Endpoint",
+          "description": "ZigBee endpoint number (typically 1)."
+        },
+        "command": {
+          "name": "Door lock subcommand ID",
+          "description": "Door lock command ID as integer or hex string (for example 5/6/7, 0x16/0x17/0x18, or FUKI 0x6031/0x6061/0x6041)."
+        },
+        "command_data": {
+          "name": "Command byte payload",
+          "description": "Optional list of byte integers (0-255, may be empty []); credentials are never logged in plaintext."
+        }
+      }
+    },
+    "zigbee_set_command": {
+      "name": "Send ZigBee ZCL command",
+      "description": "Send a ZCL cluster command via cloud ZigBeeCtl.SetCommand (cloud connection only).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub owning the ZigBee device."
+        },
+        "me": {
+          "name": "Device ID",
+          "description": "The 'me' identifier of the ZigBee device (provide me or idx; me takes precedence)."
+        },
+        "idx": {
+          "name": "ZigBee node ID",
+          "description": "The ZigBee nodeId (zg_nodeid from EpGetAll; provide me or idx)."
+        },
+        "zcl": {
+          "name": "ZCL cluster ID",
+          "description": "Target ZCL cluster ID as integer or hex string (for example 0xef00)."
+        },
+        "endpoint": {
+          "name": "Endpoint",
+          "description": "ZigBee endpoint number (typically 1)."
+        },
+        "command_data": {
+          "name": "Command byte payload",
+          "description": "Non-empty list of byte integers (0-255) sent as protocol field commandData."
+        }
+      }
+    },
+    "zigbee_cancel_command": {
+      "name": "Cancel ZigBee command",
+      "description": "Cancel an in-progress ZigBee pairing or removal command via cloud or local Web ZigBeeCtl.CancelCommand.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart config entry (cloud or local Web) to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        }
+      }
+    },
+    "zigbee_refresh_node_info": {
+      "name": "Refresh ZigBee node cluster attributes",
+      "description": "Refresh cluster attributes for a ZigBee device (or me=\"all\" for all ZigBee devices on the hub) via ZigBeeCtl.RefreshNodeInfo.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart config entry (cloud or local Web) to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub owning the ZigBee device."
+        },
+        "me": {
+          "name": "Device ID",
+          "description": "The 'me' identifier of the ZigBee device, or \"all\" to refresh all ZigBee devices on the hub (provide me or idx; me takes precedence)."
+        },
+        "idx": {
+          "name": "ZigBee node ID",
+          "description": "The ZigBee nodeId (zg_nodeid from EpGetAll; provide me or idx)."
+        }
+      }
+    },
+    "get_device": {
+      "name": "Get single device info",
+      "description": "Query full state and metadata of a single sub-device via local Web EpGet.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "me": {
+          "name": "Device ID",
+          "description": "The 'me' identifier of the sub-device to query."
+        }
+      }
+    },
+    "get_device_dd": {
+      "name": "Read sub-device IO state directly",
+      "description": "Fetch IO state records directly from a sub-device via local Web EpGetDD.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "me": {
+          "name": "Device ID",
+          "description": "The 'me' identifier of the sub-device to query."
+        },
+        "idx": {
+          "name": "IO index",
+          "description": "Optional IO index number or IO key name to query."
+        }
+      }
+    },
+    "get_all_ais": {
+      "name": "Get all local AIs",
+      "description": "List all AI configurations (scene, groupsw, grouprgbw, grouphw, schedule, aib) via local Web GetAllAIs.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        }
+      }
+    },
+    "get_ai": {
+      "name": "Get local AI details",
+      "description": "Fetch full configuration and runtime state of an AI via local Web GetAI.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "id": {
+          "name": "AI ID",
+          "description": "The identifier of the AI to query."
+        },
+        "lang": {
+          "name": "Language",
+          "description": "Optional language code for localized AIB resources."
+        }
+      }
+    },
+    "create_ai": {
+      "name": "Create local AI",
+      "description": "Create a new AI instance (scene, groupsw, grouprgbw, schedule) via local Web CreateAI.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "ai": {
+          "name": "AI configuration",
+          "description": "AI definition object (mapping or JSON object string containing name, cls, and config)."
+        }
+      }
+    },
+    "modify_ai": {
+      "name": "Modify local AI",
+      "description": "Update the name, ext_loc metadata, or configuration of an existing AI via local Web ModifyAI.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "id": {
+          "name": "AI ID",
+          "description": "The identifier of the AI to modify."
+        },
+        "name": {
+          "name": "New name",
+          "description": "Optional new display name for the AI (provide at least one of name, ext_loc, or config)."
+        },
+        "ext_loc": {
+          "name": "Extended metadata (ext_loc)",
+          "description": "Optional extended metadata object or string for the AI."
+        },
+        "config": {
+          "name": "New AI config",
+          "description": "Optional replacement AI config object (mapping or JSON object string)."
+        }
+      }
+    },
+    "delete_ai": {
+      "name": "Delete local AI",
+      "description": "Delete an AI instance from the hub via local Web DeleteAI.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "id": {
+          "name": "AI ID",
+          "description": "The identifier of the AI to delete."
+        }
+      }
+    },
+    "control_ai": {
+      "name": "Control local AI",
+      "description": "Send a control command (pause, resume, runOnce, turn) to an AI via local Web ControlAI.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "id": {
+          "name": "AI ID",
+          "description": "The identifier of the AI to control."
+        },
+        "control": {
+          "name": "Control command",
+          "description": "Control command object (mapping or JSON object string with 'command' and optional 'param')."
+        },
+        "non_resp": {
+          "name": "Return immediately (nonResp)",
+          "description": "When true, sends nonResp=1 to return without waiting for all AI actions to complete."
+        }
+      }
+    },
+    "get_all_favorites": {
+      "name": "Get all favorites",
+      "description": "Query all Favorite area group configurations on the hub via local Web FavGetAll.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "degree": {
+          "name": "Detail level",
+          "description": "1 for names and order only; 2 to include member item configurations (default 2)."
+        }
+      }
+    },
+    "get_favorite": {
+      "name": "Get favorite",
+      "description": "Query configuration of a single Favorite group via local Web FavGetOne.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "fav_id": {
+          "name": "Favorite ID",
+          "description": "The favId identifier of the Favorite group to query."
+        }
+      }
+    },
+    "create_favorite": {
+      "name": "Create favorite",
+      "description": "Create a new Favorite group on the hub via local Web FavAddOne.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "name": {
+          "name": "Favorite name",
+          "description": "Display name for the new Favorite group."
+        },
+        "loc": {
+          "name": "Location",
+          "description": "Optional location label for the Favorite group."
+        },
+        "index": {
+          "name": "Sort index",
+          "description": "Optional sort order index (smaller values appear first)."
+        },
+        "items": {
+          "name": "Items",
+          "description": "Optional list of device/IO/AI item objects (or JSON array string)."
+        }
+      }
+    },
+    "modify_favorite": {
+      "name": "Modify favorite",
+      "description": "Update name, location, order index, or items of an existing Favorite via local Web FavSetOne.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "fav_id": {
+          "name": "Favorite ID",
+          "description": "The favId identifier of the Favorite group to update."
+        },
+        "name": {
+          "name": "New name",
+          "description": "Optional new display name (provide at least one of name, loc, index, or items)."
+        },
+        "loc": {
+          "name": "New location",
+          "description": "Optional new location label."
+        },
+        "index": {
+          "name": "New sort index",
+          "description": "Optional new sort order index."
+        },
+        "items": {
+          "name": "New items",
+          "description": "Optional replacement list of device/IO/AI item objects."
+        }
+      }
+    },
+    "delete_favorite": {
+      "name": "Delete favorite",
+      "description": "Delete an existing Favorite group via local Web FavRemoveOne (default 'home' cannot be deleted).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "fav_id": {
+          "name": "Favorite ID",
+          "description": "The favId identifier of the Favorite group to delete."
+        }
+      }
+    },
+    "get_custom_ir_keys": {
+      "name": "Get custom IR remote keys",
+      "description": "Fetch key names and key IDs of a custom SPOT remote via local Web GetCustomKeys.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the SPOT hub."
+        },
+        "ai": {
+          "name": "Remote ID",
+          "description": "The 'ai' identifier of the custom remote."
+        }
+      }
+    },
+    "get_ir_remote_feature": {
+      "name": "Get IR remote features",
+      "description": "Fetch capabilities and supported key names of an existing SPOT remote via local Web GetRemoteFeature.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the SPOT hub."
+        },
+        "category": {
+          "name": "Category",
+          "description": "Remote category (for example tv, ac, fan, stb, custom)."
+        },
+        "ai": {
+          "name": "Remote ID",
+          "description": "The 'ai' identifier of the existing remote."
+        }
+      }
+    },
+    "send_ir_codes": {
+      "name": "Send raw IR codes",
+      "description": "Emit one or more raw infrared codes directly from a SPOT device via cloud or local Web SendCodes.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud or local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the SPOT hub."
+        },
+        "me": {
+          "name": "SPOT device ID",
+          "description": "The 'me' identifier of the SPOT device."
+        },
+        "keys": {
+          "name": "IR code list",
+          "description": "List of IR code entries (each with param.data and type, or data/type/duty directly)."
+        }
+      }
+    },
+    "learn_ir_code": {
+      "name": "Learn IR code",
+      "description": "Put a SPOT device into IR learning mode and return the captured code via local Web LearnCode.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the SPOT hub."
+        },
+        "me": {
+          "name": "SPOT device ID",
+          "description": "The 'me' identifier of the SPOT device."
+        }
+      }
+    },
+    "add_custom_ir_remote": {
+      "name": "Add custom IR remote",
+      "description": "Create a custom infrared remote on a SPOT device from learned key codes via local Web AddCustomRemote.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the SPOT hub."
+        },
+        "me": {
+          "name": "SPOT device ID",
+          "description": "The 'me' identifier of the SPOT device."
+        },
+        "name": {
+          "name": "Remote name",
+          "description": "Display name for the new custom remote."
+        },
+        "keys": {
+          "name": "Key code mapping",
+          "description": "Mapping of key names to code objects containing data, type, and duty."
+        }
+      }
+    },
+    "set_ir_remote_codes": {
+      "name": "Set IR remote key codes",
+      "description": "Add, update, or delete (using 'NULL') key IR codes of a SPOT remote via local Web SetRemoteCodes.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the SPOT hub."
+        },
+        "ai": {
+          "name": "Remote ID",
+          "description": "The 'ai' identifier of the remote to update."
+        },
+        "codes": {
+          "name": "Key code updates",
+          "description": "Mapping of key names to code objects (data/type/duty/optional name) or 'NULL' to delete a key."
+        }
+      }
+    },
+    "get_security_area": {
+      "name": "Get security area",
+      "description": "Query status and member devices of a specific DEFED main or sub security area via local Web DfGetArea.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "area_type": {
+          "name": "Area type",
+          "description": "Security area type: 'main' or 'sub'."
+        },
+        "area_id": {
+          "name": "Area ID",
+          "description": "Identifier of the security area to query (for example 'main' or 'area1')."
+        },
+        "detailed": {
+          "name": "Return detailed info",
+          "description": "1 to return detailed area info and device list (default 1); 0 for summary only."
+        }
+      }
+    },
+    "create_security_sub_area": {
+      "name": "Create security sub-area",
+      "description": "Create a new DEFED security sub-area with member devices via local Web DfCreateSubArea.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "area_id": {
+          "name": "Sub-area ID",
+          "description": "Unique identifier for the new security sub-area."
+        },
+        "name": {
+          "name": "Sub-area name",
+          "description": "Display name for the new security sub-area."
+        },
+        "devices": {
+          "name": "Member devices",
+          "description": "List of member device objects (or JSON array string), each with 'me' and optional 'idx'."
+        }
+      }
+    },
+    "modify_security_area": {
+      "name": "Modify security area",
+      "description": "Update the display name or member device list of a DEFED security area via local Web DfModifyArea.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "area_type": {
+          "name": "Area type",
+          "description": "Security area type to modify: 'main' or 'sub'."
+        },
+        "area_id": {
+          "name": "Area ID",
+          "description": "Identifier of the security area to modify."
+        },
+        "name": {
+          "name": "New area name",
+          "description": "Optional new display name (provide at least one of name or devices)."
+        },
+        "devices": {
+          "name": "New member devices",
+          "description": "Optional replacement list of member device objects (omitted or blank leaves current list unchanged)."
+        }
+      }
+    },
+    "delete_security_sub_area": {
+      "name": "Delete security sub-area",
+      "description": "Delete an existing DEFED security sub-area via local Web DfDeleteSubArea.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "area_id": {
+          "name": "Sub-area ID",
+          "description": "Identifier of the security sub-area to delete."
+        }
+      }
+    },
+    "set_device_attrs": {
+      "name": "Set device P attributes",
+      "description": "Set or delete (using 'NULL') device P extended attributes via local Web EpSetAttrs.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub owning the device."
+        },
+        "me": {
+          "name": "Device ID",
+          "description": "The 'me' identifier of the target device."
+        },
+        "attrs": {
+          "name": "P attributes",
+          "description": "Non-empty mapping (or JSON object string) of P attributes to set, or 'NULL' to delete an attribute."
+        }
+      }
+    },
+    "query_keypad_users": {
+      "name": "Query DEFED keypad users",
+      "description": "Query DEFED keypad users with pagination and filtering via local Web DfKeypadQueryUsers (response contains credentials and is never logged).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "page": {
+          "name": "Page number",
+          "description": "Optional 1-based page index (hub default 1)."
+        },
+        "page_size": {
+          "name": "Page size",
+          "description": "Optional maximum records per page (1-200, hub default 50)."
+        },
+        "column_mode": {
+          "name": "Data layout mode",
+          "description": "Optional layout mode: 0 for row mode (default), 1 for column mode."
+        },
+        "where_cond": {
+          "name": "Filter condition",
+          "description": "Optional whereCond filter object supporting exact, range, and pattern matches."
+        },
+        "sort_column": {
+          "name": "Sort column",
+          "description": "Optional column name to sort by (such as id, st, ty, tk, kp, ts_cr)."
+        },
+        "sort_descending": {
+          "name": "Sort descending",
+          "description": "Optional sort direction: 0 for ascending (default), 1 for descending."
+        }
+      }
+    },
+    "operate_keypad_user": {
+      "name": "Operate DEFED keypad user",
+      "description": "Add, modify, or delete DEFED keypad users via local Web DfKeypadOperUser.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "act": {
+          "name": "Operation",
+          "description": "Operation type: 'Add', 'Modify', or 'Delete'."
+        },
+        "actargs": {
+          "name": "Operation arguments",
+          "description": "Mapping or JSON object string: Add/Modify use id/st/ty/tk/kp/pl/mn; Delete uses ids and/or tks arrays."
+        }
+      }
+    },
+    "rf4ce_shutter_command": {
+      "name": "Control RF4CE shutter",
+      "description": "Send user-facing open, close, stop, or favorite position commands to an RF4CE shutter via local Web RF4CECtl.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "me": {
+          "name": "Shutter device ID",
+          "description": "The 'me' identifier of the RF4CE shutter device."
+        },
+        "command": {
+          "name": "Shutter command",
+          "description": "Allowed shutter action: open, close, stop, setFavorite1, setFavorite2, favorite1, or favorite2."
+        }
+      }
+    },
+    "rf4ce_cancel_command": {
+      "name": "Cancel RF4CE command",
+      "description": "Cancel an in-progress RF4CE pairing or removal command on the hub via local Web RF4CECtl.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        }
+      }
+    },
+    "get_door_lock_users": {
+      "name": "Get local door lock users",
+      "description": "Fetch configured fingerprint, password, NFC, and temporary password users of a door lock via local Web GetDoorLockUsers.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub owning the lock."
+        },
+        "me": {
+          "name": "Door lock device ID",
+          "description": "The 'me' identifier of the door lock device."
+        }
+      }
+    },
+    "unlock_door": {
+      "name": "Unlock local door lock",
+      "description": "Remotely unlock a door lock module via local Web UnlockDoor (not applicable to video door locks).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub owning the lock."
+        },
+        "me": {
+          "name": "Door lock device ID",
+          "description": "The 'me' identifier of the door lock device."
+        },
+        "tag": {
+          "name": "Operation tag",
+          "description": "Optional operation tag (for example 'm' or omit)."
+        }
+      }
+    },
+    "set_door_lock_temp_password": {
+      "name": "Set door lock temporary password user",
+      "description": "Create, fully modify, or delete a temporary password user on a door lock via local Web SetDoorLockTempPwUser.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub owning the lock."
+        },
+        "me": {
+          "name": "Door lock device ID",
+          "description": "The 'me' identifier of the door lock device."
+        },
+        "args": {
+          "name": "Temporary password arguments",
+          "description": "Mapping or JSON object string containing 'oper' (create/modify/delete) and its attributes (sn, name, 6-12 digit pw, en, cnt, sts/ets, sprd/eprd)."
+        }
+      }
+    },
+    "control_door_lock_v3": {
+      "name": "Control V3 door lock",
+      "description": "Query statistics, list users, or add/delete password users on a LifeSmart V3 door lock via local Web CtlDoorLockV3.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub owning the lock."
+        },
+        "me": {
+          "name": "Door lock device ID",
+          "description": "The 'me' identifier of the V3 door lock device."
+        },
+        "act": {
+          "name": "Action",
+          "description": "Allowed action: Info, GetUsers, AddUser, or DelUser."
+        },
+        "actargs": {
+          "name": "Action arguments",
+          "description": "Optional action arguments object (fromAID/maxcnt for GetUsers; userid and 6-24 digit userpwd for AddUser; userid for DelUser)."
+        }
+      }
+    },
+    "control_door_lock_swifte": {
+      "name": "Control SWIFTE door lock",
+      "description": "Execute user-facing queries, user management, settings, or open/close operations on a SL_LK_SWIFTE lock via local Web CtlDoorLockSwifte (firmware upgrade excluded).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart local Web config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub owning the lock."
+        },
+        "me": {
+          "name": "Door lock device ID",
+          "description": "The 'me' identifier of the SWIFTE door lock device."
+        },
+        "act": {
+          "name": "Action",
+          "description": "Allowlisted action: Sync, Info, GetUsers, AddUser, DelUser, GetUser, SetMode, GetMode, Oper, or HwInfo."
+        },
+        "actargs": {
+          "name": "Action arguments",
+          "description": "Optional action arguments object (for example operType for Oper, userid and userpwd/userpwdRaw for AddUser)."
         }
       }
     }
@@ -216,14 +1612,15 @@
   "selector": {
     "connection_type": {
       "options": {
-        "local_push": "Local LAN",
-        "cloud_push": "Internet Cloud"
+        "local_push": "Local connection",
+        "cloud_push": "Cloud connection",
+        "local_web": "Local Web connection"
       }
     },
     "auth_method": {
       "options": {
         "token": "User Token",
-        "password": "App User Password"
+        "password": "App account password"
       }
     },
     "region": {
@@ -237,6 +1634,600 @@
         "apz": "Asia Pacific (APAC)",
         "auto": "Global Auto"
       }
+    },
+    "unlock_method": {
+      "options": {
+        "0": "None",
+        "1": "Password",
+        "2": "Fingerprint",
+        "3": "NFC",
+        "4": "Key",
+        "5": "Remote",
+        "6": "12V signal",
+        "7": "App",
+        "8": "Bluetooth",
+        "9": "Manual",
+        "15": "Error"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "pairing_button": {
+        "name": "Pairing button"
+      }
+    },
+    "climate": {
+      "thermostat": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "auto": "Auto",
+              "manual": "Manual",
+              "timer": "Timer",
+              "eco": "Eco",
+              "heating": "Heating",
+              "floor_heating": "Floor heating"
+            }
+          }
+        }
+      }
+    },
+    "number": {
+      "indicator_brightness_on": {
+        "name": "Indicator brightness when on"
+      },
+      "indicator_brightness_off": {
+        "name": "Indicator brightness when off"
+      },
+      "default_brightness": {
+        "name": "Default brightness of the physical button"
+      },
+      "min_brightness": {
+        "name": "Minimum dimming brightness"
+      },
+      "max_brightness": {
+        "name": "Maximum dimming brightness"
+      },
+      "motion_lock_time": {
+        "name": "Motion lock time"
+      },
+      "motion_sensitivity": {
+        "name": "Motion sensitivity (lower is more sensitive)"
+      },
+      "siren_duration": {
+        "name": "Siren duration"
+      },
+      "siren_volume": {
+        "name": "Siren volume"
+      },
+      "noise_threshold": {
+        "name": "Noise alarm threshold"
+      },
+      "noise_over_count": {
+        "name": "Samples over threshold to alarm"
+      },
+      "noise_sample_count": {
+        "name": "Sample window size"
+      },
+      "noise_alarm_duration": {
+        "name": "Noise alarm duration"
+      },
+      "alarm_duration_value": {
+        "name": "Playback duration or count"
+      },
+      "alarm_playback_volume": {
+        "name": "Playback volume (0 uses alarm volume)"
+      },
+      "alarm_tone_number": {
+        "name": "Sound number"
+      },
+      "alarm_volume": {
+        "name": "Alarm volume"
+      },
+      "controller_auto_off_delay": {
+        "name": "Auto-off delay"
+      },
+      "voc_setpoint": {
+        "name": "VOC setpoint"
+      },
+      "temperature_limit": {
+        "name": "Temperature limit"
+      },
+      "outer_probe_diff": {
+        "name": "External probe difference"
+      },
+      "inner_probe_diff": {
+        "name": "Internal probe difference"
+      },
+      "outer_probe_hysteresis": {
+        "name": "External probe hysteresis"
+      },
+      "temperature_correction": {
+        "name": "Temperature correction"
+      },
+      "hysteresis": {
+        "name": "Hysteresis"
+      }
+    },
+    "select": {
+      "panel_key1_function": {
+        "name": "Button 1 function",
+        "state": {
+          "auto_off_5s": "Turns off after 5 s",
+          "relay_l1": "Relay L1",
+          "relay_l2": "Relay L2",
+          "relay_l3": "Relay L3",
+          "auto_off_20s": "Turns off after 20 s",
+          "auto_off_35s": "Turns off after 35 s",
+          "auto_off_50s": "Turns off after 50 s",
+          "auto_off_65s": "Turns off after 65 s",
+          "auto_off_80s": "Turns off after 80 s",
+          "auto_off_95s": "Turns off after 95 s",
+          "auto_off_110s": "Turns off after 110 s",
+          "auto_off_125s": "Turns off after 125 s",
+          "auto_off_140s": "Turns off after 140 s",
+          "auto_off_155s": "Turns off after 155 s",
+          "auto_off_170s": "Turns off after 170 s",
+          "no_auto_off": "No automatic off"
+        }
+      },
+      "panel_key2_function": {
+        "name": "Button 2 function",
+        "state": {
+          "auto_off_5s": "Turns off after 5 s",
+          "relay_l1": "Relay L1",
+          "relay_l2": "Relay L2",
+          "relay_l3": "Relay L3",
+          "auto_off_20s": "Turns off after 20 s",
+          "auto_off_35s": "Turns off after 35 s",
+          "auto_off_50s": "Turns off after 50 s",
+          "auto_off_65s": "Turns off after 65 s",
+          "auto_off_80s": "Turns off after 80 s",
+          "auto_off_95s": "Turns off after 95 s",
+          "auto_off_110s": "Turns off after 110 s",
+          "auto_off_125s": "Turns off after 125 s",
+          "auto_off_140s": "Turns off after 140 s",
+          "auto_off_155s": "Turns off after 155 s",
+          "auto_off_170s": "Turns off after 170 s",
+          "no_auto_off": "No automatic off"
+        }
+      },
+      "panel_key3_function": {
+        "name": "Button 3 function",
+        "state": {
+          "auto_off_5s": "Turns off after 5 s",
+          "relay_l1": "Relay L1",
+          "relay_l2": "Relay L2",
+          "relay_l3": "Relay L3",
+          "auto_off_20s": "Turns off after 20 s",
+          "auto_off_35s": "Turns off after 35 s",
+          "auto_off_50s": "Turns off after 50 s",
+          "auto_off_65s": "Turns off after 65 s",
+          "auto_off_80s": "Turns off after 80 s",
+          "auto_off_95s": "Turns off after 95 s",
+          "auto_off_110s": "Turns off after 110 s",
+          "auto_off_125s": "Turns off after 125 s",
+          "auto_off_140s": "Turns off after 140 s",
+          "auto_off_155s": "Turns off after 155 s",
+          "auto_off_170s": "Turns off after 170 s",
+          "no_auto_off": "No automatic off"
+        }
+      },
+      "panel_key4_function": {
+        "name": "Button 4 function",
+        "state": {
+          "auto_off_5s": "Turns off after 5 s",
+          "relay_l1": "Relay L1",
+          "relay_l2": "Relay L2",
+          "relay_l3": "Relay L3",
+          "auto_off_20s": "Turns off after 20 s",
+          "auto_off_35s": "Turns off after 35 s",
+          "auto_off_50s": "Turns off after 50 s",
+          "auto_off_65s": "Turns off after 65 s",
+          "auto_off_80s": "Turns off after 80 s",
+          "auto_off_95s": "Turns off after 95 s",
+          "auto_off_110s": "Turns off after 110 s",
+          "auto_off_125s": "Turns off after 125 s",
+          "auto_off_140s": "Turns off after 140 s",
+          "auto_off_155s": "Turns off after 155 s",
+          "auto_off_170s": "Turns off after 170 s",
+          "no_auto_off": "No automatic off"
+        }
+      },
+      "panel_key5_function": {
+        "name": "Button 5 function",
+        "state": {
+          "auto_off_5s": "Turns off after 5 s",
+          "relay_l1": "Relay L1",
+          "relay_l2": "Relay L2",
+          "relay_l3": "Relay L3",
+          "auto_off_20s": "Turns off after 20 s",
+          "auto_off_35s": "Turns off after 35 s",
+          "auto_off_50s": "Turns off after 50 s",
+          "auto_off_65s": "Turns off after 65 s",
+          "auto_off_80s": "Turns off after 80 s",
+          "auto_off_95s": "Turns off after 95 s",
+          "auto_off_110s": "Turns off after 110 s",
+          "auto_off_125s": "Turns off after 125 s",
+          "auto_off_140s": "Turns off after 140 s",
+          "auto_off_155s": "Turns off after 155 s",
+          "auto_off_170s": "Turns off after 170 s",
+          "no_auto_off": "No automatic off"
+        }
+      },
+      "panel_key6_function": {
+        "name": "Button 6 function",
+        "state": {
+          "auto_off_5s": "Turns off after 5 s",
+          "relay_l1": "Relay L1",
+          "relay_l2": "Relay L2",
+          "relay_l3": "Relay L3",
+          "auto_off_20s": "Turns off after 20 s",
+          "auto_off_35s": "Turns off after 35 s",
+          "auto_off_50s": "Turns off after 50 s",
+          "auto_off_65s": "Turns off after 65 s",
+          "auto_off_80s": "Turns off after 80 s",
+          "auto_off_95s": "Turns off after 95 s",
+          "auto_off_110s": "Turns off after 110 s",
+          "auto_off_125s": "Turns off after 125 s",
+          "auto_off_140s": "Turns off after 140 s",
+          "auto_off_155s": "Turns off after 155 s",
+          "auto_off_170s": "Turns off after 170 s",
+          "no_auto_off": "No automatic off"
+        }
+      },
+      "dimming_type": {
+        "name": "Dimming type",
+        "state": {
+          "auto": "Automatic",
+          "hz_50": "50 Hz",
+          "hz_60": "60 Hz",
+          "binary": "Dimming off (switch only)"
+        }
+      },
+      "dimming_speed": {
+        "name": "Dimming speed",
+        "state": {
+          "x8": "8×",
+          "x4": "4×",
+          "x2": "2×",
+          "x1": "1×"
+        }
+      },
+      "dimming_sensitivity": {
+        "name": "Dimming sensitivity",
+        "state": {
+          "high": "High",
+          "middle_high": "Medium high",
+          "middle_low": "Medium low",
+          "low": "Low"
+        }
+      },
+      "keep_default_brightness": {
+        "name": "Always use the default brightness",
+        "state": {
+          "disabled": "Disabled",
+          "enabled": "Enabled"
+        }
+      },
+      "motion_turns_on": {
+        "name": "Turn light on when motion is detected",
+        "state": {
+          "disabled": "Disabled",
+          "enabled": "Enabled"
+        }
+      },
+      "motion_end_turns_off": {
+        "name": "Turn light off when motion ends",
+        "state": {
+          "disabled": "Disabled",
+          "enabled": "Enabled"
+        }
+      },
+      "motion_keeps_brightness": {
+        "name": "Keep brightness on motion turn-on",
+        "state": {
+          "disabled": "Disabled",
+          "enabled": "Enabled"
+        }
+      },
+      "nightlight_level": {
+        "name": "Night light brightness",
+        "state": {
+          "off": "Off",
+          "level_1": "Level 1",
+          "level_2": "Level 2",
+          "level_3": "Level 3",
+          "level_4": "Level 4"
+        }
+      },
+      "siren_tone": {
+        "name": "Siren sound",
+        "state": {
+          "none": "None",
+          "info": "Information",
+          "alarm": "Alarm"
+        }
+      },
+      "noise_tone_mode": {
+        "name": "Alarm sound mode",
+        "state": {
+          "none": "Silent",
+          "indicator": "Indicator",
+          "alarm": "Alarm",
+          "test": "Test",
+          "custom": "Custom"
+        }
+      },
+      "alarm_duration_mode": {
+        "name": "Playback limit",
+        "state": {
+          "time": "By time (seconds)",
+          "count": "By repeat count"
+        }
+      },
+      "purifier_mode": {
+        "name": "Mode",
+        "state": {
+          "auto": "Auto",
+          "fan_1": "Fan speed 1",
+          "fan_2": "Fan speed 2",
+          "fan_3": "Fan speed 3",
+          "fan_max": "Maximum fan speed",
+          "sleep": "Sleep"
+        }
+      },
+      "controller_work_mode": {
+        "name": "Work mode",
+        "state": {
+          "free": "Free",
+          "two_wire_curtain": "Two-wire curtain",
+          "three_wire_curtain": "Three-wire curtain",
+          "dc_motor": "DC motor",
+          "three_switch": "Three switches",
+          "three_switch_momentary": "Three switches (self-reset)"
+        }
+      },
+      "controller_switch_action": {
+        "name": "Switch action",
+        "state": {
+          "latching": "Latching",
+          "momentary": "Momentary"
+        }
+      },
+      "exhaust_fan_speed": {
+        "name": "Exhaust fan",
+        "state": {
+          "off": "Stop",
+          "low": "Low",
+          "medium": "Medium",
+          "high": "High"
+        }
+      },
+      "mode_function": {
+        "name": "Function",
+        "state": {
+          "heat_exchange": "Heat exchange",
+          "anti_frost": "Anti-frost"
+        }
+      },
+      "control_mode": {
+        "name": "Temperature control mode",
+        "state": {
+          "in": "In",
+          "out": "Out",
+          "all": "All"
+        }
+      },
+      "thermostat_config": {
+        "name": "System type",
+        "state": {
+          "fresh_air": "Fresh air",
+          "fan_coil_single_valve": "Fan coil (single valve)",
+          "floor_heating": "Floor heating",
+          "fan_coil_floor_heating": "Fan coil + floor heating",
+          "fan_coil_dual_valve": "Fan coil (dual valve)",
+          "floor_heating_fresh_air": "Floor heating + fresh air",
+          "cool_heat_fan_independent": "Independent cool/heat/fan"
+        }
+      }
+    },
+    "sensor": {
+      "knob_enable": {
+        "name": "Knob",
+        "state": {
+          "disabled": "Disabled",
+          "enabled": "Enabled"
+        }
+      },
+      "fan_speed": {
+        "name": "Fan speed",
+        "state": {
+          "off": "Stop",
+          "low": "Low",
+          "medium": "Medium",
+          "high": "High",
+          "auto": "Auto"
+        }
+      },
+      "battery_voltage": {
+        "name": "Battery voltage (invalid on 12 V supply)"
+      },
+      "panel_type": {
+        "name": "Panel type",
+        "state": {
+          "switch_panel": "Switch panel",
+          "poe_panel": "PoE panel",
+          "thermostat_panel": "Thermostat panel"
+        }
+      },
+      "rs485_value": {
+        "name": "Value"
+      },
+      "rs485_energy": {
+        "name": "Energy"
+      },
+      "rs485_energy_indexed": {
+        "name": "Energy {index}"
+      },
+      "rs485_power": {
+        "name": "Power"
+      },
+      "rs485_power_indexed": {
+        "name": "Power {index}"
+      },
+      "rs485_power_factor": {
+        "name": "Power factor"
+      },
+      "rs485_power_factor_indexed": {
+        "name": "Power factor {index}"
+      },
+      "rs485_frequency": {
+        "name": "AC frequency"
+      },
+      "rs485_frequency_indexed": {
+        "name": "AC frequency {index}"
+      },
+      "rs485_current": {
+        "name": "Current"
+      },
+      "rs485_current_indexed": {
+        "name": "Current {index}"
+      },
+      "rs485_voltage": {
+        "name": "Voltage"
+      },
+      "rs485_voltage_indexed": {
+        "name": "Voltage {index}"
+      },
+      "rs485_temperature": {
+        "name": "Temperature"
+      },
+      "rs485_humidity": {
+        "name": "Humidity"
+      },
+      "rs485_pm25": {
+        "name": "PM2.5"
+      },
+      "rs485_pm10": {
+        "name": "PM10"
+      },
+      "rs485_co": {
+        "name": "Carbon monoxide"
+      },
+      "rs485_co2": {
+        "name": "Carbon dioxide"
+      },
+      "rs485_ch2o": {
+        "name": "Formaldehyde"
+      },
+      "rs485_o2": {
+        "name": "Oxygen"
+      },
+      "rs485_nh3": {
+        "name": "Ammonia"
+      },
+      "rs485_h2s": {
+        "name": "Hydrogen sulfide"
+      },
+      "rs485_tvoc": {
+        "name": "TVOC"
+      },
+      "rs485_noise": {
+        "name": "Noise"
+      },
+      "rs485_smoke": {
+        "name": "Smoke"
+      }
+    },
+    "switch": {
+      "controller_auto_off_1": {
+        "name": "Auto-off 1"
+      },
+      "controller_auto_off_2": {
+        "name": "Auto-off 2"
+      },
+      "controller_auto_off_3": {
+        "name": "Auto-off 3"
+      },
+      "anti_freeze": {
+        "name": "Anti-freeze"
+      },
+      "power_restore": {
+        "name": "State after power failure"
+      },
+      "backlight": {
+        "name": "Backlight"
+      },
+      "fan_fn": {
+        "name": "Fan Fn"
+      },
+      "child_lock": {
+        "name": "Child lock"
+      }
+    }
+  },
+  "exceptions": {
+    "setting_locked_by_device": {
+      "message": "The device only allows {entity_id} to be changed with its DIP switches, so the setting was not sent."
+    },
+    "ac_state_unknown": {
+      "message": "The current mode, temperature and other state of the air conditioner remote {name} are unknown, so nothing was sent. Use the lifesmart.send_ackeys action with the full state, or lifesmart.send_ir_keys for a key-based air conditioner."
+    },
+    "capability_unsupported": {
+      "message": "Capability \"{capability}\" is not supported by this connection type."
+    },
+    "unknown_connection_type": {
+      "message": "Unknown connection type \"{type}\". Remove this entry and add it again."
+    },
+    "command_not_supported": {
+      "message": "Entity {entity_id} does not support command {command}."
+    },
+    "io_state_unknown": {
+      "message": "The current state of IO {io} is unknown for {entity_id}, so the setting was not sent. Try again after the device reports its state."
+    },
+    "api_error": {
+      "message": "LifeSmart API error: {error}"
+    },
+    "communication_error": {
+      "message": "Error communicating with LifeSmart: {error}"
+    },
+    "command_failed": {
+      "message": "LifeSmart command failed with return code {code}."
+    },
+    "auth_failed": {
+      "message": "LifeSmart credentials are invalid or expired. Please re-authenticate."
+    },
+    "cannot_connect": {
+      "message": "Unable to connect to LifeSmart cloud: {error}"
+    },
+    "auth_error": {
+      "message": "LifeSmart credentials are invalid or expired; re-authentication has been started: {error}"
+    },
+    "non_volatile_unsupported": {
+      "message": "This configuration requires non-volatile storage, which is not supported over local TCP connection."
+    },
+    "scene_not_found": {
+      "message": "No scene named \"{name}\" was found on this hub."
+    },
+    "scene_name_ambiguous": {
+      "message": "More than one scene on this hub is named \"{name}\" (IDs: {ids}). Use the scene ID instead."
+    },
+    "local_cannot_connect": {
+      "message": "Unable to load devices from the LifeSmart hub at {host}: {error}"
+    },
+    "local_no_devices": {
+      "message": "The LifeSmart hub at {host} did not return any devices of its own."
+    },
+    "local_login_rejected": {
+      "message": "The LifeSmart hub at {host} rejected the login: {error}"
+    },
+    "command_rejected": {
+      "message": "The LifeSmart hub rejected the command: {error}"
+    },
+    "foreign_hub_device": {
+      "message": "The device does not belong to the connected LifeSmart hub (requested hub: {agt}). Add its own hub as a separate local connection and use that one."
     }
   }
 }

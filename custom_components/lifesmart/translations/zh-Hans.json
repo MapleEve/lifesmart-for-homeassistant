@@ -1,4 +1,5 @@
 {
+  "title": "LifeSmart 智能家居",
   "config": {
     "flow_title": "LifeSmart: {name}",
     "step": {
@@ -43,21 +44,67 @@
         "data": {
           "userpassword": "App 用户的密码"
         }
+      },
+      "local_web": {
+        "title": "添加本地 Web 网关",
+        "description": "2025 年后的网关版本才支持本地 Web 接口，且默认关闭：请先用官方 App 扫描“开启 WebAPI”的二维码开启。搜索到的网关列在地址栏中，也可以直接填写地址。账号和密码是网关的本地登录账号和密码。",
+        "data": {
+          "host": "网关局域网 IP",
+          "port": "端口 (默认 8008)",
+          "username": "本地账号",
+          "password": "本地密码"
+        }
+      },
+      "local_web_reauth": {
+        "title": "本地 Web 网关重新登录",
+        "description": "请输入网关的本地登录账号和密码。",
+        "data": {
+          "username": "本地账号",
+          "password": "本地密码"
+        }
+      },
+      "reconfigure_local": {
+        "title": "重新配置本地中枢",
+        "description": "修改中枢地址或登录账号；新地址是另一台网关时会被拒绝。",
+        "data": {
+          "host": "中枢局域网 IP",
+          "port": "端口 (默认 8888)",
+          "username": "本地账号",
+          "password": "本地密码"
+        }
+      },
+      "reconfigure_local_web": {
+        "title": "重新配置本地 Web 网关",
+        "description": "修改网关地址或登录账号；新地址是另一台网关时会被拒绝。",
+        "data": {
+          "host": "网关局域网 IP",
+          "port": "端口 (默认 8008)",
+          "username": "本地账号",
+          "password": "本地密码"
+        }
       }
     },
     "abort": {
       "already_in_progress": "当前配置流程已经在进行中",
-      "reauth_successful": "重新认证成功，请重新加载集成",
+      "reauth_successful": "重新认证成功",
+      "local_web_updated": "此网关已经添加过，已按本次填写更新地址和账号",
       "already_configured": "此设备已经配置过了",
+      "reconfigure_successful": "重新配置成功",
+      "wrong_account": "这组凭据属于另一个账号。要使用其他账号，请另外添加一个集成条目。",
+      "wrong_gateway": "这个地址是另一台网关。要使用其他网关，请另外添加一个集成条目。",
       "reauth_entry_not_found": "重新认证失败，配置条目未找到",
       "local_no_auth_params": "本地TCP模式不支持修改认证参数",
       "unknown_error": "发生未知错误，请检查日志。"
     },
     "error": {
+      "local_web_no_devices": "该网关下还没有设备，请先在官方 App 添加设备后再来",
       "cannot_connect": "连接失败，请检查您的网络和 IP 地址",
       "invalid_auth": "认证失败，请检查您的凭据是否正确",
       "unknown": "发生未知错误，请检查日志",
-      "invalid_response": "API 返回了无效的响应，请检查您的凭据和网络"
+      "login_rejected": "LifeSmart 拒绝了登录：{reason}",
+      "invalid_response": "API 返回了无效的响应，请检查您的凭据和网络",
+      "invalid_region": "无效的服务器区域设置，请选择有效的区域",
+      "invalid_auth_method": "无效的认证方式，请选择 token 或 password"
     }
   },
   "options": {
@@ -67,7 +114,8 @@
         "description": "为您的 LifeSmart 集成选择要编辑的设置",
         "menu_options": {
           "main_params": "主要配置参数",
-          "auth_params": "认证参数"
+          "auth_params": "认证参数",
+          "add_remote": "添加遥控器"
         }
       },
       "main_params": {
@@ -75,9 +123,7 @@
         "description": "配置设备和中枢的排除列表",
         "data": {
           "exclude": "要排除的设备列表 (用逗号分隔)",
-          "exclude_agt": "要排除的中枢列表 (用逗号分隔)",
-          "ai_include_agt": "要在场景中包含的中枢列表 (用逗号分隔)",
-          "ai_include_me": "要在场景中包含的设备列表 (用逗号分隔)"
+          "exclude_agt": "要排除的中枢列表 (用逗号分隔)"
         }
       },
       "auth_params": {
@@ -100,7 +146,29 @@
         "data": {
           "userpassword": "App 用户的密码"
         }
+      },
+      "local_remote": {
+        "title": "添加遥控器",
+        "description": "选择网关上已经建好的遥控器和发射它的超级碗。",
+        "data": {
+          "ai": "遥控器",
+          "spot": "超级碗",
+          "remote_name": "名称（留空沿用网关上的名称）"
+        }
       }
+    },
+    "error": {
+      "cannot_connect": "连接失败，请检查您的网络和 IP 地址",
+      "invalid_auth": "认证失败，请检查您的凭据是否正确",
+      "unknown": "发生未知错误，请检查日志",
+      "login_rejected": "LifeSmart 拒绝了登录：{reason}",
+      "invalid_response": "API 返回了无效的响应，请检查您的凭据和网络"
+    },
+    "abort": {
+      "api_error": "获取数据失败，请检查网关连接和账号",
+      "local_no_auth_params": "本地TCP模式不支持修改认证参数",
+      "no_spot": "这台网关下没有超级碗设备",
+      "no_remotes": "网关上还没有遥控器，请先在官方 App 中创建"
     }
   },
   "services": {
@@ -108,6 +176,10 @@
       "name": "发送红外按键",
       "description": "向远程设备发送指定的红外按键。",
       "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 配置项（集成实例）。"
+        },
         "me": {
           "name": "设备 ID",
           "description": "红外发射器所属设备的 'me' 标识符。"
@@ -119,6 +191,10 @@
         "ai": {
           "name": "遥控器 ID",
           "description": "虚拟遥控器的 'ai' 标识符。"
+        },
+        "idx": {
+          "name": "通用码库索引",
+          "description": "通用码库中的遥控器索引，与 'ai' 二选一。"
         },
         "category": {
           "name": "类别",
@@ -138,6 +214,10 @@
       "name": "发送空调按键",
       "description": "向空调设备发送红外按键指令。",
       "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 配置项（集成实例）。"
+        },
         "me": {
           "name": "设备 ID",
           "description": "红外发射器所属设备的 'me' 标识符。"
@@ -150,6 +230,10 @@
           "name": "遥控器 ID",
           "description": "虚拟遥控器的 'ai' 标识符。"
         },
+        "idx": {
+          "name": "空调遥控器索引",
+          "description": "通用码库中的空调遥控器索引，与 'ai' 二选一。"
+        },
         "category": {
           "name": "类别",
           "description": "目标设备的类别 ('ac')。"
@@ -158,9 +242,13 @@
           "name": "品牌",
           "description": "目标空调的品牌。"
         },
-        "keys": {
-          "name": "按键",
-          "description": "要发送的命令按键。"
+        "key": {
+          "name": "操作类型",
+          "description": "当前键值操作方式（power/mode/temp/wind/swing）。"
+        },
+        "key_detail": {
+          "name": "按键详情",
+          "description": "可选的空调分离式按键详情（如 POWER_ONLY、TEMP_UP、TEMP_DOWN、MODE_CHANGE）。"
         },
         "power": {
           "name": "电源",
@@ -188,13 +276,29 @@
       "name": "触发场景",
       "description": "激活一个 LifeSmart 场景。",
       "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 配置项（集成实例）。"
+        },
         "agt": {
           "name": "中枢 ID",
           "description": "定义了该场景的中枢的 'agt' 标识符。"
         },
+        "name": {
+          "name": "场景名称",
+          "description": "要触发的场景名称（与 id 同时提供时以 id 为准）。"
+        },
         "id": {
           "name": "场景 ID",
           "description": "要触发的场景的标识符。"
+        },
+        "type": {
+          "name": "场景控制类型",
+          "description": "可选的云端场景控制类型（0x81 打开、0x80 关闭、0xff 设色开灯、0xfe 设色关灯）。"
+        },
+        "rgbw": {
+          "name": "RGBW 颜色值",
+          "description": "可选的 4 字节 WRGB 颜色整数，用于云端彩灯组场景。"
         }
       }
     },
@@ -202,13 +306,1305 @@
       "name": "点动开关",
       "description": "对一个开关实体执行点动操作（按下后在指定时间后自动关闭）。",
       "fields": {
-        "entity_id": {
-          "name": "实体 ID",
-          "description": "要执行点动操作的开关实体的 entity_id。"
-        },
         "duration": {
           "name": "持续时间",
-          "description": "点动持续时间（毫秒）。默认为1000毫秒（1秒）。"
+          "description": "点动持续时间（毫秒）。默认为1000毫秒（1秒）。精度为100毫秒，例如30000为30秒。"
+        }
+      }
+    },
+    "batch_set": {
+      "name": "批量设置设备属性",
+      "description": "通过云端或本地 Web EpBatchSet 批量快速设置同一智慧中心下多个设备的 IO 属性。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "io_items": {
+          "name": "IO 属性列表",
+          "description": "要批量设置的 IO 指令列表，每项包含 me、idx、type 和 val。"
+        },
+        "speed": {
+          "name": "速度等级",
+          "description": "执行速度等级：0（正常）、1（快速）或 2（极速）。"
+        },
+        "retry": {
+          "name": "重试次数",
+          "description": "在 normal/fast 模式下的超时重试次数（0-5）。"
+        },
+        "check_io_stat": {
+          "name": "检查当前 IO 状态",
+          "description": "设为 1 时若子设备当前值与目标值一致则忽略下发（仅 normal/fast 生效）。"
+        },
+        "uid": {
+          "name": "命令唯一标识",
+          "description": "可选的批量命令防重唯一标识。"
+        }
+      }
+    },
+    "ep_cmd": {
+      "name": "发送设备高级命令",
+      "description": "通过云端 EpCmd 向指定设备发送复合高级指令（如语音播放或声光警报）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "设备 ID",
+          "description": "目标设备的 'me' 标识符。"
+        },
+        "cmd": {
+          "name": "指令名",
+          "description": "高级指令名称，例如 audio。"
+        },
+        "cmdargs": {
+          "name": "指令参数",
+          "description": "可选的指令参数对象（字典或 JSON 对象字符串）。"
+        }
+      }
+    },
+    "get_device_attrs": {
+      "name": "获取设备扩展属性",
+      "description": "通过云端或本地 Web EpGetAttrs 查询设备的扩展属性（如 PairCfg）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "设备 ID",
+          "description": "目标设备的 'me' 标识符。"
+        },
+        "attr_names": {
+          "name": "属性名称列表",
+          "description": "要查询的扩展属性名或属性名列表，例如 PairCfg。"
+        }
+      }
+    },
+    "nature_control": {
+      "name": "Nature 面板配置控制",
+      "description": "通过云端 NatureCtl 查询或设置 Nature 面板首页按键、快捷页与主题配置。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "Nature 面板对应的智慧中心 'agt' 标识符。"
+        },
+        "act": {
+          "name": "操作指令",
+          "description": "NatureCtl 操作指令：QueryFavs、QueryFavsOnAgt 或 SetFavs。"
+        },
+        "actargs": {
+          "name": "指令参数",
+          "description": "可选的操作指令参数对象（如 SetFavs 的 favId 与 items）。"
+        }
+      }
+    },
+    "get_gateways": {
+      "name": "获取智慧中心列表",
+      "description": "通过云端 EpGetAllAgts 查询账号下所有智慧中心（网关）列表。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端配置项（集成实例）。"
+        }
+      }
+    },
+    "get_gateway_state": {
+      "name": "获取智慧中心状态",
+      "description": "通过云端或本地 Web EpGetAgtState 查询指定智慧中心的在线状态、固件版本与名称。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "要查询的智慧中心 'agt' 标识符。"
+        }
+      }
+    },
+    "add_gateway": {
+      "name": "添加智慧中心",
+      "description": "通过云端 EpAddAgt 使用序列号或背部条码将智慧中心绑定到当前账号。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端配置项（集成实例）。"
+        },
+        "sn": {
+          "name": "序列号 / 条码",
+          "description": "智慧中心背部条码或发现协议获取的 AGT 标识。"
+        },
+        "name": {
+          "name": "智慧中心名称",
+          "description": "新添加的智慧中心名称。"
+        }
+      }
+    },
+    "add_device": {
+      "name": "添加射频或 ZigBee 子设备",
+      "description": "通过云端或本地 Web EpAdd 使智慧中心进入对码状态以添加射频或 ZigBee 子设备。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "optarg": {
+          "name": "配对扩展参数",
+          "description": "可选的对码扩展参数对象（如 cls 与 exarg）。"
+        }
+      }
+    },
+    "remove_device": {
+      "name": "删除设备",
+      "description": "通过云端或本地 Web EpRemove 从指定智慧中心删除射频或 ZigBee 子设备。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "设备 ID",
+          "description": "要删除设备的 'me' 标识符。"
+        },
+        "optarg": {
+          "name": "删除扩展参数",
+          "description": "可选的删除扩展参数对象（删除 ZigBee 设备时需传入 cls 为 ZG 及 exarg.period 等字段，可另带 idx）。"
+        }
+      }
+    },
+    "search_smart_devices": {
+      "name": "搜索附近智慧设备",
+      "description": "通过云端或本地 Web EpSearchSmart 获取智慧中心搜索到的附近 Wi-Fi 智慧设备。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "智慧中心的 'agt' 标识符。"
+        },
+        "mode": {
+          "name": "查询模式",
+          "description": "notexist 仅返回未添加的设备，auto 返回所有搜索到的设备。"
+        }
+      }
+    },
+    "add_smart_device": {
+      "name": "添加附近智慧设备",
+      "description": "通过云端或本地 Web EpAddSmart 将搜索到的附近 Wi-Fi 智慧设备添加到智慧中心。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "lsid": {
+          "name": "设备 UUID (lsid)",
+          "description": "由 search_smart_devices 返回的智慧设备 LifeSmart UUID。"
+        },
+        "ip": {
+          "name": "设备 IP",
+          "description": "智慧设备的局域网 IP 地址。"
+        },
+        "name": {
+          "name": "设备名称",
+          "description": "添加后的智慧设备名称。"
+        },
+        "user": {
+          "name": "登录账号",
+          "description": "可选（本地 Web EpAddSmart）：智慧中心连接该智慧设备所需的用户名。"
+        },
+        "pwd": {
+          "name": "登录密码",
+          "description": "可选（本地 Web EpAddSmart）：智慧中心连接该智慧设备所需的密码。"
+        }
+      }
+    },
+    "search_idev": {
+      "name": "搜索附近 IP 网络设备",
+      "description": "通过云端 EpSearchIDev 获取智慧中心搜索到的附近 IP 网络设备（如 IP 摄像头）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "智慧中心的 'agt' 标识符。"
+        },
+        "mode": {
+          "name": "查询模式",
+          "description": "notexist 仅返回未添加的设备，auto 返回所有搜索到的设备。"
+        }
+      }
+    },
+    "add_idev": {
+      "name": "添加附近 IP 网络设备",
+      "description": "通过云端 EpAddIDev 将搜索到的附近 IP 网络设备添加到智慧中心。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "uuid": {
+          "name": "设备 UUID",
+          "description": "由 search_idev 返回的网络设备 UUID。"
+        },
+        "dev_type": {
+          "name": "设备类型",
+          "description": "由 search_idev 返回的 devType 设备类型。"
+        },
+        "host": {
+          "name": "主机地址",
+          "description": "网络设备的 Host 地址。"
+        },
+        "port": {
+          "name": "端口号",
+          "description": "网络设备的主机端口号（1-65535）。"
+        },
+        "name": {
+          "name": "设备名称",
+          "description": "添加后的网络设备名称。"
+        },
+        "user": {
+          "name": "登录账号",
+          "description": "可选的网络设备登录账号。"
+        },
+        "pwd": {
+          "name": "登录密码",
+          "description": "可选的网络设备登录密码。"
+        }
+      }
+    },
+    "add_ir_remote": {
+      "name": "添加超级碗红外遥控器",
+      "description": "通过云端 AddRemote 在超级碗上创建红外遥控器。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "超级碗所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "超级碗设备 ID",
+          "description": "超级碗设备的 'me' 标识符。"
+        },
+        "category": {
+          "name": "遥控器类别",
+          "description": "遥控器设备类别（如 tv、ac、fan、stb 等）。"
+        },
+        "brand": {
+          "name": "品牌",
+          "description": "遥控器品牌名称。"
+        },
+        "idx": {
+          "name": "码库索引",
+          "description": "通用码库中的遥控器索引（如 005.irxs）。"
+        },
+        "name": {
+          "name": "遥控器名称",
+          "description": "新遥控器的显示名称。"
+        },
+        "ext_loc": {
+          "name": "扩展位置配置",
+          "description": "可选的遥控器 ext_loc 扩展配置。"
+        }
+      }
+    },
+    "delete_ir_remote": {
+      "name": "删除超级碗红外遥控器",
+      "description": "通过云端或本地 Web DelRemote 从超级碗删除已创建的红外遥控器。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "超级碗所属智慧中心的 'agt' 标识符。"
+        },
+        "id": {
+          "name": "遥控器 ID",
+          "description": "要删除的遥控器 ID。"
+        }
+      }
+    },
+    "rename_ir_remote": {
+      "name": "重命名超级碗红外遥控器",
+      "description": "通过云端或本地 Web SetRemoteName 修改超级碗上遥控器的名称或 ext_loc 扩展配置。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "超级碗所属智慧中心的 'agt' 标识符。"
+        },
+        "id": {
+          "name": "遥控器 ID",
+          "description": "要修改的遥控器 ID。"
+        },
+        "name": {
+          "name": "新名称",
+          "description": "要设置的遥控器名称（与 ext_loc 至少提供其一）。"
+        },
+        "ext_loc": {
+          "name": "扩展位置配置",
+          "description": "要设置的遥控器 ext_loc 扩展配置（与 name 至少提供其一）。"
+        }
+      }
+    },
+    "send_multi_ir_keys": {
+      "name": "多遥控器批量发送红外按键",
+      "description": "通过云端或本地 Web SendRemotesKeys 一次向超级碗下发多个遥控器的多按键指令（云端另支持空调全态项且必填 brand）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "超级碗所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "超级碗设备 ID",
+          "description": "超级碗设备的 'me' 标识符。"
+        },
+        "keys": {
+          "name": "多遥控器指令列表",
+          "description": "遥控器与按键指令数组（每项含 category、brand、ai、可选 delay 及 keys 或空调字段）。"
+        }
+      }
+    },
+    "get_ir_remote": {
+      "name": "获取超级碗红外遥控器信息",
+      "description": "通过云端或本地 Web GetRemote 查询超级碗上指定遥控器的信息及可选按键/红外码。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "超级碗所属智慧中心的 'agt' 标识符。"
+        },
+        "ai": {
+          "name": "遥控器 ID",
+          "description": "要查询的遥控器 'ai' 标识符。"
+        },
+        "need_keys": {
+          "name": "返回键值级别",
+          "description": "0=不返回键值，1=返回键名称数组，2=返回键名称数组及对应红外码。"
+        }
+      }
+    },
+    "get_ac_remote_state": {
+      "name": "获取空调遥控器当前设置",
+      "description": "通过云端或本地 Web GetACRemoteState 查询超级碗上指定空调遥控器当前的模式、温度、风速等状态。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "超级碗所属智慧中心的 'agt' 标识符。"
+        },
+        "ai": {
+          "name": "遥控器 ID",
+          "description": "要查询的空调遥控器 'ai' 标识符。"
+        }
+      }
+    },
+    "zigbee_door_lock_command": {
+      "name": "执行 ZigBee 门锁命令",
+      "description": "通过云端或本地 Web 的 ZigBeeCtl.ExecuteDoorLockCommand 管理门锁密码/门卡用户或查询门锁信息与设置。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 配置项（云端或本地 Web）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "ZigBee 门锁所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "设备 ID",
+          "description": "ZigBee 门锁设备的 'me' 标识符（与 idx 二选一，同时提供时以 me 为准）。"
+        },
+        "idx": {
+          "name": "ZigBee 节点 ID",
+          "description": "ZigBee 门锁的 nodeId（对应 EpGetAll 的 zg_nodeid，与 me 二选一）。"
+        },
+        "zcl": {
+          "name": "ZCL 簇 ID",
+          "description": "门锁所属 ZCL Cluster ID（整数或十六进制字符串，如标准门锁 0x0101，FUKI 门锁 0x0fa0）。"
+        },
+        "endpoint": {
+          "name": "Endpoint 编号",
+          "description": "ZigBee 设备端点编号（通常为 1）。"
+        },
+        "command": {
+          "name": "门锁子命令 ID",
+          "description": "门锁子命令编号（整数或十六进制字符串，如 5/6/7、0x16/0x17/0x18 或 FUKI 0x6031/0x6061/0x6041）。"
+        },
+        "command_data": {
+          "name": "命令字节数据",
+          "description": "可选的字节数组（0-255 整数列表，可为空列表 []）；门锁密码/卡密绝不写入明文日志。"
+        }
+      }
+    },
+    "zigbee_set_command": {
+      "name": "发送 ZigBee ZCL 命令",
+      "description": "通过云端 ZigBeeCtl.SetCommand 向指定 ZigBee 设备下发特定 ZCL 簇命令（仅云端通道支持）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "ZigBee 设备所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "设备 ID",
+          "description": "ZigBee 设备的 'me' 标识符（与 idx 二选一，同时提供时以 me 为准）。"
+        },
+        "idx": {
+          "name": "ZigBee 节点 ID",
+          "description": "ZigBee 设备的 nodeId（对应 EpGetAll 的 zg_nodeid，与 me 二选一）。"
+        },
+        "zcl": {
+          "name": "ZCL 簇 ID",
+          "description": "目标 ZCL Cluster ID（整数或十六进制字符串，如 0xef00）。"
+        },
+        "endpoint": {
+          "name": "Endpoint 编号",
+          "description": "ZigBee 设备端点编号（通常为 1）。"
+        },
+        "command_data": {
+          "name": "命令字节数据",
+          "description": "要下发的非空字节数组（0-255 整数列表，对应协议字段 commandData）。"
+        }
+      }
+    },
+    "zigbee_cancel_command": {
+      "name": "取消 ZigBee 命令",
+      "description": "通过云端或本地 Web 的 ZigBeeCtl.CancelCommand 中途取消智慧中心正在执行的 ZigBee 添加或删除操作。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 配置项（云端或本地 Web）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        }
+      }
+    },
+    "zigbee_refresh_node_info": {
+      "name": "刷新 ZigBee 设备簇属性",
+      "description": "通过云端或本地 Web 的 ZigBeeCtl.RefreshNodeInfo 批量刷新指定 ZigBee 设备（或 me=\"all\" 全部设备）的簇属性。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 配置项（云端或本地 Web）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "ZigBee 设备所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "设备 ID",
+          "description": "ZigBee 设备的 'me' 标识符，或填 \"all\" 刷新该网关下所有 ZigBee 设备（与 idx 二选一，同时提供时以 me 为准）。"
+        },
+        "idx": {
+          "name": "ZigBee 节点 ID",
+          "description": "ZigBee 设备的 nodeId（对应 EpGetAll 的 zg_nodeid，与 me 二选一）。"
+        }
+      }
+    },
+    "get_device": {
+      "name": "获取单个设备信息",
+      "description": "通过本地 Web EpGet 查询指定子设备的完整状态与属性信息。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "设备 ID",
+          "description": "要查询子设备的 'me' 标识符。"
+        }
+      }
+    },
+    "get_device_dd": {
+      "name": "直接读取子设备 IO 状态",
+      "description": "通过本地 Web EpGetDD 直接从指定子设备自身拉取 IO 状态记录。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "设备 ID",
+          "description": "要查询子设备的 'me' 标识符。"
+        },
+        "idx": {
+          "name": "IO 编号",
+          "description": "可选：要查询的设备 IO 编号（如整数 4 或 IO 名称）。"
+        }
+      }
+    },
+    "get_all_ais": {
+      "name": "获取所有本地 AI 配置",
+      "description": "通过本地 Web GetAllAIs 获取智慧中心上的全部 AI 列表（场景、彩灯组、开关组、极速组、定时、AIB 等）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        }
+      }
+    },
+    "get_ai": {
+      "name": "获取单个本地 AI 详情",
+      "description": "通过本地 Web GetAI 查询指定 AI 的详细配置与状态。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "id": {
+          "name": "AI ID",
+          "description": "要查询的 AI 标识符。"
+        },
+        "lang": {
+          "name": "语言资源",
+          "description": "可选（仅对 AIB 有效）：指定返回配置资源所使用的语言代码。"
+        }
+      }
+    },
+    "create_ai": {
+      "name": "创建本地 AI",
+      "description": "通过本地 Web CreateAI 在智慧中心上创建场景、开关组、彩灯组或定时 AI。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "ai": {
+          "name": "AI 配置对象",
+          "description": "要创建的 AI 配置对象（dict 或 JSON 对象字符串，含 name、cls 与 config）。"
+        }
+      }
+    },
+    "modify_ai": {
+      "name": "修改本地 AI",
+      "description": "通过本地 Web ModifyAI 修改已有 AI 的名称、扩展属性 ext_loc 或配置。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "id": {
+          "name": "AI ID",
+          "description": "要修改的 AI 标识符。"
+        },
+        "name": {
+          "name": "AI 新名称",
+          "description": "可选：新的 AI 名称（name、ext_loc、config 至少提供其一）。"
+        },
+        "ext_loc": {
+          "name": "扩展属性 ext_loc",
+          "description": "可选：AI 扩展属性（dict 或字符串）。"
+        },
+        "config": {
+          "name": "AI 新配置",
+          "description": "可选：要替换的 AI config 对象（dict 或 JSON 对象字符串）。"
+        }
+      }
+    },
+    "delete_ai": {
+      "name": "删除本地 AI",
+      "description": "通过本地 Web DeleteAI 从智慧中心删除指定的 AI 实例。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "id": {
+          "name": "AI ID",
+          "description": "要删除的 AI 标识符。"
+        }
+      }
+    },
+    "control_ai": {
+      "name": "控制本地 AI",
+      "description": "通过本地 Web ControlAI 向指定 AI 下发 pause、resume、runOnce、turn 等控制指令。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "id": {
+          "name": "AI ID",
+          "description": "要控制的 AI 标识符。"
+        },
+        "control": {
+          "name": "控制指令",
+          "description": "控制指令对象（dict 或 JSON 对象字符串，含 command 及可选 param）。"
+        },
+        "non_resp": {
+          "name": "立即返回 (nonResp)",
+          "description": "为 true 时下发 nonResp=1，不等 AI 全部动作执行完毕即返回。"
+        }
+      }
+    },
+    "get_all_favorites": {
+      "name": "获取所有区域组 (Favorites)",
+      "description": "通过本地 Web FavGetAll 查询智慧中心上所有的 Favorite 区域组配置。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "degree": {
+          "name": "查询粒度",
+          "description": "1=仅返回名称与排列序号，2=同时返回包含的设备/AI 节点条目配置（默认 2）。"
+        }
+      }
+    },
+    "get_favorite": {
+      "name": "获取单个区域组 (Favorite)",
+      "description": "通过本地 Web FavGetOne 查询指定 favId 的 Favorite 区域组配置。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "fav_id": {
+          "name": "Favorite ID",
+          "description": "要查询的 Favorite 区域组 ID。"
+        }
+      }
+    },
+    "create_favorite": {
+      "name": "创建区域组 (Favorite)",
+      "description": "通过本地 Web FavAddOne 创建新的 Favorite 区域组。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "name": {
+          "name": "区域组名称",
+          "description": "新建 Favorite 区域组的显示名称。"
+        },
+        "loc": {
+          "name": "位置标识",
+          "description": "可选的 Favorite 位置标识。"
+        },
+        "index": {
+          "name": "排列序号",
+          "description": "可选的排列序号，越小排越前。"
+        },
+        "items": {
+          "name": "条目列表",
+          "description": "可选的设备/IO/AI 条目数组（list 或 JSON 数组字符串）。"
+        }
+      }
+    },
+    "modify_favorite": {
+      "name": "修改区域组 (Favorite)",
+      "description": "通过本地 Web FavSetOne 修改已存在 Favorite 的名称、位置、序号或条目配置。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "fav_id": {
+          "name": "Favorite ID",
+          "description": "要修改的 Favorite 区域组 ID。"
+        },
+        "name": {
+          "name": "新名称",
+          "description": "可选：新的 Favorite 名称（name、loc、index、items 至少提供其一）。"
+        },
+        "loc": {
+          "name": "新位置标识",
+          "description": "可选：新的 Favorite 位置标识。"
+        },
+        "index": {
+          "name": "新排列序号",
+          "description": "可选：新的排列序号。"
+        },
+        "items": {
+          "name": "新条目列表",
+          "description": "可选：替换该 Favorite 的设备/IO/AI 条目数组。"
+        }
+      }
+    },
+    "delete_favorite": {
+      "name": "删除区域组 (Favorite)",
+      "description": "通过本地 Web FavRemoveOne 删除指定的 Favorite 区域组（系统默认 home 不可删除）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "fav_id": {
+          "name": "Favorite ID",
+          "description": "要删除的 Favorite 区域组 ID。"
+        }
+      }
+    },
+    "get_custom_ir_keys": {
+      "name": "获取自定义遥控器按键列表",
+      "description": "通过本地 Web GetCustomKeys 获取超级碗自定义遥控器的按键名与键值映射。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "超级碗所属智慧中心的 'agt' 标识符。"
+        },
+        "ai": {
+          "name": "遥控器 ID",
+          "description": "超级碗上已创建的自定义遥控器 'ai' 标识符。"
+        }
+      }
+    },
+    "get_ir_remote_feature": {
+      "name": "获取遥控器特性与按键集",
+      "description": "通过本地 Web GetRemoteFeature 获取超级碗上已创建遥控器的特性及支持按键列表。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "超级碗所属智慧中心的 'agt' 标识符。"
+        },
+        "category": {
+          "name": "遥控器类别",
+          "description": "遥控器类别（如 tv、ac、fan、stb、custom 等）。"
+        },
+        "ai": {
+          "name": "遥控器 ID",
+          "description": "已创建遥控器的 'ai' 标识符。"
+        }
+      }
+    },
+    "send_ir_codes": {
+      "name": "超级碗直接发射原始红外码",
+      "description": "通过云端或本地 Web SendCodes 直接向超级碗下发一条或多条原始红外码数据。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "超级碗所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "超级碗设备 ID",
+          "description": "超级碗设备的 'me' 标识符。"
+        },
+        "keys": {
+          "name": "红外码列表",
+          "description": "待发射的红外码对象数组（每项含 param.data 与 type，或直接含 data/type/duty）。"
+        }
+      }
+    },
+    "learn_ir_code": {
+      "name": "超级碗学习红外键码",
+      "description": "通过本地 Web LearnCode 触发超级碗进入学习模式并返回捕获的原始红外键码。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "超级碗所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "超级碗设备 ID",
+          "description": "超级碗设备的 'me' 标识符。"
+        }
+      }
+    },
+    "add_custom_ir_remote": {
+      "name": "添加自定义红外遥控器",
+      "description": "通过本地 Web AddCustomRemote 使用学习到的键码在超级碗上创建自定义遥控器。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "超级碗所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "超级碗设备 ID",
+          "description": "超级碗设备的 'me' 标识符。"
+        },
+        "name": {
+          "name": "遥控器名称",
+          "description": "新自定义遥控器的名称。"
+        },
+        "keys": {
+          "name": "键码字典",
+          "description": "按键名到键码对象（含 data、type、duty）的映射字典。"
+        }
+      }
+    },
+    "set_ir_remote_codes": {
+      "name": "修改遥控器键红外码",
+      "description": "通过本地 Web SetRemoteCodes 新增、更新或删除（值填 'NULL'）超级碗遥控器的按键红外码。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "超级碗所属智慧中心的 'agt' 标识符。"
+        },
+        "ai": {
+          "name": "遥控器 ID",
+          "description": "要修改键码的遥控器 'ai' 标识符。"
+        },
+        "codes": {
+          "name": "键码变更映射",
+          "description": "按键名到新键码对象（含 data/type/duty/可选 name）或 'NULL'（删除该键）的映射。"
+        }
+      }
+    },
+    "get_security_area": {
+      "name": "获取指定安防防区信息",
+      "description": "通过本地 Web DfGetArea 查询指定主防区或子防区的详细状态与成员设备列表。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "area_type": {
+          "name": "防区类型",
+          "description": "防区类型：main（主防区）或 sub（子防区）。"
+        },
+        "area_id": {
+          "name": "防区 ID",
+          "description": "要查询的防区 ID（主防区为 main，子防区如 area1）。"
+        },
+        "detailed": {
+          "name": "返回详细信息",
+          "description": "1=返回完整防区信息与成员列表（默认 1），0=基本信息。"
+        }
+      }
+    },
+    "create_security_sub_area": {
+      "name": "创建安防子防区",
+      "description": "通过本地 Web DfCreateSubArea 创建新的安防子防区并绑定成员设备。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "area_id": {
+          "name": "子防区 ID",
+          "description": "新建子防区的唯一标识符。"
+        },
+        "name": {
+          "name": "子防区名称",
+          "description": "新建子防区的显示名称。"
+        },
+        "devices": {
+          "name": "防区设备列表",
+          "description": "防区成员设备数组（list 或 JSON 数组字符串），每项包含 me 及可选 idx。"
+        }
+      }
+    },
+    "modify_security_area": {
+      "name": "修改安防防区",
+      "description": "通过本地 Web DfModifyArea 修改主防区或子防区的名称或成员设备列表。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "area_type": {
+          "name": "防区类型",
+          "description": "要修改的防区类型：main（主防区）或 sub（子防区）。"
+        },
+        "area_id": {
+          "name": "防区 ID",
+          "description": "要修改的防区标识符。"
+        },
+        "name": {
+          "name": "新防区名称",
+          "description": "可选：新的防区名称（name 与 devices 至少提供其一）。"
+        },
+        "devices": {
+          "name": "新防区设备列表",
+          "description": "可选：替换该防区的成员设备数组（未提供或留空时保持原列表不变）。"
+        }
+      }
+    },
+    "delete_security_sub_area": {
+      "name": "删除安防子防区",
+      "description": "通过本地 Web DfDeleteSubArea 删除指定的安防子防区。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "area_id": {
+          "name": "子防区 ID",
+          "description": "要删除的子防区标识符。"
+        }
+      }
+    },
+    "set_device_attrs": {
+      "name": "设置设备 P 扩展属性",
+      "description": "通过本地 Web EpSetAttrs 设置或删除（值填 'NULL'）设备的 P 扩展属性。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "设备所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "设备 ID",
+          "description": "目标设备的 'me' 标识符。"
+        },
+        "attrs": {
+          "name": "P 属性集合",
+          "description": "待设置的 P 属性非空对象（dict 或 JSON 对象字符串）；删除属性请将值设为 'NULL'。"
+        }
+      }
+    },
+    "query_keypad_users": {
+      "name": "查询云防键盘用户",
+      "description": "通过本地 Web DfKeypadQueryUsers 分页查询 DEFED 键盘用户列表（返回值含敏感密钥，仅通过服务响应返回）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "page": {
+          "name": "页码",
+          "description": "可选：分页索引（从 1 开始，网关缺省 1）。"
+        },
+        "page_size": {
+          "name": "每页条数",
+          "description": "可选：每页最大条数（1-200，网关缺省 50）。"
+        },
+        "column_mode": {
+          "name": "数据模式",
+          "description": "可选：0=行模式（默认），1=列模式。"
+        },
+        "where_cond": {
+          "name": "过滤条件",
+          "description": "可选：whereCond 过滤对象（支持精确、范围与模糊匹配）。"
+        },
+        "sort_column": {
+          "name": "排序列",
+          "description": "可选：排序字段名（如 id、st、ty、tk、kp、ts_cr）。"
+        },
+        "sort_descending": {
+          "name": "是否降序",
+          "description": "可选：0=升序（默认），1=降序。"
+        }
+      }
+    },
+    "operate_keypad_user": {
+      "name": "操作云防键盘用户",
+      "description": "通过本地 Web DfKeypadOperUser 新增（Add）、修改（Modify）或删除（Delete）DEFED 键盘用户。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "act": {
+          "name": "操作类型",
+          "description": "支持 Add（添加用户）、Modify（修改用户）或 Delete（删除用户）。"
+        },
+        "actargs": {
+          "name": "操作参数",
+          "description": "JSON 对象或字典：Add/Modify 含 id/st/ty/tk/kp/pl/mn；Delete 含 ids 和/或 tks 数组。"
+        }
+      }
+    },
+    "rf4ce_shutter_command": {
+      "name": "控制 RF4CE 卷帘门",
+      "description": "通过本地 Web RF4CECtl（ShutterCmd）向 RF4CE 卷帘门发送开、关、停或常用位控制指令。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "卷帘门设备 ID",
+          "description": "RF4CE 卷帘门设备的 'me' 标识符。"
+        },
+        "command": {
+          "name": "卷帘门指令",
+          "description": "仅允许面向用户的开、关、停与常用位动作（open/close/stop/setFavorite1/setFavorite2/favorite1/favorite2）。"
+        }
+      }
+    },
+    "rf4ce_cancel_command": {
+      "name": "取消 RF4CE 命令",
+      "description": "通过本地 Web RF4CECtl（CancelCommand）取消智慧中心正在执行的 RF4CE 对码或移除操作。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "目标智慧中心的 'agt' 标识符。"
+        }
+      }
+    },
+    "get_door_lock_users": {
+      "name": "获取本地门锁用户列表",
+      "description": "通过本地 Web GetDoorLockUsers 查询门锁已配置的指纹、密码、NFC 与临时密码用户列表。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "门锁所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "门锁设备 ID",
+          "description": "门锁设备的 'me' 标识符。"
+        }
+      }
+    },
+    "unlock_door": {
+      "name": "远程打开本地门锁",
+      "description": "通过本地 Web UnlockDoor 远程开启门锁模块（不适用于可视视频门锁）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "门锁所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "门锁设备 ID",
+          "description": "门锁设备的 'me' 标识符。"
+        },
+        "tag": {
+          "name": "操作标签",
+          "description": "可选操作标签（例如填 'm' 或留空）。"
+        }
+      }
+    },
+    "set_door_lock_temp_password": {
+      "name": "设置门锁临时密码用户",
+      "description": "通过本地 Web SetDoorLockTempPwUser 创建、全量修改或删除本地门锁临时密码用户。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "门锁所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "门锁设备 ID",
+          "description": "门锁设备的 'me' 标识符。"
+        },
+        "args": {
+          "name": "临时密码配置参数",
+          "description": "含 oper（create/modify/delete）及对应属性（sn、name、6-12 位数字 pw、en、cnt、sts/ets、sprd/eprd）的字典或 JSON 字符串。"
+        }
+      }
+    },
+    "control_door_lock_v3": {
+      "name": "控制 V3 本地门锁",
+      "description": "通过本地 Web CtlDoorLockV3 查询 V3 门锁用户统计、列表或增删密码用户。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "门锁所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "门锁设备 ID",
+          "description": "V3 门锁设备的 'me' 标识符。"
+        },
+        "act": {
+          "name": "操作指令",
+          "description": "支持 Info、GetUsers、AddUser、DelUser。"
+        },
+        "actargs": {
+          "name": "指令参数",
+          "description": "可选参数对象（GetUsers 需 fromAID/可选 maxcnt；AddUser 需 userid 与 6-24 位数字 userpwd；DelUser 需 userid）。"
+        }
+      }
+    },
+    "control_door_lock_swifte": {
+      "name": "控制 SWIFTE 本地门锁",
+      "description": "通过本地 Web CtlDoorLockSwifte 对 SL_LK_SWIFTE 门锁执行用户态查询、用户管理、模式设定或开关锁操作（不含固件升级）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "配置项",
+          "description": "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+        },
+        "agt": {
+          "name": "中枢 ID",
+          "description": "门锁所属智慧中心的 'agt' 标识符。"
+        },
+        "me": {
+          "name": "门锁设备 ID",
+          "description": "SWIFTE 门锁设备的 'me' 标识符。"
+        },
+        "act": {
+          "name": "操作指令",
+          "description": "白名单允许的用户态指令：Sync、Info、GetUsers、AddUser、DelUser、GetUser、SetMode、GetMode、Oper、HwInfo。"
+        },
+        "actargs": {
+          "name": "指令参数",
+          "description": "可选参数对象（如 Oper 传 operType，AddUser 传 userid 与 userpwd/userpwdRaw 等）。"
         }
       }
     }
@@ -217,7 +1613,8 @@
     "connection_type": {
       "options": {
         "local_push": "本地连接",
-        "cloud_push": "云端连接"
+        "cloud_push": "云端连接",
+        "local_web": "本地 Web 连接"
       }
     },
     "auth_method": {
@@ -237,6 +1634,600 @@
         "apz": "其他亚太区服务器 (APAC)",
         "auto": "自动选择服务器 Global"
       }
+    },
+    "unlock_method": {
+      "options": {
+        "0": "无",
+        "1": "密码",
+        "2": "指纹",
+        "3": "NFC",
+        "4": "钥匙",
+        "5": "远程",
+        "6": "12V信号",
+        "7": "应用",
+        "8": "蓝牙",
+        "9": "手动",
+        "15": "错误"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "pairing_button": {
+        "name": "配对按钮"
+      }
+    },
+    "climate": {
+      "thermostat": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "auto": "自动",
+              "manual": "手动",
+              "timer": "定时",
+              "eco": "节能",
+              "heating": "制热",
+              "floor_heating": "地暖"
+            }
+          }
+        }
+      }
+    },
+    "number": {
+      "indicator_brightness_on": {
+        "name": "开灯时指示灯亮度"
+      },
+      "indicator_brightness_off": {
+        "name": "关灯时指示灯亮度"
+      },
+      "default_brightness": {
+        "name": "物理按键开灯默认亮度"
+      },
+      "min_brightness": {
+        "name": "调光最小亮度"
+      },
+      "max_brightness": {
+        "name": "调光最大亮度"
+      },
+      "motion_lock_time": {
+        "name": "动态锁定时间"
+      },
+      "motion_sensitivity": {
+        "name": "动态灵敏度（越小越灵敏）"
+      },
+      "siren_duration": {
+        "name": "鸣笛时长"
+      },
+      "siren_volume": {
+        "name": "鸣笛音量"
+      },
+      "noise_threshold": {
+        "name": "噪音告警门限"
+      },
+      "noise_over_count": {
+        "name": "告警所需超限次数"
+      },
+      "noise_sample_count": {
+        "name": "越限率采样次数"
+      },
+      "noise_alarm_duration": {
+        "name": "告警持续时间"
+      },
+      "alarm_duration_value": {
+        "name": "播放时长或次数"
+      },
+      "alarm_playback_volume": {
+        "name": "本次播放音量（0 为采用报警音量）"
+      },
+      "alarm_tone_number": {
+        "name": "音频序号"
+      },
+      "alarm_volume": {
+        "name": "报警音量"
+      },
+      "controller_auto_off_delay": {
+        "name": "延迟关闭秒数"
+      },
+      "voc_setpoint": {
+        "name": "VOC 设定值"
+      },
+      "temperature_limit": {
+        "name": "限温值"
+      },
+      "outer_probe_diff": {
+        "name": "外置探头差"
+      },
+      "inner_probe_diff": {
+        "name": "内置探头差"
+      },
+      "outer_probe_hysteresis": {
+        "name": "外置探头回差"
+      },
+      "temperature_correction": {
+        "name": "温度修正"
+      },
+      "hysteresis": {
+        "name": "回差"
+      }
+    },
+    "select": {
+      "panel_key1_function": {
+        "name": "按键 1 功能",
+        "state": {
+          "auto_off_5s": "5 秒后自动关",
+          "relay_l1": "继电器 L1",
+          "relay_l2": "继电器 L2",
+          "relay_l3": "继电器 L3",
+          "auto_off_20s": "20 秒后自动关",
+          "auto_off_35s": "35 秒后自动关",
+          "auto_off_50s": "50 秒后自动关",
+          "auto_off_65s": "65 秒后自动关",
+          "auto_off_80s": "80 秒后自动关",
+          "auto_off_95s": "95 秒后自动关",
+          "auto_off_110s": "110 秒后自动关",
+          "auto_off_125s": "125 秒后自动关",
+          "auto_off_140s": "140 秒后自动关",
+          "auto_off_155s": "155 秒后自动关",
+          "auto_off_170s": "170 秒后自动关",
+          "no_auto_off": "通用开关（不自动关）"
+        }
+      },
+      "panel_key2_function": {
+        "name": "按键 2 功能",
+        "state": {
+          "auto_off_5s": "5 秒后自动关",
+          "relay_l1": "继电器 L1",
+          "relay_l2": "继电器 L2",
+          "relay_l3": "继电器 L3",
+          "auto_off_20s": "20 秒后自动关",
+          "auto_off_35s": "35 秒后自动关",
+          "auto_off_50s": "50 秒后自动关",
+          "auto_off_65s": "65 秒后自动关",
+          "auto_off_80s": "80 秒后自动关",
+          "auto_off_95s": "95 秒后自动关",
+          "auto_off_110s": "110 秒后自动关",
+          "auto_off_125s": "125 秒后自动关",
+          "auto_off_140s": "140 秒后自动关",
+          "auto_off_155s": "155 秒后自动关",
+          "auto_off_170s": "170 秒后自动关",
+          "no_auto_off": "通用开关（不自动关）"
+        }
+      },
+      "panel_key3_function": {
+        "name": "按键 3 功能",
+        "state": {
+          "auto_off_5s": "5 秒后自动关",
+          "relay_l1": "继电器 L1",
+          "relay_l2": "继电器 L2",
+          "relay_l3": "继电器 L3",
+          "auto_off_20s": "20 秒后自动关",
+          "auto_off_35s": "35 秒后自动关",
+          "auto_off_50s": "50 秒后自动关",
+          "auto_off_65s": "65 秒后自动关",
+          "auto_off_80s": "80 秒后自动关",
+          "auto_off_95s": "95 秒后自动关",
+          "auto_off_110s": "110 秒后自动关",
+          "auto_off_125s": "125 秒后自动关",
+          "auto_off_140s": "140 秒后自动关",
+          "auto_off_155s": "155 秒后自动关",
+          "auto_off_170s": "170 秒后自动关",
+          "no_auto_off": "通用开关（不自动关）"
+        }
+      },
+      "panel_key4_function": {
+        "name": "按键 4 功能",
+        "state": {
+          "auto_off_5s": "5 秒后自动关",
+          "relay_l1": "继电器 L1",
+          "relay_l2": "继电器 L2",
+          "relay_l3": "继电器 L3",
+          "auto_off_20s": "20 秒后自动关",
+          "auto_off_35s": "35 秒后自动关",
+          "auto_off_50s": "50 秒后自动关",
+          "auto_off_65s": "65 秒后自动关",
+          "auto_off_80s": "80 秒后自动关",
+          "auto_off_95s": "95 秒后自动关",
+          "auto_off_110s": "110 秒后自动关",
+          "auto_off_125s": "125 秒后自动关",
+          "auto_off_140s": "140 秒后自动关",
+          "auto_off_155s": "155 秒后自动关",
+          "auto_off_170s": "170 秒后自动关",
+          "no_auto_off": "通用开关（不自动关）"
+        }
+      },
+      "panel_key5_function": {
+        "name": "按键 5 功能",
+        "state": {
+          "auto_off_5s": "5 秒后自动关",
+          "relay_l1": "继电器 L1",
+          "relay_l2": "继电器 L2",
+          "relay_l3": "继电器 L3",
+          "auto_off_20s": "20 秒后自动关",
+          "auto_off_35s": "35 秒后自动关",
+          "auto_off_50s": "50 秒后自动关",
+          "auto_off_65s": "65 秒后自动关",
+          "auto_off_80s": "80 秒后自动关",
+          "auto_off_95s": "95 秒后自动关",
+          "auto_off_110s": "110 秒后自动关",
+          "auto_off_125s": "125 秒后自动关",
+          "auto_off_140s": "140 秒后自动关",
+          "auto_off_155s": "155 秒后自动关",
+          "auto_off_170s": "170 秒后自动关",
+          "no_auto_off": "通用开关（不自动关）"
+        }
+      },
+      "panel_key6_function": {
+        "name": "按键 6 功能",
+        "state": {
+          "auto_off_5s": "5 秒后自动关",
+          "relay_l1": "继电器 L1",
+          "relay_l2": "继电器 L2",
+          "relay_l3": "继电器 L3",
+          "auto_off_20s": "20 秒后自动关",
+          "auto_off_35s": "35 秒后自动关",
+          "auto_off_50s": "50 秒后自动关",
+          "auto_off_65s": "65 秒后自动关",
+          "auto_off_80s": "80 秒后自动关",
+          "auto_off_95s": "95 秒后自动关",
+          "auto_off_110s": "110 秒后自动关",
+          "auto_off_125s": "125 秒后自动关",
+          "auto_off_140s": "140 秒后自动关",
+          "auto_off_155s": "155 秒后自动关",
+          "auto_off_170s": "170 秒后自动关",
+          "no_auto_off": "通用开关（不自动关）"
+        }
+      },
+      "dimming_type": {
+        "name": "调光类型",
+        "state": {
+          "auto": "自动",
+          "hz_50": "50Hz",
+          "hz_60": "60Hz",
+          "binary": "禁用调光（仅开关）"
+        }
+      },
+      "dimming_speed": {
+        "name": "调光速度",
+        "state": {
+          "x8": "8 倍",
+          "x4": "4 倍",
+          "x2": "2 倍",
+          "x1": "1 倍"
+        }
+      },
+      "dimming_sensitivity": {
+        "name": "调光灵敏度",
+        "state": {
+          "high": "高",
+          "middle_high": "中高",
+          "middle_low": "中低",
+          "low": "低"
+        }
+      },
+      "keep_default_brightness": {
+        "name": "保持物理按键默认亮度",
+        "state": {
+          "disabled": "关闭",
+          "enabled": "启用"
+        }
+      },
+      "motion_turns_on": {
+        "name": "检测到动态时开灯",
+        "state": {
+          "disabled": "关闭",
+          "enabled": "启用"
+        }
+      },
+      "motion_end_turns_off": {
+        "name": "动态消失时关灯",
+        "state": {
+          "disabled": "关闭",
+          "enabled": "启用"
+        }
+      },
+      "motion_keeps_brightness": {
+        "name": "联动开灯时保持原亮度",
+        "state": {
+          "disabled": "关闭",
+          "enabled": "启用"
+        }
+      },
+      "nightlight_level": {
+        "name": "夜灯亮度",
+        "state": {
+          "off": "关闭",
+          "level_1": "1 档",
+          "level_2": "2 档",
+          "level_3": "3 档",
+          "level_4": "4 档"
+        }
+      },
+      "siren_tone": {
+        "name": "鸣笛音频",
+        "state": {
+          "none": "无",
+          "info": "信息",
+          "alarm": "告警"
+        }
+      },
+      "noise_tone_mode": {
+        "name": "报警音频模式",
+        "state": {
+          "none": "无声音",
+          "indicator": "指示音",
+          "alarm": "告警音",
+          "test": "测试音",
+          "custom": "自定义"
+        }
+      },
+      "alarm_duration_mode": {
+        "name": "播放限制方式",
+        "state": {
+          "time": "按时间（秒）",
+          "count": "按循环次数"
+        }
+      },
+      "purifier_mode": {
+        "name": "运行模式",
+        "state": {
+          "auto": "自动",
+          "fan_1": "风量 1",
+          "fan_2": "风量 2",
+          "fan_3": "风量 3",
+          "fan_max": "风量最大",
+          "sleep": "睡眠"
+        }
+      },
+      "controller_work_mode": {
+        "name": "工作模式",
+        "state": {
+          "free": "自由模式",
+          "two_wire_curtain": "二线窗帘",
+          "three_wire_curtain": "三线窗帘",
+          "dc_motor": "直流电机",
+          "three_switch": "三路开关",
+          "three_switch_momentary": "三路开关（自复位）"
+        }
+      },
+      "controller_switch_action": {
+        "name": "点动或保持",
+        "state": {
+          "latching": "保持",
+          "momentary": "点动"
+        }
+      },
+      "exhaust_fan_speed": {
+        "name": "排风机",
+        "state": {
+          "off": "停止",
+          "low": "低档",
+          "medium": "中档",
+          "high": "高档"
+        }
+      },
+      "mode_function": {
+        "name": "功能",
+        "state": {
+          "heat_exchange": "热交换",
+          "anti_frost": "防霜冻"
+        }
+      },
+      "control_mode": {
+        "name": "控温模式",
+        "state": {
+          "in": "in",
+          "out": "out",
+          "all": "all"
+        }
+      },
+      "thermostat_config": {
+        "name": "设备类型",
+        "state": {
+          "fresh_air": "新风",
+          "fan_coil_single_valve": "风机盘管（单阀）",
+          "floor_heating": "地暖",
+          "fan_coil_floor_heating": "风机盘管+水地暖",
+          "fan_coil_dual_valve": "风机盘管（双阀）",
+          "floor_heating_fresh_air": "水地暖+新风",
+          "cool_heat_fan_independent": "冷/热/风独立"
+        }
+      }
+    },
+    "sensor": {
+      "knob_enable": {
+        "name": "旋钮使能",
+        "state": {
+          "disabled": "关闭",
+          "enabled": "启用"
+        }
+      },
+      "fan_speed": {
+        "name": "当前风速",
+        "state": {
+          "off": "停止",
+          "low": "低档",
+          "medium": "中档",
+          "high": "高档",
+          "auto": "自动"
+        }
+      },
+      "battery_voltage": {
+        "name": "电池电压（外接 12V 时无效）"
+      },
+      "panel_type": {
+        "name": "设备种类",
+        "state": {
+          "switch_panel": "开关面板",
+          "poe_panel": "POE 面板",
+          "thermostat_panel": "温控面板"
+        }
+      },
+      "rs485_value": {
+        "name": "值"
+      },
+      "rs485_energy": {
+        "name": "用电量"
+      },
+      "rs485_energy_indexed": {
+        "name": "用电量 {index}"
+      },
+      "rs485_power": {
+        "name": "功率"
+      },
+      "rs485_power_indexed": {
+        "name": "功率 {index}"
+      },
+      "rs485_power_factor": {
+        "name": "功率因数"
+      },
+      "rs485_power_factor_indexed": {
+        "name": "功率因数 {index}"
+      },
+      "rs485_frequency": {
+        "name": "交流电频率"
+      },
+      "rs485_frequency_indexed": {
+        "name": "交流电频率 {index}"
+      },
+      "rs485_current": {
+        "name": "电流"
+      },
+      "rs485_current_indexed": {
+        "name": "电流 {index}"
+      },
+      "rs485_voltage": {
+        "name": "电压"
+      },
+      "rs485_voltage_indexed": {
+        "name": "电压 {index}"
+      },
+      "rs485_temperature": {
+        "name": "温度"
+      },
+      "rs485_humidity": {
+        "name": "湿度"
+      },
+      "rs485_pm25": {
+        "name": "PM2.5"
+      },
+      "rs485_pm10": {
+        "name": "PM10"
+      },
+      "rs485_co": {
+        "name": "一氧化碳"
+      },
+      "rs485_co2": {
+        "name": "二氧化碳"
+      },
+      "rs485_ch2o": {
+        "name": "甲醛"
+      },
+      "rs485_o2": {
+        "name": "氧气"
+      },
+      "rs485_nh3": {
+        "name": "氨气"
+      },
+      "rs485_h2s": {
+        "name": "硫化氢"
+      },
+      "rs485_tvoc": {
+        "name": "TVOC"
+      },
+      "rs485_noise": {
+        "name": "噪音"
+      },
+      "rs485_smoke": {
+        "name": "烟雾"
+      }
+    },
+    "switch": {
+      "controller_auto_off_1": {
+        "name": "第 1 路延迟关闭"
+      },
+      "controller_auto_off_2": {
+        "name": "第 2 路延迟关闭"
+      },
+      "controller_auto_off_3": {
+        "name": "第 3 路延迟关闭"
+      },
+      "anti_freeze": {
+        "name": "防冻"
+      },
+      "power_restore": {
+        "name": "停电后来电状态"
+      },
+      "backlight": {
+        "name": "背光"
+      },
+      "fan_fn": {
+        "name": "风机 Fn"
+      },
+      "child_lock": {
+        "name": "儿童锁"
+      }
+    }
+  },
+  "exceptions": {
+    "setting_locked_by_device": {
+      "message": "设备只允许用拨码开关修改 {entity_id}，设置没有下发。"
+    },
+    "ac_state_unknown": {
+      "message": "不知道空调遥控器 {name} 当前的模式、温度等状态，命令没有下发。请改用 lifesmart.send_ackeys 服务并给出完整状态；按键型空调用 lifesmart.send_ir_keys 服务。"
+    },
+    "capability_unsupported": {
+      "message": "当前连接方式不支持功能 {capability}。"
+    },
+    "unknown_connection_type": {
+      "message": "无法识别的连接类型 {type}，请删除该条目后重新添加。"
+    },
+    "command_not_supported": {
+      "message": "实体 {entity_id} 不支持命令 {command}。"
+    },
+    "io_state_unknown": {
+      "message": "{entity_id} 的 IO {io} 当前状态未知，设置没有下发。请等设备上报状态后再试。"
+    },
+    "api_error": {
+      "message": "LifeSmart 接口错误：{error}"
+    },
+    "communication_error": {
+      "message": "与 LifeSmart 通信失败：{error}"
+    },
+    "command_failed": {
+      "message": "LifeSmart 命令执行失败，返回码 {code}。"
+    },
+    "auth_failed": {
+      "message": "LifeSmart 凭据无效或已过期，请重新认证。"
+    },
+    "cannot_connect": {
+      "message": "暂时无法连接 LifeSmart 云端：{error}"
+    },
+    "auth_error": {
+      "message": "LifeSmart 凭据无效或已过期，已发起重新认证：{error}"
+    },
+    "non_volatile_unsupported": {
+      "message": "该配置需要掉电保存（nonVolatile），本地 TCP 连接不支持此参数。"
+    },
+    "scene_not_found": {
+      "message": "该中枢下没有名为“{name}”的场景。"
+    },
+    "scene_name_ambiguous": {
+      "message": "该中枢下有多个名为“{name}”的场景（ID：{ids}），请改用场景 ID。"
+    },
+    "local_cannot_connect": {
+      "message": "无法从地址为 {host} 的 LifeSmart 网关加载设备：{error}"
+    },
+    "local_no_devices": {
+      "message": "地址为 {host} 的 LifeSmart 网关没有返回属于它自己的设备。"
+    },
+    "local_login_rejected": {
+      "message": "地址为 {host} 的 LifeSmart 网关拒绝登录：{error}"
+    },
+    "command_rejected": {
+      "message": "LifeSmart 网关拒绝了命令：{error}"
+    },
+    "foreign_hub_device": {
+      "message": "该设备不属于当前连接的 LifeSmart 网关（指定的网关：{agt}）。请把它所属的网关单独添加为本地连接，再从那里控制。"
     }
   }
 }

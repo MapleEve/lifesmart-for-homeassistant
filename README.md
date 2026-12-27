@@ -1,5 +1,15 @@
 <sub>🌐 <b>English</b> · <a href="docs/README.zh-CN.md">简体中文</a> · <a href="docs/README.ja.md">日本語</a> · <a href="docs/README.ko.md">한국어</a> · <a href="docs/README.ru.md">Русский</a></sub>
 
+> [!WARNING]
+> **`v2026.12.25-rc.1` is a Gen2 pre-release with Breaking Changes.**
+>
+> 1. **Back up first.** Make a full Home Assistant backup before you upgrade.
+> 2. **Check your versions.** You need Home Assistant `2026.8.0+` and Python `3.14+`. Home Assistant OS and Container already include Python.
+> 3. **Turn on Beta in HACS.** Turn on this repository's pre-release switch entity (disabled by default), or choose the version under **Redownload → Need a different version?**
+> 4. **Update your automations.** 59 of the 60 actions now require `config_entry_id`, and some entities have changed.
+>
+> See the [release notes](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2026.12.25-rc.1) for the full list. If you need a stable version, stay on `v2026.05.4`.
+
 <div align="center">
 
 # LifeSmart IoT Integration for Home Assistant
@@ -20,9 +30,10 @@
 
 <br>
 
-Connect LifeSmart smart home devices to Home Assistant with Cloud and Local modes,<br>
-automatic device discovery, and advanced automation services.<br>
-Supports 704+ comprehensive tests across Home Assistant 2023.6.3+.
+Connect LifeSmart smart home devices to Home Assistant over the cloud or your local network.<br>
+3 connection types, 15 platforms, 60 actions and 126 device models.<br>
+14,612 automated tests pass on Home Assistant 2026.8.0 and 2026.10.4.
+
 
 <br>
 
@@ -36,7 +47,7 @@ Supports 704+ comprehensive tests across Home Assistant 2023.6.3+.
 
 <img src="./docs/assets/en/overview.gif" alt="LifeSmart Integration Overview" width="100%" />
 
-LifeSmart for Home Assistant integrates LifeSmart smart home devices with Home Assistant. It supports both Cloud and Local modes, automatic device discovery, and advanced automation via Home Assistant services. The integration supports a wide range of LifeSmart devices, including switches, sensors, locks, controllers, SPOT devices, and cameras. Installation and updates are available via HACS.
+LifeSmart for Home Assistant connects LifeSmart hubs and their devices to Home Assistant. Devices are found automatically, and state changes are pushed from the hub or the cloud. It covers switches, outlets, lights, curtains, sensors, climate, door locks, security devices and SPOT remotes, and Home Assistant actions give you access to more LifeSmart functions. You can install and update it with HACS.
 
 ---
 
@@ -44,24 +55,34 @@ LifeSmart for Home Assistant integrates LifeSmart smart home devices with Home A
 
 <img src="./docs/assets/en/features.gif" alt="Features" width="100%" />
 
-- **Dual Connection Modes**: Cloud and Local modes (choose between LifeSmart API or local Hub)
-- **Comprehensive Device Support**: Switches, sensors, locks, controllers, sockets, curtain motors, lights, SPOT, cameras
-- **Advanced Services**: Send IR keys (including A/C), trigger LifeSmart scenes, momentary switch press
-- **Multi-region Support**: China, North America, Europe, Japan, Asia Pacific, Global Auto
-- **Bilingual Interface**: English/Chinese UI support
-- **Robust Testing**: 704+ comprehensive tests ensuring reliability
-- **Version Compatibility**: Home Assistant 2023.6.3+ with automated compatibility layers
+- **Cloud and local**: 3 connection types, listed below
+- **15 platforms**: `alarm_control_panel`, `binary_sensor`, `button`, `climate`, `cover`, `event`, `light`, `lock`, `number`, `remote`, `scene`, `select`, `sensor`, `siren`, `switch`. Cameras and water heaters are not supported
+- **60 actions**: scenes, IR and A/C remotes, ZigBee, LifeSmart automations, security and door locks
+- **126 device models**: plus ZigBee models, which are recognized dynamically
+- **Automatic recovery**: reconnects by itself, then does a full sync
+- **Masked credentials**: passwords and tokens are hidden in logs and diagnostics
+- **Set up in the UI**: no YAML needed. The interface is in English and Simplified Chinese
+- **Server regions**: China, North America, Europe, Japan, Asia Pacific, or automatic
 
-### Recent Major Improvements (May 2026)
+### Connection Types
 
-For detailed release notes, see [CHANGELOG.md](./CHANGELOG.md).
+| Type | How it connects | What you need |
+|------|-----------------|---------------|
+| **Cloud** | LifeSmart OpenAPI, with WebSocket push | App Key, App Token, User ID, and a user token or your app password |
+| **Local** | TCP `8888` on the hub | Hub IP address and local login |
+| **Local Web** | HTTP `8008` on the hub, with push over TCP `8083` | A gateway version from 2025 or later with WebAPI turned on, and its local login |
 
-- **☁️ Cloud Authentication**: Improved password-login handling using region returned by LifeSmart auth flow
-- **🏠 Local Protocol Robustness**: Hardened local protocol decoding for nested packets
-- **💡 Device Feedback Fixes**: RGBW lights, SPOT state mapping, DOOYA curtain direction/position updates
-- **🔧 Compatibility Layer**: Full support for Home Assistant 2023.6.3 to 2026.05+
-- **🧪 Enhanced Testing**: Completely rewritten compatibility tests with 14 dedicated test cases
-- **🏗️ Code Architecture**: Unified client interfaces, split local/OAPI clients ([#66](https://github.com/MapleEve/lifesmart-HACS-for-hass/pull/66))
+Local Web also adds security panels, keypads, RF4CE roller doors and door lock management.
+
+### What's New in Gen2
+
+- **Rebuilt device support**, based on the official device specification v2.32
+- **Local Web API** as a third connection type
+- **8 new platforms**: `alarm_control_panel`, `button`, `event`, `lock`, `number`, `scene`, `select`, `siren`
+- **Clear errors**: a failed action raises an error, and a failed sign-in shows the reason given by the server
+- **Steadier updates**: connections recover on their own, and hubs no longer affect each other
+
+For details, see [CHANGELOG.md](./CHANGELOG.md).
 
 ---
 
@@ -71,12 +92,22 @@ For detailed release notes, see [CHANGELOG.md](./CHANGELOG.md).
 
 ### Install via HACS
 
-1. In Home Assistant, go to **HACS > Integrations** > Search for "LifeSmart for Home Assistant".
-2. Click **Install**.
-3. After installation, click **Add Integration** and search for "LifeSmart".
+1. Open **HACS** in Home Assistant, search for "LifeSmart" and open the repository.
+2. Click **Download**. To get this pre-release, choose `v2026.12.25-rc.1` under **Need a different version?**
+3. Restart Home Assistant.
+4. Go to **Settings → Devices & services → Add integration** and search for "LifeSmart".
 
 [![Add via HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
 [![Add Integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart)
+
+### Upgrade from v2026.05.x
+
+1. Make a full Home Assistant backup and keep a copy on another device.
+2. In HACS, open the ⋮ menu for LifeSmart, choose **Redownload**, then pick `v2026.12.25-rc.1` under **Need a different version?**
+3. Restart Home Assistant, then check **Settings → System → Repairs** and the log.
+4. Add `config_entry_id` to your automations and scripts, and replace the entities listed in the [release notes](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2026.12.25-rc.1).
+
+If you installed a zip build (`v2026.05.0`–`v2026.05.2`), delete the `/config/custom_components/lifesmart` folder before step 2. Your integration settings are kept. To go back, restore the backup from step 1.
 
 ---
 
@@ -86,21 +117,29 @@ For detailed release notes, see [CHANGELOG.md](./CHANGELOG.md).
 
 ### Prerequisites
 
-- **Cloud mode**: Register on the [LifeSmart Open Platform](http://www.ilifesmart.com/open/login) to obtain your App Key and App Token. Log in to the LifeSmart mobile app to get your User ID.
-- **Local mode**: Obtain your Hub's local IP, port (default 8888), username (default admin), and password (default admin).
+- **Cloud**: Register an app on the [LifeSmart Open Platform](http://www.ilifesmart.com/open/login) to get your App Key and App Token. Find your User ID in the LifeSmart mobile app.
+- **Local**: You need the hub's IP address, port (default `8888`), username and password (both `admin` by default).
+- **Local Web**: You need a gateway version from 2025 or later. The API is off by default, so first scan the "enable WebAPI" QR code with the official app. You also need the gateway's IP address, port (default `8008`) and local login.
 
 ### Setup Steps
 
-#### Cloud Mode
+#### Cloud
 
-1. Select **Cloud** as the connection method.
-2. Enter your App Key, App Token, User ID, select your region, and choose authentication (token or password).
-3. If using password authentication, enter your LifeSmart app password to allow Home Assistant to refresh your token automatically.
+1. Select **Cloud connection**.
+2. Enter your App Key, App Token and User ID, then select your server region and authentication method.
+3. Enter your user token or app account password. The integration renews the token automatically.
 
-#### Local Mode
+#### Local
 
-1. Select **Local** as the connection method.
-2. Enter your Hub's IP address, port (default 8888), username (default admin), and password (default admin).
+1. Select **Local connection**.
+2. Enter the hub's IP address, port, username and password.
+
+#### Local Web
+
+1. Select **Local Web connection**.
+2. Pick a gateway found on your network or enter its IP address, then enter the port, username and password.
+
+To change your login later, choose **Reconfigure** in the integration's ⋮ menu. To exclude devices or add remotes, click **Configure** (⚙️).
 
 ---
 
@@ -108,25 +147,49 @@ For detailed release notes, see [CHANGELOG.md](./CHANGELOG.md).
 
 <img src="./docs/assets/en/usage.gif" alt="Home Assistant Services" width="100%" />
 
-### Home Assistant Services
+### Home Assistant Actions
 
-- **Send IR Keys**: Send IR commands to remote devices (e.g., TVs, A/Cs).
-- **Send A/C Keys**: Send IR commands with power, mode, temperature, wind, and swing options to air conditioners.
-- **Trigger Scene**: Activate a LifeSmart scene by specifying the hub and scene ID.
-- **Press Switch**: Perform a momentary press on a switch entity for a specified duration.
+Actions were called services in older Home Assistant versions.
 
-Example service call (YAML):
+| Group | Count | Examples |
+|-------|-------|----------|
+| Devices and scenes | 17 | `trigger_scene`, `batch_set`, `get_device_attrs`, `add_device`, `ep_cmd` |
+| IR remotes | 14 | `send_ir_keys`, `send_ackeys`, `send_ir_codes`, `learn_ir_code` |
+| ZigBee | 4 | `zigbee_set_command`, `zigbee_door_lock_command`, `zigbee_refresh_node_info` |
+| LifeSmart automations and favorites | 11 | `get_all_ais`, `create_ai`, `control_ai`, `get_all_favorites` |
+| Security and door locks | 13 | `get_security_area`, `query_keypad_users`, `rf4ce_shutter_command`, `unlock_door` |
+| Switches | 1 | `press_switch` |
+
+- **59 actions require `config_entry_id`.** It selects which LifeSmart connection to use. To find it, open **Developer tools → Actions**, pick an action and your LifeSmart entry, then switch to YAML mode.
+- **`press_switch` is the only exception.** It targets a switch entity instead.
+- **Available actions depend on the connection type.** 5 work on all three (`trigger_scene`, `send_ir_keys`, `send_ackeys`, `send_ir_codes`, `press_switch`), 8 on cloud only, 15 on cloud and Local Web, and 32 on Local Web only. An action your connection does not support returns an error.
+- **A failed action stops the script.** Add `continue_on_error: true` to steps that may fail.
+
+Send an IR key:
 
 ```yaml
-service: lifesmart.send_ir_keys
+action: lifesmart.send_ir_keys
 data:
+  config_entry_id: "YOUR_CONFIG_ENTRY_ID" # required
   agt: "_xXXXXXXXXXXXXXXXXX"
   me: "sl_spot_xxxxxxxx"
   ai: "AI_IR_xxxx_xxxxxxxx"
   category: "tv"
   brand: "custom"
-  keys: ["power"]
+  keys: ["POWER"]
 ```
+
+Press a switch for one second:
+
+```yaml
+action: lifesmart.press_switch
+target:
+  entity_id: switch.your_switch
+data:
+  duration: 1000 # milliseconds, optional
+```
+
+Something not working? See the [troubleshooting guide](./troubleshooting.md).
 
 ---
 
@@ -134,21 +197,28 @@ data:
 
 <img src="./docs/assets/en/devices.gif" alt="Supported Devices" width="100%" />
 
-Supports a wide range of LifeSmart devices, including but not limited to:
+All 126 device models:
 
-| Category | Devices |
-|----------|---------|
-| **Switches** | SL_MC_ND1/2/3, SL_NATURE, SL_SW_IF1/2/3, SL_SW_ND1/2/3, SL_SW_NS1/2/3, and more |
-| **Locks** | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_P_BDLK, OD_JIUWANLI_LOCK1 |
-| **Controllers** | SL_P, SL_JEMA |
-| **Sockets/Plugs** | SL_OE_DE, SL_OE_3C, SL_OL_W, SL_OL_UK, SL_OL_UL, OD_WE_OT1 |
-| **Curtain Motors** | SL_SW_WIN, SL_CN_IF, SL_CN_FE, SL_DOOYA, SL_P_V2 |
-| **Lights** | SL_LI_RGBW, SL_CT_RGBW, SL_SC_RGB, SL_LI_WW, SL_SPOT, OD_WE_QUAN |
-| **Sensors** | SL_SC_G, SL_SC_THL, SL_SC_CM, SL_SC_BM, SL_SC_BE, SL_SC_CQ, ELIQ_EM |
-| **SPOT Devices** | MSL_IRCTL, OD_WE_IRCTL, SL_SPOT, SL_P_IR, SL_P_IR_V2 |
-| **Cameras** | LSCAM:LSICAMGOS1, LSCAM:LSICAMEZ2 |
+| Category | Models |
+|----------|--------|
+| **Switches and dimmers** | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S, V_HG_L, V_HG_XX |
+| **Buttons and scene panels** | SL_SC_BB, SL_SC_BB_V2, SL_P_B, SL_SW_NS6 |
+| **Outlets** | SL_OL, SL_OL_3C, SL_OL_DE, SL_OL_UK, SL_OL_UL, SL_OL_W, SL_OE_3C, SL_OE_DE, SL_OE_W, OD_WE_OT1 |
+| **Lights** | SL_LI_WW, SL_LI_RGBW, SL_CT_RGBW, SL_SC_RGB, OD_WE_QUAN, SL_LI_GD1, SL_LI_UG1, SL_LI_IR |
+| **Curtains and garage doors** | SL_SW_WIN, SL_CN_IF, SL_CN_FE, SL_DOOYA, SL_P_V2, SL_ETDOOR |
+| **Sensors** | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, LSSSMINIV1, ELIQ_EM, V_DLT645_P |
+| **Climate and air** | SL_NATURE, SL_FCU, V_AIR_P, SL_UACCB, SL_CP_AIR, SL_CP_DN, SL_DN, SL_CP_VL, V_T8600_P, SL_TR_ACIPM, V_FRESH_P, V_SZJSXR_P, OD_MFRESH_M8088 |
+| **Door locks** | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_LK_SWIFTE, SL_LK_TY, SL_LK_DJ, SL_P_BDLK, OD_JIUWANLI_LOCK1, V_DUNJIA_P |
+| **Security** | SL_DF_GG, SL_DF_MM, SL_DF_SR, SL_DF_BB, SL_DF_KP, SL_ALM |
+| **SPOT and IR** | MSL_IRCTL, OD_WE_IRCTL, SL_SPOT, SL_P_IR |
+| **Controllers** | SL_P, SL_JEMA, V_485_P |
+| **Voice** | SL_SC_CV (recognized, but creates no entities yet) |
 
-For the full list, see [const.py](https://github.com/MapleEve/lifesmart-for-homeassistant/blob/main/custom_components/lifesmart/const.py).
+- Codes with a version suffix use the base model unless they are listed separately. For example, `SL_LK_YL_V1` is listed as SL_LK_YL.
+- ZigBee models are recognized dynamically by the official naming rules, so they are not listed here.
+- Door locks appear as sensors and binary sensors, not as lock entities. Remote unlocking is an action on Local Web connections.
+
+For the full definitions, see the [device specifications](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart/core/config/specs).
 
 ---
 
@@ -158,25 +228,24 @@ For the full list, see [const.py](https://github.com/MapleEve/lifesmart-for-home
 
 ### Home Assistant Version Support
 
-| Environment | Python | Home Assistant | pytest | Test Status |
-|-------------|--------|----------------|--------|-------------|
-| Environment 1 | 3.11.13 | **2023.6.0** | 7.3.1 | ✅ 704/704 |
-| Environment 2 | 3.12.11 | **2024.2.0** | 7.4.4 | ✅ 704/704 |
-| Environment 3 | 3.13.5 | **2024.12.0** | 8.3.3 | ✅ 704/704 |
-| Current | 3.13.5 | **2026.05** | 8.4.1 | ✅ 704/704 |
+| Home Assistant | Python | Test result |
+|----------------|--------|-------------|
+| **2026.8.0** (minimum) | 3.14 | ✅ `14,612 passed / 0 failed` |
+| **2026.10.4** (latest when tested) | 3.14 | ✅ `14,612 passed / 0 failed` |
 
-### Compatibility Features
+Results come from [CI run 51983681766](https://github.com/MapleEve/lifesmart-for-homeassistant/actions/runs/51983681766) on commit `88fc48d`.
 
-- **Automatic Version Detection**: Adapts to different Home Assistant and aiohttp versions
-- **WebSocket Timeout Handling**: Supports both legacy float timeouts and modern ClientWSTimeout objects
-- **Climate Entity Features**: Backward compatibility for TURN_ON/TURN_OFF attributes
-- **Service Call Compatibility**: Handles both legacy and modern Home Assistant service call constructors
+### Tested on Real Hardware
+
+One hub and one `SL_LK_YL_V1` door lock have been verified on a production Home Assistant. Everything else is covered by automated tests only, so your feedback matters.
+
+Please [open an issue](https://github.com/MapleEve/lifesmart-for-homeassistant/issues) to tell us what works and what doesn't. Include your Home Assistant version, connection type, device model, diagnostics file and debug log. Before you share files, remove your App Key and User ID from the log. Both files also keep hub and device IDs.
 
 ### Code Quality Standards
 
-- **Black Code Formatting**: Consistent code style with 88 character line length
-- **Flake8 Linting**: Comprehensive code quality checks
-- **CI/CD Pipeline**: Automated testing across multiple Python and Home Assistant versions
+- **Black**: 88-character line length
+- **Flake8**: no issues in the integration code
+- **CI**: every pull request is tested on the minimum and the latest Home Assistant version
 
 ---
 
@@ -186,35 +255,30 @@ For the full list, see [const.py](https://github.com/MapleEve/lifesmart-for-home
 
 ### Development Setup
 
+Python 3.14 is required.
+
 ```bash
-git clone https://github.com/MapleEve/lifesmart-HACS-for-hass.git
-cd lifesmart-HACS-for-hass
+git clone https://github.com/MapleEve/lifesmart-for-homeassistant.git
+cd lifesmart-for-homeassistant
 
-# Traditional venv
-python -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-pip install black flake8 pytest
-
-# Or conda environments (recommended for multi-version testing)
-conda create -n ci-test-ha2023.6.0-py3.11 python=3.11
-conda create -n ci-test-ha2024.2.0-py3.12 python=3.12
-conda create -n ci-test-ha2024.12.0-py3.13 python=3.13
+python3.14 -m venv .venv
+source .venv/bin/activate
+pip install "pytest-homeassistant-custom-component==0.13.354" "habluetooth<10"
+pip install flake8 black
 ```
 
 ### Testing
 
 ```bash
-./.testing/test_ci_locally.sh        # interactive multi-environment test
-pytest custom_components/lifesmart/  # run tests
-black custom_components/lifesmart/   # format code
-flake8 custom_components/lifesmart/  # lint code
+PYTHONPATH=. pytest -v custom_components/lifesmart/tests/  # run tests
+flake8 custom_components/lifesmart                         # lint code
+black custom_components/lifesmart/                         # format code
 ```
 
 ### Contributing Guidelines
 
 - Follow Black formatting with 88 character line length
-- Add comprehensive tests for new features
+- Add tests for new features
 - Update documentation for user-facing changes
 - Use conventional commit messages
 - Reference relevant issues in pull requests
