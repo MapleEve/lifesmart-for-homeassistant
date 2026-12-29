@@ -730,7 +730,7 @@ class TestRealHubAutoDiscoveryAndIRClimate:
             )
         assert exc_info.value.translation_key == "command_not_supported"
 
-        # m6：dry 模式仅支持 wind=0，开机态与关机保留模式态均拒绝 high
+        # m6：dry 模式仅支持 wind=0，HA 服务层与实体锁内校验均拒绝 high
         with pytest.raises(ServiceValidationError) as fan_exc:
             await hass.services.async_call(
                 CLIMATE_DOMAIN,
@@ -738,7 +738,11 @@ class TestRealHubAutoDiscoveryAndIRClimate:
                 {ATTR_ENTITY_ID: ac_eid, ATTR_FAN_MODE: FAN_HIGH},
                 blocking=True,
             )
-        assert fan_exc.value.translation_key == "command_not_supported"
+        assert fan_exc.value.translation_key == "not_valid_fan_mode"
+        entity = hass.data["entity_components"][CLIMATE_DOMAIN].get_entity(ac_eid)
+        with pytest.raises(ServiceValidationError) as direct_fan_exc:
+            await entity.async_set_fan_mode(FAN_HIGH)
+        assert direct_fan_exc.value.translation_key == "command_not_supported"
         client.async_ir_control.assert_not_awaited()
 
         await hass.services.async_call(
@@ -755,7 +759,10 @@ class TestRealHubAutoDiscoveryAndIRClimate:
                 {ATTR_ENTITY_ID: ac_eid, ATTR_FAN_MODE: FAN_HIGH},
                 blocking=True,
             )
-        assert off_fan_exc.value.translation_key == "command_not_supported"
+        assert off_fan_exc.value.translation_key == "not_valid_fan_mode"
+        with pytest.raises(ServiceValidationError) as direct_off_fan_exc:
+            await entity.async_set_fan_mode(FAN_HIGH)
+        assert direct_off_fan_exc.value.translation_key == "command_not_supported"
         client.async_ir_control.assert_not_awaited()
 
     @pytest.mark.asyncio
