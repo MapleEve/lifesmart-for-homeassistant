@@ -31,7 +31,7 @@
 <br>
 
 LifeSmart 스마트홈 기기를 클라우드 또는 로컬 네트워크로 Home Assistant에 연결합니다.<br>
-연결 방식 3가지, 플랫폼 15개, 액션 60개, 기기 모델 126개를 지원합니다.<br>
+연결 방식 3가지, 플랫폼 15개, 액션 60개, 기기 모델 127개를 지원합니다.<br>
 14,612개의 자동화 테스트가 Home Assistant 2026.8.0과 2026.10.4에서 모두 통과했습니다.
 
 
@@ -58,7 +58,7 @@ LifeSmart for Home Assistant는 LifeSmart 허브와 기기를 Home Assistant에 
 - **클라우드와 로컬**: 3가지 연결 방식(아래 표 참조)
 - **플랫폼 15개**: `alarm_control_panel`, `binary_sensor`, `button`, `climate`, `cover`, `event`, `light`, `lock`, `number`, `remote`, `scene`, `select`, `sensor`, `siren`, `switch`. 카메라와 온수기는 지원하지 않습니다
 - **액션 60개**: 장면, 적외선 및 에어컨 리모컨, ZigBee, LifeSmart 자동화, 보안, 도어록
-- **기기 모델 126개**: 이 외에 ZigBee 모델은 동적으로 인식합니다
+- **기기 모델 127개**: 이 외에 ZigBee 모델은 동적으로 인식합니다
 - **자동 복구**: 연결이 끊기면 자동으로 다시 연결하고, 복구 후 전체 상태를 동기화합니다
 - **인증 정보 가림**: 로그와 진단 파일에서 비밀번호와 토큰이 가려집니다
 - **UI에서 설정**: YAML이 필요 없습니다. 설정 화면은 영어와 중국어 간체로 제공됩니다
@@ -199,7 +199,7 @@ data:
 
 <img src="./assets/ko/devices.gif" alt="지원 기기" width="100%" />
 
-지원하는 기기 모델 126개의 전체 목록입니다.
+지원하는 기기 모델 127개의 전체 목록입니다.
 
 | 카테고리 | 모델 |
 |---------|------|
@@ -211,7 +211,7 @@ data:
 | **센서** | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, LSSSMINIV1, ELIQ_EM, V_DLT645_P |
 | **냉난방 및 환기** | SL_NATURE, SL_FCU, V_AIR_P, SL_UACCB, SL_CP_AIR, SL_CP_DN, SL_DN, SL_CP_VL, V_T8600_P, SL_TR_ACIPM, V_FRESH_P, V_SZJSXR_P, OD_MFRESH_M8088 |
 | **도어록** | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_LK_SWIFTE, SL_LK_TY, SL_LK_DJ, SL_P_BDLK, OD_JIUWANLI_LOCK1, V_DUNJIA_P |
-| **보안** | SL_DF_GG, SL_DF_MM, SL_DF_SR, SL_DF_BB, SL_DF_KP, SL_ALM |
+| **보안** | SL_DF_GG, SL_DF_MM, SL_DF_SR, SL_DF_BB, SL_DF_KP, V_SI, SL_ALM |
 | **SPOT 및 적외선** | MSL_IRCTL, OD_WE_IRCTL, SL_SPOT, SL_P_IR |
 | **컨트롤러** | SL_P, SL_JEMA, V_485_P |
 | **음성** | SL_SC_CV(인식되지만 아직 엔티티를 만들지 않음) |

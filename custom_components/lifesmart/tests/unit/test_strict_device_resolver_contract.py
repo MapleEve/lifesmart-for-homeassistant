@@ -317,8 +317,9 @@ def test_production_platform_io_processor_type_migration_ledger_is_exact():
     # 可写设置 +35：p14-17 SL_SW_DM1 +13（根级与 V2 的指示灯亮度各 +1；V1 指示灯 +1、
     # P5/P6 两个整数换成数值 4、选项 7、旋钮传感器 1）、p24 SL_SW_NS6 +5、
     # p35 SL_P_IR +2（根级与 V2 的配对按钮）、p42 SL_P_RM +1、p44 SL_DF_SR +3、
-    # p46-47 SL_SC_CN +6、p70 SL_ALM +5
-    assert scanned == 861
+    # p46-47 SL_SC_CN +6、p70 SL_ALM +5；
+    # DEFED 本地 Web PDF p15：V_SI +11（10 个二元传感器 + 1 个电压传感器）
+    assert scanned == 872
     assert missing == EXPECTED_PLATFORM_IO_PROCESSOR_TYPE_MISSING
     assert pending_registry_types == PENDING_PROCESSOR_REGISTRY_TYPES
 

@@ -31,7 +31,7 @@
 <br>
 
 Подключайте устройства умного дома LifeSmart к Home Assistant через облако или локальную сеть.<br>
-3 способа подключения, 15 платформ, 60 действий и 126 моделей устройств.<br>
+3 способа подключения, 15 платформ, 60 действий и 127 моделей устройств.<br>
 14 612 автоматических тестов успешно проходят на Home Assistant 2026.8.0 и 2026.10.4.
 
 
@@ -58,7 +58,7 @@ LifeSmart для Home Assistant подключает хабы LifeSmart и их 
 - **Облако и локальная сеть**: 3 способа подключения (см. таблицу ниже)
 - **15 платформ**: `alarm_control_panel`, `binary_sensor`, `button`, `climate`, `cover`, `event`, `light`, `lock`, `number`, `remote`, `scene`, `select`, `sensor`, `siren`, `switch`. Камеры и водонагреватели не поддерживаются
 - **60 действий**: сцены, ИК-пульты и кондиционеры, ZigBee, автоматизации LifeSmart, охрана и дверные замки
-- **126 моделей устройств**: кроме них, динамически распознаются модели ZigBee
+- **127 моделей устройств**: кроме них, динамически распознаются модели ZigBee
 - **Автоматическое восстановление**: интеграция сама переподключается, а затем полностью синхронизирует состояния
 - **Скрытие учётных данных**: пароли и токены скрыты в журналах и файлах диагностики
 - **Настройка через интерфейс**: YAML не нужен. Интерфейс доступен на английском и упрощённом китайском
@@ -199,7 +199,7 @@ data:
 
 <img src="./assets/ru/devices.gif" alt="Поддерживаемые устройства" width="100%" />
 
-Все 126 моделей устройств:
+Все 127 моделей устройств:
 
 | Категория | Модели |
 |-----------|--------|
@@ -211,7 +211,7 @@ data:
 | **Датчики** | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, LSSSMINIV1, ELIQ_EM, V_DLT645_P |
 | **Климат и вентиляция** | SL_NATURE, SL_FCU, V_AIR_P, SL_UACCB, SL_CP_AIR, SL_CP_DN, SL_DN, SL_CP_VL, V_T8600_P, SL_TR_ACIPM, V_FRESH_P, V_SZJSXR_P, OD_MFRESH_M8088 |
 | **Дверные замки** | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_LK_SWIFTE, SL_LK_TY, SL_LK_DJ, SL_P_BDLK, OD_JIUWANLI_LOCK1, V_DUNJIA_P |
-| **Охрана** | SL_DF_GG, SL_DF_MM, SL_DF_SR, SL_DF_BB, SL_DF_KP, SL_ALM |
+| **Охрана** | SL_DF_GG, SL_DF_MM, SL_DF_SR, SL_DF_BB, SL_DF_KP, V_SI, SL_ALM |
 | **SPOT и ИК** | MSL_IRCTL, OD_WE_IRCTL, SL_SPOT, SL_P_IR |
 | **Контроллеры** | SL_P, SL_JEMA, V_485_P |
 | **Голосовое управление** | SL_SC_CV (распознаётся, но пока не создаёт объектов) |

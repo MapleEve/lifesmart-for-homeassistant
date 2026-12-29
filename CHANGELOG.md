@@ -14,7 +14,8 @@ Breaking changes:
 - The two "include in Scenes" options are removed. They only wrote a log line.
 
 Release scope:
-- Rebuild device support from the official device specification v2.32: 126 static models, plus dynamic recognition of ZigBee models.
+- Rebuild device support from the official device specification v2.32: 127 static models, plus dynamic recognition of ZigBee models.
+- Add `V_SI` (Gateway Status Indicator, per official DEFED Local Web PDF §2.5 p.15-16) with on-demand diagnostic entities for reported IOs.
 - Add the Local Web API as a third connection type (HTTP `8008` with TCP `8083` push), next to cloud OpenAPI and local TCP `8888`.
 - Add 8 platforms, for 15 in total: `alarm_control_panel`, `button`, `event`, `lock`, `number`, `scene`, `select` and `siren`.
 - Provide 60 actions for devices, IR remotes, ZigBee, LifeSmart automations, security and door locks. The connection type decides which ones are available.

@@ -1655,6 +1655,36 @@
     "binary_sensor": {
       "pairing_button": {
         "name": "配对按钮"
+      },
+      "gateway_charging": {
+        "name": "充电状态"
+      },
+      "gateway_tamper": {
+        "name": "防拆状态"
+      },
+      "gateway_low_battery": {
+        "name": "低电报警"
+      },
+      "gateway_poe_power_loss": {
+        "name": "PoE 断电"
+      },
+      "gateway_dc_power_loss": {
+        "name": "DC 断电"
+      },
+      "gateway_connection_fault": {
+        "name": "连接异常"
+      },
+      "gateway_ethernet_fault": {
+        "name": "以太网异常"
+      },
+      "gateway_wifi_fault": {
+        "name": "Wi-Fi 异常"
+      },
+      "gateway_cellular_fault": {
+        "name": "蜂窝网络异常"
+      },
+      "gateway_secondary_ethernet_fault": {
+        "name": "第二网口异常"
       }
     },
     "climate": {
@@ -2053,6 +2083,9 @@
       },
       "battery_voltage": {
         "name": "电池电压（外接 12V 时无效）"
+      },
+      "gateway_battery_voltage": {
+        "name": "电池电压"
       },
       "panel_type": {
         "name": "设备种类",
