@@ -58,12 +58,13 @@ from .exceptions import (
     LifeSmartConnectionError,
     LifeSmartResponseError,
 )
+from .ir_remotes import IR_TRANSMITTER_TYPES
 from .log_redaction import get_logger
 
 _LOGGER = get_logger(__name__)
 
-# 能发红外的超级碗型号
-SPOT_TYPES = frozenset({"MSL_IRCTL", "OD_WE_IRCTL", "SL_SPOT", "SL_P_IR"})
+# 与红外自动发现共享同一份红外发射器型号集合（保持 SPOT_TYPES 导出兼容）
+SPOT_TYPES = IR_TRANSMITTER_TYPES
 
 # 已移除的无效果旧选项键；保存通用设置时清理，旧条目加载时静默忽略
 REMOVED_OPTION_KEYS = (

@@ -1701,6 +1701,19 @@
             }
           }
         }
+      },
+      "ir_ac": {
+        "state_attributes": {
+          "swing_mode": {
+            "state": {
+              "auto": "自动",
+              "position_1": "风向 1",
+              "position_2": "风向 2",
+              "position_3": "风向 3",
+              "position_4": "风向 4"
+            }
+          }
+        }
       }
     },
     "number": {

@@ -91,6 +91,7 @@ from .helpers import (
     push_signal,
     refresh_signal,
 )
+from .ir_remotes import async_discover_hub_ir_remotes
 from .log_redaction import get_logger
 from .resolver import get_device_resolver
 
@@ -256,6 +257,8 @@ class LifeSmartHub:
         self.devices: list[dict] = []
         self._gateway_device_ids: dict[str, str] = {}
         self._resolved_devices: tuple[tuple[dict[str, Any], DeviceConfig], ...] = ()
+        self._discovered_ir_remotes: tuple[dict[str, Any], ...] = ()
+        self._ir_discovery_complete: bool = True
         self._state_manager: Optional[LifeSmartStateManager] = None
         self._local_task: Optional[asyncio.Task] = None
         self._refresh_task_unsub: Optional[Callable[[], None]] = None
@@ -1073,6 +1076,23 @@ class LifeSmartHub:
     def resolved_devices(self) -> tuple[tuple[dict[str, Any], DeviceConfig], ...]:
         """setup 时解析成功的（设备, 配置）组，按设备表顺序，已剔除排除项。"""
         return self._resolved_devices
+
+    @property
+    def discovered_ir_remotes(self) -> tuple[dict[str, Any], ...]:
+        """setup 时在中枢上自动发现的红外遥控器列表。"""
+        return self._discovered_ir_remotes
+
+    @property
+    def ir_discovery_complete(self) -> bool:
+        """最近一次自动发现是否完整覆盖所有未排除红外中枢。"""
+        return self._ir_discovery_complete
+
+    async def async_discover_ir_remotes(self) -> None:
+        """发现当前设备表下所有红外中枢已在 App 创建的遥控器。"""
+        (
+            self._discovered_ir_remotes,
+            self._ir_discovery_complete,
+        ) = await async_discover_hub_ir_remotes(self)
 
     def resolve_devices(self) -> None:
         """解析当前设备表；无法解析的设备各记一条 warning 后跳过。"""

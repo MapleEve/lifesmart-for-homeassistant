@@ -531,6 +531,9 @@ def create_mock_hub(devices_list, mock_client):
     )
     mock_hub.platforms = []
     mock_hub.connection_type = CONN_CLASS_CLOUD_PUSH
+    mock_hub.async_discover_ir_remotes.return_value = None
+    type(mock_hub).discovered_ir_remotes = PropertyMock(return_value=())
+    type(mock_hub).ir_discovery_complete = PropertyMock(return_value=True)
     return mock_hub
 
 
@@ -618,24 +621,28 @@ def use_tcp_client_capabilities(client):
 
 
 def _ensure_scene_list_default(client):
-    """给尚未配置 async_get_scene_list 的 mock 客户端补默认空场景列表。
+    """给尚未配置的 mock 客户端补默认空场景列表与空红外遥控器列表。
 
-    已显式配置的 async_get_scene_list 不覆盖；autospec 的本地 TCP 客户端
-    不含该方法，保持原样。
+    已显式配置的返回值不覆盖；autospec 的本地 TCP 客户端不含相应方法，保持原样。
     """
     if client is None:
         client = MagicMock()
         client.async_get_scene_list = AsyncMock(return_value=[])
+        client.async_get_ir_remote_list = AsyncMock(return_value={})
         return client
-    if isinstance(client, MagicMock) and "async_get_scene_list" not in (
-        *client.__dict__,
-        *getattr(client, "_mock_children", {}),
-    ):
-        try:
-            getattr(client, "async_get_scene_list")
-        except AttributeError:
-            return client
-        client.async_get_scene_list = AsyncMock(return_value=[])
+    if isinstance(client, MagicMock):
+        mock_children = getattr(client, "_mock_children", {})
+        for attr, default_value in (
+            ("async_get_scene_list", []),
+            ("async_get_ir_remote_list", {}),
+        ):
+            if attr in client.__dict__ or attr in mock_children:
+                continue
+            try:
+                getattr(client, attr)
+            except AttributeError:
+                continue
+            setattr(client, attr, AsyncMock(return_value=default_value))
     return client
 
 
