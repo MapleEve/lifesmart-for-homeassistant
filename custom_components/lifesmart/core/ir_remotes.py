@@ -220,6 +220,12 @@ def resolve_remote_transmitter_me(
         for tx in hub_transmitters:
             if tx.lower() == explicit_lower:
                 return tx
+        _LOGGER.debug(
+            "遥控器 %s 指定的发射器 me=%s 不在当前中枢发射器列表 %s 中，已跳过",
+            ai,
+            explicit,
+            list(hub_transmitters),
+        )
         return None
 
     match = _AI_IR_ME_RE.match(ai)
@@ -324,13 +330,16 @@ def _clean_optional_str(value: Any) -> str:
 
 async def async_discover_hub_ir_remotes(
     hub: Any,
+    *,
+    log_failures: bool = True,
 ) -> tuple[tuple[dict[str, Any], ...], bool]:
     """发现 hub 下所有未排除红外中枢上已在 App 创建的遥控器。
 
     返回 ``(discovered_remotes, discovery_complete)``。单中枢或单遥控器拉取失败
-    时记 warning 并优雅降级，不阻断集成加载；任一中枢 ``GetRemoteList`` 失败时
-    将 ``discovery_complete`` 置为 ``False``，防止设备页误删失联中枢的遥控器。
+    时优雅降级不阻断集成加载（后台重试传 ``log_failures=False`` 降为 debug 避免
+    刷屏）；任一中枢列表或特性获取失败时将 ``discovery_complete`` 置为 ``False``。
     """
+    log_fail = _LOGGER.warning if log_failures else _LOGGER.debug
     client = hub.get_client()
     supports = getattr(client, "supports", None)
     if (
@@ -394,7 +403,7 @@ async def async_discover_hub_ir_remotes(
                     ai=ai,
                 )
             except (LifeSmartAPIError, OSError, ValueError) as err:
-                _LOGGER.warning("获取遥控器 %s (%s) 特性失败: %s", name, ai, err)
+                log_fail("获取遥控器 %s (%s) 特性失败: %s", name, ai, err)
                 remote_complete = False
 
             has_keys = isinstance(features, Mapping) and bool(features.get("keys"))
@@ -410,7 +419,7 @@ async def async_discover_hub_ir_remotes(
                     if fallback is not None:
                         features = fallback
                 except (LifeSmartAPIError, OSError, ValueError) as err:
-                    _LOGGER.warning(
+                    log_fail(
                         "获取自定义遥控器 %s (%s) 按键失败: %s", name, ai, err
                     )
 
@@ -450,7 +459,7 @@ async def async_discover_hub_ir_remotes(
                             if isinstance(raw_state, Mapping):
                                 item["_ac_state"] = dict(raw_state)
                         except (LifeSmartAPIError, OSError, ValueError) as err:
-                            _LOGGER.warning(
+                            log_fail(
                                 "获取空调遥控器 %s (%s) 当前状态失败: %s",
                                 name,
                                 ai,
@@ -491,12 +500,12 @@ async def async_discover_hub_ir_remotes(
         try:
             listed = await client.async_get_ir_remote_list(agt)
         except (LifeSmartAPIError, OSError, ValueError) as err:
-            _LOGGER.warning("获取中枢 %s 的红外遥控器列表失败: %s", agt, err)
+            log_fail("获取中枢 %s 的红外遥控器列表失败: %s", agt, err)
             discovery_complete = False
             continue
 
         if not isinstance(listed, Mapping):
-            _LOGGER.warning(
+            log_fail(
                 "中枢 %s 的红外遥控器列表返回非映射类型: %s",
                 agt,
                 type(listed).__name__,

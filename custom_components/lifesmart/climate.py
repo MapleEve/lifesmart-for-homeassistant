@@ -1155,12 +1155,6 @@ class LifeSmartIRClimateEntity(LifeSmartEntity, ClimateEntity):
         if type(swing) is int and swing in self._swing_mode_map:
             self._swing_code = swing
 
-    def _active_mode_ability(self):
-        """开机且当前模式已知时返回该模式能力，否则返回 None。"""
-        if self._power == 1 and self._mode_code in self._ability.modes:
-            return self._ability.modes[self._mode_code]
-        return None
-
     @property
     def hvac_modes(self) -> list[HVACMode]:
         return [
@@ -1180,24 +1174,28 @@ class LifeSmartIRClimateEntity(LifeSmartEntity, ClimateEntity):
     def target_temperature(self) -> float | None:
         if not self._ability.all_temps:
             return None
-        active = self._active_mode_ability()
-        if active is not None and not active.temps:
+        mode = self._display_mode_ability()
+        if mode is not None and not mode.temps:
             return None
         return float(self._temp) if self._temp is not None else None
 
     @property
     def min_temp(self) -> float:
-        active = self._active_mode_ability()
-        temps = active.temps if (active is not None and active.temps) else (
-            self._ability.all_temps
+        mode = self._display_mode_ability()
+        temps = (
+            mode.temps
+            if (mode is not None and mode.temps)
+            else self._ability.all_temps
         )
         return float(temps[0]) if temps else 16.0
 
     @property
     def max_temp(self) -> float:
-        active = self._active_mode_ability()
-        temps = active.temps if (active is not None and active.temps) else (
-            self._ability.all_temps
+        mode = self._display_mode_ability()
+        temps = (
+            mode.temps
+            if (mode is not None and mode.temps)
+            else self._ability.all_temps
         )
         return float(temps[-1]) if temps else 30.0
 
@@ -1224,8 +1222,8 @@ class LifeSmartIRClimateEntity(LifeSmartEntity, ClimateEntity):
     def fan_mode(self) -> str | None:
         if not self._ability.all_winds or self._wind_code is None:
             return None
-        active = self._active_mode_ability()
-        if active is not None and not active.winds:
+        mode = self._display_mode_ability()
+        if mode is not None and (not mode.winds or self._wind_code not in mode.winds):
             return None
         return self._fan_mode_map.get(self._wind_code)
 
@@ -1246,8 +1244,10 @@ class LifeSmartIRClimateEntity(LifeSmartEntity, ClimateEntity):
     def swing_mode(self) -> str | None:
         if not self._ability.all_swings or self._swing_code is None:
             return None
-        active = self._active_mode_ability()
-        if active is not None and not active.swings:
+        mode = self._display_mode_ability()
+        if mode is not None and (
+            not mode.swings or self._swing_code not in mode.swings
+        ):
             return None
         return self._swing_mode_map.get(self._swing_code)
 

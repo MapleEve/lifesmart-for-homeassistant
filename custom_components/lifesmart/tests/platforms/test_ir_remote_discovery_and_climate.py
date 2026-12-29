@@ -1335,3 +1335,197 @@ class TestDiscoveryModesDeduplicationAndResilience:
             keys=["POWER", "TEMPDOWN"],
             ai=_AC_AI,
         )
+
+    @pytest.mark.asyncio
+    async def test_retry_shrink_does_not_reload_or_drop_healthy_remotes(
+        self, hass: HomeAssistant
+    ):
+        """R1：重试中健康中枢瞬态失败导致结果变少时，不覆盖也不重载。"""
+        hub2 = "SYNTH_HUB_IR_0002"
+        list_calls = {_HUB: 0, hub2: 0}
+        feat_calls = {_HUB: 0, hub2: 0}
+
+        async def _get_list(agt: str):
+            list_calls[agt] += 1
+            if agt == _HUB:
+                # 初始正常；第 1 轮重试列表失败；第 2、3 轮恢复正常
+                if list_calls[agt] == 2:
+                    raise LifeSmartAPIError("h1 list blip", code=10001)
+                return {
+                    _TV_AI: _real_shape_remote_list()[_TV_AI],
+                    _AC_AI: _real_shape_remote_list()[_AC_AI],
+                }
+            # hub2 初始与前 2 轮重试失败，第 3 轮重试恢复
+            if list_calls[agt] < 4:
+                raise LifeSmartAPIError("h2 offline", code=10001)
+            return {_BOX_AI: _real_shape_remote_list()[_BOX_AI]}
+
+        async def _get_feat(category, brand="", idx="", agt="", ai=""):
+            feat_calls[agt] += 1
+            if agt == _HUB and ai == _AC_AI and feat_calls[agt] == 4:
+                raise LifeSmartAPIError("h1 ac feat blip", code=10001)
+            if ai == _AC_AI:
+                return _GREE_FULL_FEATURES
+            return {"keys": _TV_KEYS if ai == _TV_AI else _BOX_KEYS}
+
+        client = _cloud_client()
+        client.async_get_ir_remote_list = AsyncMock(side_effect=_get_list)
+        client.get_ir_remote_feature_async = AsyncMock(side_effect=_get_feat)
+
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data=create_mock_config_data(),
+            entry_id="ir_r1_shrink_entry",
+        )
+        entry.add_to_hass(hass)
+        hub = LifeSmartHub(hass, entry)
+        hub.devices = [_ir_hub_device(_HUB, "0001"), _ir_hub_device(hub2, "0001")]
+        hub.client = client
+        entry.runtime_data = hub
+        entry.mock_state(hass, ConfigEntryState.LOADED)
+
+        await hub.async_discover_ir_remotes()
+        assert hub.ir_discovery_complete is False
+        initial_ids = {item["remote_id"] for item in hub.discovered_ir_remotes}
+        assert initial_ids == {f"{_HUB}_{_TV_AI}", f"{_HUB}_{_AC_AI}"}
+
+        with (
+            patch(
+                "custom_components.lifesmart.core.hub.asyncio.sleep",
+                new=AsyncMock(),
+            ),
+            patch.object(hass.config_entries, "async_schedule_reload") as reload_mock,
+        ):
+            await hub._async_retry_ir_discovery()
+
+        assert hub.ir_discovery_complete is True
+        assert {item["remote_id"] for item in hub.discovered_ir_remotes} == {
+            f"{_HUB}_{_TV_AI}",
+            f"{_HUB}_{_AC_AI}",
+            f"{hub2}_{_BOX_AI}",
+        }
+        reload_mock.assert_called_once_with(entry.entry_id)
+
+    @pytest.mark.asyncio
+    async def test_retry_partial_recovery_merges_added_without_dropping_healthy(
+        self, hass: HomeAssistant
+    ):
+        """R1b：部分中枢恢复且仍有中枢失败时，仅合并新增项并保留健康中枢。"""
+        hub2 = "SYNTH_HUB_IR_0002"
+        hub3 = "SYNTH_HUB_IR_0003"
+        calls = {_HUB: 0, hub2: 0, hub3: 0}
+
+        async def _get_list(agt: str):
+            calls[agt] += 1
+            if agt == _HUB:
+                # 初始健康；重试时瞬态失败
+                if calls[agt] == 1:
+                    return {_TV_AI: _real_shape_remote_list()[_TV_AI]}
+                raise LifeSmartAPIError("h1 blip", code=10001)
+            if agt == hub2:
+                if calls[agt] == 1:
+                    raise LifeSmartAPIError("h2 down", code=10001)
+                return {_BOX_AI: _real_shape_remote_list()[_BOX_AI]}
+            raise LifeSmartAPIError("h3 still down", code=10001)
+
+        client = _cloud_client(
+            features_by_ai={_TV_AI: {"keys": _TV_KEYS}, _BOX_AI: {"keys": _BOX_KEYS}}
+        )
+        client.async_get_ir_remote_list = AsyncMock(side_effect=_get_list)
+
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data=create_mock_config_data(),
+            entry_id="ir_r1_merge_entry",
+        )
+        entry.add_to_hass(hass)
+        hub = LifeSmartHub(hass, entry)
+        hub.devices = [
+            _ir_hub_device(_HUB, "0001"),
+            _ir_hub_device(hub2, "0001"),
+            _ir_hub_device(hub3, "0001"),
+        ]
+        hub.client = client
+        entry.runtime_data = hub
+        entry.mock_state(hass, ConfigEntryState.LOADED)
+
+        await hub.async_discover_ir_remotes()
+        assert hub.ir_discovery_complete is False
+        assert {item["remote_id"] for item in hub.discovered_ir_remotes} == {
+            f"{_HUB}_{_TV_AI}"
+        }
+
+        with (
+            patch(
+                "custom_components.lifesmart.core.hub.asyncio.sleep",
+                new=AsyncMock(),
+            ),
+            patch.object(hass.config_entries, "async_schedule_reload") as reload_mock,
+        ):
+            await hub._async_retry_ir_discovery()
+
+        assert hub.ir_discovery_complete is False
+        assert {item["remote_id"] for item in hub.discovered_ir_remotes} == {
+            f"{_HUB}_{_TV_AI}",
+            f"{hub2}_{_BOX_AI}",
+        }
+        reload_mock.assert_called_once_with(entry.entry_id)
+
+    @pytest.mark.asyncio
+    async def test_off_after_dry_mode_hides_unsupported_temp_and_fan(
+        self, hass: HomeAssistant
+    ):
+        """R2：上次为 dry（无温度且仅支持 auto 风速）关机后隐藏不支持属性。"""
+        client = _cloud_client(
+            remote_list={_AC_AI: _real_shape_remote_list()[_AC_AI]},
+            features_by_ai={_AC_AI: _DAIKIN_PARTIAL_FEATURES},
+            ac_state={"power": 0, "mode": 2, "temp": 25, "wind": 3},
+        )
+        entry = await _setup_entry(hass, [_ir_hub_device()], client)
+        ac_eid = er.async_get(hass).async_get_entity_id(
+            CLIMATE_DOMAIN, DOMAIN, f"{entry.entry_id}_ir_climate_{_HUB}_{_AC_AI}"
+        )
+        state = hass.states.get(ac_eid)
+        assert state.state == HVACMode.OFF
+        assert state.attributes.get("temperature") is None
+        assert state.attributes.get(ATTR_FAN_MODE) is None
+
+    @pytest.mark.asyncio
+    async def test_retry_scheduled_from_setup_and_periodic_refresh(
+        self, hass: HomeAssistant
+    ):
+        """R6：覆盖 __init__.py（含空平台）与 _async_periodic_refresh 两处调度入口。"""
+        client = _cloud_client()
+        client.async_get_ir_remote_list = AsyncMock(
+            side_effect=LifeSmartAPIError("offline", code=10001)
+        )
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data=create_mock_config_data(),
+            entry_id="ir_r6_schedule_entry",
+        )
+        entry.add_to_hass(hass)
+        with (
+            patched_hub_setup([_ir_hub_device()], client),
+            patch(
+                "custom_components.lifesmart.core.hub.LifeSmartHub.async_setup",
+                new=_register_gateways,
+            ),
+            patch(
+                "custom_components.lifesmart.core.hub.LifeSmartHub.async_unload",
+                return_value=True,
+            ),
+            patch(
+                "custom_components.lifesmart.core.hub.LifeSmartHub"
+                ".schedule_ir_discovery_retry"
+            ) as schedule_mock,
+        ):
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+            assert schedule_mock.call_count == 1
+
+            hub = entry.runtime_data
+            hub.client = client
+            client.async_get_all_devices = AsyncMock(return_value=[_ir_hub_device()])
+            assert await hub._async_periodic_refresh() is True
+            assert schedule_mock.call_count == 2

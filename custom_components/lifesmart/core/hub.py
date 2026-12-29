@@ -1136,7 +1136,11 @@ class LifeSmartHub:
         self.config_entry.async_on_unload(self._cancel_ir_retry_task)
 
     async def _async_retry_ir_discovery(self) -> None:
-        """按指数退避重试红外遥控器自动发现；结果变化时重载条目。"""
+        """按指数退避重试红外遥控器自动发现；仅在完整或新增项时重载。
+
+        发现仍不完整且本次结果未出现新增项（如健康中枢发生瞬态失败导致数量变少）
+        时，保留既有 ``_discovered_ir_remotes`` 且不重载，避免误伤正常实体。
+        """
         attempt = 1
         while not self._ir_discovery_complete and not self._reload_scheduled:
             delay = calculate_reconnect_delay(
@@ -1146,18 +1150,39 @@ class LifeSmartHub:
             await asyncio.sleep(delay)
             if self._reload_scheduled:
                 return
-            before = self._ir_remote_keys(self._discovered_ir_remotes)
-            await self.async_discover_ir_remotes()
-            after = self._ir_remote_keys(self._discovered_ir_remotes)
-            if after != before:
+            before_items = self._discovered_ir_remotes
+            before_keys = self._ir_remote_keys(before_items)
+            new_items, complete = await async_discover_hub_ir_remotes(
+                self, log_failures=False
+            )
+            after_keys = self._ir_remote_keys(new_items)
+            if complete:
+                self._discovered_ir_remotes = new_items
+                self._ir_discovery_complete = True
+                if after_keys != before_keys:
+                    _LOGGER.info(
+                        "红外遥控器自动发现恢复完整（%d -> %d），重载条目以同步实体。",
+                        len(before_keys),
+                        len(after_keys),
+                    )
+                    self._schedule_reload()
+                return
+
+            added = after_keys - before_keys
+            if added:
+                merged = list(before_items)
+                for item in new_items:
+                    if (
+                        item.get("entity_platform"),
+                        item.get("remote_id"),
+                    ) in added:
+                        merged.append(item)
+                self._discovered_ir_remotes = tuple(merged)
                 _LOGGER.info(
-                    "红外遥控器自动发现结果已变化（%d -> %d），重载条目以同步实体。",
-                    len(before),
-                    len(after),
+                    "红外遥控器自动发现新增 %d 项（仍未完整），重载条目以补建实体。",
+                    len(added),
                 )
                 self._schedule_reload()
-                return
-            if self._ir_discovery_complete:
                 return
 
     def resolve_devices(self) -> None:
