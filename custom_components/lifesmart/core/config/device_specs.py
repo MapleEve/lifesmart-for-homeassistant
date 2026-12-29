@@ -17,7 +17,7 @@ from .specs.command_types import (
 )
 
 # 总设备数量
-TOTAL_DEVICES = 126
+TOTAL_DEVICES = 127
 
 # 余量按规格章节顺序排列，各章节批迁出到 specs/。
 _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
@@ -360,6 +360,135 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                         "data_type": "generic_value",
                         "processor_type": "direct_value",
                         "entity_registry_enabled_default": False,
+                    },
+                },
+            },
+        },
+    },
+    # 依据官方 DEFED 本地 Web 接口 PDF §2.5（第 15-16 页）的 IO 表。
+    # 第 16 页的 2 个 P 属性（P_HC、P_tHC）本集成不做，口径同 SL_DF_KP。
+    # 全部 IO 按需建诊断实体，避免未上报口产生多余实体；
+    # V_POE 与 V_DC 的 type%2==1 表示无供电，语义为供电异常（problem）。
+    "V_SI": {
+        "name": "网关状态指示",
+        "official_name": "网关状态指示 (GateWay Status Indicator)",
+        "category": "sensor",
+        "platforms": {
+            "binary_sensor": {
+                "io_configs": {
+                    # type%2==1 表示正在充电
+                    "C": {
+                        "description": "charging_status",
+                        "data_type": "charging_status",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "battery_charging",
+                        "entity_category": "diagnostic",
+                        "translation_key": "gateway_charging",
+                        "only_if_reported": True,
+                    },
+                    # type%2==1 表示触发防拆警报
+                    "TR": {
+                        "description": "tamper",
+                        "data_type": "tamper_status",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "tamper",
+                        "entity_category": "diagnostic",
+                        "translation_key": "gateway_tamper",
+                        "only_if_reported": True,
+                    },
+                    # V_BAT 的 type%2==1 表示低电报警
+                    "V_BAT": {
+                        "description": "low_battery",
+                        "data_type": "battery",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "battery",
+                        "entity_category": "diagnostic",
+                        "translation_key": "gateway_low_battery",
+                        "only_if_reported": True,
+                    },
+                    # type%2==1 表示没有 POE 供电（反向语义，不可用 power 类）
+                    "V_POE": {
+                        "description": "poe_power_loss",
+                        "data_type": "alarm_status",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "problem",
+                        "entity_category": "diagnostic",
+                        "translation_key": "gateway_poe_power_loss",
+                        "only_if_reported": True,
+                    },
+                    # type%2==1 表示没有 DC 供电（反向语义，不可用 power 类）
+                    "V_DC": {
+                        "description": "dc_power_loss",
+                        "data_type": "alarm_status",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "problem",
+                        "entity_category": "diagnostic",
+                        "translation_key": "gateway_dc_power_loss",
+                        "only_if_reported": True,
+                    },
+                    # 以下 5 个连接状态均为 type%2==1 表示异常
+                    "S_CON": {
+                        "description": "connection_fault",
+                        "data_type": "alarm_status",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "problem",
+                        "entity_category": "diagnostic",
+                        "translation_key": "gateway_connection_fault",
+                        "only_if_reported": True,
+                    },
+                    "S_ETH0": {
+                        "description": "ethernet_fault",
+                        "data_type": "alarm_status",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "problem",
+                        "entity_category": "diagnostic",
+                        "translation_key": "gateway_ethernet_fault",
+                        "only_if_reported": True,
+                    },
+                    "S_WLAN0": {
+                        "description": "wifi_fault",
+                        "data_type": "alarm_status",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "problem",
+                        "entity_category": "diagnostic",
+                        "translation_key": "gateway_wifi_fault",
+                        "only_if_reported": True,
+                    },
+                    "S_CEL0": {
+                        "description": "cellular_fault",
+                        "data_type": "alarm_status",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "problem",
+                        "entity_category": "diagnostic",
+                        "translation_key": "gateway_cellular_fault",
+                        "only_if_reported": True,
+                    },
+                    "S_ETH1": {
+                        "description": "secondary_ethernet_fault",
+                        "data_type": "alarm_status",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "problem",
+                        "entity_category": "diagnostic",
+                        "translation_key": "gateway_secondary_ethernet_fault",
+                        "only_if_reported": True,
+                    },
+                },
+            },
+            "sensor": {
+                "io_configs": {
+                    # PDF 第 15 页只定义 val/100（单位 V），未定义 v 字段；
+                    # 使用 direct_value + scale=0.01 只读 val，避免把 v 当电压
+                    "V_BAT": {
+                        "description": "battery_voltage",
+                        "data_type": "voltage",
+                        "processor_type": "direct_value",
+                        "scale": 0.01,
+                        "device_class": "voltage",
+                        "unit_of_measurement": "V",
+                        "state_class": "measurement",
+                        "entity_category": "diagnostic",
+                        "translation_key": "gateway_battery_voltage",
+                        "only_if_reported": True,
                     },
                 },
             },

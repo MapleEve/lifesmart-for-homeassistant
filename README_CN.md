@@ -31,7 +31,7 @@
 <br>
 
 通过云端或局域网，把 LifeSmart 智能家居设备接入 Home Assistant。<br>
-3 种连接方式、15 个平台、60 个服务、126 个设备型号。<br>
+3 种连接方式、15 个平台、60 个服务、127 个设备型号。<br>
 14,612 个自动化测试在 Home Assistant 2026.8.0 与 2026.10.4 上全部通过。
 
 
@@ -58,7 +58,7 @@ LifeSmart for Home Assistant 把 LifeSmart 中枢及其设备接入 Home Assista
 - **云端与本地**：3 种连接方式，见下表
 - **15 个平台**：`alarm_control_panel`、`binary_sensor`、`button`、`climate`、`cover`、`event`、`light`、`lock`、`number`、`remote`、`scene`、`select`、`sensor`、`siren`、`switch`。不支持摄像头和热水器
 - **60 个服务**：场景、红外与空调遥控、ZigBee、LifeSmart 自动化、安防和门锁
-- **126 个设备型号**：另外会动态识别 ZigBee 型号
+- **127 个设备型号**：另外会动态识别 ZigBee 型号
 - **断线自动恢复**：自动重连，恢复后立即全量同步
 - **凭据遮盖**：日志和诊断文件中的密码与令牌会被遮盖
 - **界面配置**：不需要写 YAML，界面有中文和英文
@@ -197,7 +197,7 @@ data:
 
 <img src="./docs/assets/zh-CN/devices.gif" alt="支持的设备" width="100%" />
 
-全部 126 个设备型号：
+全部 127 个设备型号：
 
 | 类别 | 设备型号 |
 |------|---------|
@@ -209,7 +209,7 @@ data:
 | **传感器** | SL_SC_G、SL_SC_BG、SL_SC_GS、SL_SC_MHW、SL_SC_BM、SL_SC_CM、SL_BP_MZ、SL_P_RM、SL_SC_THL、SL_SC_BE、SL_SC_B1、SL_SC_CA、SL_SC_CQ、SL_SC_CH、SL_SC_CP、SL_SC_CN、SL_SC_WA、SL_P_A、LSSSMINIV1、ELIQ_EM、V_DLT645_P |
 | **温控与空气** | SL_NATURE、SL_FCU、V_AIR_P、SL_UACCB、SL_CP_AIR、SL_CP_DN、SL_DN、SL_CP_VL、V_T8600_P、SL_TR_ACIPM、V_FRESH_P、V_SZJSXR_P、OD_MFRESH_M8088 |
 | **门锁** | SL_LK_LS、SL_LK_GTM、SL_LK_AG、SL_LK_SG、SL_LK_YL、SL_LK_SWIFTE、SL_LK_TY、SL_LK_DJ、SL_P_BDLK、OD_JIUWANLI_LOCK1、V_DUNJIA_P |
-| **安防** | SL_DF_GG、SL_DF_MM、SL_DF_SR、SL_DF_BB、SL_DF_KP、SL_ALM |
+| **安防** | SL_DF_GG、SL_DF_MM、SL_DF_SR、SL_DF_BB、SL_DF_KP、V_SI、SL_ALM |
 | **超级碗与红外** | MSL_IRCTL、OD_WE_IRCTL、SL_SPOT、SL_P_IR |
 | **控制器** | SL_P、SL_JEMA、V_485_P |
 | **语音** | SL_SC_CV（能识别，但目前不生成实体） |

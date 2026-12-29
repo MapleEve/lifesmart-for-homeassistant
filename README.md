@@ -31,7 +31,7 @@
 <br>
 
 Connect LifeSmart smart home devices to Home Assistant over the cloud or your local network.<br>
-3 connection types, 15 platforms, 60 actions and 126 device models.<br>
+3 connection types, 15 platforms, 60 actions and 127 device models.<br>
 14,612 automated tests pass on Home Assistant 2026.8.0 and 2026.10.4.
 
 
@@ -58,7 +58,7 @@ LifeSmart for Home Assistant connects LifeSmart hubs and their devices to Home A
 - **Cloud and local**: 3 connection types, listed below
 - **15 platforms**: `alarm_control_panel`, `binary_sensor`, `button`, `climate`, `cover`, `event`, `light`, `lock`, `number`, `remote`, `scene`, `select`, `sensor`, `siren`, `switch`. Cameras and water heaters are not supported
 - **60 actions**: scenes, IR and A/C remotes, ZigBee, LifeSmart automations, security and door locks
-- **126 device models**: plus ZigBee models, which are recognized dynamically
+- **127 device models**: plus ZigBee models, which are recognized dynamically
 - **Automatic recovery**: reconnects by itself, then does a full sync
 - **Masked credentials**: passwords and tokens are hidden in logs and diagnostics
 - **Set up in the UI**: no YAML needed. The interface is in English and Simplified Chinese
@@ -197,7 +197,7 @@ Something not working? See the [troubleshooting guide](./troubleshooting.md).
 
 <img src="./docs/assets/en/devices.gif" alt="Supported Devices" width="100%" />
 
-All 126 device models:
+All 127 device models:
 
 | Category | Models |
 |----------|--------|
@@ -209,7 +209,7 @@ All 126 device models:
 | **Sensors** | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, LSSSMINIV1, ELIQ_EM, V_DLT645_P |
 | **Climate and air** | SL_NATURE, SL_FCU, V_AIR_P, SL_UACCB, SL_CP_AIR, SL_CP_DN, SL_DN, SL_CP_VL, V_T8600_P, SL_TR_ACIPM, V_FRESH_P, V_SZJSXR_P, OD_MFRESH_M8088 |
 | **Door locks** | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_LK_SWIFTE, SL_LK_TY, SL_LK_DJ, SL_P_BDLK, OD_JIUWANLI_LOCK1, V_DUNJIA_P |
-| **Security** | SL_DF_GG, SL_DF_MM, SL_DF_SR, SL_DF_BB, SL_DF_KP, SL_ALM |
+| **Security** | SL_DF_GG, SL_DF_MM, SL_DF_SR, SL_DF_BB, SL_DF_KP, V_SI, SL_ALM |
 | **SPOT and IR** | MSL_IRCTL, OD_WE_IRCTL, SL_SPOT, SL_P_IR |
 | **Controllers** | SL_P, SL_JEMA, V_485_P |
 | **Voice** | SL_SC_CV (recognized, but creates no entities yet) |

@@ -3,6 +3,7 @@
 
 依据：
 - SL_DF_KP：DEFED Keypad 键盘 PDF 第 5 页 2.1.1 的 IO 表；
+- V_SI：DEFED 本地 Web 接口 PDF 第 15 页 2.5.1 的 IO 表（P 属性不做）；
 - V_IND_S：没有规格依据，依据是 main 的行为（L 口与 P 口开关，命令 0x81/1、0x80/0，
   点动 0x89、val 为时长除以 100 毫秒）；issue #137 的设备清单里有这个型号，但没有
   IO 数据；
@@ -10,6 +11,7 @@
   LSSSMINIV1 的 P2 移动检测按 motion_sensor 处理。
 """
 
+import logging
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock
 
@@ -19,6 +21,7 @@ from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.const import (
     ATTR_ENTITY_ID,
+    EntityCategory,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     STATE_OFF,
@@ -130,6 +133,164 @@ class TestDefedKeypad:
             assert _state(hass, SENSOR_DOMAIN, device, "T") == STATE_UNKNOWN
             await _push(hass, entry_id, device, "TR", {"type": "abc", "val": "x"})
             assert _state(hass, BINARY_SENSOR_DOMAIN, device, "TR") == STATE_UNKNOWN
+
+
+@pytest.mark.usefixtures("mock_hub_for_testing")
+class TestGatewayStatusIndicator:
+    """V_SI：DEFED 本地 Web PDF §2.5 第 15 页 10 个只读 IO，按需建诊断实体。"""
+
+    _BINARY_SPECS = {
+        "C": ("battery_charging", "gateway_charging"),
+        "TR": ("tamper", "gateway_tamper"),
+        "V_BAT": ("battery", "gateway_low_battery"),
+        "V_POE": ("problem", "gateway_poe_power_loss"),
+        "V_DC": ("problem", "gateway_dc_power_loss"),
+        "S_CON": ("problem", "gateway_connection_fault"),
+        "S_ETH0": ("problem", "gateway_ethernet_fault"),
+        "S_WLAN0": ("problem", "gateway_wifi_fault"),
+        "S_CEL0": ("problem", "gateway_cellular_fault"),
+        "S_ETH1": ("problem", "gateway_secondary_ethernet_fault"),
+    }
+
+    @staticmethod
+    def _v_si(data: dict, devtype: str = "V_SI") -> dict:
+        return {
+            "agt": AGT,
+            "me": "0020",
+            "devtype": devtype,
+            "name": "Gateway Status",
+            "data": data,
+        }
+
+    @staticmethod
+    def _full_data() -> dict:
+        return {
+            "C": {"type": 1, "val": 0},
+            "TR": {"type": 0, "val": 0},
+            "V_BAT": {"type": 1, "val": 296, "v": 80},
+            "V_POE": {"type": 1, "val": 0},
+            "V_DC": {"type": 0, "val": 0},
+            "S_CON": {"type": 0, "val": 0},
+            "S_ETH0": {"type": 0, "val": 0},
+            "S_WLAN0": {"type": 1, "val": 0},
+            "S_CEL0": {"type": 0, "val": 0},
+            "S_ETH1": {"type": 1, "val": 0},
+        }
+
+    async def test_full_ios_and_voltage_ignores_v(self, hass: HomeAssistant):
+        device = self._v_si(self._full_data())
+        expected_binary = {
+            "C": STATE_ON,
+            "TR": STATE_OFF,
+            "V_BAT": STATE_ON,
+            "V_POE": STATE_ON,
+            "V_DC": STATE_OFF,
+            "S_CON": STATE_OFF,
+            "S_ETH0": STATE_OFF,
+            "S_WLAN0": STATE_ON,
+            "S_CEL0": STATE_OFF,
+            "S_ETH1": STATE_ON,
+        }
+        registry = er.async_get(hass)
+        async with _loaded(hass, [device]):
+            for io_key, expected_state in expected_binary.items():
+                eid = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, io_key)
+                assert eid is not None, io_key
+                state = hass.states.get(eid)
+                reg_entry = registry.async_get(eid)
+                device_class, trans_key = self._BINARY_SPECS[io_key]
+                assert state.state == expected_state, io_key
+                assert state.attributes.get("device_class") == device_class
+                assert reg_entry.entity_category is EntityCategory.DIAGNOSTIC
+                assert reg_entry.translation_key == trans_key
+
+            # V_BAT 传感器只取 val/100（单位 V），忽略 v 字段（如电量百分比 80）
+            volt_eid = _entity_id(hass, SENSOR_DOMAIN, device, "V_BAT")
+            assert volt_eid is not None
+            volt_state = hass.states.get(volt_eid)
+            volt_entry = registry.async_get(volt_eid)
+            assert volt_state.state == "2.96"
+            assert volt_state.attributes.get("unit_of_measurement") == "V"
+            assert volt_state.attributes.get("device_class") == "voltage"
+            assert volt_entry.entity_category is EntityCategory.DIAGNOSTIC
+            assert volt_entry.translation_key == "gateway_battery_voltage"
+
+    async def test_only_reported_ios_are_created(self, hass: HomeAssistant):
+        device = self._v_si(
+            {"V_DC": {"type": 0, "val": 0}, "S_ETH0": {"type": 1, "val": 0}}
+        )
+        async with _loaded(hass, [device]):
+            assert _state(hass, BINARY_SENSOR_DOMAIN, device, "V_DC") == STATE_OFF
+            assert _state(hass, BINARY_SENSOR_DOMAIN, device, "S_ETH0") == STATE_ON
+            for io_key in self._BINARY_SPECS:
+                if io_key in ("V_DC", "S_ETH0"):
+                    continue
+                assert _entity_id(hass, BINARY_SENSOR_DOMAIN, device, io_key) is None
+            assert _entity_id(hass, SENSOR_DOMAIN, device, "V_BAT") is None
+
+    async def test_empty_data_resolves_without_warning_or_entities(
+        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    ):
+        device = self._v_si({})
+        caplog.set_level(logging.WARNING)
+        async with _loaded(hass, [device]):
+            for io_key in self._BINARY_SPECS:
+                assert _entity_id(hass, BINARY_SENSOR_DOMAIN, device, io_key) is None
+            assert _entity_id(hass, SENSOR_DOMAIN, device, "V_BAT") is None
+        skip_warnings = [
+            r
+            for r in caplog.records
+            if r.name.startswith("custom_components.lifesmart")
+            and r.levelno >= logging.WARNING
+            and "Skipping unresolvable" in r.getMessage()
+        ]
+        assert skip_warnings == []
+
+    async def test_v_si_v1_resolves_as_v_si(self, hass: HomeAssistant):
+        device = self._v_si(
+            {"V_BAT": {"type": 0, "val": 412}, "V_POE": {"type": 1, "val": 0}},
+            devtype="V_SI_V1",
+        )
+        async with _loaded(hass, [device]):
+            assert _state(hass, SENSOR_DOMAIN, device, "V_BAT") == "4.12"
+            assert _state(hass, BINARY_SENSOR_DOMAIN, device, "V_BAT") == STATE_OFF
+            assert _state(hass, BINARY_SENSOR_DOMAIN, device, "V_POE") == STATE_ON
+
+    async def test_push_updates_and_invalid_inputs(self, hass: HomeAssistant):
+        device = self._v_si(
+            {
+                "C": {"type": 0, "val": 0},
+                "V_BAT": {"type": 0, "val": 300},
+                "V_POE": {"type": 0, "val": 0},
+            }
+        )
+        async with _loaded(hass, [device]) as (entry_id, _):
+            await _push(
+                hass, entry_id, device, "V_BAT", {"type": "0x0B", "val": 315, "v": 90}
+            )
+            assert _state(hass, BINARY_SENSOR_DOMAIN, device, "V_BAT") == STATE_ON
+            assert _state(hass, SENSOR_DOMAIN, device, "V_BAT") == "3.15"
+
+            await _push(hass, entry_id, device, "V_BAT", {"type": 0x1E, "val": 315})
+            assert _state(hass, BINARY_SENSOR_DOMAIN, device, "V_BAT") == STATE_UNKNOWN
+            assert _state(hass, SENSOR_DOMAIN, device, "V_BAT") == STATE_UNKNOWN
+
+            await _push(hass, entry_id, device, "V_BAT", {"type": 0, "val": "bad"})
+            assert _state(hass, BINARY_SENSOR_DOMAIN, device, "V_BAT") == STATE_OFF
+            assert _state(hass, SENSOR_DOMAIN, device, "V_BAT") == STATE_UNKNOWN
+
+            await _push(hass, entry_id, device, "V_BAT", {"type": 0, "val": True})
+            assert _state(hass, SENSOR_DOMAIN, device, "V_BAT") == STATE_UNKNOWN
+
+            await _push(hass, entry_id, device, "C", {"val": 1})
+            assert _state(hass, BINARY_SENSOR_DOMAIN, device, "C") == STATE_UNKNOWN
+            await _push(hass, entry_id, device, "C", {"type": "bad", "val": 1})
+            assert _state(hass, BINARY_SENSOR_DOMAIN, device, "C") == STATE_UNKNOWN
+
+            await _push(hass, entry_id, device, "V_POE", {"type": 1, "val": 0})
+            assert _state(hass, BINARY_SENSOR_DOMAIN, device, "V_POE") == STATE_ON
+            await _push(hass, entry_id, device, "V_POE", {"type": 0, "val": 0})
+            assert _state(hass, BINARY_SENSOR_DOMAIN, device, "V_POE") == STATE_OFF
 
 
 @pytest.mark.usefixtures("mock_hub_for_testing")

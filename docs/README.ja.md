@@ -31,7 +31,7 @@
 <br>
 
 LifeSmart のスマートホームデバイスを、クラウドまたはローカルネットワーク経由で Home Assistant に接続します。<br>
-3 種類の接続方式、15 プラットフォーム、60 アクション、126 機種に対応しています。<br>
+3 種類の接続方式、15 プラットフォーム、60 アクション、127 機種に対応しています。<br>
 14,612 件の自動テストが、Home Assistant 2026.8.0 と 2026.10.4 ですべて成功しています。
 
 
@@ -58,7 +58,7 @@ LifeSmart for Home Assistant は、LifeSmart のハブとそのデバイスを H
 - **クラウドとローカル**：3 種類の接続方式（下の表を参照）
 - **15 プラットフォーム**：`alarm_control_panel`、`binary_sensor`、`button`、`climate`、`cover`、`event`、`light`、`lock`、`number`、`remote`、`scene`、`select`、`sensor`、`siren`、`switch`。カメラと給湯器には対応していません
 - **60 アクション**：シーン、赤外線・エアコンのリモコン、ZigBee、LifeSmart のオートメーション、セキュリティ、ドアロック
-- **126 機種**：このほか、ZigBee の機種を動的に認識します
+- **127 機種**：このほか、ZigBee の機種を動的に認識します
 - **自動復旧**：切断されると自動で再接続し、復旧後に全体を同期します
 - **認証情報のマスク**：ログと診断ファイルでは、パスワードとトークンが伏せられます
 - **画面で設定**：YAML は不要です。設定画面は英語と簡体字中国語に対応しています
@@ -199,7 +199,7 @@ data:
 
 <img src="./assets/ja/devices.gif" alt="対応デバイス" width="100%" />
 
-対応する 126 機種の一覧です。
+対応する 127 機種の一覧です。
 
 | カテゴリ | 機種 |
 |---------|------|
@@ -211,7 +211,7 @@ data:
 | **センサー** | SL_SC_G、SL_SC_BG、SL_SC_GS、SL_SC_MHW、SL_SC_BM、SL_SC_CM、SL_BP_MZ、SL_P_RM、SL_SC_THL、SL_SC_BE、SL_SC_B1、SL_SC_CA、SL_SC_CQ、SL_SC_CH、SL_SC_CP、SL_SC_CN、SL_SC_WA、SL_P_A、LSSSMINIV1、ELIQ_EM、V_DLT645_P |
 | **空調と換気** | SL_NATURE、SL_FCU、V_AIR_P、SL_UACCB、SL_CP_AIR、SL_CP_DN、SL_DN、SL_CP_VL、V_T8600_P、SL_TR_ACIPM、V_FRESH_P、V_SZJSXR_P、OD_MFRESH_M8088 |
 | **ドアロック** | SL_LK_LS、SL_LK_GTM、SL_LK_AG、SL_LK_SG、SL_LK_YL、SL_LK_SWIFTE、SL_LK_TY、SL_LK_DJ、SL_P_BDLK、OD_JIUWANLI_LOCK1、V_DUNJIA_P |
-| **セキュリティ** | SL_DF_GG、SL_DF_MM、SL_DF_SR、SL_DF_BB、SL_DF_KP、SL_ALM |
+| **セキュリティ** | SL_DF_GG、SL_DF_MM、SL_DF_SR、SL_DF_BB、SL_DF_KP、V_SI、SL_ALM |
 | **SPOT と赤外線** | MSL_IRCTL、OD_WE_IRCTL、SL_SPOT、SL_P_IR |
 | **コントローラー** | SL_P、SL_JEMA、V_485_P |
 | **音声** | SL_SC_CV（認識しますが、まだエンティティは作成されません） |
