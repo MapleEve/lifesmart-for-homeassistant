@@ -18,6 +18,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .core.const import DOMAIN, MANUFACTURER
 from .core.exceptions import LifeSmartAPIError
 from .core.hub import LifeSmartConfigEntry
+from .core.ir_remotes import fetch_ir_remote_feature
 from .core.log_redaction import get_logger
 from .entity import LifeSmartEntity
 
@@ -51,6 +52,23 @@ async def async_setup_entry(
         LifeSmartRemoteEntity(config_entry, remote_id, remote_config)
         for remote_id, remote_config in remotes_config.items()
     ]
+    configured_ids = set(remotes_config.keys())
+    configured_hub_ais = {
+        (cfg.get("hub_id"), cfg.get("ai"))
+        for cfg in remotes_config.values()
+        if isinstance(cfg, Mapping) and cfg.get("ai")
+    }
+    for item in config_entry.runtime_data.discovered_ir_remotes:
+        if item.get("entity_platform") != "remote":
+            continue
+        remote_id = item.get("remote_id")
+        if (
+            not remote_id
+            or remote_id in configured_ids
+            or (item.get("hub_id"), item.get("ai")) in configured_hub_ais
+        ):
+            continue
+        entities.append(LifeSmartRemoteEntity(config_entry, remote_id, item))
     if entities:
         async_add_entities(entities)
         _LOGGER.info("已添加 %d 个遥控器实体", len(entities))
@@ -101,11 +119,19 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
             identifiers={(DOMAIN, self._attr_unique_id)},
             name=remote_name,
             manufacturer=MANUFACTURER,
-            model=f"{self._brand} {self._category} Remote",
+            model=(
+                f"{self._brand} {self._category} Remote"
+                if self._brand
+                else f"{self._category} Remote"
+            ),
             **optional,
         )
 
         # 可用按键列表（将在实体添加到HA时获取）
+        prefetched = remote_config.get("_features")
+        self._prefetched_features: dict[str, Any] | None = (
+            prefetched if isinstance(prefetched, dict) else None
+        )
         self._available_keys: list[str] = []
         self._ac_features: dict[str, Any] = {}
         # 空调类型；None 表示还没有从能力数据得知
@@ -132,19 +158,24 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
 
     async def _load_features(self) -> None:
         """读取遥控器能力数据，得出可用按键与空调类型。"""
-        fetch = getattr(self._client, "get_ir_remote_feature_async", None)
-        if fetch is None:
-            # 本地客户端没有红外码库接口：不声明任何按键
-            return
-
-        features = await fetch(
-            category=self._category,
-            brand=self._brand,
-            idx=self._idx,
-        )
+        if self._prefetched_features is not None:
+            features: Any = self._prefetched_features
+            self._prefetched_features = None
+        else:
+            features = await fetch_ir_remote_feature(
+                self._client,
+                category=self._category,
+                brand=self._brand,
+                idx=self._idx,
+                agt=self._hub_id,
+                ai=self._ai,
+            )
+            if features is None:
+                # 当前客户端没有红外能力接口：不声明任何按键
+                return
 
         # 根据设备类别解析可用按键；解析器异常必须暴露，不能伪装成无按键。
-        if self._category == "ac":
+        if isinstance(self._category, str) and self._category.lower() == "ac":
             self._available_keys = self._parse_ac_features(features)
         else:
             # 普通设备的按键列表
@@ -169,9 +200,15 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
             "available_keys": self._available_keys,
             "remote_id": self._remote_id,
         }
+        if self._ai:
+            attrs["ai"] = self._ai
 
         # 为空调设备添加详细的功能信息
-        if self._category == "ac" and self._ac_features:
+        if (
+            isinstance(self._category, str)
+            and self._category.lower() == "ac"
+            and self._ac_features
+        ):
             ac_features = self._ac_features
 
             # 温度范围信息
@@ -224,8 +261,8 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
             _LOGGER.warning("遥控器 %s 收到空命令列表，未发送任何命令", self._remote_name)
             return
 
-        if self._category == "ac" and not self._ai:
-            # 空调设备使用特殊的控制方法
+        if isinstance(self._category, str) and self._category.lower() == "ac":
+            # 空调设备使用特殊的控制方法（含 ai 按键型与状态型拒绝）
             await self._send_ac_command(commands)
         else:
             # 普通设备发送红外按键
@@ -235,8 +272,10 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
 
     async def _send_ir_keys(self, commands: list[str]) -> None:
         """发送普通红外按键命令。"""
-        # 虚拟遥控器使用 idx 参数；通用码库不传 idx
-        optional: dict[str, Any] = {"idx": self._idx} if self._idx else {}
+        # ai 与 idx 互斥：已建遥控器传 ai，码库遥控器传 idx
+        optional: dict[str, Any] = (
+            {"idx": self._idx} if (self._idx and not self._ai) else {}
+        )
         await self._async_run(
             self._client.async_send_ir_key(
                 agt=self._hub_id,
@@ -256,20 +295,23 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
     async def _async_send_ac(self, commands: list[str]) -> int:
         """只下发按键型空调；取能力数据的错误与下发错误走同一套映射。"""
         # 启动时没取到能力数据的，下发前再取一次
-        if self._ac_type is None and self._idx:
+        if self._ac_type is None and (self._idx or (self._ai and self._hub_id)):
             await self._load_features()
             if self._ac_type is not None:
                 self.async_write_ha_state()
 
         if self._ac_type == _AC_KEYS:
+            optional: dict[str, Any] = (
+                {"idx": self._idx} if (self._idx and not self._ai) else {}
+            )
             return await self._client.async_send_ir_key(
                 agt=self._hub_id,
                 me=self._device_id,
                 category=self._category,
                 brand=self._brand,
                 keys=[self._resolve_ac_key(command) for command in commands],
-                ai="",
-                **({"idx": self._idx} if self._idx else {}),
+                ai=self._ai,
+                **optional,
             )
 
         # 状态型空调要整套状态才能下发，remote.send_command 传不进来

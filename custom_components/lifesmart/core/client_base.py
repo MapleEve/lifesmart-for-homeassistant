@@ -103,6 +103,7 @@ class LifeSmartClientBase(OptionalCapabilitiesMixin, DeviceCommandMixin, ABC):
         return {}
 
     _send_remotes_keys_requires_brand: bool = True
+    supports_ir_ac_control: bool = False
 
     def supports(self, capability: ClientCapability) -> bool:
         """本通道是否实现了某项可选能力。"""

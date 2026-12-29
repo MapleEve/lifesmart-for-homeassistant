@@ -157,6 +157,8 @@ def mock_client_class(mock_sensor_devices_only):
 
         # 云端 entry 会转发 scene 平台并拉取场景列表，默认返回空列表
         instance.async_get_scene_list = AsyncMock(return_value=[])
+        # 有红外发射器的 entry 会拉取遥控器列表，默认返回空字典
+        instance.async_get_ir_remote_list = AsyncMock(return_value={})
 
         yield mock_class
 

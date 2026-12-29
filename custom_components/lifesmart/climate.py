@@ -36,10 +36,19 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.components.climate.const import ATTR_HVAC_MODE, FAN_OFF
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_TENTHS, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.const import (
+    ATTR_TEMPERATURE,
+    PRECISION_TENTHS,
+    PRECISION_WHOLE,
+    UnitOfTemperature,
+)
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .core.client_base import ClientCapability
 from .core.config.device_specs import (
     LIFESMART_CP_AIR_HVAC_MODE_MAP as RAW_LIFESMART_CP_AIR_HVAC_MODE_MAP,
 )
@@ -47,21 +56,33 @@ from .core.const import (
     CMD_TYPE_OFF,
     CMD_TYPE_ON,
     DEVICE_DATA_KEY,
+    DOMAIN,
     IO_TYPE_FLOAT_MASK,
     IO_TYPE_FLOAT_VALUE,
     IO_TYPE_PRECISION_BASE,
     IO_TYPE_PRECISION_MASK,
+    MANUFACTURER,
 )
 from .core.data.conversion import (
     get_io_friendly_val_spec,
     is_invalid_io_type,
     normalize_io_type,
 )
+from .core.exceptions import LifeSmartAPIError
+from .core.helpers import refresh_signal
 from .core.hub import LifeSmartConfigEntry
+from .core.ir_remotes import (
+    IR_AC_MODE_MAP,
+    IR_AC_SWING_MAP,
+    IR_AC_WIND_MAP,
+    IRACAbility,
+    parse_ir_ac_ability,
+)
 from .core.log_redaction import get_logger
 from .core.platform.platform_detection import get_device_platform_mapping
 from .entity import (
     LifeSmartDeviceEntity,
+    LifeSmartEntity,
     LifeSmartEntityDescription,
     LifeSmartIO,
     build_command,
@@ -493,8 +514,8 @@ async def async_setup_entry(
     config_entry: LifeSmartConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """为每台有 climate 平台的已解析设备创建一个设备级温控实体。"""
-    climates: list[LifeSmartClimate] = []
+    """为每台有 climate 平台的设备及自动发现的状态型红外空调创建温控实体。"""
+    climates: list[ClimateEntity] = []
     for device, config in config_entry.runtime_data.resolved_devices:
         if "climate" not in get_device_platform_mapping(device):
             continue
@@ -506,6 +527,10 @@ async def async_setup_entry(
         climates.append(
             LifeSmartClimate(config_entry, device, config.model, description)
         )
+    for item in config_entry.runtime_data.discovered_ir_remotes:
+        if item.get("entity_platform") != "climate":
+            continue
+        climates.append(LifeSmartIRClimateEntity(config_entry, item))
     async_add_entities(climates)
 
 
@@ -957,3 +982,526 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
             self._record_write(io_key, send_val, cmd_type)
             self._io_data[io_key]["v"] = send_val / 10
             self._commit(io_key)
+
+
+def _nearest_int(candidates: Sequence[int], target: float) -> int:
+    """在有序候选整数中选出距离 target 最近的值；等距时取较小值。"""
+    return min(candidates, key=lambda val: (abs(val - target), val))
+
+
+class LifeSmartIRClimateEntity(LifeSmartEntity, ClimateEntity):
+    """基于云端 ``SendACKeys`` / ``GetACRemoteState`` 的状态型红外空调实体。"""
+
+    _attr_name = None
+    _attr_translation_key = "ir_ac"
+    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_target_temperature_step = PRECISION_WHOLE
+    _attr_precision = PRECISION_WHOLE
+
+    def __init__(
+        self,
+        entry: LifeSmartConfigEntry,
+        remote_config: Mapping[str, Any],
+    ) -> None:
+        super().__init__(entry)
+        remote_id = str(remote_config.get("remote_id") or remote_config.get("ai") or "")
+        if not remote_id:
+            raise ValueError("IR AC climate entity requires remote_id or ai")
+
+        raw_ability = remote_config.get("_ability")
+        ability = (
+            raw_ability
+            if isinstance(raw_ability, IRACAbility)
+            else parse_ir_ac_ability(remote_config.get("_features"))
+        )
+        if ability is None:
+            raise ValueError(f"IR AC remote {remote_id} lacks stateful ability data")
+
+        self._remote_id = remote_id
+        self._hub_id = remote_config.get("hub_id")
+        self._device_id = remote_config.get("device_id")
+        self._category = str(remote_config.get("category") or "ac").strip().lower()
+        self._brand = str(remote_config.get("brand") or "")
+        self._idx = remote_config.get("idx")
+        self._ai = str(remote_config.get("ai") or remote_id)
+        self._ability = ability
+        self._has_initial_ac_state = "_ac_state" in remote_config
+
+        self._hvac_mode_map: dict[int, HVACMode] = {
+            code: _ha_hvac_mode(IR_AC_MODE_MAP[code]) for code in ability.modes
+        }
+        self._reverse_hvac_mode_map: dict[HVACMode, int] = {
+            mode: code for code, mode in self._hvac_mode_map.items()
+        }
+        self._fan_mode_map: dict[int, str] = {
+            code: _FAN_SPEEDS[IR_AC_WIND_MAP[code]] for code in ability.all_winds
+        }
+        self._reverse_fan_mode_map: dict[str, int] = {
+            name: code for code, name in self._fan_mode_map.items()
+        }
+        self._swing_mode_map: dict[int, str] = {
+            code: IR_AC_SWING_MAP[code] for code in ability.all_swings
+        }
+        self._reverse_swing_mode_map: dict[str, int] = {
+            name: code for code, name in self._swing_mode_map.items()
+        }
+
+        remote_name = remote_config.get("name") or f"遥控器 {remote_id}"
+        self._remote_name = remote_name
+        self._attr_unique_id = f"{entry.entry_id}_ir_climate_{remote_id}"
+        via_device_id = (
+            self._hub.gateway_device_id(self._hub_id) if self._hub_id else None
+        )
+        optional: dict[str, str] = (
+            {} if via_device_id is None else {"via_device_id": via_device_id}
+        )
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, self._attr_unique_id)},
+            name=remote_name,
+            manufacturer=MANUFACTURER,
+            model=f"{self._brand} AC IR Remote" if self._brand else "AC IR Remote",
+            **optional,
+        )
+
+        features = ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
+        if ability.all_temps:
+            features |= ClimateEntityFeature.TARGET_TEMPERATURE
+        if ability.all_winds:
+            features |= ClimateEntityFeature.FAN_MODE
+        if ability.all_swings:
+            features |= ClimateEntityFeature.SWING_MODE
+        self._attr_supported_features = features
+
+        self._power: int | None = None
+        self._mode_code: int | None = None
+        self._temp: int | None = None
+        self._wind_code: int | None = None
+        self._swing_code: int | None = None
+        self._command_lock = asyncio.Lock()
+
+        initial_state = remote_config.get("_ac_state")
+        if isinstance(initial_state, Mapping):
+            self._apply_ac_state(initial_state)
+
+    @property
+    def available(self) -> bool:
+        """红外发射器在线且网关可达时可用。"""
+        if self._hub_id and self._device_id:
+            return self._hub.device_available(self._hub_id, self._device_id)
+        return super().available
+
+    async def async_added_to_hass(self) -> None:
+        """订阅刷新信号；未预取初始状态时向云端拉取一次当前空调状态。"""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                refresh_signal(self._entry.entry_id),
+                self._handle_refresh,
+            )
+        )
+        if not self._has_initial_ac_state and self._client.supports(
+            ClientCapability.GET_AC_REMOTE_STATE
+        ):
+            await self.async_update()
+
+    @callback
+    def _handle_refresh(self, reread: bool = True) -> None:
+        """响应设备表刷新以同步红外发射器可用性。"""
+        self.async_write_ha_state()
+
+    async def async_update(self) -> None:
+        """主动向云端查询空调遥控器当前状态（GetACRemoteState）。"""
+        if not self._hub_id or not self._ai:
+            return
+        if not self._client.supports(ClientCapability.GET_AC_REMOTE_STATE):
+            return
+        async with self._command_lock:
+            try:
+                state = await self._client.async_get_ac_remote_state(
+                    self._hub_id, self._ai
+                )
+            except (LifeSmartAPIError, OSError, ValueError) as err:
+                _LOGGER.warning(
+                    "获取空调遥控器 %s (%s) 状态失败: %s",
+                    self._remote_name,
+                    self._ai,
+                    err,
+                )
+                return
+            if isinstance(state, Mapping):
+                self._apply_ac_state(state)
+
+    def _apply_ac_state(self, state: Mapping[str, Any]) -> None:
+        """按 GetACRemoteState 响应安全更新本地缓存状态（严格校验类型）。"""
+        power = state.get("power")
+        if type(power) is int and power in (0, 1):
+            self._power = power
+
+        mode = state.get("mode")
+        if type(mode) is int and mode in self._ability.modes:
+            self._mode_code = mode
+
+        temp = state.get("temp")
+        if type(temp) is int and temp > 0:
+            if not self._ability.all_temps or temp in self._ability.all_temps:
+                self._temp = temp
+
+        wind = state.get("wind")
+        if type(wind) is int and wind in self._fan_mode_map:
+            self._wind_code = wind
+
+        swing = state.get("swing")
+        if type(swing) is int and swing in self._swing_mode_map:
+            self._swing_code = swing
+
+    @property
+    def hvac_modes(self) -> list[HVACMode]:
+        return [
+            HVACMode.OFF,
+            *(self._hvac_mode_map[code] for code in self._ability.modes),
+        ]
+
+    @property
+    def hvac_mode(self) -> HVACMode | None:
+        if self._power is None:
+            return None
+        if self._power == 0:
+            return HVACMode.OFF
+        return self._hvac_mode_map.get(self._mode_code)
+
+    @property
+    def target_temperature(self) -> float | None:
+        if not self._ability.all_temps:
+            return None
+        mode = self._display_mode_ability()
+        if mode is not None and not mode.temps:
+            return None
+        return float(self._temp) if self._temp is not None else None
+
+    @property
+    def min_temp(self) -> float:
+        mode = self._display_mode_ability()
+        temps = (
+            mode.temps
+            if (mode is not None and mode.temps)
+            else self._ability.all_temps
+        )
+        return float(temps[0]) if temps else 16.0
+
+    @property
+    def max_temp(self) -> float:
+        mode = self._display_mode_ability()
+        temps = (
+            mode.temps
+            if (mode is not None and mode.temps)
+            else self._ability.all_temps
+        )
+        return float(temps[-1]) if temps else 30.0
+
+    def _display_mode_ability(self):
+        """当前模式已知时返回该模式能力（含关机保留的上次模式），否则返回 None。"""
+        if self._mode_code in self._ability.modes:
+            return self._ability.modes[self._mode_code]
+        return None
+
+    @property
+    def fan_modes(self) -> list[str] | None:
+        if not self._ability.all_winds:
+            return None
+        mode = self._display_mode_ability()
+        if mode is not None:
+            return (
+                [self._fan_mode_map[code] for code in mode.winds]
+                if mode.winds
+                else None
+            )
+        return [self._fan_mode_map[code] for code in self._ability.all_winds]
+
+    @property
+    def fan_mode(self) -> str | None:
+        if not self._ability.all_winds or self._wind_code is None:
+            return None
+        mode = self._display_mode_ability()
+        if mode is not None and (not mode.winds or self._wind_code not in mode.winds):
+            return None
+        return self._fan_mode_map.get(self._wind_code)
+
+    @property
+    def swing_modes(self) -> list[str] | None:
+        if not self._ability.all_swings:
+            return None
+        mode = self._display_mode_ability()
+        if mode is not None:
+            return (
+                [self._swing_mode_map[code] for code in mode.swings]
+                if mode.swings
+                else None
+            )
+        return [self._swing_mode_map[code] for code in self._ability.all_swings]
+
+    @property
+    def swing_mode(self) -> str | None:
+        if not self._ability.all_swings or self._swing_code is None:
+            return None
+        mode = self._display_mode_ability()
+        if mode is not None and (
+            not mode.swings or self._swing_code not in mode.swings
+        ):
+            return None
+        return self._swing_mode_map.get(self._swing_code)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "category": self._category,
+            "brand": self._brand,
+            "model_index": self._idx,
+            "hub_id": self._hub_id,
+            "device_id": self._device_id,
+            "remote_id": self._remote_id,
+            "ai": self._ai,
+            "code_mode": self._ability.code_mode,
+        }
+
+    def _effective_mode(self) -> int:
+        if self._mode_code in self._ability.modes:
+            return self._mode_code
+        for preferred in (1, 0):
+            if preferred in self._ability.modes:
+                return preferred
+        return next(iter(self._ability.modes))
+
+    def _effective_temp(self, temps: tuple[int, ...]) -> int:
+        if self._temp in temps:
+            return self._temp
+        return _nearest_int(temps, float(self._temp) if self._temp is not None else 25)
+
+    def _effective_wind(self, winds: tuple[int, ...]) -> int:
+        if self._wind_code in winds:
+            return self._wind_code
+        return 0 if 0 in winds else winds[0]
+
+    def _effective_swing(self, swings: tuple[int, ...]) -> int:
+        if self._swing_code in swings:
+            return self._swing_code
+        return 0 if 0 in swings else swings[0]
+
+    def _not_supported(self, command: str) -> ServiceValidationError:
+        return ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="command_not_supported",
+            translation_placeholders={
+                "entity_id": self.entity_id or self._attr_unique_id or "",
+                "command": command,
+            },
+        )
+
+    def _is_split_power_mode(self) -> bool:
+        return self._ability.code_mode in ("power_independent", "power_flip")
+
+    async def _async_send_ac_state(
+        self,
+        *,
+        key: str,
+        power: int,
+        mode_code: int,
+        temp: int | None = None,
+        wind_code: int | None = None,
+        swing_code: int | None = None,
+        key_detail: str | None = None,
+    ) -> None:
+        """构造 SendACKeys 参数并在命令成功后原子更新本地状态。"""
+        mode_ability = self._ability.modes[mode_code]
+        if temp is not None:
+            send_temp = temp
+        elif mode_ability.temps:
+            send_temp = self._effective_temp(mode_ability.temps)
+        elif self._ability.all_temps:
+            send_temp = self._effective_temp(self._ability.all_temps)
+        else:
+            send_temp = self._temp if self._temp is not None else 25
+
+        if wind_code is not None:
+            send_wind = wind_code
+        elif mode_ability.winds:
+            send_wind = self._effective_wind(mode_ability.winds)
+        elif self._ability.all_winds:
+            send_wind = self._effective_wind(self._ability.all_winds)
+        else:
+            send_wind = 0
+
+        if swing_code is not None:
+            send_swing = swing_code
+        elif mode_ability.swings:
+            send_swing = self._effective_swing(mode_ability.swings)
+        elif self._ability.all_swings:
+            send_swing = self._effective_swing(self._ability.all_swings)
+        else:
+            send_swing = 0
+
+        # 云端超级碗 PDF p24/p30：SendACKeys 的六个状态字段均为必填
+        options: dict[str, Any] = {
+            "agt": self._hub_id,
+            "me": self._device_id,
+            "category": self._category,
+            "brand": self._brand,
+            "ai": self._ai,
+            "key": key,
+            "power": power,
+            "mode": mode_code,
+            "temp": send_temp,
+            "wind": send_wind,
+            "swing": send_swing,
+        }
+        if key_detail is not None:
+            options["keyDetail"] = key_detail
+
+        await self._async_run(self._client.async_ir_control(self._device_id, options))
+
+        self._power = power
+        self._mode_code = mode_code
+        if mode_ability.temps:
+            self._temp = send_temp
+        if mode_ability.winds:
+            self._wind_code = send_wind
+        if mode_ability.swings:
+            self._swing_code = send_swing
+        self.async_write_ha_state()
+
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        if hvac_mode not in self.hvac_modes:
+            raise self._not_supported("set_hvac_mode")
+        async with self._command_lock:
+            if hvac_mode == HVACMode.OFF:
+                # 超级碗 PDF p45：power_flip 重复发 POWER_OFF 会反转开机
+                if self._ability.code_mode == "power_flip" and self._power == 0:
+                    return
+                await self._async_send_ac_state(
+                    key="power",
+                    power=0,
+                    mode_code=self._effective_mode(),
+                )
+                return
+            mode_code = self._reverse_hvac_mode_map[hvac_mode]
+            key = "mode" if self._power == 1 else "power"
+            await self._async_send_ac_state(
+                key=key,
+                power=1,
+                mode_code=mode_code,
+            )
+
+    async def async_turn_on(self) -> None:
+        async with self._command_lock:
+            key = (
+                "mode"
+                if (self._power == 1 and self._is_split_power_mode())
+                else "power"
+            )
+            await self._async_send_ac_state(
+                key=key,
+                power=1,
+                mode_code=self._effective_mode(),
+            )
+
+    async def async_turn_off(self) -> None:
+        await self.async_set_hvac_mode(HVACMode.OFF)
+
+    async def async_set_temperature(self, **kwargs: Any) -> None:
+        temp = kwargs.get(ATTR_TEMPERATURE)
+        hvac_mode = kwargs.get(ATTR_HVAC_MODE)
+        if hvac_mode is not None:
+            if hvac_mode not in self.hvac_modes:
+                raise self._not_supported("set_hvac_mode")
+            if hvac_mode == HVACMode.OFF:
+                await self.async_set_hvac_mode(HVACMode.OFF)
+                return
+        if temp is None:
+            if hvac_mode is not None:
+                await self.async_set_hvac_mode(hvac_mode)
+            return
+        async with self._command_lock:
+            mode_code = (
+                self._reverse_hvac_mode_map[hvac_mode]
+                if hvac_mode is not None
+                else self._effective_mode()
+            )
+            mode_ability = self._ability.modes[mode_code]
+            if not mode_ability.temps:
+                raise self._not_supported("set_temperature")
+            new_temp = _nearest_int(mode_ability.temps, float(temp))
+            if hvac_mode is None and self._power == 0:
+                # 关机态仅缓存设定值，避免 HA 场景恢复（reproduce_state）误开机
+                self._temp = new_temp
+                self.async_write_ha_state()
+                return
+            if self._power != 1 and self._is_split_power_mode():
+                key = "power"
+            elif (
+                hvac_mode is not None
+                and self._power == 1
+                and mode_code != self._mode_code
+            ):
+                key = "mode"
+            else:
+                key = "temp"
+            key_detail: str | None = None
+            if key == "temp" and self._temp is not None and new_temp != self._temp:
+                key_detail = "TEMP_UP" if new_temp > self._temp else "TEMP_DOWN"
+            await self._async_send_ac_state(
+                key=key,
+                power=1,
+                mode_code=mode_code,
+                temp=new_temp,
+                key_detail=key_detail,
+            )
+
+    async def async_set_fan_mode(self, fan_mode: str) -> None:
+        async with self._command_lock:
+            mode_code = self._effective_mode()
+            mode_ability = self._ability.modes[mode_code]
+            allowed = [self._fan_mode_map[code] for code in mode_ability.winds]
+            if not allowed or fan_mode not in allowed:
+                raise self._not_supported("set_fan_mode")
+            wind_code = self._reverse_fan_mode_map[fan_mode]
+            if self._power == 0:
+                # 关机态仅缓存设定值，避免 HA 场景恢复（reproduce_state）误开机
+                self._wind_code = wind_code
+                self.async_write_ha_state()
+                return
+            key = (
+                "power"
+                if (self._power != 1 and self._is_split_power_mode())
+                else "wind"
+            )
+            await self._async_send_ac_state(
+                key=key,
+                power=1,
+                mode_code=mode_code,
+                wind_code=wind_code,
+            )
+
+    async def async_set_swing_mode(self, swing_mode: str) -> None:
+        async with self._command_lock:
+            mode_code = self._effective_mode()
+            mode_ability = self._ability.modes[mode_code]
+            allowed = [self._swing_mode_map[code] for code in mode_ability.swings]
+            if not allowed or swing_mode not in allowed:
+                raise self._not_supported("set_swing_mode")
+            swing_code = self._reverse_swing_mode_map[swing_mode]
+            if self._power == 0:
+                # 关机态仅缓存设定值，避免 HA 场景恢复（reproduce_state）误开机
+                self._swing_code = swing_code
+                self.async_write_ha_state()
+                return
+            key = (
+                "power"
+                if (self._power != 1 and self._is_split_power_mode())
+                else "swing"
+            )
+            await self._async_send_ac_state(
+                key=key,
+                power=1,
+                mode_code=mode_code,
+                swing_code=swing_code,
+            )

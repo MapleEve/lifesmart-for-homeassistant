@@ -5,7 +5,7 @@
 - async_unload_entry：卸载已转发的平台，成功后释放 hub。
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntryState
@@ -46,6 +46,7 @@ def _get_active_platforms(
     *,
     scenes_supported: bool = False,
     options: Mapping[str, Any] | None = None,
+    discovered_ir_remotes: Sequence[Mapping[str, Any]] = (),
 ) -> list:
     """返回当前设备集合及配置选项实际需要加载的 HA 平台。"""
     active_platforms = set()
@@ -58,8 +59,15 @@ def _get_active_platforms(
     ):
         active_platforms.add(Platform.SCENE)
 
-    if options and options.get("remotes"):
+    if (options and options.get("remotes")) or any(
+        item.get("entity_platform") == "remote" for item in discovered_ir_remotes
+    ):
         active_platforms.add(Platform.REMOTE)
+
+    if any(
+        item.get("entity_platform") == "climate" for item in discovered_ir_remotes
+    ):
+        active_platforms.add(Platform.CLIMATE)
 
     return sorted(
         active_platforms & SUPPORTED_PLATFORMS,
@@ -127,10 +135,12 @@ async def async_setup_entry(
     hub = LifeSmartHub(hass, config_entry)
     await hub.async_setup()
     hub.resolve_devices()
+    await hub.async_discover_ir_remotes()
     hub.platforms = _get_active_platforms(
         hub.get_devices(),
         scenes_supported=hub.get_client().supports(ClientCapability.SCENE_LIST),
         options=config_entry.options,
+        discovered_ir_remotes=hub.discovered_ir_remotes,
     )
     # 防区不是设备表里的设备，只按通道决定是否装载
     if hub.connection_type == CONN_TYPE_LOCAL_WEB:
@@ -143,6 +153,8 @@ async def async_setup_entry(
         await hass.config_entries.async_forward_entry_setups(
             config_entry, hub.platforms
         )
+    if not hub.ir_discovery_complete:
+        hub.schedule_ir_discovery_retry()
     return True
 
 
@@ -177,8 +189,34 @@ async def async_remove_config_entry_device(
         return False
     remote_prefix = f"{config_entry.entry_id}_remote_"
     if identifier[1].startswith(remote_prefix):
-        _remove_remote(hass, config_entry, identifier[1].removeprefix(remote_prefix))
-        return True
+        remote_id = identifier[1].removeprefix(remote_prefix)
+        if remote_id in config_entry.options.get("remotes", {}):
+            _remove_remote(hass, config_entry, remote_id)
+            return True
+        if config_entry.state is not ConfigEntryState.LOADED:
+            return False
+        hub = config_entry.runtime_data
+        if not hub.get_devices() or not hub.ir_discovery_complete:
+            return False
+        return not any(
+            item.get("entity_platform") == "remote"
+            and item.get("remote_id") == remote_id
+            for item in hub.discovered_ir_remotes
+        )
+
+    ir_climate_prefix = f"{config_entry.entry_id}_ir_climate_"
+    if identifier[1].startswith(ir_climate_prefix):
+        remote_id = identifier[1].removeprefix(ir_climate_prefix)
+        if config_entry.state is not ConfigEntryState.LOADED:
+            return False
+        hub = config_entry.runtime_data
+        if not hub.get_devices() or not hub.ir_discovery_complete:
+            return False
+        return not any(
+            item.get("entity_platform") == "climate"
+            and item.get("remote_id") == remote_id
+            for item in hub.discovered_ir_remotes
+        )
 
     # 条目没有加载就没有设备表
     if config_entry.state is not ConfigEntryState.LOADED:

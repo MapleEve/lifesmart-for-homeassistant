@@ -1701,6 +1701,19 @@
             }
           }
         }
+      },
+      "ir_ac": {
+        "state_attributes": {
+          "swing_mode": {
+            "state": {
+              "auto": "Auto",
+              "position_1": "Position 1",
+              "position_2": "Position 2",
+              "position_3": "Position 3",
+              "position_4": "Position 4"
+            }
+          }
+        }
       }
     },
     "number": {

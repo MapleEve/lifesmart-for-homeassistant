@@ -22,7 +22,6 @@ from .core.const import (
     DEFAULT_LOCAL_PORT,
     DEFAULT_LOCAL_WEB_PORT,
     DEVICE_ID_KEY,
-    DEVICE_TYPE_KEY,
     DOMAIN,
     HUB_ID_KEY,
 )
@@ -30,7 +29,6 @@ from .core.error_mapping import get_error_advice
 from .core.exceptions import LifeSmartAPIError, LifeSmartAuthError
 from .core.flow_helpers import (
     REMOVED_OPTION_KEYS,
-    SPOT_TYPES,
     add_remote_schema,
     async_update_and_reload,
     auth_error,
@@ -66,6 +64,7 @@ from .core.flow_helpers import (
     validate_cloud_input,
     validate_local_web_input,
 )
+from .core.ir_remotes import is_ir_transmitter
 from .core.local_web_discovery import async_discover_gateways
 from .core.log_redaction import get_logger
 from .core.platform.platform_detection import safe_get
@@ -855,7 +854,7 @@ class LifeSmartOptionsFlowHandler(config_entries.OptionsFlow):
             spots = {
                 f"{device[HUB_ID_KEY]}/{device[DEVICE_ID_KEY]}": device
                 for device in await client.async_get_all_devices()
-                if device.get(DEVICE_TYPE_KEY) in SPOT_TYPES
+                if is_ir_transmitter(device)
             }
             if not spots:
                 return self.async_abort(reason="no_spot")
