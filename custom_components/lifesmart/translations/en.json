@@ -1655,6 +1655,36 @@
     "binary_sensor": {
       "pairing_button": {
         "name": "Pairing button"
+      },
+      "gateway_charging": {
+        "name": "Charging"
+      },
+      "gateway_tamper": {
+        "name": "Tamper"
+      },
+      "gateway_low_battery": {
+        "name": "Low battery"
+      },
+      "gateway_poe_power_loss": {
+        "name": "PoE power loss"
+      },
+      "gateway_dc_power_loss": {
+        "name": "DC power loss"
+      },
+      "gateway_connection_fault": {
+        "name": "Connection fault"
+      },
+      "gateway_ethernet_fault": {
+        "name": "Ethernet fault"
+      },
+      "gateway_wifi_fault": {
+        "name": "Wi-Fi fault"
+      },
+      "gateway_cellular_fault": {
+        "name": "Cellular fault"
+      },
+      "gateway_secondary_ethernet_fault": {
+        "name": "Secondary Ethernet fault"
       }
     },
     "climate": {
@@ -2053,6 +2083,9 @@
       },
       "battery_voltage": {
         "name": "Battery voltage (invalid on 12 V supply)"
+      },
+      "gateway_battery_voltage": {
+        "name": "Battery voltage"
       },
       "panel_type": {
         "name": "Panel type",

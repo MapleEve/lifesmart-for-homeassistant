@@ -799,7 +799,7 @@ def check_no_bare_voluptuous_cause_is_none_in_service_tests(
 
 
 def test_all_spec_processor_types_match_ratchet() -> None:
-    """Full-tree processor_type ratchet across all 126 devices."""
+    """Full-tree processor_type ratchet across all 127 devices."""
     check_all_spec_processor_types(_load_unmutated_device_specs())
 
 
@@ -822,7 +822,7 @@ def test_processor_type_check_rejects_missing_in_mode_block() -> None:
 
 
 def test_all_spec_command_types_match_ratchet() -> None:
-    """Full-repo CMD_TYPE_* ratchet across all 126 devices."""
+    """Full-repo CMD_TYPE_* ratchet across all 127 devices."""
     check_all_spec_command_types(_load_unmutated_device_specs())
 
 
