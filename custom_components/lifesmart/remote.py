@@ -53,8 +53,8 @@ async def async_setup_entry(
         for remote_id, remote_config in remotes_config.items()
     ]
     configured_ids = set(remotes_config.keys())
-    configured_ais = {
-        cfg["ai"]
+    configured_hub_ais = {
+        (cfg.get("hub_id"), cfg.get("ai"))
         for cfg in remotes_config.values()
         if isinstance(cfg, Mapping) and cfg.get("ai")
     }
@@ -65,7 +65,7 @@ async def async_setup_entry(
         if (
             not remote_id
             or remote_id in configured_ids
-            or item.get("ai") in configured_ais
+            or (item.get("hub_id"), item.get("ai")) in configured_hub_ais
         ):
             continue
         entities.append(LifeSmartRemoteEntity(config_entry, remote_id, item))
@@ -204,7 +204,11 @@ class LifeSmartRemoteEntity(LifeSmartEntity, RemoteEntity):
             attrs["ai"] = self._ai
 
         # 为空调设备添加详细的功能信息
-        if self._category == "ac" and self._ac_features:
+        if (
+            isinstance(self._category, str)
+            and self._category.lower() == "ac"
+            and self._ac_features
+        ):
             ac_features = self._ac_features
 
             # 温度范围信息

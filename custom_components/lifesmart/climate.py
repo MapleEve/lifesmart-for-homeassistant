@@ -1020,7 +1020,7 @@ class LifeSmartIRClimateEntity(LifeSmartEntity, ClimateEntity):
         self._remote_id = remote_id
         self._hub_id = remote_config.get("hub_id")
         self._device_id = remote_config.get("device_id")
-        self._category = str(remote_config.get("category") or "ac")
+        self._category = str(remote_config.get("category") or "ac").strip().lower()
         self._brand = str(remote_config.get("brand") or "")
         self._idx = remote_config.get("idx")
         self._ai = str(remote_config.get("ai") or remote_id)
@@ -1116,18 +1116,21 @@ class LifeSmartIRClimateEntity(LifeSmartEntity, ClimateEntity):
             return
         if not self._client.supports(ClientCapability.GET_AC_REMOTE_STATE):
             return
-        try:
-            state = await self._client.async_get_ac_remote_state(self._hub_id, self._ai)
-        except (LifeSmartAPIError, OSError, ValueError) as err:
-            _LOGGER.warning(
-                "获取空调遥控器 %s (%s) 状态失败: %s",
-                self._remote_name,
-                self._ai,
-                err,
-            )
-            return
-        if isinstance(state, Mapping):
-            self._apply_ac_state(state)
+        async with self._command_lock:
+            try:
+                state = await self._client.async_get_ac_remote_state(
+                    self._hub_id, self._ai
+                )
+            except (LifeSmartAPIError, OSError, ValueError) as err:
+                _LOGGER.warning(
+                    "获取空调遥控器 %s (%s) 状态失败: %s",
+                    self._remote_name,
+                    self._ai,
+                    err,
+                )
+                return
+            if isinstance(state, Mapping):
+                self._apply_ac_state(state)
 
     def _apply_ac_state(self, state: Mapping[str, Any]) -> None:
         """按 GetACRemoteState 响应安全更新本地缓存状态（严格校验类型）。"""
@@ -1198,19 +1201,31 @@ class LifeSmartIRClimateEntity(LifeSmartEntity, ClimateEntity):
         )
         return float(temps[-1]) if temps else 30.0
 
+    def _display_mode_ability(self):
+        """当前模式已知时返回该模式能力（含关机保留的上次模式），否则返回 None。"""
+        if self._mode_code in self._ability.modes:
+            return self._ability.modes[self._mode_code]
+        return None
+
     @property
     def fan_modes(self) -> list[str] | None:
         if not self._ability.all_winds:
             return None
-        active = self._active_mode_ability()
-        winds = active.winds if (active is not None and active.winds) else (
-            self._ability.all_winds
-        )
-        return [self._fan_mode_map[code] for code in winds]
+        mode = self._display_mode_ability()
+        if mode is not None:
+            return (
+                [self._fan_mode_map[code] for code in mode.winds]
+                if mode.winds
+                else None
+            )
+        return [self._fan_mode_map[code] for code in self._ability.all_winds]
 
     @property
     def fan_mode(self) -> str | None:
         if not self._ability.all_winds or self._wind_code is None:
+            return None
+        active = self._active_mode_ability()
+        if active is not None and not active.winds:
             return None
         return self._fan_mode_map.get(self._wind_code)
 
@@ -1218,15 +1233,21 @@ class LifeSmartIRClimateEntity(LifeSmartEntity, ClimateEntity):
     def swing_modes(self) -> list[str] | None:
         if not self._ability.all_swings:
             return None
-        active = self._active_mode_ability()
-        swings = active.swings if (active is not None and active.swings) else (
-            self._ability.all_swings
-        )
-        return [self._swing_mode_map[code] for code in swings]
+        mode = self._display_mode_ability()
+        if mode is not None:
+            return (
+                [self._swing_mode_map[code] for code in mode.swings]
+                if mode.swings
+                else None
+            )
+        return [self._swing_mode_map[code] for code in self._ability.all_swings]
 
     @property
     def swing_mode(self) -> str | None:
         if not self._ability.all_swings or self._swing_code is None:
+            return None
+        active = self._active_mode_ability()
+        if active is not None and not active.swings:
             return None
         return self._swing_mode_map.get(self._swing_code)
 
@@ -1292,19 +1313,34 @@ class LifeSmartIRClimateEntity(LifeSmartEntity, ClimateEntity):
     ) -> None:
         """构造 SendACKeys 参数并在命令成功后原子更新本地状态。"""
         mode_ability = self._ability.modes[mode_code]
-        send_temp = temp
-        if send_temp is None and self._ability.all_temps:
-            pool = mode_ability.temps or self._ability.all_temps
-            send_temp = self._effective_temp(pool)
-        send_wind = wind_code
-        if send_wind is None and self._ability.all_winds:
-            pool = mode_ability.winds or self._ability.all_winds
-            send_wind = self._effective_wind(pool)
-        send_swing = swing_code
-        if send_swing is None and self._ability.all_swings:
-            pool = mode_ability.swings or self._ability.all_swings
-            send_swing = self._effective_swing(pool)
+        if temp is not None:
+            send_temp = temp
+        elif mode_ability.temps:
+            send_temp = self._effective_temp(mode_ability.temps)
+        elif self._ability.all_temps:
+            send_temp = self._effective_temp(self._ability.all_temps)
+        else:
+            send_temp = self._temp if self._temp is not None else 25
 
+        if wind_code is not None:
+            send_wind = wind_code
+        elif mode_ability.winds:
+            send_wind = self._effective_wind(mode_ability.winds)
+        elif self._ability.all_winds:
+            send_wind = self._effective_wind(self._ability.all_winds)
+        else:
+            send_wind = 0
+
+        if swing_code is not None:
+            send_swing = swing_code
+        elif mode_ability.swings:
+            send_swing = self._effective_swing(mode_ability.swings)
+        elif self._ability.all_swings:
+            send_swing = self._effective_swing(self._ability.all_swings)
+        else:
+            send_swing = 0
+
+        # 云端超级碗 PDF p24/p30：SendACKeys 的六个状态字段均为必填
         options: dict[str, Any] = {
             "agt": self._hub_id,
             "me": self._device_id,
@@ -1314,13 +1350,10 @@ class LifeSmartIRClimateEntity(LifeSmartEntity, ClimateEntity):
             "key": key,
             "power": power,
             "mode": mode_code,
+            "temp": send_temp,
+            "wind": send_wind,
+            "swing": send_swing,
         }
-        if send_temp is not None:
-            options["temp"] = send_temp
-        if send_wind is not None:
-            options["wind"] = send_wind
-        if send_swing is not None:
-            options["swing"] = send_swing
         if key_detail is not None:
             options["keyDetail"] = key_detail
 
@@ -1328,11 +1361,11 @@ class LifeSmartIRClimateEntity(LifeSmartEntity, ClimateEntity):
 
         self._power = power
         self._mode_code = mode_code
-        if mode_ability.temps and send_temp is not None:
+        if mode_ability.temps:
             self._temp = send_temp
-        if mode_ability.winds and send_wind is not None:
+        if mode_ability.winds:
             self._wind_code = send_wind
-        if mode_ability.swings and send_swing is not None:
+        if mode_ability.swings:
             self._swing_code = send_swing
         self.async_write_ha_state()
 
@@ -1341,6 +1374,9 @@ class LifeSmartIRClimateEntity(LifeSmartEntity, ClimateEntity):
             raise self._not_supported("set_hvac_mode")
         async with self._command_lock:
             if hvac_mode == HVACMode.OFF:
+                # 超级碗 PDF p45：power_flip 重复发 POWER_OFF 会反转开机
+                if self._ability.code_mode == "power_flip" and self._power == 0:
+                    return
                 await self._async_send_ac_state(
                     key="power",
                     power=0,
@@ -1394,6 +1430,11 @@ class LifeSmartIRClimateEntity(LifeSmartEntity, ClimateEntity):
             if not mode_ability.temps:
                 raise self._not_supported("set_temperature")
             new_temp = _nearest_int(mode_ability.temps, float(temp))
+            if hvac_mode is None and self._power == 0:
+                # 关机态仅缓存设定值，避免 HA 场景恢复（reproduce_state）误开机
+                self._temp = new_temp
+                self.async_write_ha_state()
+                return
             if self._power != 1 and self._is_split_power_mode():
                 key = "power"
             elif (
@@ -1416,10 +1457,18 @@ class LifeSmartIRClimateEntity(LifeSmartEntity, ClimateEntity):
             )
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
-        allowed = self.fan_modes
-        if not allowed or fan_mode not in allowed:
-            raise self._not_supported("set_fan_mode")
         async with self._command_lock:
+            mode_code = self._effective_mode()
+            mode_ability = self._ability.modes[mode_code]
+            allowed = [self._fan_mode_map[code] for code in mode_ability.winds]
+            if not allowed or fan_mode not in allowed:
+                raise self._not_supported("set_fan_mode")
+            wind_code = self._reverse_fan_mode_map[fan_mode]
+            if self._power == 0:
+                # 关机态仅缓存设定值，避免 HA 场景恢复（reproduce_state）误开机
+                self._wind_code = wind_code
+                self.async_write_ha_state()
+                return
             key = (
                 "power"
                 if (self._power != 1 and self._is_split_power_mode())
@@ -1428,15 +1477,23 @@ class LifeSmartIRClimateEntity(LifeSmartEntity, ClimateEntity):
             await self._async_send_ac_state(
                 key=key,
                 power=1,
-                mode_code=self._effective_mode(),
-                wind_code=self._reverse_fan_mode_map[fan_mode],
+                mode_code=mode_code,
+                wind_code=wind_code,
             )
 
     async def async_set_swing_mode(self, swing_mode: str) -> None:
-        allowed = self.swing_modes
-        if not allowed or swing_mode not in allowed:
-            raise self._not_supported("set_swing_mode")
         async with self._command_lock:
+            mode_code = self._effective_mode()
+            mode_ability = self._ability.modes[mode_code]
+            allowed = [self._swing_mode_map[code] for code in mode_ability.swings]
+            if not allowed or swing_mode not in allowed:
+                raise self._not_supported("set_swing_mode")
+            swing_code = self._reverse_swing_mode_map[swing_mode]
+            if self._power == 0:
+                # 关机态仅缓存设定值，避免 HA 场景恢复（reproduce_state）误开机
+                self._swing_code = swing_code
+                self.async_write_ha_state()
+                return
             key = (
                 "power"
                 if (self._power != 1 and self._is_split_power_mode())
@@ -1445,6 +1502,6 @@ class LifeSmartIRClimateEntity(LifeSmartEntity, ClimateEntity):
             await self._async_send_ac_state(
                 key=key,
                 power=1,
-                mode_code=self._effective_mode(),
-                swing_code=self._reverse_swing_mode_map[swing_mode],
+                mode_code=mode_code,
+                swing_code=swing_code,
             )

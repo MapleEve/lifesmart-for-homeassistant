@@ -11,17 +11,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from .client_capabilities import ClientCapability
-from .const import DEVICE_ID_KEY, DEVICE_TYPE_KEY, HUB_ID_KEY
+from .const import CONN_TYPE_LOCAL_WEB, DEVICE_ID_KEY, DEVICE_TYPE_KEY, HUB_ID_KEY
 from .exceptions import LifeSmartAPIError
 from .log_redaction import get_logger
 
 _LOGGER = get_logger(__name__)
+_DISCOVERY_CONCURRENCY = 4
 
 # 能发红外的超级碗/红外模块型号（规格基线 v2.32 §2.5）
 IR_TRANSMITTER_TYPES: frozenset[str] = frozenset(
@@ -203,14 +205,22 @@ def resolve_remote_transmitter_me(
     """解析遥控器归属的红外发射器 ``me``。
 
     优先级：
-    1. ``info["me"]`` 显式给出的非空字符串；
+    1. ``info["me"]`` 显式给出的非空字符串（须属于 ``hub_transmitters``，否则返回
+       ``None``，避免误绑到其他发射器或已删除发射器）；
     2. ``AI_IR_<me>_<ts>`` 中提取的发射器 ID（先精确匹配，再忽略大小写返回规范值）；
     3. 该中枢仅有一个红外发射器时直接归属给它；
     4. 其余多发射器且无法唯一确定归属时返回 ``None``。
     """
     raw_me = info.get("me")
     if isinstance(raw_me, str) and raw_me.strip():
-        return raw_me.strip()
+        explicit = raw_me.strip()
+        if explicit in hub_transmitters:
+            return explicit
+        explicit_lower = explicit.lower()
+        for tx in hub_transmitters:
+            if tx.lower() == explicit_lower:
+                return tx
+        return None
 
     match = _AI_IR_ME_RE.match(ai)
     if match:
@@ -343,47 +353,49 @@ async def async_discover_hub_ir_remotes(
     discovered: list[dict[str, Any]] = []
     discovery_complete = True
     supports_ac_control = bool(getattr(client, "supports_ir_ac_control", False))
+    is_local_web = getattr(hub, "connection_type", None) == CONN_TYPE_LOCAL_WEB
+    semaphore = asyncio.Semaphore(_DISCOVERY_CONCURRENCY)
 
-    for agt in eligible_hubs:
-        try:
-            listed = await client.async_get_ir_remote_list(agt)
-        except (LifeSmartAPIError, OSError, ValueError) as err:
-            _LOGGER.warning("获取中枢 %s 的红外遥控器列表失败: %s", agt, err)
-            discovery_complete = False
-            continue
+    async def _inspect_remote(
+        agt: str,
+        raw_ai: Any,
+        info: Any,
+        hub_transmitters: Sequence[str],
+    ) -> tuple[dict[str, Any] | None, bool]:
+        if not isinstance(raw_ai, str) or not raw_ai.strip():
+            return None, True
+        ai = raw_ai.strip()
+        if not isinstance(info, Mapping):
+            return None, True
+        category = _clean_optional_str(info.get("category"))
+        if not category:
+            return None, True
 
-        if not isinstance(listed, Mapping):
-            continue
+        me = resolve_remote_transmitter_me(ai, info, hub_transmitters)
+        if me is None or me in excluded_devices or ai in excluded_devices:
+            return None, True
 
-        for raw_ai, info in sorted(listed.items(), key=lambda pair: str(pair[0])):
-            if not isinstance(raw_ai, str) or not raw_ai.strip():
-                continue
-            ai = raw_ai.strip()
-            if not isinstance(info, Mapping):
-                continue
-            category = _clean_optional_str(info.get("category"))
-            if not category:
-                continue
+        brand = _clean_optional_str(info.get("brand"))
+        idx = _clean_optional_str(info.get("idx")) or None
+        name = _clean_optional_str(info.get("name")) or ai
+        is_ac = category.lower() == "ac"
+        normalized_category = "ac" if is_ac else category
+        remote_id = ai if is_local_web else f"{agt}_{ai}"
+        remote_complete = True
 
-            me = resolve_remote_transmitter_me(ai, info, all_hub_transmitters[agt])
-            if me is None or me in excluded_devices or ai in excluded_devices:
-                continue
-
-            brand = _clean_optional_str(info.get("brand"))
-            idx = _clean_optional_str(info.get("idx")) or None
-            name = _clean_optional_str(info.get("name")) or ai
-
+        async with semaphore:
             features: Any = None
             try:
                 features = await fetch_ir_remote_feature(
                     client,
-                    category=category,
+                    category=normalized_category,
                     brand=brand,
                     agt=agt,
                     ai=ai,
                 )
             except (LifeSmartAPIError, OSError, ValueError) as err:
                 _LOGGER.warning("获取遥控器 %s (%s) 特性失败: %s", name, ai, err)
+                remote_complete = False
 
             has_keys = isinstance(features, Mapping) and bool(features.get("keys"))
             if category.lower() == "custom" and not has_keys:
@@ -403,17 +415,17 @@ async def async_discover_hub_ir_remotes(
                     )
 
             base_item: dict[str, Any] = {
-                "remote_id": ai,
+                "remote_id": remote_id,
                 "hub_id": agt,
                 "device_id": me,
-                "category": category,
+                "category": normalized_category,
                 "brand": brand,
                 "idx": idx,
                 "ai": ai,
                 "name": name,
             }
 
-            if category.lower() == "ac":
+            if is_ac:
                 ability = parse_ir_ac_ability(features)
                 if ability is not None:
                     if not supports_ac_control or not brand:
@@ -425,13 +437,18 @@ async def async_discover_hub_ir_remotes(
                             supports_ac_control,
                             bool(brand),
                         )
-                        continue
-                    ac_state: dict[str, Any] = {}
+                        return None, remote_complete
+                    item: dict[str, Any] = {
+                        **base_item,
+                        "entity_platform": "climate",
+                        "_features": dict(features),
+                        "_ability": ability,
+                    }
                     if supports(ClientCapability.GET_AC_REMOTE_STATE):
                         try:
                             raw_state = await client.async_get_ac_remote_state(agt, ai)
                             if isinstance(raw_state, Mapping):
-                                ac_state = dict(raw_state)
+                                item["_ac_state"] = dict(raw_state)
                         except (LifeSmartAPIError, OSError, ValueError) as err:
                             _LOGGER.warning(
                                 "获取空调遥控器 %s (%s) 当前状态失败: %s",
@@ -439,26 +456,17 @@ async def async_discover_hub_ir_remotes(
                                 ai,
                                 err,
                             )
-                    discovered.append(
-                        {
-                            **base_item,
-                            "entity_platform": "climate",
-                            "_features": dict(features),
-                            "_ability": ability,
-                            "_ac_state": ac_state,
-                        }
-                    )
-                    continue
+                    return item, remote_complete
 
                 if _is_keys_mode_ac(features):
-                    discovered.append(
+                    return (
                         {
                             **base_item,
                             "entity_platform": "remote",
                             "_features": dict(features),
-                        }
+                        },
+                        remote_complete,
                     )
-                    continue
 
                 _LOGGER.debug(
                     "跳过未知特性格式的空调遥控器 %s (%s): %s",
@@ -466,16 +474,47 @@ async def async_discover_hub_ir_remotes(
                     ai,
                     type(features).__name__,
                 )
-                continue
+                return None, remote_complete
 
-            discovered.append(
+            return (
                 {
                     **base_item,
                     "entity_platform": "remote",
                     "_features": (
                         dict(features) if isinstance(features, Mapping) else None
                     ),
-                }
+                },
+                remote_complete,
             )
+
+    for agt in eligible_hubs:
+        try:
+            listed = await client.async_get_ir_remote_list(agt)
+        except (LifeSmartAPIError, OSError, ValueError) as err:
+            _LOGGER.warning("获取中枢 %s 的红外遥控器列表失败: %s", agt, err)
+            discovery_complete = False
+            continue
+
+        if not isinstance(listed, Mapping):
+            _LOGGER.warning(
+                "中枢 %s 的红外遥控器列表返回非映射类型: %s",
+                agt,
+                type(listed).__name__,
+            )
+            discovery_complete = False
+            continue
+
+        sorted_items = sorted(listed.items(), key=lambda pair: str(pair[0]))
+        results = await asyncio.gather(
+            *(
+                _inspect_remote(agt, raw_ai, info, all_hub_transmitters[agt])
+                for raw_ai, info in sorted_items
+            )
+        )
+        for item, remote_complete in results:
+            if not remote_complete:
+                discovery_complete = False
+            if item is not None:
+                discovered.append(item)
 
     return tuple(discovered), discovery_complete

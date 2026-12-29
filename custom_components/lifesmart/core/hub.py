@@ -93,6 +93,7 @@ from .helpers import (
 )
 from .ir_remotes import async_discover_hub_ir_remotes
 from .log_redaction import get_logger
+from .reconnect import calculate_reconnect_delay
 from .resolver import get_device_resolver
 
 if TYPE_CHECKING:
@@ -110,6 +111,8 @@ _EVENT_IDX = "s"
 _ONLINE_VALUE, _OFFLINE_VALUE = 1, 2
 # 收到上线、增删、全量同步后等这么久再取设备表，期间的同类事件合并为一次
 _EVENT_REFRESH_DELAY = 5
+# 红外遥控器自动发现不完整时的退避重试基准延迟（秒）
+_IR_RETRY_BASE_DELAY = 30.0
 # 并发活跃操作诊断编号
 _OP_SEQ = itertools.count(1)
 
@@ -259,6 +262,7 @@ class LifeSmartHub:
         self._resolved_devices: tuple[tuple[dict[str, Any], DeviceConfig], ...] = ()
         self._discovered_ir_remotes: tuple[dict[str, Any], ...] = ()
         self._ir_discovery_complete: bool = True
+        self._ir_retry_task: Optional[asyncio.Task] = None
         self._state_manager: Optional[LifeSmartStateManager] = None
         self._local_task: Optional[asyncio.Task] = None
         self._refresh_task_unsub: Optional[Callable[[], None]] = None
@@ -897,6 +901,8 @@ class LifeSmartHub:
             self._reload_for_changed_modes()
             if self._watch_additions:
                 self._reload_for_added_devices()
+            if not self._ir_discovery_complete:
+                self.schedule_ir_discovery_retry()
             _LOGGER.debug("全局设备数据刷新完成。")
             return True
         except LifeSmartAPIError as e:
@@ -1035,8 +1041,12 @@ class LifeSmartHub:
         """卸载 Hub，清理所有资源。"""
         _LOGGER.info("正在卸载 LifeSmart Hub...")
 
-        # 停止定时刷新任务
+        # 停止定时刷新任务与红外发现重试任务
         self._cancel_periodic_refresh()
+        self._cancel_ir_retry_task()
+        if self._ir_retry_task is not None:
+            await asyncio.wait([self._ir_retry_task])
+            self._ir_retry_task = None
 
         # 停止 WebSocket 状态管理器
         if self._state_manager:
@@ -1093,6 +1103,62 @@ class LifeSmartHub:
             self._discovered_ir_remotes,
             self._ir_discovery_complete,
         ) = await async_discover_hub_ir_remotes(self)
+
+    @staticmethod
+    def _ir_remote_keys(
+        remotes: tuple[dict[str, Any], ...],
+    ) -> set[tuple[str | None, str | None]]:
+        """提取自动发现遥控器的稳定标识集合，用于判断是否需要重载。"""
+        return {
+            (item.get("entity_platform"), item.get("remote_id")) for item in remotes
+        }
+
+    @callback
+    def _cancel_ir_retry_task(self) -> None:
+        """取消红外遥控器发现后台重试任务；可重复调用。"""
+        if self._ir_retry_task is not None and not self._ir_retry_task.done():
+            self._ir_retry_task.cancel()
+
+    @callback
+    def schedule_ir_discovery_retry(self) -> None:
+        """发现不完整时安排带退避的后台重试任务；已有任务在跑时忽略。"""
+        if (
+            self._ir_discovery_complete
+            or self._reload_scheduled
+            or (self._ir_retry_task is not None and not self._ir_retry_task.done())
+        ):
+            return
+        self._ir_retry_task = self.config_entry.async_create_background_task(
+            self.hass,
+            self._async_retry_ir_discovery(),
+            name=f"lifesmart_ir_retry_{self.config_entry.entry_id}",
+        )
+        self.config_entry.async_on_unload(self._cancel_ir_retry_task)
+
+    async def _async_retry_ir_discovery(self) -> None:
+        """按指数退避重试红外遥控器自动发现；结果变化时重载条目。"""
+        attempt = 1
+        while not self._ir_discovery_complete and not self._reload_scheduled:
+            delay = calculate_reconnect_delay(
+                attempt, _IR_RETRY_BASE_DELAY, add_jitter=True
+            )
+            attempt += 1
+            await asyncio.sleep(delay)
+            if self._reload_scheduled:
+                return
+            before = self._ir_remote_keys(self._discovered_ir_remotes)
+            await self.async_discover_ir_remotes()
+            after = self._ir_remote_keys(self._discovered_ir_remotes)
+            if after != before:
+                _LOGGER.info(
+                    "红外遥控器自动发现结果已变化（%d -> %d），重载条目以同步实体。",
+                    len(before),
+                    len(after),
+                )
+                self._schedule_reload()
+                return
+            if self._ir_discovery_complete:
+                return
 
     def resolve_devices(self) -> None:
         """解析当前设备表；无法解析的设备各记一条 warning 后跳过。"""

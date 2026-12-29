@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
@@ -37,6 +38,7 @@ from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
     ATTR_TEMPERATURE,
+    CONF_TYPE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     Platform,
@@ -57,6 +59,7 @@ from custom_components.lifesmart.core.client_base import ClientCapability
 from custom_components.lifesmart.core.const import (
     CONF_EXCLUDE_AGTS,
     CONF_EXCLUDE_ITEMS,
+    CONN_TYPE_LOCAL_WEB,
     DEVICE_DATA_KEY,
     DEVICE_FULLCLS_KEY,
     DEVICE_ID_KEY,
@@ -265,10 +268,11 @@ async def _setup_entry(
     *,
     entry_id: str = "ir_auto_entry",
     options: dict | None = None,
+    data: dict | None = None,
 ) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data=create_mock_config_data(),
+        data=create_mock_config_data() if data is None else data,
         options=options or {},
         entry_id=entry_id,
     )
@@ -347,9 +351,20 @@ class TestIRRemotePureHelpers:
     def test_resolve_remote_transmitter_me_precedence(self):
         assert (
             resolve_remote_transmitter_me(
-                "AI_IR_other_1", {"me": "explicit"}, ["0001", "0002"]
+                "AI_IR_0002_1", {"me": "0001"}, ["0001", "0002"]
             )
-            == "explicit"
+            == "0001"
+        )
+        assert (
+            resolve_remote_transmitter_me(
+                "AI_IR_0001_1", {"me": "000a"}, ["000A", "000B"]
+            )
+            == "000A"
+        )
+        # m3：显式 me 不在本网关发射器列表时直接返回 None，不回退到其他发射器
+        assert (
+            resolve_remote_transmitter_me("AI_IR_0001_1", {"me": "ffff"}, ["0001"])
+            is None
         )
         assert (
             resolve_remote_transmitter_me("AI_IR_000a_1", {}, ["000A", "000B"])
@@ -379,13 +394,13 @@ class TestRealHubAutoDiscoveryAndIRClimate:
         assert gw is not None
 
         box_eid = ent_reg.async_get_entity_id(
-            REMOTE_DOMAIN, DOMAIN, f"{entry.entry_id}_remote_{_BOX_AI}"
+            REMOTE_DOMAIN, DOMAIN, f"{entry.entry_id}_remote_{_HUB}_{_BOX_AI}"
         )
         tv_eid = ent_reg.async_get_entity_id(
-            REMOTE_DOMAIN, DOMAIN, f"{entry.entry_id}_remote_{_TV_AI}"
+            REMOTE_DOMAIN, DOMAIN, f"{entry.entry_id}_remote_{_HUB}_{_TV_AI}"
         )
         ac_eid = ent_reg.async_get_entity_id(
-            CLIMATE_DOMAIN, DOMAIN, f"{entry.entry_id}_ir_climate_{_AC_AI}"
+            CLIMATE_DOMAIN, DOMAIN, f"{entry.entry_id}_ir_climate_{_HUB}_{_AC_AI}"
         )
         assert box_eid is not None
         assert tv_eid is not None
@@ -424,7 +439,7 @@ class TestRealHubAutoDiscoveryAndIRClimate:
         assert ac_state.attributes[ATTR_MIN_TEMP] == 16
         assert ac_state.attributes[ATTR_MAX_TEMP] == 30
         ac_device = dev_reg.async_get_device(
-            identifiers={(DOMAIN, f"{entry.entry_id}_ir_climate_{_AC_AI}")}
+            identifiers={(DOMAIN, f"{entry.entry_id}_ir_climate_{_HUB}_{_AC_AI}")}
         )
         assert ac_device.via_device_id == gw.id
 
@@ -439,7 +454,7 @@ class TestRealHubAutoDiscoveryAndIRClimate:
         )
         entry = await _setup_entry(hass, [_ir_hub_device()], client)
         ac_eid = er.async_get(hass).async_get_entity_id(
-            CLIMATE_DOMAIN, DOMAIN, f"{entry.entry_id}_ir_climate_{_AC_AI}"
+            CLIMATE_DOMAIN, DOMAIN, f"{entry.entry_id}_ir_climate_{_HUB}_{_AC_AI}"
         )
 
         # 初始状态 {} 下开机 -> 默认制冷 25℃ 自动风 自动摆风，不带 idx
@@ -555,19 +570,45 @@ class TestRealHubAutoDiscoveryAndIRClimate:
         )
         entry = await _setup_entry(hass, [_ir_hub_device()], client)
         ac_eid = er.async_get(hass).async_get_entity_id(
-            CLIMATE_DOMAIN, DOMAIN, f"{entry.entry_id}_ir_climate_{_AC_AI}"
+            CLIMATE_DOMAIN, DOMAIN, f"{entry.entry_id}_ir_climate_{_HUB}_{_AC_AI}"
         )
         assert hass.states.get(ac_eid).state == HVACMode.OFF
 
-        # 关机状态调温 -> power_independent/power_flip 需发 key="power"
+        # M2：power_flip 已关机时再关机不发命令；power_independent 仍发 power=0
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            "turn_off",
+            {ATTR_ENTITY_ID: ac_eid},
+            blocking=True,
+        )
+        if code_mode == "power_flip":
+            client.async_ir_control.assert_not_awaited()
+        else:
+            assert client.async_ir_control.await_args.args[1]["power"] == 0
+            client.async_ir_control.reset_mock()
+
+        # M1：关机态不带 hvac_mode 调温仅缓存，不误开机
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             "set_temperature",
             {ATTR_ENTITY_ID: ac_eid, ATTR_TEMPERATURE: 26},
             blocking=True,
         )
-        assert client.async_ir_control.await_args.args[1]["key"] == "power"
-        assert client.async_ir_control.await_args.args[1]["power"] == 1
+        client.async_ir_control.assert_not_awaited()
+        assert hass.states.get(ac_eid).state == HVACMode.OFF
+        assert hass.states.get(ac_eid).attributes["temperature"] == 26
+
+        # 随后 turn_on() -> 发 key="power", power=1, temp=26
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            "turn_on",
+            {ATTR_ENTITY_ID: ac_eid},
+            blocking=True,
+        )
+        on_payload = client.async_ir_control.await_args.args[1]
+        assert on_payload["key"] == "power"
+        assert on_payload["power"] == 1
+        assert on_payload["temp"] == 26
 
         # 已开机再调 turn_on -> 发 key="mode" 避免翻转关机
         await hass.services.async_call(
@@ -577,6 +618,88 @@ class TestRealHubAutoDiscoveryAndIRClimate:
             blocking=True,
         )
         assert client.async_ir_control.await_args.args[1]["key"] == "mode"
+
+        # 关机态显式带 hvac_mode=cool 调温 -> 发 key="power", power=1
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            "turn_off",
+            {ATTR_ENTITY_ID: ac_eid},
+            blocking=True,
+        )
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            "set_temperature",
+            {
+                ATTR_ENTITY_ID: ac_eid,
+                ATTR_HVAC_MODE: HVACMode.COOL,
+                ATTR_TEMPERATURE: 24,
+            },
+            blocking=True,
+        )
+        explicit_on = client.async_ir_control.await_args.args[1]
+        assert explicit_on["key"] == "power"
+        assert explicit_on["power"] == 1
+        assert explicit_on["temp"] == 24
+
+    @pytest.mark.asyncio
+    async def test_off_scene_reproduce_sequence_does_not_turn_on(
+        self, hass: HomeAssistant
+    ):
+        """M1：模拟 HA 场景恢复「关机空调」的调用顺序，不发出误开机命令。"""
+        client = _cloud_client(
+            remote_list={_AC_AI: _real_shape_remote_list()[_AC_AI]},
+            features_by_ai={_AC_AI: _GREE_FULL_FEATURES},
+            ac_state={"power": 1, "mode": 1, "temp": 26, "wind": 0, "swing": 0},
+        )
+        entry = await _setup_entry(hass, [_ir_hub_device()], client)
+        ac_eid = er.async_get(hass).async_get_entity_id(
+            CLIMATE_DOMAIN, DOMAIN, f"{entry.entry_id}_ir_climate_{_HUB}_{_AC_AI}"
+        )
+
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            "set_hvac_mode",
+            {ATTR_ENTITY_ID: ac_eid, ATTR_HVAC_MODE: HVACMode.OFF},
+            blocking=True,
+        )
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            "set_temperature",
+            {ATTR_ENTITY_ID: ac_eid, ATTR_TEMPERATURE: 24},
+            blocking=True,
+        )
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            "set_fan_mode",
+            {ATTR_ENTITY_ID: ac_eid, ATTR_FAN_MODE: FAN_LOW},
+            blocking=True,
+        )
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            "set_swing_mode",
+            {ATTR_ENTITY_ID: ac_eid, ATTR_SWING_MODE: "position_1"},
+            blocking=True,
+        )
+
+        assert client.async_ir_control.await_count == 1
+        assert client.async_ir_control.await_args.args[1]["power"] == 0
+        state = hass.states.get(ac_eid)
+        assert state.state == HVACMode.OFF
+        assert state.attributes["temperature"] == 24
+        assert state.attributes[ATTR_FAN_MODE] == FAN_LOW
+        assert state.attributes[ATTR_SWING_MODE] == "position_1"
+
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            "turn_on",
+            {ATTR_ENTITY_ID: ac_eid},
+            blocking=True,
+        )
+        on_payload = client.async_ir_control.await_args.args[1]
+        assert on_payload["power"] == 1
+        assert on_payload["temp"] == 24
+        assert on_payload["wind"] == 1
+        assert on_payload["swing"] == 1
 
     @pytest.mark.asyncio
     async def test_partial_mode_ability_hides_swing_and_rejects_dry_temp(
@@ -589,7 +712,7 @@ class TestRealHubAutoDiscoveryAndIRClimate:
         )
         entry = await _setup_entry(hass, [_ir_hub_device()], client)
         ac_eid = er.async_get(hass).async_get_entity_id(
-            CLIMATE_DOMAIN, DOMAIN, f"{entry.entry_id}_ir_climate_{_AC_AI}"
+            CLIMATE_DOMAIN, DOMAIN, f"{entry.entry_id}_ir_climate_{_HUB}_{_AC_AI}"
         )
         state = hass.states.get(ac_eid)
         assert state.state == HVACMode.DRY
@@ -606,7 +729,85 @@ class TestRealHubAutoDiscoveryAndIRClimate:
                 blocking=True,
             )
         assert exc_info.value.translation_key == "command_not_supported"
+
+        # m6：dry 模式仅支持 wind=0，开机态与关机保留模式态均拒绝 high
+        with pytest.raises(ServiceValidationError) as fan_exc:
+            await hass.services.async_call(
+                CLIMATE_DOMAIN,
+                "set_fan_mode",
+                {ATTR_ENTITY_ID: ac_eid, ATTR_FAN_MODE: FAN_HIGH},
+                blocking=True,
+            )
+        assert fan_exc.value.translation_key == "command_not_supported"
         client.async_ir_control.assert_not_awaited()
+
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            "turn_off",
+            {ATTR_ENTITY_ID: ac_eid},
+            blocking=True,
+        )
+        client.async_ir_control.reset_mock()
+        with pytest.raises(ServiceValidationError) as off_fan_exc:
+            await hass.services.async_call(
+                CLIMATE_DOMAIN,
+                "set_fan_mode",
+                {ATTR_ENTITY_ID: ac_eid, ATTR_FAN_MODE: FAN_HIGH},
+                blocking=True,
+            )
+        assert off_fan_exc.value.translation_key == "command_not_supported"
+        client.async_ir_control.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_real_openapi_send_ac_keys_all_fields_and_uppercase_category(
+        self, hass: HomeAssistant
+    ):
+        """M3 + m2 + n2：经真实 OpenAPI._async_ir_control 校验 6 必填字段与小写 ac。"""
+        real_client = LifeSmartOpenAPIClient(
+            hass, "cn2", "ak", "at", "ut", "uid"
+        )
+        real_client._async_call_api = AsyncMock(
+            return_value={"code": 0, "message": "ok"}
+        )
+        remote_info = {**_real_shape_remote_list()[_AC_AI], "category": "AC"}
+        real_client.async_get_scene_list = AsyncMock(return_value=[])
+        real_client.async_get_ir_remote_list = AsyncMock(
+            return_value={_AC_AI: remote_info}
+        )
+        real_client.get_ir_remote_feature_async = AsyncMock(
+            return_value=_DAIKIN_PARTIAL_FEATURES
+        )
+        real_client.async_get_ac_remote_state = AsyncMock(return_value={})
+
+        entry = await _setup_entry(
+            hass, [_ir_hub_device()], real_client, entry_id="real_oapi_ac_entry"
+        )
+        ac_eid = er.async_get(hass).async_get_entity_id(
+            CLIMATE_DOMAIN, DOMAIN, f"{entry.entry_id}_ir_climate_{_HUB}_{_AC_AI}"
+        )
+
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            "turn_on",
+            {ATTR_ENTITY_ID: ac_eid},
+            blocking=True,
+        )
+        call = real_client._async_call_api.await_args
+        assert call.args[0] == "SendACKeys"
+        assert call.kwargs == {"api_path": "/irapi"}
+        assert call.args[1] == {
+            "agt": _HUB,
+            "me": "0001",
+            "category": "ac",
+            "brand": "gree",
+            "ai": _AC_AI,
+            "key": "power",
+            "power": 1,
+            "mode": 1,
+            "temp": 25,
+            "wind": 0,
+            "swing": 0,
+        }
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -632,7 +833,7 @@ class TestRealHubAutoDiscoveryAndIRClimate:
 
         entry = await _setup_entry(hass, [_ir_hub_device()], client)
         ac_eid = er.async_get(hass).async_get_entity_id(
-            CLIMATE_DOMAIN, DOMAIN, f"{entry.entry_id}_ir_climate_{_AC_AI}"
+            CLIMATE_DOMAIN, DOMAIN, f"{entry.entry_id}_ir_climate_{_HUB}_{_AC_AI}"
         )
 
         with pytest.raises(HomeAssistantError) as exc_info:
@@ -658,7 +859,7 @@ class TestRealHubAutoDiscoveryAndIRClimate:
         )
         entry = await _setup_entry(hass, [device], client)
         ac_eid = er.async_get(hass).async_get_entity_id(
-            CLIMATE_DOMAIN, DOMAIN, f"{entry.entry_id}_ir_climate_{_AC_AI}"
+            CLIMATE_DOMAIN, DOMAIN, f"{entry.entry_id}_ir_climate_{_HUB}_{_AC_AI}"
         )
         assert hass.states.get(ac_eid).state == STATE_UNKNOWN
 
@@ -682,6 +883,64 @@ class TestRealHubAutoDiscoveryAndIRClimate:
         async_dispatcher_send(hass, refresh_signal(entry.entry_id), False)
         await hass.async_block_till_done()
         assert hass.states.get(ac_eid).state == STATE_UNAVAILABLE
+
+    @pytest.mark.asyncio
+    async def test_async_update_serialized_with_command_lock(
+        self, hass: HomeAssistant
+    ):
+        """m5：慢速旧 async_update 与命令并发时受 _command_lock 串行保护。"""
+        client = _cloud_client(
+            remote_list={_AC_AI: _real_shape_remote_list()[_AC_AI]},
+            features_by_ai={_AC_AI: _GREE_FULL_FEATURES},
+            ac_state={"power": 0, "mode": 1, "temp": 25, "wind": 0, "swing": 0},
+        )
+        entry = await _setup_entry(hass, [_ir_hub_device()], client)
+        ac_eid = er.async_get(hass).async_get_entity_id(
+            CLIMATE_DOMAIN, DOMAIN, f"{entry.entry_id}_ir_climate_{_HUB}_{_AC_AI}"
+        )
+        entity = hass.data["entity_components"][CLIMATE_DOMAIN].get_entity(ac_eid)
+
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def _slow_stale_state(agt, ai):
+            started.set()
+            await release.wait()
+            return {"power": 0, "mode": 1, "temp": 25, "wind": 0, "swing": 0}
+
+        client.async_get_ac_remote_state.side_effect = _slow_stale_state
+        update_task = asyncio.create_task(entity.async_update())
+        await started.wait()
+
+        # 命令必须等旧刷新释放锁后才执行并覆盖为最终状态 cool
+        cmd_task = asyncio.create_task(entity.async_set_hvac_mode(HVACMode.COOL))
+        await asyncio.sleep(0)
+        assert client.async_ir_control.await_count == 0
+
+        release.set()
+        await asyncio.gather(update_task, cmd_task)
+        assert hass.states.get(ac_eid).state == HVACMode.COOL
+
+    @pytest.mark.asyncio
+    async def test_discovery_ac_state_failure_retries_on_added(
+        self, hass: HomeAssistant
+    ):
+        """m7：发现阶段 GetACRemoteState 失败时不写入 _ac_state，挂载时补查一次。"""
+        client = _cloud_client(
+            remote_list={_AC_AI: _real_shape_remote_list()[_AC_AI]},
+            features_by_ai={_AC_AI: _GREE_FULL_FEATURES},
+        )
+        client.async_get_ac_remote_state.side_effect = [
+            LifeSmartAPIError("transient", code=10001),
+            {"power": 1, "mode": 4, "temp": 23, "wind": 2, "swing": 0},
+        ]
+        entry = await _setup_entry(hass, [_ir_hub_device()], client)
+        ac_eid = er.async_get(hass).async_get_entity_id(
+            CLIMATE_DOMAIN, DOMAIN, f"{entry.entry_id}_ir_climate_{_HUB}_{_AC_AI}"
+        )
+        assert client.async_get_ac_remote_state.await_count == 2
+        assert hass.states.get(ac_eid).state == HVACMode.HEAT
+        assert hass.states.get(ac_eid).attributes["temperature"] == 23
 
 
 class TestDiscoveryModesDeduplicationAndResilience:
@@ -710,10 +969,10 @@ class TestDiscoveryModesDeduplicationAndResilience:
         assert Platform.CLIMATE not in entry.runtime_data.platforms
         ent_reg = er.async_get(hass)
         ac_eid = ent_reg.async_get_entity_id(
-            REMOTE_DOMAIN, DOMAIN, f"{entry.entry_id}_remote_{_AC_AI}"
+            REMOTE_DOMAIN, DOMAIN, f"{entry.entry_id}_remote_{_HUB}_{_AC_AI}"
         )
         custom_eid = ent_reg.async_get_entity_id(
-            REMOTE_DOMAIN, DOMAIN, f"{entry.entry_id}_remote_{custom_ai}"
+            REMOTE_DOMAIN, DOMAIN, f"{entry.entry_id}_remote_{_HUB}_{custom_ai}"
         )
         assert ac_eid is not None
         assert custom_eid is not None
@@ -770,6 +1029,7 @@ class TestDiscoveryModesDeduplicationAndResilience:
             [_ir_hub_device()],
             client,
             entry_id="local_web_ir_entry",
+            data={**create_mock_config_data(), CONF_TYPE: CONN_TYPE_LOCAL_WEB},
             options={
                 "remotes": {
                     _TV_AI: {
@@ -909,3 +1169,162 @@ class TestDiscoveryModesDeduplicationAndResilience:
         type(hub).ir_discovery_complete = PropertyMock(return_value=False)
         assert not await async_remove_config_entry_device(hass, entry, gone_remote_dev)
         assert not await async_remove_config_entry_device(hass, entry, gone_climate_dev)
+
+    @pytest.mark.asyncio
+    async def test_multi_hub_same_ai_no_unique_id_collision(
+        self, hass: HomeAssistant
+    ):
+        """m4：同条目两个中枢存在相同 ai 时，云端 unique_id 含 agt 不冲突。"""
+        hub2 = "SYNTH_HUB_IR_0002"
+        client = _cloud_client(
+            remote_list={_TV_AI: _real_shape_remote_list()[_TV_AI]},
+            features_by_ai={_TV_AI: {"keys": _TV_KEYS}},
+        )
+        entry = await _setup_entry(
+            hass,
+            [_ir_hub_device(_HUB, "0001"), _ir_hub_device(hub2, "0001")],
+            client,
+            entry_id="multi_hub_ir_entry",
+        )
+        ent_reg = er.async_get(hass)
+        remotes = {
+            e.unique_id
+            for e in er.async_entries_for_config_entry(ent_reg, entry.entry_id)
+            if e.domain == REMOTE_DOMAIN
+        }
+        assert remotes == {
+            f"{entry.entry_id}_remote_{_HUB}_{_TV_AI}",
+            f"{entry.entry_id}_remote_{hub2}_{_TV_AI}",
+        }
+
+    @pytest.mark.asyncio
+    async def test_feature_failure_blocks_delete_and_retry_recovers(
+        self, hass: HomeAssistant
+    ):
+        """M4：GetRemoteFeature 失败置不完整并后台退避重试，恢复后触发重载。"""
+        client = _cloud_client(
+            remote_list={_AC_AI: _real_shape_remote_list()[_AC_AI]},
+        )
+        client.get_ir_remote_feature_async.side_effect = [
+            LifeSmartAPIError("feature timeout", code=10001),
+            _GREE_FULL_FEATURES,
+        ]
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data=create_mock_config_data(),
+            entry_id="ir_retry_entry",
+        )
+        entry.add_to_hass(hass)
+        hub = LifeSmartHub(hass, entry)
+        hub.devices = [_ir_hub_device()]
+        hub.client = client
+        entry.runtime_data = hub
+        entry.mock_state(hass, ConfigEntryState.LOADED)
+
+        await hub.async_discover_ir_remotes()
+        assert hub.ir_discovery_complete is False
+        assert hub.discovered_ir_remotes == ()
+
+        ac_dev = dr.async_get(hass).async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, f"{entry.entry_id}_ir_climate_{_HUB}_{_AC_AI}")},
+        )
+        assert not await async_remove_config_entry_device(hass, entry, ac_dev)
+
+        with (
+            patch(
+                "custom_components.lifesmart.core.hub.asyncio.sleep",
+                new=AsyncMock(),
+            ),
+            patch.object(hass.config_entries, "async_schedule_reload") as reload_mock,
+        ):
+            await hub._async_retry_ir_discovery()
+
+        assert hub.ir_discovery_complete is True
+        assert len(hub.discovered_ir_remotes) == 1
+        reload_mock.assert_called_once_with(entry.entry_id)
+
+        # 验证 schedule_ir_discovery_retry 启动的任务在真实 async_unload 中被干净取消
+        hub._ir_discovery_complete = False
+        hub._reload_scheduled = False
+        hub.schedule_ir_discovery_retry()
+        assert hub._ir_retry_task is not None
+        await hub.async_unload()
+        assert hub._ir_retry_task is None
+
+    @pytest.mark.asyncio
+    async def test_manual_ai_ac_remote_refuses_state_and_resolves_keys(
+        self, hass: HomeAssistant
+    ):
+        """m10：options['remotes'] 手动配置带 ai 的空调按特性区分状态型与按键型。"""
+        state_client = _cloud_client(features_by_ai={_AC_AI: _GREE_FULL_FEATURES})
+        state_entry = await _setup_entry(
+            hass,
+            [],
+            state_client,
+            entry_id="manual_ai_state_ac",
+            options={
+                "remotes": {
+                    "manual_ac": {
+                        "name": "手动状态空调",
+                        "hub_id": _HUB,
+                        "device_id": "0001",
+                        "category": "AC",
+                        "brand": "gree",
+                        "ai": _AC_AI,
+                    }
+                }
+            },
+        )
+        state_eid = er.async_get(hass).async_get_entity_id(
+            REMOTE_DOMAIN, DOMAIN, f"{state_entry.entry_id}_remote_manual_ac"
+        )
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await hass.services.async_call(
+                REMOTE_DOMAIN,
+                "send_command",
+                {ATTR_ENTITY_ID: state_eid, "command": ["power"]},
+                blocking=True,
+            )
+        assert exc_info.value.translation_key == "ac_state_unknown"
+        state_client.async_send_ir_key.assert_not_awaited()
+
+        keys_client = _cloud_client(features_by_ai={_AC_AI: _KEYS_AC_FEATURES})
+        keys_entry = await _setup_entry(
+            hass,
+            [],
+            keys_client,
+            entry_id="manual_ai_keys_ac",
+            options={
+                "remotes": {
+                    "manual_keys_ac": {
+                        "name": "手动按键空调",
+                        "hub_id": _HUB,
+                        "device_id": "0001",
+                        "category": "AC",
+                        "brand": "gree",
+                        "ai": _AC_AI,
+                    }
+                }
+            },
+        )
+        keys_eid = er.async_get(hass).async_get_entity_id(
+            REMOTE_DOMAIN, DOMAIN, f"{keys_entry.entry_id}_remote_manual_keys_ac"
+        )
+        assert hass.states.get(keys_eid).attributes["raw_keys"] == _KEYS_AC_FEATURES[
+            "keys"
+        ]
+        await hass.services.async_call(
+            REMOTE_DOMAIN,
+            "send_command",
+            {ATTR_ENTITY_ID: keys_eid, "command": ["power", "temp_down"]},
+            blocking=True,
+        )
+        keys_client.async_send_ir_key.assert_awaited_once_with(
+            agt=_HUB,
+            me="0001",
+            category="AC",
+            brand="gree",
+            keys=["POWER", "TEMPDOWN"],
+            ai=_AC_AI,
+        )

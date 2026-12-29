@@ -153,6 +153,8 @@ async def async_setup_entry(
         await hass.config_entries.async_forward_entry_setups(
             config_entry, hub.platforms
         )
+    if not hub.ir_discovery_complete:
+        hub.schedule_ir_discovery_retry()
     return True
 
 
