@@ -262,7 +262,9 @@ class OpenAPIDevicesMixin:
         normalized_metas = normalize_attr_metas(attr_metas)
         if normalized_metas is not None:
             params["attrMetas"] = self._dump_json_param(normalized_metas)
-        response = await self._async_call_api("EpSetAttrs", params, api_path="/api")
+        response = await self._async_call_api(
+            "EpSetAttrs", params, api_path="/api", sensitive_payload=True
+        )
         return self._get_code_from_response(response, "EpSetAttrs")
 
     async def _async_batch_set(

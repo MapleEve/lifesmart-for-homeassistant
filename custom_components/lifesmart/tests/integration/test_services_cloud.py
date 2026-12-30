@@ -791,7 +791,7 @@ class TestF2bCloudServices:
         """云端 set_device_attrs 支持可选 attr_metas，空白省略且拒绝非法模式。"""
         client = LifeSmartOpenAPIClient(hass, "cn2", "app", "apptok", "usertok", "uid")
         client._post_and_parse = AsyncMock(return_value={"code": 0, "message": "success"})
-        cloud_entry = _attach_entry(hass, "cloud_set_attrs", client)
+        cloud_entry = _attach_entry(hass, 0, client)
 
         await hass.services.async_call(
             DOMAIN,
