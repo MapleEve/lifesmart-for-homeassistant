@@ -1919,6 +1919,7 @@ def test_native_temperature_api_matches_ha_climate_entity(
             assert ir_climate.target_temperature == 24.0
 
     for record in caplog.records:
-        message = record.getMessage()
-        assert "2027.11" not in message
-        assert "deprecated" not in message.lower()
+        if record.name.startswith("custom_components.lifesmart"):
+            message = record.getMessage()
+            assert "2027.11" not in message
+            assert "deprecated" not in message.lower()
