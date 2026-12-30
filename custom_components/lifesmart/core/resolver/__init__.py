@@ -13,6 +13,14 @@ from .static_device_resolver import (
     ResolutionStatus,
     StaticDeviceResolver,
 )
+from .cotp_resolver import (
+    COTP_DEVTYPE,
+    COTP_MODEL_KEY_MAP,
+    build_cotp_device_spec,
+    extract_cotp_model_key,
+    is_cotp_devtype,
+    parse_cotp_io_key,
+)
 from .zigbee_resolver import (
     build_zigbee_device_spec,
     is_zigbee_devtype,
@@ -72,14 +80,20 @@ def get_device_resolver() -> StaticDeviceResolver:
 
 
 __all__ = [
+    "COTP_DEVTYPE",
+    "COTP_MODEL_KEY_MAP",
     "DeviceConfig",
     "ResolutionResult",
     "ResolutionStatus",
     "StaticDeviceResolver",
+    "build_cotp_device_spec",
     "build_zigbee_device_spec",
+    "extract_cotp_model_key",
     "get_device_resolver",
     "build_test_static_resolver_from_raw_data",
+    "is_cotp_devtype",
     "is_zigbee_devtype",
+    "parse_cotp_io_key",
     "parse_zigbee_devtype",
     "parse_zigbee_io_key",
 ]

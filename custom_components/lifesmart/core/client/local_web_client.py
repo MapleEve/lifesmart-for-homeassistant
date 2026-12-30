@@ -61,6 +61,7 @@ from ..validation import (
     blank_str_to_none,
     is_non_empty_str,
     is_strict_int,
+    normalize_attr_metas,
     normalize_optional_json_object,
     parse_json_object,
 )
@@ -589,9 +590,14 @@ class LifeSmartLocalWebClient(
         return message if isinstance(message, dict) else {}
 
     async def _async_get_device_attrs(
-        self, agt: str, me: str, attr_names: Sequence[str] | str
+        self,
+        agt: str,
+        me: str,
+        attr_names: Sequence[str] | str,
+        *,
+        attr_metas: Mapping[str, Any] | str | None = None,
     ) -> dict[str, Any]:
-        """EpGetAttrs（主文档 PDF p35-37）：获取设备扩展属性（attrNames 为数组串）。"""
+        """EpGetAttrs（主文档 p35-37；云平台 v1.40 p73-75）：获取设备扩展属性。"""
         self._real_gateway(agt)
         if isinstance(attr_names, str):
             try:
@@ -605,10 +611,11 @@ class LifeSmartLocalWebClient(
             )
         else:
             serialized = self._dump_json(list(attr_names))
-        message = await self._request(
-            "EpGetAttrs",
-            {DEVICE_ID_KEY: me, "attrNames": serialized},
-        )
+        params: dict[str, Any] = {DEVICE_ID_KEY: me, "attrNames": serialized}
+        normalized_metas = normalize_attr_metas(attr_metas)
+        if normalized_metas is not None:
+            params["attrMetas"] = self._dump_json(normalized_metas)
+        message = await self._request("EpGetAttrs", params)
         return message if isinstance(message, dict) else {}
 
     # ------------------------------------------------------------------ 场景

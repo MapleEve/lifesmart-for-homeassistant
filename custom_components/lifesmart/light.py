@@ -1064,6 +1064,7 @@ class LifeSmartZigBeeRGBWWLight(LifeSmartBaseLight):
 
 _LIGHT_CLASS_MAP: dict[str, type[LifeSmartBaseLight]] = {
     "brightness_light": LifeSmartBrightnessLight,
+    "cotp_dimmer_light": LifeSmartDimmerLight,
     "dimmer_light": LifeSmartDimmerLight,
     "quantum_light": LifeSmartQuantumLight,
     "dual_rgbw_light": LifeSmartDualIORGBWLight,

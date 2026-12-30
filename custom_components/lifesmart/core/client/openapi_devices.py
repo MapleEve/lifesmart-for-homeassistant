@@ -3,8 +3,9 @@
 本模块承接 ``LifeSmartOpenAPIClient`` 的扩展管理接口：
 - 网关/子设备/智慧设备/IDev 管理（EpGetAllAgts / EpGetAgtState / EpAddAgt /
   EpAdd / EpRemove / EpSearchSmart / EpAddSmart / EpSearchIDev / EpAddIDev）；
-- 设备扩展命令/属性/批量设置/Nature 面板（EpCmd / EpGetAttrs / EpBatchSet /
-  NatureCtl / EpSetIcon / EpSetEeprom / EpAddTimer）；
+- 设备扩展命令/属性/批量设置/Nature 面板/只读配置（EpCmd / EpSetVar / EpGetAttrs /
+  EpSetAttrs / EpBatchSet / NatureCtl / EpConfigAgt 只读查询 / EpSetIcon /
+  EpSetEeprom / EpAddTimer）；
 - ZigBeeCtl 白名单动作（ExecuteDoorLockCommand / SetCommand / CancelCommand /
   RefreshNodeInfo）。
 """
@@ -15,6 +16,15 @@ import math
 from typing import Any
 
 from ..const import DEVICE_ID_KEY, HTTP_TIMEOUT, HUB_ID_KEY
+from ..validation import (
+    is_non_empty_str,
+    normalize_attr_metas,
+    normalize_byte_array,
+    normalize_need_detailed,
+    parse_json_object,
+    validate_hub_config_query,
+    validate_int32,
+)
 
 # ZigBeeCtl 云端允许的用户态动作白名单（云端 ZigBeeAPI PDF v2.4 p11-26、p42-50）；
 # 显式白名单隔离 report.md §7.2 运维/诊断/危险指令，不提供任意 act 透传。
@@ -212,8 +222,11 @@ class OpenAPIDevicesMixin:
         me: str,
         cmd: str,
         cmdargs: Mapping[str, Any] | str | None = None,
-    ) -> int:
-        """[云端实现] 控制设备高级命令。(API: EpCmd，云平台 PDF p64-66)"""
+        *,
+        need_detailed: bool | int | None = None,
+    ) -> int | Any:
+        """[云端实现] 控制设备高级命令。(API: EpCmd，PDF v1.40 p65-68)"""
+        detailed = normalize_need_detailed(need_detailed)
         params: dict[str, Any] = {
             HUB_ID_KEY: agt,
             DEVICE_ID_KEY: me,
@@ -221,23 +234,120 @@ class OpenAPIDevicesMixin:
         }
         if cmdargs is not None:
             params["cmdargs"] = self._dump_json_object_param(cmdargs)
+        if detailed == 1:
+            params["needDetailed"] = 1
         response = await self._async_call_api("EpCmd", params, api_path="/api")
+        if detailed == 1:
+            return response.get("message")
         return self._get_code_from_response(response, "EpCmd")
 
+    async def _async_ep_set_var(
+        self,
+        agt: str,
+        me: str,
+        idx: int,
+        cmd: int,
+        cmddata: Sequence[int] | str,
+        *,
+        need_detailed: bool | int | None = None,
+    ) -> int | Any:
+        """[云端实现] 控制设备低级命令。(API: EpSetVar，PDF v1.40 p69-71)"""
+        if not is_non_empty_str(agt):
+            raise ValueError("agt must be a non-empty string")
+        if not is_non_empty_str(me):
+            raise ValueError("me must be a non-empty string")
+        idx_val = validate_int32(idx, "idx")
+        cmd_val = validate_int32(cmd, "cmd")
+        bytes_val = normalize_byte_array(cmddata, "cmddata", allow_empty=False)
+        detailed = normalize_need_detailed(need_detailed)
+        params: dict[str, Any] = {
+            HUB_ID_KEY: agt,
+            DEVICE_ID_KEY: me,
+            "idx": idx_val,
+            "cmd": cmd_val,
+            "cmddata": self._dump_json_param(bytes_val),
+        }
+        if detailed == 1:
+            params["needDetailed"] = 1
+        response = await self._async_call_api(
+            "EpSetVar", params, api_path="/api", sensitive_payload=True
+        )
+        if detailed == 1:
+            return response.get("message")
+        return self._get_code_from_response(response, "EpSetVar")
+
+    async def _async_query_hub_config(
+        self,
+        agt: str,
+        act: str,
+        actargs: Mapping[str, Any] | str | None = None,
+    ) -> Any:
+        """[云端实现] 只读查询智慧中心配置。(API: EpConfigAgt，PDF v1.40 p107-115)"""
+        if not is_non_empty_str(agt):
+            raise ValueError("agt must be a non-empty string")
+        validated_act, validated_args = validate_hub_config_query(act, actargs)
+        params: dict[str, Any] = {
+            HUB_ID_KEY: agt,
+            "act": validated_act,
+        }
+        if validated_args is not None:
+            params["actargs"] = self._dump_json_param(validated_args)
+        response = await self._async_call_api(
+            "EpConfigAgt", params, api_path="/api", sensitive_payload=True
+        )
+        return response.get("message")
+
     async def _async_get_device_attrs(
-        self, agt: str, me: str, attr_names: Sequence[str] | str
+        self,
+        agt: str,
+        me: str,
+        attr_names: Sequence[str] | str,
+        *,
+        attr_metas: Mapping[str, Any] | str | None = None,
     ) -> dict[str, Any]:
-        """[云端实现] 获取设备扩展属性。(API: EpGetAttrs，云平台 PDF p70-71)"""
-        params = {
+        """[云端实现] 获取设备扩展属性。(API: EpGetAttrs，PDF v1.40 p73-75)"""
+        params: dict[str, Any] = {
             HUB_ID_KEY: agt,
             DEVICE_ID_KEY: me,
             "attrNames": self._dump_ir_keys(
                 attr_names if isinstance(attr_names, str) else list(attr_names)
             ),
         }
-        response = await self._async_call_api("EpGetAttrs", params, api_path="/api")
+        normalized_metas = normalize_attr_metas(attr_metas)
+        if normalized_metas is not None:
+            params["attrMetas"] = self._dump_json_param(normalized_metas)
+        response = await self._async_call_api(
+            "EpGetAttrs", params, api_path="/api", sensitive_payload=True
+        )
         message = response.get("message")
         return message if isinstance(message, dict) else {}
+
+    async def _async_set_device_attrs(
+        self,
+        agt: str,
+        me: str,
+        attrs: Mapping[str, Any] | str,
+        *,
+        attr_metas: Mapping[str, Any] | str | None = None,
+    ) -> int:
+        """[云端实现] 设置或删除设备 P 扩展属性。(API: EpSetAttrs，PDF v1.40 p76-79)"""
+        if not is_non_empty_str(agt):
+            raise ValueError("agt must be a non-empty string")
+        if not is_non_empty_str(me):
+            raise ValueError("me must be a non-empty string")
+        parsed_attrs = parse_json_object(attrs, allow_empty=False)
+        params: dict[str, Any] = {
+            HUB_ID_KEY: agt,
+            DEVICE_ID_KEY: me,
+            "attrs": self._dump_json_param(parsed_attrs),
+        }
+        normalized_metas = normalize_attr_metas(attr_metas)
+        if normalized_metas is not None:
+            params["attrMetas"] = self._dump_json_param(normalized_metas)
+        response = await self._async_call_api(
+            "EpSetAttrs", params, api_path="/api", sensitive_payload=True
+        )
+        return self._get_code_from_response(response, "EpSetAttrs")
 
     async def _async_batch_set(
         self,

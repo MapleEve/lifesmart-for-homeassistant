@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import logging
@@ -62,7 +63,10 @@ F2B_CAPABILITIES = (
     ClientCapability.SEARCH_IDEV,
     ClientCapability.ADD_IDEV,
     ClientCapability.EP_CMD,
+    ClientCapability.EP_SET_VAR,
+    ClientCapability.QUERY_HUB_CONFIG,
     ClientCapability.GET_DEVICE_ATTRS,
+    ClientCapability.SET_DEVICE_ATTRS,
     ClientCapability.BATCH_SET,
     ClientCapability.NATURE_CTL,
     ClientCapability.ADD_IR_REMOTE,
@@ -74,6 +78,7 @@ F2B_CAPABILITIES = (
 )
 
 # report.md §7.2 严禁实现的云端运维/危险与账号注册注销接口
+# （PM 2026-12-30 显式豁免解禁：云端 EpSetVar 与云端只读 EpConfigAgt 白名单）
 FORBIDDEN_CLOUD_METHODS = (
     "RegisterUser",
     "UnregisterUser",
@@ -85,10 +90,22 @@ FORBIDDEN_CLOUD_METHODS = (
     "EpMaintOtaFiles",
     "EpMaintOtaTasks",
     "EpMaintCartFiles",
-    "EpConfigAgt",
     "EpTestRssi",
-    "EpSetVar",
     "RmAuth",
+)
+
+# EpConfigAgt 全部 10 个写/复位动作严禁出现在生产代码
+FORBIDDEN_EP_CONFIG_AGT_ACTS = (
+    "setLocalPermission",
+    "setLocalPwd",
+    "setTimezone",
+    "setLoc",
+    "setExSv",
+    "operExSv",
+    "setNifCfg",
+    "setLsiWhitelist",
+    "setLsiPolicy",
+    "resetRfModule",
 )
 
 
@@ -637,6 +654,44 @@ class TestCloudPlatformF2bAPIs:
         )
 
     @pytest.mark.asyncio
+    async def test_ep_cmd_need_detailed_central_ac_discovery(self, hass):
+        """EpCmd（PDF v1.40 p66, p68）：中央空调子面板检索携带 needDetailed=1 并返回详情。"""
+        client = _make_cloud_client(hass)
+        cmdargs = {"proc": "init", "addr": 1, "add": True, "x": 1, "y": 1}
+        cmdargs_str = '{"proc":"init","addr":1,"add":true,"x":1,"y":1}'
+        server_msg = {"message": {"ready": True, "unit": {"1_4@1": {"link": True}}}}
+        requests, p_post, p_time = _patch_wire(client, server_msg)
+
+        with p_post, p_time:
+            result = await client.async_ep_cmd(
+                "AGT_XXXXXXXX", "2e97", "ctrl", cmdargs, need_detailed=1
+            )
+
+        assert result == server_msg
+        expected_sdata = (
+            f"method:EpCmd,agt:AGT_XXXXXXXX,cmd:ctrl,cmdargs:{cmdargs_str},"
+            "me:2e97,needDetailed:1" + _USER_SUFFIX
+        )
+        _assert_wire_request(
+            requests,
+            url="https://api.ilifesmart.com/app/api.EpCmd",
+            method="EpCmd",
+            params={
+                "agt": "AGT_XXXXXXXX",
+                "me": "2e97",
+                "cmd": "ctrl",
+                "cmdargs": cmdargs_str,
+                "needDetailed": 1,
+            },
+            expected_sdata=expected_sdata,
+        )
+
+        with pytest.raises(ValueError):
+            await client.async_ep_cmd(
+                "AGT_XXXXXXXX", "2e97", "ctrl", cmdargs, need_detailed=2
+            )
+
+    @pytest.mark.asyncio
     async def test_ep_get_attrs(self, hass):
         """EpGetAttrs（云平台 PDF p70-71）：attrNames JSON 数组序列化并参加签名。"""
         client = _make_cloud_client(hass)
@@ -664,6 +719,300 @@ class TestCloudPlatformF2bAPIs:
             },
             expected_sdata=expected_sdata,
         )
+
+    @pytest.mark.asyncio
+    async def test_ep_get_attrs_with_attr_metas_and_redaction(self, hass, caplog):
+        """EpGetAttrs（PDF v1.40 p73-75）：attrMetas 序列化参加签名且响应日志脱敏。"""
+        client = _make_cloud_client(hass)
+        payload = {"P_XX": "SENSITIVE_EXT_ATTR_VALUE"}
+        requests, p_post, p_time = _patch_wire(client, payload)
+
+        with (
+            caplog.at_level(
+                logging.DEBUG, logger="custom_components.lifesmart.core.client"
+            ),
+            p_post,
+            p_time,
+        ):
+            result = await client.async_get_device_attrs(
+                "AGT_XXXXXXXX",
+                "2e97",
+                ["P_XX"],
+                attr_metas={"P_XX": "serialize", "P_YY": "base64"},
+            )
+
+        assert result == payload
+        expected_sdata = (
+            'method:EpGetAttrs,agt:AGT_XXXXXXXX,attrMetas:'
+            '{"P_XX":"serialize","P_YY":"base64"},attrNames:["P_XX"],me:2e97'
+            + _USER_SUFFIX
+        )
+        _assert_wire_request(
+            requests,
+            url="https://api.ilifesmart.com/app/api.EpGetAttrs",
+            method="EpGetAttrs",
+            params={
+                "agt": "AGT_XXXXXXXX",
+                "me": "2e97",
+                "attrNames": '["P_XX"]',
+                "attrMetas": '{"P_XX":"serialize","P_YY":"base64"}',
+            },
+            expected_sdata=expected_sdata,
+        )
+        logs = "\n".join(
+            rec.getMessage()
+            for rec in caplog.records
+            if rec.name.startswith("custom_components.lifesmart")
+        )
+        assert "SENSITIVE_EXT_ATTR_VALUE" not in logs
+        assert REDACTED in logs
+
+        with pytest.raises(ValueError):
+            await client.async_get_device_attrs(
+                "AGT_XXXXXXXX", "2e97", ["P_XX"], attr_metas={"P_XX": "bad"}
+            )
+
+    @pytest.mark.asyncio
+    async def test_ep_set_var_meter_reset_and_rs485_passthrough(self, hass, caplog):
+        """EpSetVar（PDF v1.40 p69-71）：计量清零、485 透传与全量脱敏。"""
+        client = _make_cloud_client(hass)
+        requests1, p_post1, p_time1 = _patch_wire(client, "success")
+        with p_post1, p_time1:
+            result1 = await client.async_ep_set_var(
+                "AGT_XXXXXXXX", "2e97", 129, 0, [0, 0, 0]
+            )
+        assert result1 == 0
+        expected_sdata1 = (
+            "method:EpSetVar,agt:AGT_XXXXXXXX,cmd:0,cmddata:[0,0,0],idx:129,me:2e97"
+            + _USER_SUFFIX
+        )
+        _assert_wire_request(
+            requests1,
+            url="https://api.ilifesmart.com/app/api.EpSetVar",
+            method="EpSetVar",
+            params={
+                "agt": "AGT_XXXXXXXX",
+                "me": "2e97",
+                "idx": 129,
+                "cmd": 0,
+                "cmddata": "[0,0,0]",
+            },
+            expected_sdata=expected_sdata1,
+        )
+
+        secret_payload = [5, 3, 17, 34, 51]
+        reply_bytes = [193, 2, 170, 187]
+        requests2, p_post2, p_time2 = _patch_wire(client, reply_bytes)
+        with (
+            caplog.at_level(
+                logging.DEBUG, logger="custom_components.lifesmart.core.client"
+            ),
+            p_post2,
+            p_time2,
+        ):
+            result2 = await client.async_ep_set_var(
+                "AGT_XXXXXXXX",
+                "2e97",
+                193,
+                60,
+                secret_payload,
+                need_detailed=1,
+            )
+        assert result2 == reply_bytes
+        expected_sdata2 = (
+            "method:EpSetVar,agt:AGT_XXXXXXXX,cmd:60,cmddata:[5,3,17,34,51],"
+            "idx:193,me:2e97,needDetailed:1" + _USER_SUFFIX
+        )
+        _assert_wire_request(
+            requests2,
+            url="https://api.ilifesmart.com/app/api.EpSetVar",
+            method="EpSetVar",
+            params={
+                "agt": "AGT_XXXXXXXX",
+                "me": "2e97",
+                "idx": 193,
+                "cmd": 60,
+                "cmddata": "[5,3,17,34,51]",
+                "needDetailed": 1,
+            },
+            expected_sdata=expected_sdata2,
+        )
+        logs = "\n".join(
+            rec.getMessage()
+            for rec in caplog.records
+            if rec.name.startswith("custom_components.lifesmart")
+        )
+        assert "[5,3,17,34,51]" not in logs
+        assert "[193, 2, 170, 187]" not in logs
+        assert REDACTED in logs
+
+        for bad_args in (
+            ("", "2e97", 129, 0, [0]),
+            ("AGT", "", 129, 0, [0]),
+            ("AGT", "2e97", True, 0, [0]),
+            ("AGT", "2e97", 129, 2**31, [0]),
+            ("AGT", "2e97", 129, 0, []),
+            ("AGT", "2e97", 129, 0, [256]),
+            ("AGT", "2e97", 129, 0, "BAD_RAW_SECRET"),
+        ):
+            with pytest.raises(ValueError) as exc_info:
+                await client.async_ep_set_var(*bad_args)
+            assert "BAD_RAW_SECRET" not in str(exc_info.value)
+
+    @pytest.mark.asyncio
+    async def test_query_hub_config_readonly_acts_and_redaction(self, hass, caplog):
+        """EpConfigAgt（PDF v1.40 p107-115）：仅放行 9 项只读查询且严禁敏感信息落日志。"""
+        client = _make_cloud_client(hass)
+        cases = [
+            ("queryLocalPermission", None, {"stat": "normal", "policy": ""}),
+            ("queryTimezone", None, {"tmzone": 8}),
+            ("queryLoc", None, {"lnglat": "120.15507,30.274084"}),
+            ("querySys", None, {"mac": "aa:bb:cc:dd:ee:ff", "ip": "192.0.2.10"}),
+            (
+                "queryExSvs",
+                {"verbose": 1},
+                {"weather": {"state": "OK", "appkey": "SECRET_WEATHER_APPKEY"}},
+            ),
+            ("netInfo", None, {"gateway": ["? (192.0.2.1) at aa:bb:cc:dd:ee:01"]}),
+            (
+                "queryNifCfg",
+                {"ifn": "wlan0", "verbose": 1},
+                {"wlan0": {"C_WPAPSK": "SECRET_WIFI_PSK", "C_password": "SECRET_APN"}},
+            ),
+            ("queryNifCfg", {"ifn": "ra0"}, {"ra0": {"enable": True}}),
+            (
+                "queryLsiWhitelist",
+                None,
+                [{"lsid": "A1", "user": "admin", "pwd": "SECRET_LSI_PASSWORD"}],
+            ),
+            ("queryLsiPolicy", None, {"policy": "whitelist"}),
+        ]
+        with caplog.at_level(
+            logging.DEBUG, logger="custom_components.lifesmart.core.client"
+        ):
+            for act, actargs, server_msg in cases:
+                requests, p_post, p_time = _patch_wire(client, server_msg)
+                with p_post, p_time:
+                    result = await client.async_query_hub_config(
+                        "AGT_XXXXXXXX", act, actargs
+                    )
+                assert result == server_msg
+                expected_params = {"agt": "AGT_XXXXXXXX", "act": act}
+                if actargs is not None:
+                    args_str = json.dumps(
+                        actargs, separators=(",", ":"), ensure_ascii=False
+                    )
+                    expected_params["actargs"] = args_str
+                    expected_sdata = (
+                        f"method:EpConfigAgt,act:{act},actargs:{args_str},"
+                        "agt:AGT_XXXXXXXX" + _USER_SUFFIX
+                    )
+                else:
+                    expected_sdata = (
+                        f"method:EpConfigAgt,act:{act},agt:AGT_XXXXXXXX" + _USER_SUFFIX
+                    )
+                _assert_wire_request(
+                    requests,
+                    url="https://api.ilifesmart.com/app/api.EpConfigAgt",
+                    method="EpConfigAgt",
+                    params=expected_params,
+                    expected_sdata=expected_sdata,
+                )
+
+        logs = "\n".join(
+            rec.getMessage()
+            for rec in caplog.records
+            if rec.name.startswith("custom_components.lifesmart")
+        )
+        for secret in (
+            "SECRET_WEATHER_APPKEY",
+            "SECRET_WIFI_PSK",
+            "SECRET_APN",
+            "SECRET_LSI_PASSWORD",
+        ):
+            assert secret not in logs
+        assert REDACTED in logs
+
+        for forbidden_act in FORBIDDEN_EP_CONFIG_AGT_ACTS:
+            with pytest.raises(ValueError):
+                await client.async_query_hub_config("AGT_XXXXXXXX", forbidden_act)
+
+    @pytest.mark.asyncio
+    async def test_ep_set_attrs_with_attr_metas_and_validation(self, hass):
+        """EpSetAttrs（云平台 PDF v1.40 p76-79）：attrs、NULL 删除、attrMetas 与校验。"""
+        client = _make_cloud_client(hass)
+
+        requests1, p_post1, p_time1 = _patch_wire(client, "success")
+        with p_post1, p_time1:
+            assert (
+                await client.async_set_device_attrs(
+                    "AGT_XXXXXXXX", "ME_XXXXXXXX", {"P_tHT": 240, "P_tHC": 31}
+                )
+                == 0
+            )
+        _assert_wire_request(
+            requests1,
+            url="https://api.ilifesmart.com/app/api.EpSetAttrs",
+            method="EpSetAttrs",
+            params={
+                "agt": "AGT_XXXXXXXX",
+                "me": "ME_XXXXXXXX",
+                "attrs": '{"P_tHT":240,"P_tHC":31}',
+            },
+            expected_sdata=(
+                "method:EpSetAttrs,agt:AGT_XXXXXXXX,"
+                'attrs:{"P_tHT":240,"P_tHC":31},me:ME_XXXXXXXX' + _USER_SUFFIX
+            ),
+        )
+
+        requests2, p_post2, p_time2 = _patch_wire(client, "success")
+        with p_post2, p_time2:
+            assert (
+                await client.async_set_device_attrs(
+                    "AGT_XXXXXXXX",
+                    "ME_XXXXXXXX",
+                    '{"P_tHT":"NULL"}',
+                    attr_metas={"P_XX": "serialize", "P_YY": "base64"},
+                )
+                == 0
+            )
+        _assert_wire_request(
+            requests2,
+            url="https://api.ilifesmart.com/app/api.EpSetAttrs",
+            method="EpSetAttrs",
+            params={
+                "agt": "AGT_XXXXXXXX",
+                "me": "ME_XXXXXXXX",
+                "attrs": '{"P_tHT":"NULL"}',
+                "attrMetas": '{"P_XX":"serialize","P_YY":"base64"}',
+            },
+            expected_sdata=(
+                "method:EpSetAttrs,agt:AGT_XXXXXXXX,"
+                'attrMetas:{"P_XX":"serialize","P_YY":"base64"},'
+                'attrs:{"P_tHT":"NULL"},me:ME_XXXXXXXX' + _USER_SUFFIX
+            ),
+        )
+
+        for bad_agt in ("", "   "):
+            with pytest.raises(ValueError, match="agt"):
+                await client.async_set_device_attrs(bad_agt, "ME_1", {"P_tHT": 1})
+        for bad_me in ("", "   "):
+            with pytest.raises(ValueError, match="me"):
+                await client.async_set_device_attrs("AGT_1", bad_me, {"P_tHT": 1})
+        for bad_attrs in ({}, "{}", "[]"):
+            with pytest.raises(ValueError):
+                await client.async_set_device_attrs("AGT_1", "ME_1", bad_attrs)
+        for bad_metas in (
+            {},
+            "{}",
+            {"": "serialize"},
+            {"P_XX": "hex"},
+            {"P_XX": 123},
+        ):
+            with pytest.raises(ValueError):
+                await client.async_set_device_attrs(
+                    "AGT_1", "ME_1", {"P_XX": "v"}, attr_metas=bad_metas
+                )
 
     @pytest.mark.asyncio
     async def test_ep_batch_set(self, hass):
@@ -1279,7 +1628,7 @@ class TestCloudSuperBowlF2bAPIs:
         )
 
 
-# F2b 与本地 Web 跨通道共享的 12 项能力（F2d-1 起由云端与本地 Web 共同实现）
+# F2b 与本地 Web 跨通道共享的 13 项能力（含云平台 v1.40 EpSetAttrs）
 F2B_CLOUD_AND_LOCAL_WEB_CAPABILITIES = (
     ClientCapability.GET_AGT_STATE,
     ClientCapability.ADD_DEVICE,
@@ -1287,6 +1636,7 @@ F2B_CLOUD_AND_LOCAL_WEB_CAPABILITIES = (
     ClientCapability.SEARCH_SMART,
     ClientCapability.ADD_SMART,
     ClientCapability.GET_DEVICE_ATTRS,
+    ClientCapability.SET_DEVICE_ATTRS,
     ClientCapability.BATCH_SET,
     ClientCapability.DEL_IR_REMOTE,
     ClientCapability.SET_IR_REMOTE_NAME,
@@ -1295,7 +1645,7 @@ F2B_CLOUD_AND_LOCAL_WEB_CAPABILITIES = (
     ClientCapability.GET_AC_REMOTE_STATE,
 )
 
-# 仅云端支持的 8 项 F2b 能力（本地 Web 与 8888 均不支持）
+# 仅云端支持的 10 项 F2b 能力（本地 Web 与 8888 均不支持）
 F2B_CLOUD_ONLY_CAPABILITIES = (
     ClientCapability.SCENE_SET_ARGS,
     ClientCapability.GET_ALL_AGTS,
@@ -1303,6 +1653,8 @@ F2B_CLOUD_ONLY_CAPABILITIES = (
     ClientCapability.SEARCH_IDEV,
     ClientCapability.ADD_IDEV,
     ClientCapability.EP_CMD,
+    ClientCapability.EP_SET_VAR,
+    ClientCapability.QUERY_HUB_CONFIG,
     ClientCapability.NATURE_CTL,
     ClientCapability.ADD_IR_REMOTE,
 )
@@ -1312,7 +1664,7 @@ class TestF2bCapabilitiesAndGuards:
     """能力声明隔离与 §7.2 禁用接口守卫。"""
 
     def test_f2b_capabilities_split_between_cloud_local_web_and_tcp(self, hass):
-        """云端支持全部 20 项，本地 Web 支持 12 项共享能力，8888 全部不支持。"""
+        """云端支持全部 23 项，本地 Web 支持 13 项共享能力，8888 全部不支持。"""
         assert set(F2B_CLOUD_AND_LOCAL_WEB_CAPABILITIES).isdisjoint(
             F2B_CLOUD_ONLY_CAPABILITIES
         )
@@ -1338,7 +1690,7 @@ class TestF2bCapabilitiesAndGuards:
     async def test_non_cloud_clients_raise_capability_unsupported(
         self, hass, client_kind
     ):
-        """8888 拒绝全部 20 项，本地 Web 拒绝 8 项云端独有能力并抛 capability_unsupported。"""
+        """8888 拒绝全部 23 项，本地 Web 拒绝 10 项云端独有能力并抛 capability_unsupported。"""
         client = (
             LifeSmartTCPClient("192.0.2.1", 8888, "admin", "admin")
             if client_kind == "tcp"
@@ -1374,8 +1726,20 @@ class TestF2bCapabilitiesAndGuards:
             ),
             (ClientCapability.EP_CMD, lambda: client.async_ep_cmd("agt", "me", "audio")),
             (
+                ClientCapability.EP_SET_VAR,
+                lambda: client.async_ep_set_var("agt", "me", 129, 0, [0, 0, 0]),
+            ),
+            (
+                ClientCapability.QUERY_HUB_CONFIG,
+                lambda: client.async_query_hub_config("agt", "querySys"),
+            ),
+            (
                 ClientCapability.GET_DEVICE_ATTRS,
                 lambda: client.async_get_device_attrs("agt", "me", ["PairCfg"]),
+            ),
+            (
+                ClientCapability.SET_DEVICE_ATTRS,
+                lambda: client.async_set_device_attrs("agt", "me", {"P_tHT": 240}),
             ),
             (
                 ClientCapability.BATCH_SET,
@@ -1436,26 +1800,86 @@ class TestF2bCapabilitiesAndGuards:
             }
 
     def test_forbidden_section_7_2_apis_not_implemented(self):
-        """report.md §7.2 明确不做的运维/危险及账号注册注销接口绝不出现。"""
-        local_web_path = PACKAGE_ROOT / "core" / "client" / "local_web_client.py"
+        """report.md §7.2 禁止接口、EpConfigAgt 写动作绝不出现，调用受 AST 守卫锁定。"""
         checked_files = (
             *sorted((PACKAGE_ROOT / "core" / "client").rglob("*.py")),
             PACKAGE_ROOT / "core" / "client_base.py",
             PACKAGE_ROOT / "core" / "client_capabilities.py",
             PACKAGE_ROOT / "core" / "client_device_commands.py",
             PACKAGE_ROOT / "core" / "client_optional_capabilities.py",
+            PACKAGE_ROOT / "core" / "validation.py",
             *sorted((PACKAGE_ROOT / "services").rglob("*.py")),
             PACKAGE_ROOT / "services.yaml",
         )
         for path in checked_files:
             content = path.read_text(encoding="utf-8")
             for forbidden in FORBIDDEN_CLOUD_METHODS:
-                if forbidden == "EpConfigAgt" and path == local_web_path:
-                    # 本地 Web 推送开启 notifyTcpCfg 专属例外，由 F2d-1 AST 守卫锁定
-                    continue
                 assert (
                     forbidden not in content
                 ), f"禁止接口 {forbidden} 不得出现在 {path.name}"
+            for forbidden_act in FORBIDDEN_EP_CONFIG_AGT_ACTS:
+                assert (
+                    forbidden_act not in content
+                ), f"禁止 EpConfigAgt 写动作 {forbidden_act} 不得出现在 {path.name}"
+
+        # 翻译文件亦不得出现 EpConfigAgt 写动作名
+        for trans_path in sorted(TRANSLATIONS_DIR.glob("*.json")):
+            trans_text = trans_path.read_text(encoding="utf-8")
+            for forbidden_act in FORBIDDEN_EP_CONFIG_AGT_ACTS:
+                assert (
+                    forbidden_act not in trans_text
+                ), f"禁止 EpConfigAgt 写动作 {forbidden_act} 不得出现在 {trans_path.name}"
+
+        # AST 核实所有 openapi*.py 中的 EpConfigAgt 调用仅限 _async_query_hub_config 且脱敏
+        openapi_files = sorted(
+            (PACKAGE_ROOT / "core" / "client").glob("openapi*.py")
+        )
+        openapi_ep_config_calls = []
+        for path in openapi_files:
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    for sub in ast.walk(node):
+                        if (
+                            isinstance(sub, ast.Call)
+                            and sub.args
+                            and isinstance(sub.args[0], ast.Constant)
+                            and sub.args[0].value == "EpConfigAgt"
+                        ):
+                            openapi_ep_config_calls.append((path.name, node.name, sub))
+        assert len(openapi_ep_config_calls) == 1
+        fname, fn_name, call_node = openapi_ep_config_calls[0]
+        assert fname == "openapi_devices.py"
+        assert fn_name == "_async_query_hub_config"
+        assert any(
+            kw.arg == "sensitive_payload"
+            and isinstance(kw.value, ast.Constant)
+            and kw.value.value is True
+            for kw in call_node.keywords
+        )
+
+        # AST 核实所有 local_web*.py 中 EpConfigAgt 仍仅限 notifyTcpCfg
+        local_web_calls = []
+        for path in sorted((PACKAGE_ROOT / "core" / "client").glob("local_web*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and node.args[0].value == "EpConfigAgt"
+                ):
+                    local_web_calls.append(node)
+        assert len(local_web_calls) == 1
+        assert isinstance(local_web_calls[0].args[1], ast.Dict)
+        assert [
+            k.value for k in local_web_calls[0].args[1].keys if isinstance(k, ast.Constant)
+        ] == ["act"]
+        assert [
+            v.value
+            for v in local_web_calls[0].args[1].values
+            if isinstance(v, ast.Constant)
+        ] == ["notifyTcpCfg"]
 
 
 class TestF2bServicesMetadataAndTranslations:
@@ -1480,6 +1904,8 @@ class TestF2bServicesMetadataAndTranslations:
             "press_switch",
             "batch_set",
             "ep_cmd",
+            "ep_set_var",
+            "query_hub_config",
             "get_device_attrs",
             "nature_control",
             "get_gateways",
@@ -1506,7 +1932,7 @@ class TestF2bServicesMetadataAndTranslations:
         for service_name, cfg in yaml_services.items():
             assert "response" not in cfg, f"{service_name} 不应在 services.yaml 写 response"
 
-        # 所有 60 项服务的字段须在 services.yaml 和双语翻译完全对齐
+        # 所有 62 项服务的字段须在 services.yaml 和双语翻译完全对齐
         for service_name in set(yaml_services):
             yaml_fields = set(yaml_services[service_name].get("fields", {}))
             en_fields = set(en_services[service_name].get("fields", {}))

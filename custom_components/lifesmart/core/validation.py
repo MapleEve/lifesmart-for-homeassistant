@@ -100,6 +100,144 @@ def normalize_optional_json_object(
     return normalized if isinstance(normalized, dict) else parsed
 
 
+INT32_MIN = -2147483648
+INT32_MAX = 2147483647
+
+_VALID_ATTR_META_MODES = frozenset({"serialize", "base64"})
+
+# Cloud OpenAPI v1.40 §4.5.30 read-only hub config allowlist (PM 2026-12-30).
+HUB_CONFIG_READONLY_ACTS = frozenset(
+    {
+        "queryLocalPermission",
+        "queryTimezone",
+        "queryLoc",
+        "querySys",
+        "queryExSvs",
+        "netInfo",
+        "queryNifCfg",
+        "queryLsiWhitelist",
+        "queryLsiPolicy",
+    }
+)
+HUB_CONFIG_NIF_NAMES = frozenset(
+    {"eth0", "eth1", "ppp0", "wlan0", "usbeth0", "wwan0", "usb0", "ra0"}
+)
+_HUB_CONFIG_NO_ARG_ACTS = HUB_CONFIG_READONLY_ACTS - {"queryNifCfg", "queryExSvs"}
+
+
+def validate_int32(value: Any, name: str) -> int:
+    """校验严格 32 位有符号整数（拒绝 bool 与越界值）。"""
+    if not is_strict_int(value) or not (INT32_MIN <= value <= INT32_MAX):
+        raise ValueError(f"{name} must be a 32-bit integer")
+    return value
+
+
+def normalize_need_detailed(value: Any) -> int | None:
+    """归一化可选 needDetailed：None/False/0 归为 None，True/1 归为 1。"""
+    if value is None or value is False:
+        return None
+    if value is True:
+        return 1
+    if is_strict_int(value):
+        if value == 0:
+            return None
+        if value == 1:
+            return 1
+    raise ValueError("need_detailed must be 0, 1, or bool")
+
+
+def normalize_byte_array(
+    value: Any, name: str = "cmddata", *, allow_empty: bool = False
+) -> list[int]:
+    """校验字节数组（list/tuple 或 JSON 数组串，元素 0-255 严格整数）；报错脱敏。"""
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            items: Any = []
+        else:
+            try:
+                items = json.loads(text)
+            except ValueError:
+                raise ValueError(
+                    f"{name} must be a list of byte integers (0-255)"
+                ) from None
+    elif isinstance(value, (list, tuple)):
+        items = list(value)
+    else:
+        raise ValueError(f"{name} must be a list of byte integers (0-255)")
+    if not isinstance(items, list):
+        raise ValueError(f"{name} must be a list of byte integers (0-255)")
+    if not allow_empty and not items:
+        raise ValueError(f"{name} must not be empty")
+    result: list[int] = []
+    for item in items:
+        if not is_strict_int(item) or not (0 <= item <= 255):
+            raise ValueError(f"{name} must be a list of byte integers (0-255)")
+        result.append(item)
+    return result
+
+
+def validate_hub_config_query(
+    act: Any, actargs: Any = None
+) -> tuple[str, dict[str, Any] | None]:
+    """校验云端中枢配置只读查询动作白名单及其 actargs 参数。"""
+    if not isinstance(act, str) or act not in HUB_CONFIG_READONLY_ACTS:
+        raise ValueError(
+            "act must be a supported read-only hub config query action"
+        )
+    normalized = blank_str_to_none(actargs)
+    parsed = (
+        None
+        if normalized is None
+        else parse_json_object(normalized, allow_empty=True)
+    )
+    if act == "queryNifCfg":
+        if not isinstance(parsed, dict):
+            raise ValueError("queryNifCfg requires actargs with a valid ifn")
+        if not set(parsed) <= {"ifn", "verbose"}:
+            raise ValueError("queryNifCfg only accepts ifn and verbose")
+        if parsed.get("ifn") not in HUB_CONFIG_NIF_NAMES:
+            raise ValueError("queryNifCfg ifn is not a supported interface")
+        if "verbose" in parsed and (
+            not is_strict_int(parsed["verbose"]) or parsed["verbose"] not in (0, 1)
+        ):
+            raise ValueError("queryNifCfg verbose must be 0 or 1")
+        return act, parsed
+    if act == "queryExSvs":
+        if parsed:
+            if not set(parsed) <= {"verbose"}:
+                raise ValueError("queryExSvs only accepts verbose")
+            if "verbose" in parsed and (
+                not is_strict_int(parsed["verbose"])
+                or parsed["verbose"] not in (0, 1)
+            ):
+                raise ValueError("queryExSvs verbose must be 0 or 1")
+            return act, parsed
+        return act, None
+    assert act in _HUB_CONFIG_NO_ARG_ACTS
+    if parsed:
+        raise ValueError(f"{act} does not accept non-empty actargs")
+    return act, None
+
+
+def normalize_attr_metas(value: Any) -> dict[str, str] | None:
+    """归一化 EpGetAttrs / EpSetAttrs 的可选 attrMetas；None/空白归为 None。"""
+    normalized = blank_str_to_none(value)
+    if normalized is None:
+        return None
+    parsed = parse_json_object(normalized, allow_empty=False)
+    result: dict[str, str] = {}
+    for key, mode in parsed.items():
+        if not is_non_empty_str(key):
+            raise ValueError("attr_metas keys must be non-empty strings")
+        if not isinstance(mode, str) or mode not in _VALID_ATTR_META_MODES:
+            raise ValueError(
+                f"invalid attr_metas mode for {key!r}: expected 'serialize' or 'base64'"
+            )
+        result[key] = mode
+    return result
+
+
 def parse_api_code(code: Any) -> int | None:
     """将服务端错误码规整为整数：严格拒 bool，数字串转 int，其余返回 None。"""
     if is_strict_int(code):

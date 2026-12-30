@@ -73,7 +73,6 @@ F2D2_LOCAL_ONLY_CAPABILITIES = (
     ClientCapability.CREATE_SECURITY_SUB_AREA,
     ClientCapability.MODIFY_SECURITY_AREA,
     ClientCapability.DELETE_SECURITY_SUB_AREA,
-    ClientCapability.SET_DEVICE_ATTRS,
     ClientCapability.QUERY_KEYPAD_USERS,
     ClientCapability.OPERATE_KEYPAD_USER,
     ClientCapability.RF4CE_SHUTTER_COMMAND,
@@ -480,6 +479,15 @@ class TestLocalWebDefedAPIs:
                 )
                 == 0
             )
+            assert (
+                await client.async_set_device_attrs(
+                    PUBLIC_GATEWAY,
+                    "ME_XXXXXXXX",
+                    {"P_XX": "encoded"},
+                    attr_metas={"P_XX": "base64"},
+                )
+                == 0
+            )
 
         _assert_local_request(
             session,
@@ -498,6 +506,16 @@ class TestLocalWebDefedAPIs:
                 "attrs": '{"P_tHT":"NULL"}',
             },
             index=1,
+        )
+        _assert_local_request(
+            session,
+            method="EpSetAttrs",
+            params={
+                "me": "ME_XXXXXXXX",
+                "attrs": '{"P_XX":"encoded"}',
+                "attrMetas": '{"P_XX":"base64"}',
+            },
+            index=2,
         )
 
         with pytest.raises(ValueError, match="attrs"):
@@ -1429,13 +1447,18 @@ class TestLocalWebF2d2IsolationAndGuards:
     async def test_cloud_and_tcp_unsupported_for_all_14_f2d2_capabilities(
         self, hass, client_kind
     ):
-        """云端与 8888 客户端对全部 14 项 F2d-2 能力均不支持并抛 capability_unsupported。"""
+        """云端与 8888 对 13 项本地独有 F2d-2 能力抛不支持；SET_DEVICE_ATTRS 已与云端 v1.40 共享。"""
         client = (
             _make_cloud_client(hass)
             if client_kind == "cloud"
             else LifeSmartTCPClient("192.0.2.1", 8888, "admin", "admin")
         )
         local_web = _make_local_client(hass)
+        assert local_web.supports(ClientCapability.SET_DEVICE_ATTRS)
+        assert (
+            client.supports(ClientCapability.SET_DEVICE_ATTRS)
+            is (client_kind == "cloud")
+        )
         for cap in F2D2_LOCAL_ONLY_CAPABILITIES:
             assert local_web.supports(cap), f"本地 Web 应支持 {cap}"
             assert not client.supports(cap), f"{client_kind} 不应支持 {cap}"
@@ -1460,12 +1483,6 @@ class TestLocalWebF2d2IsolationAndGuards:
             (
                 ClientCapability.DELETE_SECURITY_SUB_AREA,
                 lambda: client.async_delete_security_sub_area("agt", "area4"),
-            ),
-            (
-                ClientCapability.SET_DEVICE_ATTRS,
-                lambda: client.async_set_device_attrs(
-                    "agt", "2711", {"P_tHT": 240}
-                ),
             ),
             (
                 ClientCapability.QUERY_KEYPAD_USERS,

@@ -383,7 +383,7 @@ batch_set:
 
 ep_cmd:
   name: "发送设备高级命令"
-  description: "通过云端 EpCmd 向指定设备发送复合高级指令（如智慧中心/摄像头语音与声光警报）。"
+  description: "通过云端 EpCmd 向指定设备发送复合高级指令（如智慧中心/摄像头语音与声光警报、中央空调智控网关检索子空调面板）。"
   fields:
     config_entry_id:
       name: "配置项"
@@ -408,7 +408,7 @@ ep_cmd:
         text:
     cmd:
       name: "指令名"
-      description: "高级指令名称，例如 audio。"
+      description: "高级指令名称，例如 audio 或 ctrl。"
       example: "audio"
       required: true
       selector:
@@ -417,6 +417,117 @@ ep_cmd:
       name: "指令参数"
       description: "可选的指令参数对象（dict 或 JSON 对象字符串）。"
       example: '{"adcmd": "play", "id": 5, "opt": {"vol": 95, "loop": 2, "clear": true}}'
+      required: false
+      selector:
+        object:
+    need_detailed:
+      name: "返回详细信息"
+      description: "可选：设为 1 或 true 时向云端传入 needDetailed=1 并通过服务响应返回原始 message（如中央空调子面板检索结果）。"
+      example: 1
+      required: false
+      selector:
+        boolean:
+
+ep_set_var:
+  name: "发送设备低级命令"
+  description: "仅限云端 OpenAPI：通过 EpSetVar 发送低级命令（如计量插座电量清零、485 转换器透传收发；载荷与响应均脱敏）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "智慧中心的 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    me:
+      name: "设备 ID"
+      description: "目标设备的 me 标识符。"
+      example: "2e97"
+      required: true
+      selector:
+        text:
+    idx:
+      name: "索引号"
+      description: "32 位有符号整数索引号（如计量插座清零 129、485 透传 193）。"
+      example: 129
+      required: true
+      selector:
+        number:
+          min: -2147483648
+          max: 2147483647
+          mode: box
+    cmd:
+      name: "命令号"
+      description: "32 位有符号整数命令号（如计量插座清零 0、485 透传 60）。"
+      example: 0
+      required: true
+      selector:
+        number:
+          min: -2147483648
+          max: 2147483647
+          mode: box
+    cmddata:
+      name: "命令字节数组"
+      description: "非空字节数组（0-255 整数列表或 JSON 数组字符串）。"
+      example: "[0, 0, 0]"
+      required: true
+      selector:
+        object:
+    need_detailed:
+      name: "返回详细信息"
+      description: "可选：设为 1 或 true 时向云端传入 needDetailed=1 并通过服务响应返回原始 message（如 485 返回字节数组）。"
+      example: 1
+      required: false
+      selector:
+        boolean:
+
+query_hub_config:
+  name: "查询智慧中心配置（只读）"
+  description: "仅限云端 OpenAPI：通过 EpConfigAgt 只读查询白名单配置项（返回值可能包含网络密钥或密码，日志已全量脱敏，仅通过服务响应返回）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    act:
+      name: "只读查询动作"
+      description: "仅允许 9 项只读查询动作。"
+      example: "querySys"
+      required: true
+      selector:
+        select:
+          options:
+            - "queryLocalPermission"
+            - "queryTimezone"
+            - "queryLoc"
+            - "querySys"
+            - "queryExSvs"
+            - "netInfo"
+            - "queryNifCfg"
+            - "queryLsiWhitelist"
+            - "queryLsiPolicy"
+          custom_value: false
+    actargs:
+      name: "查询参数"
+      description: "可选：queryNifCfg 必填 {\"ifn\": ...}（支持 eth0/eth1/ppp0/wlan0/usbeth0/wwan0/usb0/ra0，可选 verbose）；queryExSvs 可选 {\"verbose\": 0|1}；其余只读动作不接受非空参数。"
+      example: '{"ifn": "wlan0", "verbose": 1}'
       required: false
       selector:
         object:
@@ -451,6 +562,13 @@ get_device_attrs:
       description: "要查询的扩展属性名（字符串或字符串数组），例如 PairCfg。"
       example: '["PairCfg"]'
       required: true
+      selector:
+        object:
+    attr_metas:
+      name: "属性转义元信息"
+      description: "可选的值内容转义说明（dict 或 JSON 对象字符串）；每个属性值仅允许 \"serialize\" 或 \"base64\"。"
+      example: '{"P_XX": "serialize", "P_YY": "base64"}'
+      required: false
       selector:
         object:
 
@@ -2017,11 +2135,11 @@ delete_security_sub_area:
 
 set_device_attrs:
   name: "设置设备 P 扩展属性"
-  description: "通过本地 Web EpSetAttrs 设置或删除（值填 \"NULL\"）设备的 P 扩展属性。"
+  description: "通过云端 OpenAPI 或本地 Web EpSetAttrs 设置或删除（值填 \"NULL\"）设备的 P 扩展属性。"
   fields:
     config_entry_id:
       name: "配置项"
-      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      description: "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
       required: true
       selector:
         config_entry:
@@ -2045,6 +2163,13 @@ set_device_attrs:
       description: "待设置的 P 属性非空对象（dict 或 JSON 对象字符串）；删除属性请将值设为 \"NULL\"。"
       example: '{"P_tHT": 240, "P_tHC": 31}'
       required: true
+      selector:
+        object:
+    attr_metas:
+      name: "属性转义元信息"
+      description: "可选的值内容转义说明（dict 或 JSON 对象字符串）；每个属性值仅允许 \"serialize\" 或 \"base64\"。"
+      example: '{"P_XX": "serialize", "P_YY": "base64"}'
+      required: false
       selector:
         object:
 

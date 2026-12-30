@@ -7,14 +7,22 @@ from types import MappingProxyType
 import pytest
 
 from custom_components.lifesmart.core.validation import (
+    HUB_CONFIG_NIF_NAMES,
+    HUB_CONFIG_READONLY_ACTS,
+    INT32_MAX,
+    INT32_MIN,
     blank_str_to_none,
     coerce_int_or_hex,
     is_non_empty,
     is_non_empty_str,
     is_strict_int,
+    normalize_byte_array,
+    normalize_need_detailed,
     normalize_optional_json_object,
     parse_api_code,
     parse_json_object,
+    validate_hub_config_query,
+    validate_int32,
     validate_non_negative_number,
 )
 
@@ -227,3 +235,125 @@ def test_parse_api_code(code, expected):
     assert result == expected
     if expected is not None:
         assert type(result) is int
+
+
+@pytest.mark.parametrize("value", [INT32_MIN, -1, 0, 129, INT32_MAX])
+def test_validate_int32_valid(value):
+    assert validate_int32(value, "idx") == value
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    [INT32_MIN - 1, INT32_MAX + 1, True, False, 1.0, "1", None, []],
+)
+def test_validate_int32_invalid(bad_value):
+    with pytest.raises(ValueError):
+        validate_int32(bad_value, "idx")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, None),
+        (False, None),
+        (0, None),
+        (True, 1),
+        (1, 1),
+    ],
+)
+def test_normalize_need_detailed_valid(value, expected):
+    assert normalize_need_detailed(value) is expected
+
+
+@pytest.mark.parametrize("bad_value", [2, -1, 1.0, "1", "true", [], {}])
+def test_normalize_need_detailed_invalid(bad_value):
+    with pytest.raises(ValueError):
+        normalize_need_detailed(bad_value)
+
+
+def test_normalize_byte_array_and_redaction():
+    assert normalize_byte_array([0, 5, 255]) == [0, 5, 255]
+    assert normalize_byte_array((1, 2, 3)) == [1, 2, 3]
+    assert normalize_byte_array("[0, 0, 0]") == [0, 0, 0]
+    assert normalize_byte_array([], allow_empty=True) == []
+    assert normalize_byte_array("   ", allow_empty=True) == []
+
+    secret_cases = [
+        [256],
+        [-1],
+        [True],
+        [False],
+        ["SECRET_TOKEN"],
+        "SECRET_INVALID_JSON",
+        b"\x01\x02",
+        bytearray(b"\x01"),
+        "{}",
+        [],
+        "",
+        None,
+    ]
+    for bad in secret_cases:
+        with pytest.raises(ValueError) as exc_info:
+            normalize_byte_array(bad, "cmddata", allow_empty=False)
+        assert "SECRET" not in str(exc_info.value)
+        assert exc_info.value.__cause__ is None
+
+
+def test_validate_hub_config_query():
+    assert len(HUB_CONFIG_READONLY_ACTS) == 9
+    assert len(HUB_CONFIG_NIF_NAMES) == 8
+    assert "ra0" in HUB_CONFIG_NIF_NAMES
+
+    no_arg_acts = HUB_CONFIG_READONLY_ACTS - {"queryNifCfg", "queryExSvs"}
+    for act in sorted(no_arg_acts):
+        assert validate_hub_config_query(act) == (act, None)
+        assert validate_hub_config_query(act, {}) == (act, None)
+        assert validate_hub_config_query(act, "  ") == (act, None)
+        assert validate_hub_config_query(act, "{}") == (act, None)
+        with pytest.raises(ValueError):
+            validate_hub_config_query(act, {"unexpected": 1})
+
+    for ifn in sorted(HUB_CONFIG_NIF_NAMES):
+        assert validate_hub_config_query("queryNifCfg", {"ifn": ifn}) == (
+            "queryNifCfg",
+            {"ifn": ifn},
+        )
+        assert validate_hub_config_query(
+            "queryNifCfg", f'{{"ifn": "{ifn}", "verbose": 1}}'
+        ) == ("queryNifCfg", {"ifn": ifn, "verbose": 1})
+
+    assert validate_hub_config_query("queryExSvs") == ("queryExSvs", None)
+    assert validate_hub_config_query("queryExSvs", {"verbose": 0}) == (
+        "queryExSvs",
+        {"verbose": 0},
+    )
+    assert validate_hub_config_query("queryExSvs", {"verbose": 1}) == (
+        "queryExSvs",
+        {"verbose": 1},
+    )
+
+    for bad_call in [
+        ("queryNifCfg", None),
+        ("queryNifCfg", {}),
+        ("queryNifCfg", {"ifn": "lo"}),
+        ("queryNifCfg", {"ifn": "wlan0", "verbose": True}),
+        ("queryNifCfg", {"ifn": "wlan0", "verbose": 2}),
+        ("queryNifCfg", {"ifn": "wlan0", "extra": 1}),
+        ("queryExSvs", {"verbose": True}),
+        ("queryExSvs", {"verbose": 2}),
+        ("queryExSvs", {"extra": 1}),
+        ("setLocalPermission", {"stat": "locked"}),
+        ("setLocalPwd", {"pwd": "aGVsbG8="}),
+        ("setTimezone", {"tmzone": 8}),
+        ("setLoc", {"lnglat": "120,30"}),
+        ("setExSv", {"svId": "weather"}),
+        ("operExSv", {"svId": "lc_mdns"}),
+        ("setNifCfg", {"ifn": "wlan0", "enable": False}),
+        ("setLsiWhitelist", {}),
+        ("setLsiPolicy", {"policy": "whitelist"}),
+        ("resetRfModule", None),
+        ("", None),
+        (None, None),
+    ]:
+        with pytest.raises(ValueError):
+            validate_hub_config_query(*bad_call)

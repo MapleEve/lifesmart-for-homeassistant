@@ -59,7 +59,9 @@ class TestF2bCloudServices:
             "send_ackeys": SupportsResponse.NONE,
             "trigger_scene": SupportsResponse.NONE,
             "press_switch": SupportsResponse.NONE,
-            "ep_cmd": SupportsResponse.NONE,
+            "ep_cmd": SupportsResponse.OPTIONAL,
+            "ep_set_var": SupportsResponse.OPTIONAL,
+            "query_hub_config": SupportsResponse.ONLY,
             "remove_device": SupportsResponse.NONE,
             "delete_ir_remote": SupportsResponse.NONE,
             "rename_ir_remote": SupportsResponse.NONE,
@@ -246,10 +248,57 @@ class TestF2bCloudServices:
             ),
             (
                 "get_device_attrs",
-                {HUB_ID_KEY: "AGT1", DEVICE_ID_KEY: "2e97", "attr_names": ["PairCfg"]},
+                {
+                    HUB_ID_KEY: "AGT1",
+                    DEVICE_ID_KEY: "2e97",
+                    "attr_names": ["PairCfg"],
+                    "attr_metas": {"PairCfg": "serialize"},
+                },
                 {"PairCfg": {"warning_duration": 62}},
                 {"attrs": {"PairCfg": {"warning_duration": 62}}},
                 "EpGetAttrs",
+            ),
+            (
+                "ep_cmd",
+                {
+                    HUB_ID_KEY: "AGT1",
+                    DEVICE_ID_KEY: "2e97",
+                    "cmd": "ctrl",
+                    "cmdargs": {"proc": "init", "addr": 1, "add": True, "x": 1, "y": 1},
+                    "need_detailed": True,
+                },
+                {"message": {"ready": True, "unit": {"1_4@1": {"link": True}}}},
+                {
+                    "result": {
+                        "message": {"ready": True, "unit": {"1_4@1": {"link": True}}}
+                    }
+                },
+                "EpCmd",
+            ),
+            (
+                "ep_set_var",
+                {
+                    HUB_ID_KEY: "AGT1",
+                    DEVICE_ID_KEY: "2e97",
+                    "idx": 193,
+                    "cmd": 60,
+                    "cmddata": [5, 1, 16],
+                    "need_detailed": 1,
+                },
+                [193, 1, 170],
+                {"result": [193, 1, 170]},
+                "EpSetVar",
+            ),
+            (
+                "query_hub_config",
+                {
+                    HUB_ID_KEY: "AGT1",
+                    "act": "queryNifCfg",
+                    "actargs": {"ifn": "ra0", "verbose": 1},
+                },
+                {"ra0": {"enable": True}},
+                {"result": {"ra0": {"enable": True}}},
+                "EpConfigAgt",
             ),
             (
                 "nature_control",
@@ -784,3 +833,178 @@ class TestF2bCloudServices:
         io_items = json.loads(batch_params["ioItems"])
         assert io_items == [{"me": "2f14", "idx": "L1", "type": 129, "val": 1}]
         assert type(io_items[0]["type"]) is int
+
+    async def test_set_device_attrs_cloud_with_and_without_attr_metas(
+        self, hass: HomeAssistant, setup_services
+    ):
+        """云端 set_device_attrs 支持可选 attr_metas，空白省略且拒绝非法模式。"""
+        client = LifeSmartOpenAPIClient(hass, "cn2", "app", "apptok", "usertok", "uid")
+        client._post_and_parse = AsyncMock(return_value={"code": 0, "message": "success"})
+        cloud_entry = _attach_entry(hass, 0, client)
+
+        await hass.services.async_call(
+            DOMAIN,
+            "set_device_attrs",
+            {
+                ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                HUB_ID_KEY: "AGT1",
+                DEVICE_ID_KEY: "2711",
+                "attrs": {"P_tHT": 240},
+            },
+            blocking=True,
+        )
+        assert client._post_and_parse.await_args.args[1]["params"] == {
+            "agt": "AGT1",
+            "me": "2711",
+            "attrs": '{"P_tHT":240}',
+        }
+
+        await hass.services.async_call(
+            DOMAIN,
+            "set_device_attrs",
+            {
+                ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                HUB_ID_KEY: "AGT1",
+                DEVICE_ID_KEY: "2711",
+                "attrs": {"P_XX": "encoded"},
+                "attr_metas": "   ",
+            },
+            blocking=True,
+        )
+        assert "attrMetas" not in client._post_and_parse.await_args.args[1]["params"]
+
+        await hass.services.async_call(
+            DOMAIN,
+            "set_device_attrs",
+            {
+                ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                HUB_ID_KEY: "AGT1",
+                DEVICE_ID_KEY: "2711",
+                "attrs": {"P_XX": "encoded", "P_YY": "blob"},
+                "attr_metas": {"P_XX": "serialize", "P_YY": "base64"},
+            },
+            blocking=True,
+        )
+        assert client._post_and_parse.await_args.args[1]["params"] == {
+            "agt": "AGT1",
+            "me": "2711",
+            "attrs": '{"P_XX":"encoded","P_YY":"blob"}',
+            "attrMetas": '{"P_XX":"serialize","P_YY":"base64"}',
+        }
+
+        with pytest.raises(vol.Invalid):
+            await hass.services.async_call(
+                DOMAIN,
+                "set_device_attrs",
+                {
+                    ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                    HUB_ID_KEY: "AGT1",
+                    DEVICE_ID_KEY: "2711",
+                    "attrs": {"P_XX": "encoded"},
+                    "attr_metas": {"P_XX": "invalid"},
+                },
+                blocking=True,
+            )
+
+    async def test_v140_ep_set_var_and_query_hub_config_guards(
+        self, hass: HomeAssistant, setup_services
+    ):
+        """ep_set_var/query_hub_config：响应模式、写动作拦截与非云端拒绝。"""
+        cloud = LifeSmartOpenAPIClient(hass, "cn2", "app", "apptok", "usertok", "uid")
+        cloud._post_and_parse = AsyncMock(return_value={"code": 0, "message": "success"})
+        cloud_entry = _attach_entry(hass, 0, cloud)
+
+        # ep_set_var 默认不带 need_detailed 时支持不返回响应
+        await hass.services.async_call(
+            DOMAIN,
+            "ep_set_var",
+            {
+                ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                HUB_ID_KEY: "AGT1",
+                DEVICE_ID_KEY: "2e97",
+                "idx": 129,
+                "cmd": 0,
+                "cmddata": [0, 0, 0],
+            },
+            blocking=True,
+        )
+        assert cloud._post_and_parse.await_args.args[1]["params"] == {
+            "agt": "AGT1",
+            "me": "2e97",
+            "idx": 129,
+            "cmd": 0,
+            "cmddata": "[0,0,0]",
+        }
+
+        # 非法字节与写动作在 schema 层拒绝
+        with pytest.raises(vol.Invalid):
+            await hass.services.async_call(
+                DOMAIN,
+                "ep_set_var",
+                {
+                    ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                    HUB_ID_KEY: "AGT1",
+                    DEVICE_ID_KEY: "2e97",
+                    "idx": 129,
+                    "cmd": 0,
+                    "cmddata": [999],
+                },
+                blocking=True,
+            )
+        with pytest.raises(vol.Invalid):
+            await hass.services.async_call(
+                DOMAIN,
+                "query_hub_config",
+                {
+                    ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                    HUB_ID_KEY: "AGT1",
+                    "act": "setLocalPwd",
+                },
+                blocking=True,
+                return_response=True,
+            )
+        with pytest.raises(vol.Invalid):
+            await hass.services.async_call(
+                DOMAIN,
+                "query_hub_config",
+                {
+                    ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                    HUB_ID_KEY: "AGT1",
+                    "act": "querySys",
+                    "actargs": {"unexpected": 1},
+                },
+                blocking=True,
+                return_response=True,
+            )
+
+        # 非云端通道（本地 Web）拒绝 ep_set_var 与 query_hub_config
+        local_web = LifeSmartLocalWebClient(hass, "192.0.2.2", 8008, "admin", "admin")
+        local_entry = _attach_entry(hass, 1, local_web)
+        with pytest.raises(HomeAssistantError) as exc1:
+            await hass.services.async_call(
+                DOMAIN,
+                "ep_set_var",
+                {
+                    ATTR_CONFIG_ENTRY_ID: local_entry.entry_id,
+                    HUB_ID_KEY: "AGT1",
+                    DEVICE_ID_KEY: "2e97",
+                    "idx": 129,
+                    "cmd": 0,
+                    "cmddata": [0, 0, 0],
+                },
+                blocking=True,
+            )
+        assert exc1.value.translation_key == "capability_unsupported"
+        with pytest.raises(HomeAssistantError) as exc2:
+            await hass.services.async_call(
+                DOMAIN,
+                "query_hub_config",
+                {
+                    ATTR_CONFIG_ENTRY_ID: local_entry.entry_id,
+                    HUB_ID_KEY: "AGT1",
+                    "act": "querySys",
+                },
+                blocking=True,
+                return_response=True,
+            )
+        assert exc2.value.translation_key == "capability_unsupported"

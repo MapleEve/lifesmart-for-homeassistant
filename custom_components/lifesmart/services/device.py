@@ -8,6 +8,7 @@ from homeassistant.helpers import config_validation as cv, service
 
 from ..core.command_dispatch import async_run_command, async_run_query
 from ..core.const import DEVICE_ID_KEY, DOMAIN, HUB_ID_KEY
+from ..core.validation import HUB_CONFIG_READONLY_ACTS
 from .validators import (
     _ENTRY_ONLY_FIELDS,
     _NON_EMPTY_STRING,
@@ -20,9 +21,14 @@ from .validators import (
     _optional_non_empty_str,
     _require_non_empty,
     _validate_dd_idx,
+    _validate_ep_set_var_cmddata,
+    _validate_hub_config_query_payload,
+    _validate_int32,
     _validate_json_object,
     _validate_non_empty_json_object,
+    _validate_optional_attr_metas,
     _validate_optional_json_object,
+    _validate_optional_need_detailed,
 )
 
 TRIGGER_SCENE_SCHEMA = vol.All(
@@ -70,7 +76,29 @@ EP_CMD_SCHEMA = vol.Schema(
         **_STRICT_DEVICE_FIELDS,
         vol.Required("cmd"): _NON_EMPTY_STRING,
         vol.Optional("cmdargs"): _validate_json_object,
+        vol.Optional("need_detailed"): _validate_optional_need_detailed,
     }
+)
+
+EP_SET_VAR_SCHEMA = vol.Schema(
+    {
+        **_STRICT_DEVICE_FIELDS,
+        vol.Required("idx"): _validate_int32,
+        vol.Required("cmd"): _validate_int32,
+        vol.Required("cmddata"): _validate_ep_set_var_cmddata,
+        vol.Optional("need_detailed"): _validate_optional_need_detailed,
+    }
+)
+
+QUERY_HUB_CONFIG_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            **_STRICT_HUB_FIELDS,
+            vol.Required("act"): vol.In(sorted(HUB_CONFIG_READONLY_ACTS)),
+            vol.Optional("actargs"): _validate_optional_json_object,
+        }
+    ),
+    _validate_hub_config_query_payload,
 )
 
 GET_DEVICE_ATTRS_SCHEMA = vol.Schema(
@@ -80,6 +108,7 @@ GET_DEVICE_ATTRS_SCHEMA = vol.Schema(
             _NON_EMPTY_STRING,
             vol.All([_NON_EMPTY_STRING], vol.Length(min=1)),
         ),
+        vol.Optional("attr_metas"): _validate_optional_attr_metas,
     }
 )
 
@@ -87,6 +116,7 @@ SET_DEVICE_ATTRS_SCHEMA = vol.Schema(
     {
         **_STRICT_DEVICE_FIELDS,
         vol.Required("attrs"): _validate_non_empty_json_object,
+        vol.Optional("attr_metas"): _validate_optional_attr_metas,
     }
 )
 
@@ -224,22 +254,90 @@ async def _async_batch_set(call: ServiceCall) -> ServiceResponse:
     return result if isinstance(result, dict) else {"result": result}
 
 
-async def _async_ep_cmd(call: ServiceCall) -> None:
+async def _async_ep_cmd(call: ServiceCall) -> ServiceResponse:
     """向设备发送复合高级命令。(API: EpCmd)"""
     data = call.data
     entry = service.async_get_config_entry(
         call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
     )
+    client = entry.runtime_data.get_client()
+    if data.get("need_detailed") == 1:
+        result = await async_run_query(
+            call.hass,
+            entry,
+            client.async_ep_cmd(
+                data[HUB_ID_KEY],
+                data[DEVICE_ID_KEY],
+                data["cmd"],
+                data.get("cmdargs"),
+                need_detailed=1,
+            ),
+        )
+        return {"result": result}
     await async_run_command(
         call.hass,
         entry,
-        entry.runtime_data.get_client().async_ep_cmd(
+        client.async_ep_cmd(
             data[HUB_ID_KEY],
             data[DEVICE_ID_KEY],
             data["cmd"],
             data.get("cmdargs"),
         ),
     )
+    return {"result": "ok"}
+
+
+async def _async_ep_set_var(call: ServiceCall) -> ServiceResponse:
+    """向设备发送低级命令（计量清零/485 透传）。(API: EpSetVar)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    client = entry.runtime_data.get_client()
+    if data.get("need_detailed") == 1:
+        result = await async_run_query(
+            call.hass,
+            entry,
+            client.async_ep_set_var(
+                data[HUB_ID_KEY],
+                data[DEVICE_ID_KEY],
+                data["idx"],
+                data["cmd"],
+                data["cmddata"],
+                need_detailed=1,
+            ),
+        )
+        return {"result": result}
+    await async_run_command(
+        call.hass,
+        entry,
+        client.async_ep_set_var(
+            data[HUB_ID_KEY],
+            data[DEVICE_ID_KEY],
+            data["idx"],
+            data["cmd"],
+            data["cmddata"],
+        ),
+    )
+    return {"result": "ok"}
+
+
+async def _async_query_hub_config(call: ServiceCall) -> ServiceResponse:
+    """只读查询智慧中心配置（白名单动作）。(API: EpConfigAgt)"""
+    data = call.data
+    entry = service.async_get_config_entry(
+        call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
+    )
+    result = await async_run_query(
+        call.hass,
+        entry,
+        entry.runtime_data.get_client().async_query_hub_config(
+            data[HUB_ID_KEY],
+            data["act"],
+            data.get("actargs"),
+        ),
+    )
+    return {"result": result}
 
 
 async def _async_get_device_attrs(call: ServiceCall) -> ServiceResponse:
@@ -248,15 +346,21 @@ async def _async_get_device_attrs(call: ServiceCall) -> ServiceResponse:
     entry = service.async_get_config_entry(
         call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
     )
-    result = await async_run_query(
-        call.hass,
-        entry,
-        entry.runtime_data.get_client().async_get_device_attrs(
+    client = entry.runtime_data.get_client()
+    attr_metas = data.get("attr_metas")
+    coro = (
+        client.async_get_device_attrs(
+            data[HUB_ID_KEY], data[DEVICE_ID_KEY], data["attr_names"]
+        )
+        if attr_metas is None
+        else client.async_get_device_attrs(
             data[HUB_ID_KEY],
             data[DEVICE_ID_KEY],
             data["attr_names"],
-        ),
+            attr_metas=attr_metas,
+        )
     )
+    result = await async_run_query(call.hass, entry, coro)
     return {"attrs": result}
 
 
@@ -266,13 +370,21 @@ async def _async_set_device_attrs(call: ServiceCall) -> None:
     entry = service.async_get_config_entry(
         call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
     )
-    await async_run_command(
-        call.hass,
-        entry,
-        entry.runtime_data.get_client().async_set_device_attrs(
+    client = entry.runtime_data.get_client()
+    attr_metas = data.get("attr_metas")
+    coro = (
+        client.async_set_device_attrs(
             data[HUB_ID_KEY], data[DEVICE_ID_KEY], data["attrs"]
-        ),
+        )
+        if attr_metas is None
+        else client.async_set_device_attrs(
+            data[HUB_ID_KEY],
+            data[DEVICE_ID_KEY],
+            data["attrs"],
+            attr_metas=attr_metas,
+        )
     )
+    await async_run_command(call.hass, entry, coro)
 
 
 async def _async_nature_control(call: ServiceCall) -> ServiceResponse:
@@ -497,7 +609,24 @@ SERVICES: tuple[ServiceSpec, ...] = (
         BATCH_SET_SCHEMA,
         SupportsResponse.OPTIONAL,
     ),
-    ServiceSpec("ep_cmd", _async_ep_cmd, EP_CMD_SCHEMA),
+    ServiceSpec(
+        "ep_cmd",
+        _async_ep_cmd,
+        EP_CMD_SCHEMA,
+        SupportsResponse.OPTIONAL,
+    ),
+    ServiceSpec(
+        "ep_set_var",
+        _async_ep_set_var,
+        EP_SET_VAR_SCHEMA,
+        SupportsResponse.OPTIONAL,
+    ),
+    ServiceSpec(
+        "query_hub_config",
+        _async_query_hub_config,
+        QUERY_HUB_CONFIG_SCHEMA,
+        SupportsResponse.ONLY,
+    ),
     ServiceSpec(
         "get_device_attrs",
         _async_get_device_attrs,

@@ -281,5 +281,6 @@ LIFESMART_REGION_OPTIONS = [
     "eur",
     "jp",
     "apz",
+    "mideast",
     "auto",
 ]

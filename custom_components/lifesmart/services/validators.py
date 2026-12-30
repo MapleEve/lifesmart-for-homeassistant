@@ -17,8 +17,13 @@ from ..core.validation import (
     coerce_int_or_hex,
     is_non_empty,
     is_non_empty_str,
+    normalize_attr_metas,
+    normalize_byte_array,
+    normalize_need_detailed,
     normalize_optional_json_object,
     parse_json_object,
+    validate_hub_config_query,
+    validate_int32,
     validate_non_negative_number,
 )
 
@@ -136,6 +141,54 @@ def _validate_optional_non_empty_json_object(
         return normalize_optional_json_object(value, allow_empty=False)
     except ValueError as err:
         raise vol.Invalid(str(err)) from err
+
+
+def _validate_optional_attr_metas(value: Any) -> dict[str, str] | None:
+    """接受 EpGetAttrs/EpSetAttrs 可选 attrMetas 映射或 JSON 串；None/空白归 None。"""
+    try:
+        return normalize_attr_metas(value)
+    except ValueError as err:
+        raise vol.Invalid(str(err)) from err
+
+
+def _validate_optional_need_detailed(value: Any) -> int | None:
+    """校验可选 need_detailed：None/False/0 归为 None，True/1 归为 1。"""
+    try:
+        return normalize_need_detailed(value)
+    except ValueError as err:
+        raise vol.Invalid(str(err)) from err
+
+
+def _validate_int32(value: Any) -> int:
+    """接受整数/整值浮点/十或十六进制字符串并校验 32 位有符号范围。"""
+    parsed = _coerce_int_or_hex(value)
+    try:
+        return validate_int32(parsed, "value")
+    except ValueError as err:
+        raise vol.Invalid(str(err)) from err
+
+
+def _validate_ep_set_var_cmddata(value: Any) -> list[int]:
+    """校验 EpSetVar cmddata 字节数组（0-255）；报错不回显原始值且剥离 __cause__。"""
+    try:
+        return normalize_byte_array(value, "cmddata", allow_empty=False)
+    except ValueError as err:
+        raise vol.Invalid(str(err)) from None
+
+
+def _validate_hub_config_query_payload(data: dict[str, Any]) -> dict[str, Any]:
+    """校验云端中枢配置只读查询服务入参并归一化 actargs。"""
+    try:
+        validated_act, validated_args = validate_hub_config_query(
+            data["act"], data.get("actargs")
+        )
+    except ValueError as err:
+        raise vol.Invalid(str(err)) from err
+    result = {k: v for k, v in data.items() if k != "actargs"}
+    result["act"] = validated_act
+    if validated_args is not None:
+        result["actargs"] = validated_args
+    return result
 
 
 def _validate_optional_ext_loc(value: Any) -> dict[str, Any] | str | None:

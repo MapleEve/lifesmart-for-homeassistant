@@ -282,7 +282,7 @@ def test_services_yaml_valid_no_response_and_synced_with_translations() -> None:
 
     yaml_services = load_yaml_no_duplicates(raw_yaml, "services.yaml")
     assert isinstance(yaml_services, dict)
-    assert len(yaml_services) == 60
+    assert len(yaml_services) == 62
 
     en_services = load_json_no_duplicates(
         EN_TRANSLATION_PATH.read_text(encoding="utf-8"), "en.json"

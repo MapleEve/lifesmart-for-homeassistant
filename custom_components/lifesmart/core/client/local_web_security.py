@@ -18,7 +18,7 @@ from typing import Any
 
 from ..const import DEVICE_ID_KEY, HUB_ID_KEY
 from ..exceptions import LifeSmartResponseError
-from ..validation import is_strict_int
+from ..validation import is_strict_int, normalize_attr_metas
 
 
 class LocalWebSecurityMixin:
@@ -136,18 +136,27 @@ class LocalWebSecurityMixin:
         return 0
 
     async def _async_set_device_attrs(
-        self, agt: str, me: str, attrs: Mapping[str, Any] | str
+        self,
+        agt: str,
+        me: str,
+        attrs: Mapping[str, Any] | str,
+        *,
+        attr_metas: Mapping[str, Any] | str | None = None,
     ) -> int:
-        """EpSetAttrs（DEFED 分册 p25-26）：设置或删除（值填 'NULL'）设备 P 属性。"""
+        """EpSetAttrs（DEFED 分册 p25-26；云平台 v1.40 p76-79）：设置或删除 P 属性。"""
         self._real_gateway(agt)
         self._validate_non_empty_str(me, "me")
         parsed_attrs = self._parse_json_object(attrs)
         if not parsed_attrs:
             raise ValueError("attrs 不能为空对象")
-        await self._request(
-            "EpSetAttrs",
-            {DEVICE_ID_KEY: me, "attrs": self._dump_json(parsed_attrs)},
-        )
+        params: dict[str, Any] = {
+            DEVICE_ID_KEY: me,
+            "attrs": self._dump_json(parsed_attrs),
+        }
+        normalized_metas = normalize_attr_metas(attr_metas)
+        if normalized_metas is not None:
+            params["attrMetas"] = self._dump_json(normalized_metas)
+        await self._request("EpSetAttrs", params)
         return 0
 
     # ------------------------------------------------------------ DEFED_Keypad
