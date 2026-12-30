@@ -2,6 +2,7 @@
 
 import copy
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
@@ -42,6 +43,18 @@ from ..utils.helpers import (
     resolve_test_io_command,
 )
 from ..utils.typed_factories import create_power_meter_plug
+
+
+def _current_temp(entity: Any) -> float | None:
+    if hasattr(type(entity), "native_current_temperature"):
+        return entity.native_current_temperature
+    return entity.current_temperature
+
+
+def _target_temp(entity: Any) -> float | None:
+    if hasattr(type(entity), "native_target_temperature"):
+        return entity.native_target_temperature
+    return entity.target_temperature
 
 
 def _device(devtype="SL_SW_IF3", me="dev1", data=None, name="Batch6 Device"):
@@ -147,8 +160,8 @@ class TestBatch6ClimateRuntimeBranches:
             )
         )
         assert air_p.hvac_mode == HVACMode.AUTO
-        assert air_p.current_temperature == 20
-        assert air_p.target_temperature == 22
+        assert _current_temp(air_p) == 20
+        assert _target_temp(air_p) == 22
         assert air_p.fan_mode == FAN_MEDIUM
 
         # 规格书第 58 页：P2 模式、P3 目标温度、P4 风速、P6 当前温度
@@ -165,9 +178,9 @@ class TestBatch6ClimateRuntimeBranches:
             )
         )
         assert uaccb.hvac_mode == HVACMode.DRY
-        assert uaccb.target_temperature == 24.0
+        assert _target_temp(uaccb) == 24.0
         assert uaccb.fan_mode == FAN_LOW
-        assert uaccb.current_temperature == 23.1
+        assert _current_temp(uaccb) == 23.1
         assert uaccb.supported_features == (
             ClimateEntityFeature.TURN_ON
             | ClimateEntityFeature.TURN_OFF
@@ -196,8 +209,8 @@ class TestBatch6ClimateRuntimeBranches:
             )
         )
         assert fcu.hvac_mode == HVACMode.OFF
-        assert fcu.current_temperature == 20.5
-        assert fcu.target_temperature == 23.5
+        assert _current_temp(fcu) == 20.5
+        assert _target_temp(fcu) == 23.5
         # 规格书第 75 页：P9 是目标风速，P10 是只读的当前风速
         assert fcu.fan_mode == FAN_LOW
 
@@ -209,7 +222,7 @@ class TestBatch6ClimateRuntimeBranches:
         )
         assert acipm.hvac_mode == HVACMode.FAN_ONLY
         assert acipm.fan_mode == FAN_HIGH
-        assert acipm.current_temperature is None
+        assert _current_temp(acipm) is None
 
         nature = _resolved_climate(
             _device(
@@ -220,8 +233,8 @@ class TestBatch6ClimateRuntimeBranches:
         nature._update_from_push("P4", {"v": 99})
         nature._update_from_push("P8", {"v": 98})
         assert nature.hvac_mode == HVACMode.OFF
-        assert nature.current_temperature == 99
-        assert nature.target_temperature == 98
+        assert _current_temp(nature) == 99
+        assert _target_temp(nature) == 98
         assert nature.fan_mode is None
         nature._update_from_push("P9", {"val": 75})
         assert nature.fan_mode == FAN_HIGH

@@ -2,6 +2,7 @@
 
 from functools import partial
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -58,6 +59,18 @@ from ..utils.helpers import (
     create_mock_hub,
     resolve_test_io_command,
 )
+
+
+def _current_temp(entity: Any) -> float | None:
+    if hasattr(type(entity), "native_current_temperature"):
+        return entity.native_current_temperature
+    return entity.current_temperature
+
+
+def _target_temp(entity: Any) -> float | None:
+    if hasattr(type(entity), "native_target_temperature"):
+        return entity.native_target_temperature
+    return entity.target_temperature
 
 
 def _device(
@@ -265,8 +278,8 @@ class TestBatch3ClimateRuntime:
         assert climate.hvac_mode == HVACMode.HEAT_COOL
         assert climate.min_temp == 16
         assert climate.max_temp == 32
-        assert climate.current_temperature == 22.3
-        assert climate.target_temperature == 24.1
+        assert _current_temp(climate) == 22.3
+        assert _target_temp(climate) == 24.1
         assert climate.fan_mode == "auto"
         assert climate.fan_modes == [FAN_LOW, FAN_MEDIUM, FAN_HIGH, "auto"]
         assert climate.supported_features == (
@@ -316,8 +329,8 @@ class TestBatch3ClimateRuntime:
         )
         climate._handle_refresh()
         assert climate.hvac_mode == HVACMode.AUTO
-        assert climate.current_temperature == 19.5
-        assert climate.target_temperature == 22.0
+        assert _current_temp(climate) == 19.5
+        assert _target_temp(climate) == 22.0
         assert climate.available is True
         assert climate.async_write_ha_state.call_count == 2
 

@@ -94,6 +94,10 @@ PARALLEL_UPDATES = 0
 
 _LOGGER = get_logger(__name__)
 
+# HA 2026.11 引入 native_* 温度属性并弃用旧名（2027.11 移除）；
+# hacs.json 最低支持 HA 2026.8.0（尚无 native_* 成员），按基类能力选择。
+_HAS_NATIVE_CLIMATE_TEMP = hasattr(ClimateEntity, "native_temperature_unit")
+
 _HVAC_MODES = {
     "auto": HVACMode.AUTO,
     "cool": HVACMode.COOL,
@@ -539,7 +543,10 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
 
     entity_description: LifeSmartClimateEntityDescription
     _attr_name = None
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    if _HAS_NATIVE_CLIMATE_TEMP:
+        _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    else:
+        _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_target_temperature_step = PRECISION_TENTHS
     _attr_precision = PRECISION_TENTHS
 
@@ -732,12 +739,14 @@ class LifeSmartClimate(LifeSmartDeviceEntity, ClimateEntity):
         self._attr_hvac_mode = self._read_hvac_mode()
         self._attr_preset_mode = self._read_preset_mode()
         self._attr_fan_mode = self._read_fan_mode()
-        self._attr_current_temperature = self._read_temperature(
-            self._io_data.get(desc.current_temp_io)
-        )
-        self._attr_target_temperature = self._read_temperature(
-            self._io_data.get(desc.target_temp_io)
-        )
+        current_temp = self._read_temperature(self._io_data.get(desc.current_temp_io))
+        target_temp = self._read_temperature(self._io_data.get(desc.target_temp_io))
+        if _HAS_NATIVE_CLIMATE_TEMP:
+            self._attr_native_current_temperature = current_temp
+            self._attr_native_target_temperature = target_temp
+        else:
+            self._attr_current_temperature = current_temp
+            self._attr_target_temperature = target_temp
 
     def _reported_io(self, io_key: str) -> dict[str, Any]:
         """该 IO 的当前数据；本地推定的 type 不算设备上报值，去掉后返回。"""
@@ -994,7 +1003,10 @@ class LifeSmartIRClimateEntity(LifeSmartEntity, ClimateEntity):
 
     _attr_name = None
     _attr_translation_key = "ir_ac"
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    if _HAS_NATIVE_CLIMATE_TEMP:
+        _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    else:
+        _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_target_temperature_step = PRECISION_WHOLE
     _attr_precision = PRECISION_WHOLE
 
@@ -1170,14 +1182,25 @@ class LifeSmartIRClimateEntity(LifeSmartEntity, ClimateEntity):
             return HVACMode.OFF
         return self._hvac_mode_map.get(self._mode_code)
 
-    @property
-    def target_temperature(self) -> float | None:
+    def _read_target_temperature(self) -> float | None:
         if not self._ability.all_temps:
             return None
         mode = self._display_mode_ability()
         if mode is not None and not mode.temps:
             return None
         return float(self._temp) if self._temp is not None else None
+
+    if _HAS_NATIVE_CLIMATE_TEMP:
+
+        @property
+        def native_target_temperature(self) -> float | None:
+            return self._read_target_temperature()
+
+    else:
+
+        @property
+        def target_temperature(self) -> float | None:
+            return self._read_target_temperature()
 
     @property
     def min_temp(self) -> float:
