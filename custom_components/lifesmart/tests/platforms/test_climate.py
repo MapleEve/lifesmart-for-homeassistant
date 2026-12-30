@@ -1874,7 +1874,10 @@ def test_native_temperature_api_matches_ha_climate_entity(
     assert ability is not None
     entry = SimpleNamespace(
         entry_id="e1",
-        runtime_data=SimpleNamespace(get_client=lambda: SimpleNamespace()),
+        runtime_data=SimpleNamespace(
+            get_client=lambda: SimpleNamespace(),
+            gateway_device_id=lambda _agt: None,
+        ),
     )
     climate, _ = _unit_climate(_factory("SL_NATURE"))
     ir_climate = LifeSmartIRClimateEntity(
