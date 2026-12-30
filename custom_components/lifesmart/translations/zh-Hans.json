@@ -428,7 +428,7 @@
         },
         "actargs": {
           "name": "查询参数",
-          "description": "可选：queryNifCfg 必填 {\"ifn\": ...}（eth0/eth1/ppp0/wlan0/usbeth0/wwan0/usb0/ra0，可选 verbose）；queryExSvs 可选 {\"verbose\": 0|1}；其余只读动作不接受非空参数。"
+          "description": "可选：queryNifCfg 必填含 ifn 的对象（支持 eth0/eth1/ppp0/wlan0/usbeth0/wwan0/usb0/ra0，可选 verbose 为 0 或 1）；queryExSvs 可选 verbose（0 或 1）；其余只读动作不接受非空参数。"
         }
       }
     },

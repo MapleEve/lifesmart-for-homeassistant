@@ -428,7 +428,7 @@
         },
         "actargs": {
           "name": "Query arguments",
-          "description": "Optional: queryNifCfg requires {\"ifn\": ...} (eth0/eth1/ppp0/wlan0/usbeth0/wwan0/usb0/ra0, optional verbose); queryExSvs accepts optional {\"verbose\": 0|1}; other read-only actions reject non-empty arguments."
+          "description": "Optional: queryNifCfg requires an object with 'ifn' (eth0/eth1/ppp0/wlan0/usbeth0/wwan0/usb0/ra0) and optional 'verbose' (0 or 1); queryExSvs accepts optional 'verbose' (0 or 1); other read-only actions reject non-empty arguments."
         }
       }
     },
