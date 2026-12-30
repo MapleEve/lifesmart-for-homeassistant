@@ -1,0 +1,2348 @@
+{
+  "title": "LifeSmart 스마트 홈",
+  "config": {
+    "flow_title": "LifeSmart: {name}",
+    "step": {
+      "user": {
+        "title": "LifeSmart 통합 설정",
+        "description": "LifeSmart 허브에 연결할 방식을 선택하세요.",
+        "data": {
+          "type": "연결 방식"
+        }
+      },
+      "local": {
+        "title": "LifeSmart 로컬 허브 설정",
+        "description": "LifeSmart 허브의 로컬 로그인 자격 증명을 입력하세요.",
+        "data": {
+          "host": "허브 LAN IP 주소",
+          "port": "포트 (기본값 8888)",
+          "username": "로컬 사용자 이름 (기본값 admin)",
+          "password": "로컬 비밀번호 (기본값 admin)"
+        }
+      },
+      "cloud": {
+        "title": "LifeSmart 클라우드 설정 (1/2단계)",
+        "description": "LifeSmart 플랫폼 자격 증명을 입력하고 인증 방식을 선택하세요.",
+        "data": {
+          "appkey": "오픈 플랫폼 App Key",
+          "apptoken": "오픈 플랫폼 App Token",
+          "userid": "모바일 앱 User ID",
+          "region": "인증된 LifeSmart 서버 지역",
+          "auth_method": "인증 방식"
+        }
+      },
+      "cloud_token": {
+        "title": "LifeSmart 클라우드 설정 (2/2단계)",
+        "description": "User Token을 입력하세요.",
+        "data": {
+          "usertoken": "User Token"
+        }
+      },
+      "cloud_password": {
+        "title": "LifeSmart 클라우드 설정 (2/2단계)",
+        "description": "앱 계정의 비밀번호를 입력하세요. 비밀번호는 Home Assistant에 안전하게 저장되며 토큰 갱신에 사용됩니다.",
+        "data": {
+          "userpassword": "앱 계정 비밀번호"
+        }
+      },
+      "local_web": {
+        "title": "로컬 Web 게이트웨이 추가",
+        "description": "2025년 이후 게이트웨이 버전만 로컬 Web API를 지원하며 기본값은 비활성 상태입니다. 먼저 공식 앱에서 \"WebAPI 활성화\" QR 코드를 스캔하여 활성화하세요. 네트워크에서 검색된 게이트웨이가 주소 필드에 나열되며 주소를 직접 입력할 수도 있습니다. 게이트웨이의 로컬 로그인 계정과 비밀번호를 사용하세요.",
+        "data": {
+          "host": "게이트웨이 LAN IP",
+          "port": "포트 (기본값 8008)",
+          "username": "로컬 사용자 이름",
+          "password": "로컬 비밀번호"
+        }
+      },
+      "local_web_reauth": {
+        "title": "로컬 Web 게이트웨이에 다시 로그인",
+        "description": "게이트웨이의 로컬 사용자 이름과 비밀번호를 입력하세요.",
+        "data": {
+          "username": "로컬 사용자 이름",
+          "password": "로컬 비밀번호"
+        }
+      },
+      "reconfigure_local": {
+        "title": "로컬 허브 재구성",
+        "description": "허브 주소 또는 로그인 정보를 변경합니다. 새 주소가 다른 게이트웨이에 속해 있으면 거부됩니다.",
+        "data": {
+          "host": "허브 LAN IP 주소",
+          "port": "포트 (기본값 8888)",
+          "username": "로컬 사용자 이름",
+          "password": "로컬 비밀번호"
+        }
+      },
+      "reconfigure_local_web": {
+        "title": "로컬 Web 게이트웨이 재구성",
+        "description": "게이트웨이 주소 또는 로그인 정보를 변경합니다. 새 주소가 다른 게이트웨이에 속해 있으면 거부됩니다.",
+        "data": {
+          "host": "게이트웨이 LAN IP",
+          "port": "포트 (기본값 8008)",
+          "username": "로컬 사용자 이름",
+          "password": "로컬 비밀번호"
+        }
+      }
+    },
+    "abort": {
+      "already_in_progress": "구성 흐름이 이미 진행 중입니다.",
+      "reauth_successful": "재인증에 성공했습니다.",
+      "local_web_updated": "이 게이트웨이는 이미 추가되었습니다. 주소와 계정 정보가 업데이트되었습니다.",
+      "already_configured": "이 기기는 이미 구성되어 있습니다.",
+      "reconfigure_successful": "재구성에 성공했습니다.",
+      "wrong_account": "이 자격 증명은 다른 계정에 속합니다. 다른 계정을 사용하려면 새 통합 항목을 추가하세요.",
+      "wrong_gateway": "이 주소는 다른 게이트웨이에 속합니다. 다른 게이트웨이를 사용하려면 새 통합 항목을 추가하세요.",
+      "reauth_entry_not_found": "재인증 실패: 구성 항목을 찾을 수 없습니다.",
+      "local_no_auth_params": "로컬 TCP 모드에서는 인증 매개변수를 변경할 수 없습니다.",
+      "unknown_error": "알 수 없는 오류가 발생했습니다. 로그를 확인하세요."
+    },
+    "error": {
+      "local_web_no_devices": "이 게이트웨이에 아직 등록된 기기가 없습니다. 먼저 공식 앱에서 기기를 추가한 뒤 다시 시도하세요.",
+      "cannot_connect": "연결에 실패했습니다. 네트워크와 IP 주소를 확인하세요.",
+      "invalid_auth": "인증에 실패했습니다. 자격 증명이 올바른지 확인하세요.",
+      "unknown": "알 수 없는 오류가 발생했습니다. 로그를 확인하세요.",
+      "login_rejected": "LifeSmart에서 로그인을 거부했습니다: {reason}",
+      "invalid_response": "API가 잘못된 응답을 반환했습니다. 자격 증명과 네트워크를 확인하세요.",
+      "invalid_region": "잘못된 서버 지역입니다. 유효한 지역을 선택하세요.",
+      "invalid_auth_method": "잘못된 인증 방식입니다. 토큰 또는 비밀번호를 선택하세요."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "LifeSmart 통합 옵션",
+        "description": "LifeSmart 통합에서 편집할 설정을 선택하세요.",
+        "menu_options": {
+          "main_params": "주요 매개변수",
+          "auth_params": "인증 매개변수",
+          "add_remote": "리모컨 추가"
+        }
+      },
+      "main_params": {
+        "title": "일반 설정",
+        "description": "기기 및 허브의 제외 목록을 구성합니다.",
+        "data": {
+          "exclude": "제외할 기기 (쉼표로 구분)",
+          "exclude_agt": "제외할 허브 (쉼표로 구분)"
+        }
+      },
+      "auth_params": {
+        "title": "LifeSmart 인증 매개변수 편집",
+        "description": "여기에서 인증 방식이나 자격 증명을 업데이트할 수 있습니다. 통합이 다시 로드됩니다.",
+        "data": {
+          "auth_method": "인증 방식"
+        }
+      },
+      "auth_token": {
+        "title": "LifeSmart 허브 구성",
+        "description": "User Token을 입력하세요.",
+        "data": {
+          "usertoken": "User Token"
+        }
+      },
+      "auth_password": {
+        "title": "LifeSmart 허브 구성",
+        "description": "앱 계정의 비밀번호를 입력하세요. 비밀번호는 Home Assistant에 안전하게 저장되며 토큰 갱신에 사용됩니다.",
+        "data": {
+          "userpassword": "앱 계정 비밀번호"
+        }
+      },
+      "local_remote": {
+        "title": "리모컨 추가",
+        "description": "게이트웨이에 이미 생성된 리모컨과 신호를 보낼 SPOT을 선택하세요.",
+        "data": {
+          "ai": "리모컨",
+          "spot": "SPOT",
+          "remote_name": "이름 (게이트웨이 이름을 유지하려면 비워 두세요)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "연결에 실패했습니다. 네트워크와 IP 주소를 확인하세요.",
+      "invalid_auth": "인증에 실패했습니다. 자격 증명이 올바른지 확인하세요.",
+      "unknown": "알 수 없는 오류가 발생했습니다. 로그를 확인하세요.",
+      "login_rejected": "LifeSmart에서 로그인을 거부했습니다: {reason}",
+      "invalid_response": "API가 잘못된 응답을 반환했습니다. 자격 증명과 네트워크를 확인하세요."
+    },
+    "abort": {
+      "api_error": "데이터를 가져오지 못했습니다. 게이트웨이 연결과 계정을 확인하세요.",
+      "local_no_auth_params": "로컬 TCP 모드에서는 인증 매개변수를 변경할 수 없습니다.",
+      "no_spot": "이 게이트웨이에 SPOT 기기가 없습니다.",
+      "no_remotes": "게이트웨이에 아직 리모컨이 없습니다. 먼저 공식 앱에서 생성하세요."
+    }
+  },
+  "services": {
+    "send_ir_keys": {
+      "name": "IR 키 전송",
+      "description": "리모컨 기기에 지정한 적외선 키를 전송합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 구성 항목(통합 인스턴스)입니다."
+        },
+        "me": {
+          "name": "기기 ID",
+          "description": "적외선 송신기가 포함된 기기의 'me' 식별자입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "허브의 'agt' 식별자입니다."
+        },
+        "ai": {
+          "name": "리모컨 ID",
+          "description": "가상 리모컨의 'ai' 식별자입니다."
+        },
+        "idx": {
+          "name": "범용 코드 라이브러리 인덱스",
+          "description": "범용 IR 코드 라이브러리의 리모컨 인덱스입니다('ai' 대신 사용)."
+        },
+        "category": {
+          "name": "카테고리",
+          "description": "대상 기기의 카테고리입니다(예: 'tv')."
+        },
+        "brand": {
+          "name": "브랜드",
+          "description": "대상 기기의 브랜드입니다."
+        },
+        "keys": {
+          "name": "키",
+          "description": "전송할 명령 키입니다(예: 'power')."
+        }
+      }
+    },
+    "send_ackeys": {
+      "name": "에어컨 키 전송",
+      "description": "에어컨에 적외선 키 명령을 전송합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 구성 항목(통합 인스턴스)입니다."
+        },
+        "me": {
+          "name": "기기 ID",
+          "description": "적외선 송신기가 포함된 기기의 'me' 식별자입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "허브의 'agt' 식별자입니다."
+        },
+        "ai": {
+          "name": "리모컨 ID",
+          "description": "가상 리모컨의 'ai' 식별자입니다."
+        },
+        "idx": {
+          "name": "에어컨 리모컨 인덱스",
+          "description": "범용 IR 코드 라이브러리의 에어컨 리모컨 인덱스입니다('ai' 대신 사용)."
+        },
+        "category": {
+          "name": "카테고리",
+          "description": "대상 기기의 카테고리입니다('ac')."
+        },
+        "brand": {
+          "name": "브랜드",
+          "description": "대상 에어컨의 브랜드입니다."
+        },
+        "key": {
+          "name": "동작 유형",
+          "description": "전송할 키 동작입니다(power, mode, temp, wind 또는 swing)."
+        },
+        "key_detail": {
+          "name": "키 세부 정보",
+          "description": "분리형 동작을 위한 선택적 에어컨 키 세부 정보입니다(예: POWER_ONLY, TEMP_UP, TEMP_DOWN 또는 MODE_CHANGE)."
+        },
+        "power": {
+          "name": "전원",
+          "description": "전원 상태입니다(1: 켜짐, 0: 꺼짐)."
+        },
+        "mode": {
+          "name": "모드",
+          "description": "운전 모드입니다(예: 냉방 또는 난방)."
+        },
+        "temp": {
+          "name": "온도",
+          "description": "설정할 온도입니다."
+        },
+        "wind": {
+          "name": "바람 세기",
+          "description": "바람 세기입니다."
+        },
+        "swing": {
+          "name": "풍향 회전 모드",
+          "description": "풍향 회전 또는 날개 모드입니다."
+        }
+      }
+    },
+    "trigger_scene": {
+      "name": "장면 실행",
+      "description": "LifeSmart 장면을 활성화합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 구성 항목(통합 인스턴스)입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "해당 장면을 정의한 허브의 'agt' 식별자입니다."
+        },
+        "name": {
+          "name": "장면 이름",
+          "description": "실행할 장면의 이름입니다(둘 다 지정된 경우 id가 우선함)."
+        },
+        "id": {
+          "name": "장면 ID",
+          "description": "실행할 장면의 식별자입니다."
+        },
+        "type": {
+          "name": "장면 제어 유형",
+          "description": "선택적 클라우드 장면 제어 유형입니다(0x81 켜기, 0x80 끄기, 0xff 색상 켜기, 0xfe 색상 끄기)."
+        },
+        "rgbw": {
+          "name": "RGBW 색상 값",
+          "description": "클라우드 RGBW 그룹 장면용 선택적 4바이트 WRGB 색상 정수입니다."
+        }
+      }
+    },
+    "press_switch": {
+      "name": "스위치 누르기",
+      "description": "스위치 엔티티를 잠시 눌렀다 뗍니다(지정한 시간 후 자동으로 꺼짐).",
+      "fields": {
+        "duration": {
+          "name": "지속 시간",
+          "description": "누름 지속 시간(밀리초)입니다. 기본값은 1000밀리초(1초)이며 분해능은 100밀리초입니다(예: 30000은 30초)."
+        }
+      }
+    },
+    "batch_set": {
+      "name": "기기 IO 일괄 설정",
+      "description": "클라우드 또는 로컬 Web EpBatchSet을 통해 허브의 여러 기기 IO 속성을 빠르게 설정합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 또는 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "io_items": {
+          "name": "IO 항목",
+          "description": "각각 me, idx, type, val을 포함하는 IO 명령 항목 목록입니다."
+        },
+        "speed": {
+          "name": "속도 수준",
+          "description": "실행 속도 수준입니다: 0(일반), 1(빠름) 또는 2(초고속)."
+        },
+        "retry": {
+          "name": "재시도 횟수",
+          "description": "일반/빠름 모드에서 시간 초과 시 재시도 횟수입니다(0-5)."
+        },
+        "check_io_stat": {
+          "name": "IO 상태 확인",
+          "description": "현재 IO 상태가 목표와 같을 때 명령을 건너뛰려면 1로 설정하세요(일반/빠름 모드)."
+        },
+        "uid": {
+          "name": "명령 UID",
+          "description": "이 일괄 요청을 위한 선택적 중복 방지 식별자입니다."
+        }
+      }
+    },
+    "ep_cmd": {
+      "name": "고급 기기 명령 전송",
+      "description": "클라우드 EpCmd를 통해 복합 기기 명령을 전송합니다(예: 오디오/사이렌 제어 또는 중앙 에어컨 서브 패널 검색).",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "기기 ID",
+          "description": "대상 기기의 'me' 식별자입니다."
+        },
+        "cmd": {
+          "name": "명령",
+          "description": "명령 지시어 이름입니다(예: 'audio' 또는 'ctrl')."
+        },
+        "cmdargs": {
+          "name": "명령 인수",
+          "description": "선택적 명령 인수 객체입니다(dict 또는 JSON 객체 문자열)."
+        },
+        "need_detailed": {
+          "name": "상세 응답 반환",
+          "description": "선택 사항: 1 또는 true로 설정하면 needDetailed=1을 전송하고 클라우드 메시지 페이로드(예: 중앙 에어컨 검색 결과)를 반환합니다."
+        }
+      }
+    },
+    "ep_set_var": {
+      "name": "저수준 기기 명령 전송",
+      "description": "클라우드 OpenAPI 전용: 저수준 EpSetVar 명령을 전송합니다(예: 계량기 초기화 또는 RS485 패스스루, 페이로드와 응답은 로그에서 마스킹됨).",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "기기 ID",
+          "description": "대상 기기의 'me' 식별자입니다."
+        },
+        "idx": {
+          "name": "인덱스",
+          "description": "32비트 부호 있는 정수 인덱스입니다(예: 계량기 초기화 129, RS485 193)."
+        },
+        "cmd": {
+          "name": "명령 코드",
+          "description": "32비트 부호 있는 정수 명령 코드입니다(예: 계량기 초기화 0, RS485 60)."
+        },
+        "cmddata": {
+          "name": "명령 바이트 배열",
+          "description": "비어 있지 않은 바이트 배열입니다(0~255 정수 목록 또는 JSON 배열 문자열)."
+        },
+        "need_detailed": {
+          "name": "상세 응답 반환",
+          "description": "선택 사항: 1 또는 true로 설정하면 needDetailed=1을 전송하고 클라우드 메시지 페이로드(예: RS485 응답 바이트)를 반환합니다."
+        }
+      }
+    },
+    "query_hub_config": {
+      "name": "허브 구성 조회(읽기 전용)",
+      "description": "클라우드 OpenAPI 전용: EpConfigAgt를 통해 허용된 읽기 전용 허브 설정을 조회합니다(응답에 네트워크 키 또는 비밀번호가 포함될 수 있으며 로그에서 마스킹됩니다).",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "act": {
+          "name": "읽기 전용 조회 동작",
+          "description": "허용된 9개의 읽기 전용 허브 구성 조회 동작 중 하나입니다."
+        },
+        "actargs": {
+          "name": "조회 인수",
+          "description": "선택 사항: queryNifCfg는 'ifn' (eth0/eth1/ppp0/wlan0/usbeth0/wwan0/usb0/ra0)과 선택적 'verbose' (0 또는 1)가 포함된 객체가 필요합니다. queryExSvs는 선택적 'verbose' (0 또는 1)를 허용합니다. 기타 읽기 전용 동작은 비어 있지 않은 인수를 거부합니다."
+        }
+      }
+    },
+    "get_device_attrs": {
+      "name": "기기 확장 속성 가져오기",
+      "description": "클라우드 또는 로컬 Web EpGetAttrs를 통해 기기의 확장 속성을 조회합니다(예: PairCfg).",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 또는 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "기기 ID",
+          "description": "대상 기기의 'me' 식별자입니다."
+        },
+        "attr_names": {
+          "name": "속성 이름",
+          "description": "조회할 속성 이름 또는 이름 목록입니다(예: PairCfg)."
+        },
+        "attr_metas": {
+          "name": "속성 메타데이터",
+          "description": "선택적 값 인코딩 메타데이터입니다(dict 또는 JSON 객체 문자열). 값은 'serialize' 또는 'base64'여야 합니다."
+        }
+      }
+    },
+    "nature_control": {
+      "name": "Nature 패널 구성 제어",
+      "description": "클라우드 NatureCtl을 통해 Nature 패널의 즐겨찾기, 바로가기 페이지 및 테마를 조회하거나 업데이트합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "Nature 패널 허브의 'agt' 식별자입니다."
+        },
+        "act": {
+          "name": "동작",
+          "description": "NatureCtl 동작: QueryFavs, QueryFavsOnAgt 또는 SetFavs."
+        },
+        "actargs": {
+          "name": "동작 인수",
+          "description": "선택적 동작 인수 객체입니다(예: SetFavs용 favId 및 items)."
+        }
+      }
+    },
+    "get_gateways": {
+      "name": "게이트웨이 목록 가져오기",
+      "description": "EpGetAllAgts를 통해 클라우드 계정에 바인딩된 모든 게이트웨이를 나열합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 구성 항목입니다."
+        }
+      }
+    },
+    "get_gateway_state": {
+      "name": "게이트웨이 상태 가져오기",
+      "description": "클라우드 또는 로컬 Web EpGetAgtState를 통해 게이트웨이의 온라인 상태, 펌웨어 버전 및 이름을 조회합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 또는 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "조회할 게이트웨이의 'agt' 식별자입니다."
+        }
+      }
+    },
+    "add_gateway": {
+      "name": "게이트웨이 추가",
+      "description": "EpAddAgt를 통해 일련번호 또는 바코드로 게이트웨이를 클라우드 계정에 바인딩합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 구성 항목입니다."
+        },
+        "sn": {
+          "name": "일련번호",
+          "description": "게이트웨이 일련 바코드 또는 검색된 AGT 문자열입니다."
+        },
+        "name": {
+          "name": "게이트웨이 이름",
+          "description": "추가할 게이트웨이의 표시 이름입니다."
+        }
+      }
+    },
+    "add_device": {
+      "name": "RF 또는 ZigBee 하위 기기 추가",
+      "description": "클라우드 또는 로컬 Web EpAdd를 통해 게이트웨이를 페어링 모드로 전환하여 RF 또는 ZigBee 하위 기기를 추가합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 또는 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "optarg": {
+          "name": "선택적 페어링 인수",
+          "description": "선택적 페어링 구성 객체입니다(예: cls 및 exarg)."
+        }
+      }
+    },
+    "remove_device": {
+      "name": "기기 제거",
+      "description": "클라우드 또는 로컬 Web EpRemove를 통해 허브에서 RF 또는 ZigBee 하위 기기를 제거합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 또는 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "기기 ID",
+          "description": "제거할 기기의 'me' 식별자입니다."
+        },
+        "optarg": {
+          "name": "선택적 제거 인수",
+          "description": "선택적 제거 구성 객체입니다(ZigBee 기기에서는 필수이며 예: cls='ZG', exarg.period=60)."
+        }
+      }
+    },
+    "search_smart_devices": {
+      "name": "주변 스마트 기기 검색",
+      "description": "클라우드 또는 로컬 Web EpSearchSmart를 통해 허브가 찾은 주변 Wi-Fi 스마트 기기를 검색합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 또는 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "허브의 'agt' 식별자입니다."
+        },
+        "mode": {
+          "name": "검색 모드",
+          "description": "추가되지 않은 기기만 검색하려면 'notexist', 검색된 모든 기기를 보려면 'auto'를 사용하세요."
+        }
+      }
+    },
+    "add_smart_device": {
+      "name": "주변 스마트 기기 추가",
+      "description": "클라우드 또는 로컬 Web EpAddSmart를 통해 검색된 Wi-Fi 스마트 기기를 허브에 추가합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 또는 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "lsid": {
+          "name": "기기 UUID (lsid)",
+          "description": "search_smart_devices에서 반환된 LifeSmart UUID입니다."
+        },
+        "ip": {
+          "name": "기기 IP",
+          "description": "스마트 기기의 LAN IP 주소입니다."
+        },
+        "name": {
+          "name": "기기 이름",
+          "description": "추가할 스마트 기기의 표시 이름입니다."
+        },
+        "user": {
+          "name": "사용자 이름",
+          "description": "선택 사항(로컬 Web EpAddSmart): 허브가 스마트 기기에 연결할 때 사용하는 로그인 사용자 이름입니다."
+        },
+        "pwd": {
+          "name": "비밀번호",
+          "description": "선택 사항(로컬 Web EpAddSmart): 허브가 스마트 기기에 연결할 때 사용하는 로그인 비밀번호입니다."
+        }
+      }
+    },
+    "search_idev": {
+      "name": "주변 IP 네트워크 기기 검색",
+      "description": "EpSearchIDev를 통해 주변 IP 네트워크 기기(예: IP 카메라)를 검색합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "허브의 'agt' 식별자입니다."
+        },
+        "mode": {
+          "name": "검색 모드",
+          "description": "추가되지 않은 기기만 검색하려면 'notexist', 검색된 모든 기기를 보려면 'auto'를 사용하세요."
+        }
+      }
+    },
+    "add_idev": {
+      "name": "주변 IP 네트워크 기기 추가",
+      "description": "EpAddIDev를 통해 검색된 IP 네트워크 기기를 허브에 추가합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "uuid": {
+          "name": "기기 UUID",
+          "description": "search_idev에서 반환된 네트워크 기기 UUID입니다."
+        },
+        "dev_type": {
+          "name": "기기 유형",
+          "description": "search_idev에서 반환된 devType 값입니다."
+        },
+        "host": {
+          "name": "호스트",
+          "description": "네트워크 기기의 호스트 주소입니다."
+        },
+        "port": {
+          "name": "포트",
+          "description": "네트워크 기기의 포트 번호입니다(1-65535)."
+        },
+        "name": {
+          "name": "기기 이름",
+          "description": "추가할 네트워크 기기의 표시 이름입니다."
+        },
+        "user": {
+          "name": "사용자 이름",
+          "description": "네트워크 기기의 선택적 로그인 사용자 이름입니다."
+        },
+        "pwd": {
+          "name": "비밀번호",
+          "description": "네트워크 기기의 선택적 로그인 비밀번호입니다."
+        }
+      }
+    },
+    "add_ir_remote": {
+      "name": "SPOT IR 리모컨 추가",
+      "description": "클라우드 AddRemote를 통해 SPOT 기기에 적외선 리모컨을 생성합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "SPOT 허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "SPOT 기기 ID",
+          "description": "SPOT 기기의 'me' 식별자입니다."
+        },
+        "category": {
+          "name": "카테고리",
+          "description": "리모컨 카테고리입니다(예: tv, ac, fan, stb)."
+        },
+        "brand": {
+          "name": "브랜드",
+          "description": "리모컨 브랜드 이름입니다."
+        },
+        "idx": {
+          "name": "라이브러리 인덱스",
+          "description": "IR 라이브러리 리모컨 인덱스입니다(예: 005.irxs)."
+        },
+        "name": {
+          "name": "리모컨 이름",
+          "description": "새 리모컨의 표시 이름입니다."
+        },
+        "ext_loc": {
+          "name": "확장 위치 구성",
+          "description": "리모컨용 선택적 ext_loc 확장 메타데이터입니다."
+        }
+      }
+    },
+    "delete_ir_remote": {
+      "name": "SPOT IR 리모컨 삭제",
+      "description": "클라우드 또는 로컬 Web DelRemote를 통해 SPOT 기기에서 적외선 리모컨을 삭제합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 또는 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "SPOT 허브의 'agt' 식별자입니다."
+        },
+        "id": {
+          "name": "리모컨 ID",
+          "description": "삭제할 리모컨의 식별자입니다."
+        }
+      }
+    },
+    "rename_ir_remote": {
+      "name": "SPOT IR 리모컨 이름 변경",
+      "description": "클라우드 또는 로컬 Web SetRemoteName을 통해 SPOT 리모컨의 이름 또는 ext_loc 메타데이터를 업데이트합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 또는 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "SPOT 허브의 'agt' 식별자입니다."
+        },
+        "id": {
+          "name": "리모컨 ID",
+          "description": "업데이트할 리모컨의 식별자입니다."
+        },
+        "name": {
+          "name": "새 이름",
+          "description": "리모컨의 새 표시 이름입니다(name, ext_loc 중 하나 또는 둘 다 입력)."
+        },
+        "ext_loc": {
+          "name": "확장 위치 구성",
+          "description": "리모컨의 ext_loc 확장 메타데이터입니다(name, ext_loc 중 하나 또는 둘 다 입력)."
+        }
+      }
+    },
+    "send_multi_ir_keys": {
+      "name": "다중 리모컨 IR 키 전송",
+      "description": "클라우드 또는 로컬 Web SendRemotesKeys를 통해 한 번의 호출로 여러 리모컨의 키 명령을 전송합니다(클라우드는 에어컨 상태 항목도 지원하며 brand가 필수입니다).",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 또는 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "SPOT 허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "SPOT 기기 ID",
+          "description": "SPOT 기기의 'me' 식별자입니다."
+        },
+        "keys": {
+          "name": "리모컨 명령 항목",
+          "description": "리모컨 명령 항목 목록입니다(각 항목은 category, brand, ai, 선택적 delay 및 keys 또는 에어컨 필드를 포함)."
+        }
+      }
+    },
+    "get_ir_remote": {
+      "name": "SPOT IR 리모컨 세부 정보 가져오기",
+      "description": "클라우드 또는 로컬 Web GetRemote를 통해 SPOT 리모컨의 메타데이터 및 선택적 키/코드를 가져옵니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 또는 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "SPOT 허브의 'agt' 식별자입니다."
+        },
+        "ai": {
+          "name": "리모컨 ID",
+          "description": "조회할 리모컨의 'ai' 식별자입니다."
+        },
+        "need_keys": {
+          "name": "키 상세 수준",
+          "description": "0: 메타데이터만, 1: 키 이름 포함, 2: 키 이름 및 IR 코드 포함."
+        }
+      }
+    },
+    "get_ac_remote_state": {
+      "name": "에어컨 리모컨 현재 상태 가져오기",
+      "description": "클라우드 또는 로컬 Web GetACRemoteState를 통해 SPOT 에어컨 리모컨의 현재 전원, 모드, 온도, 바람 세기 및 풍향 회전 상태를 조회합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 또는 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "SPOT 허브의 'agt' 식별자입니다."
+        },
+        "ai": {
+          "name": "리모컨 ID",
+          "description": "조회할 에어컨 리모컨의 'ai' 식별자입니다."
+        }
+      }
+    },
+    "zigbee_door_lock_command": {
+      "name": "ZigBee 도어록 명령 실행",
+      "description": "클라우드 또는 로컬 Web을 통해 ZigBeeCtl.ExecuteDoorLockCommand를 실행하여 도어록 PIN/RFID 사용자를 관리하거나 잠금장치 정보 및 설정을 조회합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 구성 항목(클라우드 또는 로컬 Web)입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "ZigBee 도어록이 속한 허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "기기 ID",
+          "description": "ZigBee 도어록의 'me' 식별자입니다(me 또는 idx 입력, me가 우선함)."
+        },
+        "idx": {
+          "name": "ZigBee 노드 ID",
+          "description": "ZigBee nodeId입니다(EpGetAll의 zg_nodeid, me 또는 idx 입력)."
+        },
+        "zcl": {
+          "name": "ZCL 클러스터 ID",
+          "description": "정수 또는 16진수 문자열 형식의 ZCL 클러스터 ID입니다(예: 표준 도어록 0x0101, FUKI 0x0fa0)."
+        },
+        "endpoint": {
+          "name": "엔드포인트",
+          "description": "ZigBee 엔드포인트 번호입니다(일반적으로 1)."
+        },
+        "command": {
+          "name": "도어록 하위 명령 ID",
+          "description": "정수 또는 16진수 문자열 형식의 도어록 명령 ID입니다(예: 5/6/7, 0x16/0x17/0x18 또는 FUKI 0x6031/0x6061/0x6041)."
+        },
+        "command_data": {
+          "name": "명령 바이트 페이로드",
+          "description": "선택적 바이트 정수 목록입니다(0-255, 빈 목록 [] 가능). 자격 증명은 절대 평문으로 기록되지 않습니다."
+        }
+      }
+    },
+    "zigbee_set_command": {
+      "name": "ZigBee ZCL 명령 전송",
+      "description": "클라우드 ZigBeeCtl.SetCommand를 통해 ZCL 클러스터 명령을 전송합니다(클라우드 연결 전용).",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "ZigBee 기기가 속한 허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "기기 ID",
+          "description": "ZigBee 기기의 'me' 식별자입니다(me 또는 idx 입력, me가 우선함)."
+        },
+        "idx": {
+          "name": "ZigBee 노드 ID",
+          "description": "ZigBee nodeId입니다(EpGetAll의 zg_nodeid, me 또는 idx 입력)."
+        },
+        "zcl": {
+          "name": "ZCL 클러스터 ID",
+          "description": "정수 또는 16진수 문자열 형식의 대상 ZCL 클러스터 ID입니다(예: 0xef00)."
+        },
+        "endpoint": {
+          "name": "엔드포인트",
+          "description": "ZigBee 엔드포인트 번호입니다(일반적으로 1)."
+        },
+        "command_data": {
+          "name": "명령 바이트 페이로드",
+          "description": "프로토콜 필드 commandData로 전송되는 비어 있지 않은 바이트 정수 목록입니다(0-255)."
+        }
+      }
+    },
+    "zigbee_cancel_command": {
+      "name": "ZigBee 명령 취소",
+      "description": "클라우드 또는 로컬 Web ZigBeeCtl.CancelCommand를 통해 진행 중인 ZigBee 페어링 또는 제거 명령을 취소합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 구성 항목(클라우드 또는 로컬 Web)입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        }
+      }
+    },
+    "zigbee_refresh_node_info": {
+      "name": "ZigBee 노드 클러스터 속성 새로 고침",
+      "description": "ZigBeeCtl.RefreshNodeInfo를 통해 ZigBee 기기(또는 허브의 모든 ZigBee 기기를 대상으로 me=\"all\")의 클러스터 속성을 새로 고칩니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 구성 항목(클라우드 또는 로컬 Web)입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "ZigBee 기기가 속한 허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "기기 ID",
+          "description": "ZigBee 기기의 'me' 식별자이거나 허브의 모든 ZigBee 기기를 새로 고치려면 \"all\"을 입력하세요(me 또는 idx 입력, me가 우선함)."
+        },
+        "idx": {
+          "name": "ZigBee 노드 ID",
+          "description": "ZigBee nodeId입니다(EpGetAll의 zg_nodeid, me 또는 idx 입력)."
+        }
+      }
+    },
+    "get_device": {
+      "name": "단일 기기 정보 가져오기",
+      "description": "로컬 Web EpGet을 통해 단일 하위 기기의 전체 상태 및 메타데이터를 조회합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "기기 ID",
+          "description": "조회할 하위 기기의 'me' 식별자입니다."
+        }
+      }
+    },
+    "get_device_dd": {
+      "name": "하위 기기 IO 상태 직접 읽기",
+      "description": "로컬 Web EpGetDD를 통해 하위 기기에서 IO 상태 기록을 직접 가져옵니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "기기 ID",
+          "description": "조회할 하위 기기의 'me' 식별자입니다."
+        },
+        "idx": {
+          "name": "IO 인덱스",
+          "description": "조회할 선택적 IO 인덱스 번호 또는 IO 키 이름입니다."
+        }
+      }
+    },
+    "get_all_ais": {
+      "name": "모든 로컬 AI 가져오기",
+      "description": "로컬 Web GetAllAIs를 통해 모든 AI 구성(scene, groupsw, grouprgbw, grouphw, schedule, aib)을 나열합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        }
+      }
+    },
+    "get_ai": {
+      "name": "로컬 AI 세부 정보 가져오기",
+      "description": "로컬 Web GetAI를 통해 AI의 전체 구성 및 런타임 상태를 가져옵니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "id": {
+          "name": "AI ID",
+          "description": "조회할 AI의 식별자입니다."
+        },
+        "lang": {
+          "name": "언어",
+          "description": "지역화된 AIB 리소스용 선택적 언어 코드입니다."
+        }
+      }
+    },
+    "create_ai": {
+      "name": "로컬 AI 생성",
+      "description": "로컬 Web CreateAI를 통해 새 AI 인스턴스(scene, groupsw, grouprgbw, schedule)를 생성합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "ai": {
+          "name": "AI 구성",
+          "description": "AI 정의 객체입니다(name, cls, config를 포함하는 dict 또는 JSON 객체 문자열)."
+        }
+      }
+    },
+    "modify_ai": {
+      "name": "로컬 AI 수정",
+      "description": "로컬 Web ModifyAI를 통해 기존 AI의 이름, ext_loc 메타데이터 또는 구성을 업데이트합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "id": {
+          "name": "AI ID",
+          "description": "수정할 AI의 식별자입니다."
+        },
+        "name": {
+          "name": "새 이름",
+          "description": "AI의 선택적 새 표시 이름입니다(name, ext_loc, config 중 하나 이상 입력)."
+        },
+        "ext_loc": {
+          "name": "확장 메타데이터 (ext_loc)",
+          "description": "AI용 선택적 확장 메타데이터 객체 또는 문자열입니다."
+        },
+        "config": {
+          "name": "새 AI 구성",
+          "description": "선택적 대체 AI 구성 객체입니다(dict 또는 JSON 객체 문자열)."
+        }
+      }
+    },
+    "delete_ai": {
+      "name": "로컬 AI 삭제",
+      "description": "로컬 Web DeleteAI를 통해 허브에서 AI 인스턴스를 삭제합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "id": {
+          "name": "AI ID",
+          "description": "삭제할 AI의 식별자입니다."
+        }
+      }
+    },
+    "control_ai": {
+      "name": "로컬 AI 제어",
+      "description": "로컬 Web ControlAI를 통해 AI에 제어 명령(pause, resume, runOnce, turn)을 전송합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "id": {
+          "name": "AI ID",
+          "description": "제어할 AI의 식별자입니다."
+        },
+        "control": {
+          "name": "제어 명령",
+          "description": "제어 명령 객체입니다('command'와 선택적 'param'을 포함하는 dict 또는 JSON 객체 문자열)."
+        },
+        "non_resp": {
+          "name": "즉시 반환 (nonResp)",
+          "description": "참이면 모든 AI 동작이 완료되기를 기다리지 않고 반환하도록 nonResp=1을 전송합니다."
+        }
+      }
+    },
+    "get_all_favorites": {
+      "name": "모든 즐겨찾기 가져오기",
+      "description": "로컬 Web FavGetAll을 통해 허브의 모든 즐겨찾기 영역 그룹 구성을 조회합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "degree": {
+          "name": "상세 수준",
+          "description": "1: 이름과 순서만, 2: 구성 항목 포함(기본값 2)."
+        }
+      }
+    },
+    "get_favorite": {
+      "name": "즐겨찾기 가져오기",
+      "description": "로컬 Web FavGetOne을 통해 단일 즐겨찾기 그룹의 구성을 조회합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "fav_id": {
+          "name": "즐겨찾기 ID",
+          "description": "조회할 즐겨찾기 그룹의 favId 식별자입니다."
+        }
+      }
+    },
+    "create_favorite": {
+      "name": "즐겨찾기 생성",
+      "description": "로컬 Web FavAddOne을 통해 허브에 새 즐겨찾기 그룹을 생성합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "name": {
+          "name": "즐겨찾기 이름",
+          "description": "새 즐겨찾기 그룹의 표시 이름입니다."
+        },
+        "loc": {
+          "name": "위치",
+          "description": "즐겨찾기 그룹의 선택적 위치 레이블입니다."
+        },
+        "index": {
+          "name": "정렬 인덱스",
+          "description": "선택적 정렬 순서 인덱스입니다(값이 작을수록 먼저 표시됨)."
+        },
+        "items": {
+          "name": "항목",
+          "description": "선택적 기기/IO/AI 항목 객체 목록입니다(또는 JSON 배열 문자열)."
+        }
+      }
+    },
+    "modify_favorite": {
+      "name": "즐겨찾기 수정",
+      "description": "로컬 Web FavSetOne을 통해 기존 즐겨찾기의 이름, 위치, 순서 인덱스 또는 항목을 업데이트합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "fav_id": {
+          "name": "즐겨찾기 ID",
+          "description": "업데이트할 즐겨찾기 그룹의 favId 식별자입니다."
+        },
+        "name": {
+          "name": "새 이름",
+          "description": "선택적 새 표시 이름입니다(name, loc, index, items 중 하나 이상 입력)."
+        },
+        "loc": {
+          "name": "새 위치",
+          "description": "선택적 새 위치 레이블입니다."
+        },
+        "index": {
+          "name": "새 정렬 인덱스",
+          "description": "선택적 새 정렬 순서 인덱스입니다."
+        },
+        "items": {
+          "name": "새 항목",
+          "description": "선택적 대체 기기/IO/AI 항목 객체 목록입니다."
+        }
+      }
+    },
+    "delete_favorite": {
+      "name": "즐겨찾기 삭제",
+      "description": "로컬 Web FavRemoveOne을 통해 기존 즐겨찾기 그룹을 삭제합니다(기본값 'home'은 삭제할 수 없음).",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "fav_id": {
+          "name": "즐겨찾기 ID",
+          "description": "삭제할 즐겨찾기 그룹의 favId 식별자입니다."
+        }
+      }
+    },
+    "get_custom_ir_keys": {
+      "name": "사용자 정의 IR 리모컨 키 가져오기",
+      "description": "로컬 Web GetCustomKeys를 통해 사용자 정의 SPOT 리모컨의 키 이름과 키 ID를 가져옵니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "SPOT 허브의 'agt' 식별자입니다."
+        },
+        "ai": {
+          "name": "리모컨 ID",
+          "description": "사용자 정의 리모컨의 'ai' 식별자입니다."
+        }
+      }
+    },
+    "get_ir_remote_feature": {
+      "name": "IR 리모컨 기능 가져오기",
+      "description": "로컬 Web GetRemoteFeature를 통해 기존 SPOT 리모컨의 기능과 지원되는 키 이름을 가져옵니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "SPOT 허브의 'agt' 식별자입니다."
+        },
+        "category": {
+          "name": "카테고리",
+          "description": "리모컨 카테고리입니다(예: tv, ac, fan, stb, custom)."
+        },
+        "ai": {
+          "name": "리모컨 ID",
+          "description": "기존 리모컨의 'ai' 식별자입니다."
+        }
+      }
+    },
+    "send_ir_codes": {
+      "name": "원시 IR 코드 전송",
+      "description": "클라우드 또는 로컬 Web SendCodes를 통해 SPOT 기기에서 하나 이상의 원시 적외선 코드를 직접 전송합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 또는 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "SPOT 허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "SPOT 기기 ID",
+          "description": "SPOT 기기의 'me' 식별자입니다."
+        },
+        "keys": {
+          "name": "IR 코드 목록",
+          "description": "IR 코드 항목 목록입니다(각 항목은 param.data 및 type 또는 data/type/duty 직접 포함)."
+        }
+      }
+    },
+    "learn_ir_code": {
+      "name": "IR 코드 학습",
+      "description": "로컬 Web LearnCode를 통해 SPOT 기기를 IR 학습 모드로 전환하고 캡처된 코드를 반환합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "SPOT 허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "SPOT 기기 ID",
+          "description": "SPOT 기기의 'me' 식별자입니다."
+        }
+      }
+    },
+    "add_custom_ir_remote": {
+      "name": "사용자 정의 IR 리모컨 추가",
+      "description": "로컬 Web AddCustomRemote를 통해 학습된 키 코드로 SPOT 기기에 사용자 정의 적외선 리모컨을 생성합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "SPOT 허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "SPOT 기기 ID",
+          "description": "SPOT 기기의 'me' 식별자입니다."
+        },
+        "name": {
+          "name": "리모컨 이름",
+          "description": "새 사용자 정의 리모컨의 표시 이름입니다."
+        },
+        "keys": {
+          "name": "키 코드 매핑",
+          "description": "data, type 및 duty를 포함하는 코드 객체에 대한 키 이름 매핑입니다."
+        }
+      }
+    },
+    "set_ir_remote_codes": {
+      "name": "IR 리모컨 키 코드 설정",
+      "description": "로컬 Web SetRemoteCodes를 통해 SPOT 리모컨의 키 IR 코드를 추가, 업데이트 또는 삭제('NULL' 사용)합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "SPOT 허브의 'agt' 식별자입니다."
+        },
+        "ai": {
+          "name": "리모컨 ID",
+          "description": "업데이트할 리모컨의 'ai' 식별자입니다."
+        },
+        "codes": {
+          "name": "키 코드 업데이트",
+          "description": "코드 객체(data/type/duty/선택적 name) 또는 키 삭제 시 'NULL'에 대한 키 이름 매핑입니다."
+        }
+      }
+    },
+    "get_security_area": {
+      "name": "보안 구역 가져오기",
+      "description": "로컬 Web DfGetArea를 통해 특정 DEFED 주 보안 구역 또는 하위 보안 구역의 상태와 구성 기기를 조회합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "area_type": {
+          "name": "구역 유형",
+          "description": "보안 구역 유형: 'main' 또는 'sub'."
+        },
+        "area_id": {
+          "name": "구역 ID",
+          "description": "조회할 보안 구역의 식별자입니다(예: 'main' 또는 'area1')."
+        },
+        "detailed": {
+          "name": "상세 정보 반환",
+          "description": "1: 상세 구역 정보 및 기기 목록 반환(기본값 1), 0: 요약만 반환."
+        }
+      }
+    },
+    "create_security_sub_area": {
+      "name": "하위 보안 구역 생성",
+      "description": "로컬 Web DfCreateSubArea를 통해 구성 기기를 포함한 새 DEFED 하위 보안 구역을 생성합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "area_id": {
+          "name": "하위 구역 ID",
+          "description": "새 하위 보안 구역의 고유 식별자입니다."
+        },
+        "name": {
+          "name": "하위 구역 이름",
+          "description": "새 하위 보안 구역의 표시 이름입니다."
+        },
+        "devices": {
+          "name": "구성 기기",
+          "description": "각각 'me'와 선택적 'idx'를 포함하는 구성 기기 객체 목록(또는 JSON 배열 문자열)입니다."
+        }
+      }
+    },
+    "modify_security_area": {
+      "name": "보안 구역 수정",
+      "description": "로컬 Web DfModifyArea를 통해 DEFED 보안 구역의 표시 이름 또는 구성 기기 목록을 업데이트합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "area_type": {
+          "name": "구역 유형",
+          "description": "수정할 보안 구역 유형: 'main' 또는 'sub'."
+        },
+        "area_id": {
+          "name": "구역 ID",
+          "description": "수정할 보안 구역의 식별자입니다."
+        },
+        "name": {
+          "name": "새 구역 이름",
+          "description": "선택적 새 표시 이름입니다(name 또는 devices 중 하나 이상 입력)."
+        },
+        "devices": {
+          "name": "새 구성 기기",
+          "description": "선택적 대체 구성 기기 객체 목록입니다(생략하거나 비워 두면 현재 목록 유지)."
+        }
+      }
+    },
+    "delete_security_sub_area": {
+      "name": "하위 보안 구역 삭제",
+      "description": "로컬 Web DfDeleteSubArea를 통해 기존 DEFED 하위 보안 구역을 삭제합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "area_id": {
+          "name": "하위 구역 ID",
+          "description": "삭제할 하위 보안 구역의 식별자입니다."
+        }
+      }
+    },
+    "set_device_attrs": {
+      "name": "기기 P 속성 설정",
+      "description": "클라우드 OpenAPI 또는 로컬 Web EpSetAttrs를 통해 기기 P 확장 속성을 설정하거나 삭제('NULL' 사용)합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 클라우드 또는 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "기기가 속한 허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "기기 ID",
+          "description": "대상 기기의 'me' 식별자입니다."
+        },
+        "attrs": {
+          "name": "P 속성",
+          "description": "설정할 P 속성의 비어 있지 않은 매핑(또는 JSON 객체 문자열)이며, 속성을 삭제하려면 'NULL'을 지정합니다."
+        },
+        "attr_metas": {
+          "name": "속성 메타데이터",
+          "description": "선택적 값 인코딩 메타데이터입니다(dict 또는 JSON 객체 문자열). 값은 'serialize' 또는 'base64'여야 합니다."
+        }
+      }
+    },
+    "query_keypad_users": {
+      "name": "DEFED 키패드 사용자 조회",
+      "description": "로컬 Web DfKeypadQueryUsers를 통해 페이지네이션 및 필터링으로 DEFED 키패드 사용자를 조회합니다(응답에 자격 증명이 포함되며 절대 기록되지 않음).",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "page": {
+          "name": "페이지 번호",
+          "description": "1부터 시작하는 선택적 페이지 인덱스입니다(허브 기본값 1)."
+        },
+        "page_size": {
+          "name": "페이지 크기",
+          "description": "페이지당 선택적 최대 레코드 수입니다(1-200, 허브 기본값 50)."
+        },
+        "column_mode": {
+          "name": "데이터 레이아웃 모드",
+          "description": "선택적 레이아웃 모드: 0은 행 모드(기본값), 1은 열 모드."
+        },
+        "where_cond": {
+          "name": "필터 조건",
+          "description": "정확 일치, 범위 일치 및 패턴 일치를 지원하는 선택적 whereCond 필터 객체입니다."
+        },
+        "sort_column": {
+          "name": "정렬 열",
+          "description": "정렬 기준 선택적 열 이름입니다(예: id, st, ty, tk, kp, ts_cr)."
+        },
+        "sort_descending": {
+          "name": "내림차순 정렬",
+          "description": "선택적 정렬 방향: 0은 오름차순(기본값), 1은 내림차순."
+        }
+      }
+    },
+    "operate_keypad_user": {
+      "name": "DEFED 키패드 사용자 작업",
+      "description": "로컬 Web DfKeypadOperUser를 통해 DEFED 키패드 사용자를 추가, 수정 또는 삭제합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "act": {
+          "name": "작업",
+          "description": "작업 유형: 'Add', 'Modify' 또는 'Delete'."
+        },
+        "actargs": {
+          "name": "작업 인수",
+          "description": "dict 또는 JSON 객체 문자열: Add/Modify는 id/st/ty/tk/kp/pl/mn을, Delete는 ids 및/또는 tks 배열을 사용합니다."
+        }
+      }
+    },
+    "rf4ce_shutter_command": {
+      "name": "RF4CE 셔터 제어",
+      "description": "로컬 Web RF4CECtl을 통해 RF4CE 셔터에 열기, 닫기, 정지 또는 즐겨찾기 위치 명령을 전송합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "셔터 기기 ID",
+          "description": "RF4CE 셔터 기기의 'me' 식별자입니다."
+        },
+        "command": {
+          "name": "셔터 명령",
+          "description": "허용되는 셔터 동작: open, close, stop, setFavorite1, setFavorite2, favorite1 또는 favorite2."
+        }
+      }
+    },
+    "rf4ce_cancel_command": {
+      "name": "RF4CE 명령 취소",
+      "description": "로컬 Web RF4CECtl을 통해 허브에서 진행 중인 RF4CE 페어링 또는 제거 명령을 취소합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "대상 허브의 'agt' 식별자입니다."
+        }
+      }
+    },
+    "get_door_lock_users": {
+      "name": "로컬 도어록 사용자 가져오기",
+      "description": "로컬 Web GetDoorLockUsers를 통해 도어록에 구성된 지문, 비밀번호, NFC 및 임시 비밀번호 사용자를 가져옵니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "도어록이 속한 허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "도어록 기기 ID",
+          "description": "도어록 기기의 'me' 식별자입니다."
+        }
+      }
+    },
+    "unlock_door": {
+      "name": "로컬 도어록 잠금 해제",
+      "description": "로컬 Web UnlockDoor를 통해 도어록 모듈을 원격으로 잠금 해제합니다(비디오 도어록에는 적용되지 않음).",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "도어록이 속한 허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "도어록 기기 ID",
+          "description": "도어록 기기의 'me' 식별자입니다."
+        },
+        "tag": {
+          "name": "작업 태그",
+          "description": "선택적 작업 태그입니다(예: 'm' 또는 생략)."
+        }
+      }
+    },
+    "set_door_lock_temp_password": {
+      "name": "도어록 임시 비밀번호 사용자 설정",
+      "description": "로컬 Web SetDoorLockTempPwUser를 통해 도어록에 임시 비밀번호 사용자를 생성, 전체 수정 또는 삭제합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "도어록이 속한 허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "도어록 기기 ID",
+          "description": "도어록 기기의 'me' 식별자입니다."
+        },
+        "args": {
+          "name": "임시 비밀번호 인수",
+          "description": "'oper'(create/modify/delete)와 관련 속성(sn, name, 6-12자리 숫자 pw, en, cnt, sts/ets, sprd/eprd)을 포함하는 dict 또는 JSON 객체 문자열입니다."
+        }
+      }
+    },
+    "control_door_lock_v3": {
+      "name": "V3 도어록 제어",
+      "description": "로컬 Web CtlDoorLockV3를 통해 LifeSmart V3 도어록의 통계를 조회하고 사용자를 나열하거나 비밀번호 사용자를 추가/삭제합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "도어록이 속한 허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "도어록 기기 ID",
+          "description": "V3 도어록 기기의 'me' 식별자입니다."
+        },
+        "act": {
+          "name": "동작",
+          "description": "허용되는 동작: Info, GetUsers, AddUser 또는 DelUser."
+        },
+        "actargs": {
+          "name": "동작 인수",
+          "description": "선택적 동작 인수 객체입니다(GetUsers: fromAID/maxcnt, AddUser: userid 및 6-24자리 userpwd, DelUser: userid)."
+        }
+      }
+    },
+    "control_door_lock_swifte": {
+      "name": "SWIFTE 도어록 제어",
+      "description": "로컬 Web CtlDoorLockSwifte를 통해 SL_LK_SWIFTE 도어록에서 사용자 조회, 사용자 관리, 설정 또는 열기/닫기 작업을 실행합니다(펌웨어 업그레이드 제외).",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목",
+          "description": "사용할 LifeSmart 로컬 Web 구성 항목입니다."
+        },
+        "agt": {
+          "name": "허브 ID",
+          "description": "도어록이 속한 허브의 'agt' 식별자입니다."
+        },
+        "me": {
+          "name": "도어록 기기 ID",
+          "description": "SWIFTE 도어록 기기의 'me' 식별자입니다."
+        },
+        "act": {
+          "name": "동작",
+          "description": "허용 목록 동작: Sync, Info, GetUsers, AddUser, DelUser, GetUser, SetMode, GetMode, Oper 또는 HwInfo."
+        },
+        "actargs": {
+          "name": "동작 인수",
+          "description": "선택적 동작 인수 객체입니다(예: Oper의 operType, AddUser의 userid 및 userpwd/userpwdRaw)."
+        }
+      }
+    }
+  },
+  "selector": {
+    "connection_type": {
+      "options": {
+        "local_push": "로컬 연결",
+        "cloud_push": "클라우드 연결",
+        "local_web": "로컬 Web 연결"
+      }
+    },
+    "auth_method": {
+      "options": {
+        "token": "User Token",
+        "password": "앱 계정 비밀번호"
+      }
+    },
+    "region": {
+      "options": {
+        "cn0": "중국 VIP (cn0)",
+        "cn1": "중국 백업 (cn1)",
+        "cn2": "중국 메인 (cn2)",
+        "us": "북미 (US/NA)",
+        "eur": "유럽 (EUROPE)",
+        "jp": "일본 (JAPAN)",
+        "apz": "아시아 태평양 (APAC)",
+        "mideast": "중동 (MIDEAST)",
+        "auto": "Global 자동"
+      }
+    },
+    "unlock_method": {
+      "options": {
+        "0": "없음",
+        "1": "비밀번호",
+        "2": "지문",
+        "3": "NFC",
+        "4": "열쇠",
+        "5": "원격",
+        "6": "12V 신호",
+        "7": "앱",
+        "8": "블루투스",
+        "9": "수동",
+        "15": "오류"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "pairing_button": {
+        "name": "페어링 버튼"
+      },
+      "gateway_charging": {
+        "name": "충전 중"
+      },
+      "gateway_tamper": {
+        "name": "탬퍼"
+      },
+      "gateway_low_battery": {
+        "name": "배터리 부족"
+      },
+      "gateway_poe_power_loss": {
+        "name": "PoE 전원 차단"
+      },
+      "gateway_dc_power_loss": {
+        "name": "DC 전원 차단"
+      },
+      "gateway_connection_fault": {
+        "name": "연결 오류"
+      },
+      "gateway_ethernet_fault": {
+        "name": "이더넷 오류"
+      },
+      "gateway_wifi_fault": {
+        "name": "Wi-Fi 오류"
+      },
+      "gateway_cellular_fault": {
+        "name": "셀룰러 오류"
+      },
+      "gateway_secondary_ethernet_fault": {
+        "name": "보조 이더넷 오류"
+      }
+    },
+    "climate": {
+      "thermostat": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "auto": "자동",
+              "manual": "수동",
+              "timer": "타이머",
+              "eco": "절전",
+              "heating": "난방",
+              "floor_heating": "바닥 난방"
+            }
+          }
+        }
+      },
+      "ir_ac": {
+        "state_attributes": {
+          "swing_mode": {
+            "state": {
+              "auto": "자동",
+              "position_1": "위치 1",
+              "position_2": "위치 2",
+              "position_3": "위치 3",
+              "position_4": "위치 4"
+            }
+          }
+        }
+      }
+    },
+    "number": {
+      "indicator_brightness_on": {
+        "name": "켜짐 시 표시등 밝기"
+      },
+      "indicator_brightness_off": {
+        "name": "꺼짐 시 표시등 밝기"
+      },
+      "default_brightness": {
+        "name": "물리 버튼 기본 밝기"
+      },
+      "min_brightness": {
+        "name": "최소 디밍 밝기"
+      },
+      "max_brightness": {
+        "name": "최대 디밍 밝기"
+      },
+      "motion_lock_time": {
+        "name": "움직임 잠금 시간"
+      },
+      "motion_sensitivity": {
+        "name": "움직임 감도 (낮을수록 민감함)"
+      },
+      "siren_duration": {
+        "name": "사이렌 지속 시간"
+      },
+      "siren_volume": {
+        "name": "사이렌 볼륨"
+      },
+      "noise_threshold": {
+        "name": "소음 경보 임계값"
+      },
+      "noise_over_count": {
+        "name": "경보용 임계값 초과 횟수"
+      },
+      "noise_sample_count": {
+        "name": "샘플링 창 크기"
+      },
+      "noise_alarm_duration": {
+        "name": "소음 경보 지속 시간"
+      },
+      "alarm_duration_value": {
+        "name": "재생 시간 또는 횟수"
+      },
+      "alarm_playback_volume": {
+        "name": "재생 볼륨 (0은 경보 볼륨 사용)"
+      },
+      "alarm_tone_number": {
+        "name": "소리 번호"
+      },
+      "alarm_volume": {
+        "name": "경보 볼륨"
+      },
+      "controller_auto_off_delay": {
+        "name": "자동 꺼짐 지연"
+      },
+      "voc_setpoint": {
+        "name": "VOC 설정값"
+      },
+      "temperature_limit": {
+        "name": "온도 제한"
+      },
+      "outer_probe_diff": {
+        "name": "외부 프로브 편차"
+      },
+      "inner_probe_diff": {
+        "name": "내부 프로브 편차"
+      },
+      "outer_probe_hysteresis": {
+        "name": "외부 프로브 히스테리시스"
+      },
+      "temperature_correction": {
+        "name": "온도 보정"
+      },
+      "hysteresis": {
+        "name": "히스테리시스"
+      }
+    },
+    "select": {
+      "panel_key1_function": {
+        "name": "버튼 1 기능",
+        "state": {
+          "auto_off_5s": "5초 후 자동 꺼짐",
+          "relay_l1": "릴레이 L1",
+          "relay_l2": "릴레이 L2",
+          "relay_l3": "릴레이 L3",
+          "auto_off_20s": "20초 후 자동 꺼짐",
+          "auto_off_35s": "35초 후 자동 꺼짐",
+          "auto_off_50s": "50초 후 자동 꺼짐",
+          "auto_off_65s": "65초 후 자동 꺼짐",
+          "auto_off_80s": "80초 후 자동 꺼짐",
+          "auto_off_95s": "95초 후 자동 꺼짐",
+          "auto_off_110s": "110초 후 자동 꺼짐",
+          "auto_off_125s": "125초 후 자동 꺼짐",
+          "auto_off_140s": "140초 후 자동 꺼짐",
+          "auto_off_155s": "155초 후 자동 꺼짐",
+          "auto_off_170s": "170초 후 자동 꺼짐",
+          "no_auto_off": "자동 꺼짐 없음"
+        }
+      },
+      "panel_key2_function": {
+        "name": "버튼 2 기능",
+        "state": {
+          "auto_off_5s": "5초 후 자동 꺼짐",
+          "relay_l1": "릴레이 L1",
+          "relay_l2": "릴레이 L2",
+          "relay_l3": "릴레이 L3",
+          "auto_off_20s": "20초 후 자동 꺼짐",
+          "auto_off_35s": "35초 후 자동 꺼짐",
+          "auto_off_50s": "50초 후 자동 꺼짐",
+          "auto_off_65s": "65초 후 자동 꺼짐",
+          "auto_off_80s": "80초 후 자동 꺼짐",
+          "auto_off_95s": "95초 후 자동 꺼짐",
+          "auto_off_110s": "110초 후 자동 꺼짐",
+          "auto_off_125s": "125초 후 자동 꺼짐",
+          "auto_off_140s": "140초 후 자동 꺼짐",
+          "auto_off_155s": "155초 후 자동 꺼짐",
+          "auto_off_170s": "170초 후 자동 꺼짐",
+          "no_auto_off": "자동 꺼짐 없음"
+        }
+      },
+      "panel_key3_function": {
+        "name": "버튼 3 기능",
+        "state": {
+          "auto_off_5s": "5초 후 자동 꺼짐",
+          "relay_l1": "릴레이 L1",
+          "relay_l2": "릴레이 L2",
+          "relay_l3": "릴레이 L3",
+          "auto_off_20s": "20초 후 자동 꺼짐",
+          "auto_off_35s": "35초 후 자동 꺼짐",
+          "auto_off_50s": "50초 후 자동 꺼짐",
+          "auto_off_65s": "65초 후 자동 꺼짐",
+          "auto_off_80s": "80초 후 자동 꺼짐",
+          "auto_off_95s": "95초 후 자동 꺼짐",
+          "auto_off_110s": "110초 후 자동 꺼짐",
+          "auto_off_125s": "125초 후 자동 꺼짐",
+          "auto_off_140s": "140초 후 자동 꺼짐",
+          "auto_off_155s": "155초 후 자동 꺼짐",
+          "auto_off_170s": "170초 후 자동 꺼짐",
+          "no_auto_off": "자동 꺼짐 없음"
+        }
+      },
+      "panel_key4_function": {
+        "name": "버튼 4 기능",
+        "state": {
+          "auto_off_5s": "5초 후 자동 꺼짐",
+          "relay_l1": "릴레이 L1",
+          "relay_l2": "릴레이 L2",
+          "relay_l3": "릴레이 L3",
+          "auto_off_20s": "20초 후 자동 꺼짐",
+          "auto_off_35s": "35초 후 자동 꺼짐",
+          "auto_off_50s": "50초 후 자동 꺼짐",
+          "auto_off_65s": "65초 후 자동 꺼짐",
+          "auto_off_80s": "80초 후 자동 꺼짐",
+          "auto_off_95s": "95초 후 자동 꺼짐",
+          "auto_off_110s": "110초 후 자동 꺼짐",
+          "auto_off_125s": "125초 후 자동 꺼짐",
+          "auto_off_140s": "140초 후 자동 꺼짐",
+          "auto_off_155s": "155초 후 자동 꺼짐",
+          "auto_off_170s": "170초 후 자동 꺼짐",
+          "no_auto_off": "자동 꺼짐 없음"
+        }
+      },
+      "panel_key5_function": {
+        "name": "버튼 5 기능",
+        "state": {
+          "auto_off_5s": "5초 후 자동 꺼짐",
+          "relay_l1": "릴레이 L1",
+          "relay_l2": "릴레이 L2",
+          "relay_l3": "릴레이 L3",
+          "auto_off_20s": "20초 후 자동 꺼짐",
+          "auto_off_35s": "35초 후 자동 꺼짐",
+          "auto_off_50s": "50초 후 자동 꺼짐",
+          "auto_off_65s": "65초 후 자동 꺼짐",
+          "auto_off_80s": "80초 후 자동 꺼짐",
+          "auto_off_95s": "95초 후 자동 꺼짐",
+          "auto_off_110s": "110초 후 자동 꺼짐",
+          "auto_off_125s": "125초 후 자동 꺼짐",
+          "auto_off_140s": "140초 후 자동 꺼짐",
+          "auto_off_155s": "155초 후 자동 꺼짐",
+          "auto_off_170s": "170초 후 자동 꺼짐",
+          "no_auto_off": "자동 꺼짐 없음"
+        }
+      },
+      "panel_key6_function": {
+        "name": "버튼 6 기능",
+        "state": {
+          "auto_off_5s": "5초 후 자동 꺼짐",
+          "relay_l1": "릴레이 L1",
+          "relay_l2": "릴레이 L2",
+          "relay_l3": "릴레이 L3",
+          "auto_off_20s": "20초 후 자동 꺼짐",
+          "auto_off_35s": "35초 후 자동 꺼짐",
+          "auto_off_50s": "50초 후 자동 꺼짐",
+          "auto_off_65s": "65초 후 자동 꺼짐",
+          "auto_off_80s": "80초 후 자동 꺼짐",
+          "auto_off_95s": "95초 후 자동 꺼짐",
+          "auto_off_110s": "110초 후 자동 꺼짐",
+          "auto_off_125s": "125초 후 자동 꺼짐",
+          "auto_off_140s": "140초 후 자동 꺼짐",
+          "auto_off_155s": "155초 후 자동 꺼짐",
+          "auto_off_170s": "170초 후 자동 꺼짐",
+          "no_auto_off": "자동 꺼짐 없음"
+        }
+      },
+      "dimming_type": {
+        "name": "디밍 유형",
+        "state": {
+          "auto": "자동",
+          "hz_50": "50 Hz",
+          "hz_60": "60 Hz",
+          "binary": "디밍 끔 (스위치 전용)"
+        }
+      },
+      "dimming_speed": {
+        "name": "디밍 속도",
+        "state": {
+          "x8": "8×",
+          "x4": "4×",
+          "x2": "2×",
+          "x1": "1×"
+        }
+      },
+      "dimming_sensitivity": {
+        "name": "디밍 감도",
+        "state": {
+          "high": "높음",
+          "middle_high": "중상",
+          "middle_low": "중하",
+          "low": "낮음"
+        }
+      },
+      "keep_default_brightness": {
+        "name": "항상 기본 밝기 사용",
+        "state": {
+          "disabled": "비활성화",
+          "enabled": "활성화"
+        }
+      },
+      "motion_turns_on": {
+        "name": "움직임 감지 시 조명 켜기",
+        "state": {
+          "disabled": "비활성화",
+          "enabled": "활성화"
+        }
+      },
+      "motion_end_turns_off": {
+        "name": "움직임 종료 시 조명 끄기",
+        "state": {
+          "disabled": "비활성화",
+          "enabled": "활성화"
+        }
+      },
+      "motion_keeps_brightness": {
+        "name": "움직임으로 켤 때 밝기 유지",
+        "state": {
+          "disabled": "비활성화",
+          "enabled": "활성화"
+        }
+      },
+      "nightlight_level": {
+        "name": "야간 조명 밝기",
+        "state": {
+          "off": "꺼짐",
+          "level_1": "1단계",
+          "level_2": "2단계",
+          "level_3": "3단계",
+          "level_4": "4단계"
+        }
+      },
+      "siren_tone": {
+        "name": "사이렌 소리",
+        "state": {
+          "none": "없음",
+          "info": "안내",
+          "alarm": "경보"
+        }
+      },
+      "noise_tone_mode": {
+        "name": "경보음 모드",
+        "state": {
+          "none": "무음",
+          "indicator": "표시음",
+          "alarm": "경보음",
+          "test": "테스트음",
+          "custom": "사용자 정의"
+        }
+      },
+      "alarm_duration_mode": {
+        "name": "재생 제한",
+        "state": {
+          "time": "시간 기준 (초)",
+          "count": "반복 횟수 기준"
+        }
+      },
+      "purifier_mode": {
+        "name": "모드",
+        "state": {
+          "auto": "자동",
+          "fan_1": "풍량 1단",
+          "fan_2": "풍량 2단",
+          "fan_3": "풍량 3단",
+          "fan_max": "최대 풍량",
+          "sleep": "수면"
+        }
+      },
+      "controller_work_mode": {
+        "name": "작동 모드",
+        "state": {
+          "free": "자유 모드",
+          "two_wire_curtain": "2선식 커튼",
+          "three_wire_curtain": "3선식 커튼",
+          "dc_motor": "DC 모터",
+          "three_switch": "3구 스위치",
+          "three_switch_momentary": "3구 스위치 (자동 복귀)"
+        }
+      },
+      "controller_switch_action": {
+        "name": "스위치 동작",
+        "state": {
+          "latching": "유지형",
+          "momentary": "모멘터리"
+        }
+      },
+      "exhaust_fan_speed": {
+        "name": "배기 팬",
+        "state": {
+          "off": "정지",
+          "low": "약",
+          "medium": "중",
+          "high": "강"
+        }
+      },
+      "mode_function": {
+        "name": "기능",
+        "state": {
+          "heat_exchange": "열교환",
+          "anti_frost": "성에 방지"
+        }
+      },
+      "control_mode": {
+        "name": "온도 제어 모드",
+        "state": {
+          "in": "내부",
+          "out": "외부",
+          "all": "전체"
+        }
+      },
+      "thermostat_config": {
+        "name": "시스템 유형",
+        "state": {
+          "fresh_air": "환기",
+          "fan_coil_single_valve": "팬 코일 (단일 밸브)",
+          "floor_heating": "바닥 난방",
+          "fan_coil_floor_heating": "팬 코일 + 바닥 난방",
+          "fan_coil_dual_valve": "팬 코일 (이중 밸브)",
+          "floor_heating_fresh_air": "바닥 난방 + 환기",
+          "cool_heat_fan_independent": "냉방/난방/송풍 독립"
+        }
+      }
+    },
+    "sensor": {
+      "knob_enable": {
+        "name": "노브",
+        "state": {
+          "disabled": "비활성화",
+          "enabled": "활성화"
+        }
+      },
+      "fan_speed": {
+        "name": "풍량",
+        "state": {
+          "off": "정지",
+          "low": "약",
+          "medium": "중",
+          "high": "강",
+          "auto": "자동"
+        }
+      },
+      "battery_voltage": {
+        "name": "배터리 전압 (12 V 전원 시 무효)"
+      },
+      "gateway_battery_voltage": {
+        "name": "배터리 전압"
+      },
+      "panel_type": {
+        "name": "패널 유형",
+        "state": {
+          "switch_panel": "스위치 패널",
+          "poe_panel": "PoE 패널",
+          "thermostat_panel": "온도 조절기 패널"
+        }
+      },
+      "rs485_value": {
+        "name": "값"
+      },
+      "rs485_energy": {
+        "name": "전력량"
+      },
+      "rs485_energy_indexed": {
+        "name": "전력량 {index}"
+      },
+      "rs485_power": {
+        "name": "전력"
+      },
+      "rs485_power_indexed": {
+        "name": "전력 {index}"
+      },
+      "rs485_power_factor": {
+        "name": "역률"
+      },
+      "rs485_power_factor_indexed": {
+        "name": "역률 {index}"
+      },
+      "rs485_frequency": {
+        "name": "AC 주파수"
+      },
+      "rs485_frequency_indexed": {
+        "name": "AC 주파수 {index}"
+      },
+      "rs485_current": {
+        "name": "전류"
+      },
+      "rs485_current_indexed": {
+        "name": "전류 {index}"
+      },
+      "rs485_voltage": {
+        "name": "전압"
+      },
+      "rs485_voltage_indexed": {
+        "name": "전압 {index}"
+      },
+      "rs485_temperature": {
+        "name": "온도"
+      },
+      "rs485_humidity": {
+        "name": "습도"
+      },
+      "rs485_pm25": {
+        "name": "PM2.5"
+      },
+      "rs485_pm10": {
+        "name": "PM10"
+      },
+      "rs485_co": {
+        "name": "일산화탄소"
+      },
+      "rs485_co2": {
+        "name": "이산화탄소"
+      },
+      "rs485_ch2o": {
+        "name": "포름알데히드"
+      },
+      "rs485_o2": {
+        "name": "산소"
+      },
+      "rs485_nh3": {
+        "name": "암모니아"
+      },
+      "rs485_h2s": {
+        "name": "황화수소"
+      },
+      "rs485_tvoc": {
+        "name": "TVOC"
+      },
+      "rs485_noise": {
+        "name": "소음"
+      },
+      "rs485_smoke": {
+        "name": "연기"
+      }
+    },
+    "switch": {
+      "controller_auto_off_1": {
+        "name": "자동 꺼짐 1"
+      },
+      "controller_auto_off_2": {
+        "name": "자동 꺼짐 2"
+      },
+      "controller_auto_off_3": {
+        "name": "자동 꺼짐 3"
+      },
+      "anti_freeze": {
+        "name": "동파 방지"
+      },
+      "power_restore": {
+        "name": "정전 복구 후 상태"
+      },
+      "backlight": {
+        "name": "백라이트"
+      },
+      "fan_fn": {
+        "name": "팬 Fn"
+      },
+      "child_lock": {
+        "name": "어린이 잠금"
+      }
+    }
+  },
+  "exceptions": {
+    "setting_locked_by_device": {
+      "message": "기기가 DIP 스위치로만 {entity_id} 변경을 허용하므로 설정이 전송되지 않았습니다."
+    },
+    "ac_state_unknown": {
+      "message": "에어컨 리모컨 {name}의 현재 모드, 온도 등의 상태를 알 수 없어 아무것도 전송하지 않았습니다. 전체 상태를 지정해 lifesmart.send_ackeys 동작을 사용하거나, 키 방식 에어컨은 lifesmart.send_ir_keys를 사용하세요."
+    },
+    "capability_unsupported": {
+      "message": "이 연결 방식에서는 \"{capability}\" 기능을 지원하지 않습니다."
+    },
+    "unknown_connection_type": {
+      "message": "알 수 없는 연결 유형 \"{type}\"입니다. 이 항목을 제거하고 다시 추가하세요."
+    },
+    "command_not_supported": {
+      "message": "엔티티 {entity_id}은(는) {command} 명령을 지원하지 않습니다."
+    },
+    "io_state_unknown": {
+      "message": "{entity_id}의 IO {io} 현재 상태를 알 수 없어 설정이 전송되지 않았습니다. 기기가 상태를 보고한 후 다시 시도하세요."
+    },
+    "api_error": {
+      "message": "LifeSmart API 오류: {error}"
+    },
+    "communication_error": {
+      "message": "LifeSmart 통신 오류: {error}"
+    },
+    "command_failed": {
+      "message": "LifeSmart 명령이 반환 코드 {code}(으)로 실패했습니다."
+    },
+    "auth_failed": {
+      "message": "LifeSmart 자격 증명이 유효하지 않거나 만료되었습니다. 다시 인증하세요."
+    },
+    "cannot_connect": {
+      "message": "LifeSmart 클라우드에 연결할 수 없습니다: {error}"
+    },
+    "auth_error": {
+      "message": "LifeSmart 자격 증명이 유효하지 않거나 만료되어 재인증을 시작했습니다: {error}"
+    },
+    "non_volatile_unsupported": {
+      "message": "이 구성은 비휘발성 저장이 필요하지만 로컬 TCP 연결에서는 지원되지 않습니다."
+    },
+    "scene_not_found": {
+      "message": "이 허브에서 이름이 \"{name}\"인 장면을 찾을 수 없습니다."
+    },
+    "scene_name_ambiguous": {
+      "message": "이 허브에 이름이 \"{name}\"인 장면이 여러 개 있습니다(ID: {ids}). 대신 장면 ID를 사용하세요."
+    },
+    "local_cannot_connect": {
+      "message": "{host}의 LifeSmart 허브에서 기기를 불러올 수 없습니다: {error}"
+    },
+    "local_no_devices": {
+      "message": "{host}의 LifeSmart 허브가 자체 기기를 반환하지 않았습니다."
+    },
+    "local_login_rejected": {
+      "message": "{host}의 LifeSmart 허브가 로그인을 거부했습니다: {error}"
+    },
+    "command_rejected": {
+      "message": "LifeSmart 허브가 명령을 거부했습니다: {error}"
+    },
+    "foreign_hub_device": {
+      "message": "이 기기는 연결된 LifeSmart 허브에 속하지 않습니다(요청된 허브: {agt}). 해당 허브를 별도의 로컬 연결로 추가하여 사용하세요."
+    }
+  }
+}

@@ -674,13 +674,14 @@ class TestPairingButton:
 
 
 def test_every_setting_is_translated_in_both_languages():
-    """本批新增的翻译键与选项在 en、zh-Hans 都有条目。"""
+    """本批新增的翻译键与选项在全部 7 语种都有条目。"""
     from custom_components.lifesmart.core.resolver import get_device_resolver
 
     root = Path(__file__).parents[2] / "translations"
+    files = sorted(root.glob("*.json"))
+    assert len(files) == 7
     entities = [
-        json.loads((root / name).read_text(encoding="utf-8"))["entity"]
-        for name in ("en.json", "zh-Hans.json")
+        json.loads(path.read_text(encoding="utf-8"))["entity"] for path in files
     ]
     checked = 0
     for device in _devices():

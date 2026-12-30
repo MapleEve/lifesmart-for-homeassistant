@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing v2026 release tag to validate, for example v2026.05.4"
+        description: "Release tag to validate (vYYYY.MM.N or vYYYY.MM.DD-rc.N), for example v2027.01.1"
         required: true
         type: string
       target_sha:
@@ -39,7 +39,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Checkout requested v2026 tag and validate release line
+      - name: Checkout requested release tag and validate release line
         shell: bash
         run: |
           set -euo pipefail
@@ -51,19 +51,16 @@ jobs:
 
           case "${TAG_NAME}" in
             *v25*|*V25*|*Gen2*|*gen2*|*GEN2*)
-              echo "❌ ${TAG_NAME} is not allowed on the v2026 source-archive release line"
+              echo "❌ ${TAG_NAME} is not allowed on the CalVer source-archive release line"
               exit 1
               ;;
           esac
 
-          case "${TAG_NAME}" in
-            v2026.*)
-              ;;
-            *)
-              echo "❌ Expected a v2026.* release tag, got ${TAG_NAME}"
-              exit 1
-              ;;
-          esac
+          TAG_REGEX='^v20[0-9]{2}\.(0[1-9]|1[0-2])\.((0|[1-9][0-9]*)|(0[1-9]|[12][0-9]|3[01])-rc\.[1-9][0-9]*)$'
+          if ! [[ "${TAG_NAME}" =~ ${TAG_REGEX} ]]; then
+            echo "❌ Expected a vYYYY.MM.N or vYYYY.MM.DD-rc.N release tag, got ${TAG_NAME}"
+            exit 1
+          fi
 
           git fetch --force --tags origin main
 
@@ -79,7 +76,7 @@ jobs:
           echo "origin/main SHA: ${MAIN_SHA}"
 
           if [ "${TAG_SHA}" != "${MAIN_SHA}" ]; then
-            echo "❌ v2026 source-archive release tag must point to origin/main HEAD"
+            echo "❌ CalVer source-archive release tag must point to origin/main HEAD"
             echo "tag=${TAG_SHA} origin/main=${MAIN_SHA}"
             exit 1
           fi

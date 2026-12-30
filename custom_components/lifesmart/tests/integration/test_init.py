@@ -2465,6 +2465,7 @@ class TestLegacyCloudEntryMigration:
             ("mideast.api.ilifesmart.com", "mideast"),
             ("https://MIDEAST.API.ILIFESMART.COM/app/", "mideast"),
             ("wss://mideast.api.ilifesmart.com:8443/wsapp/", "mideast"),
+            ("api.mideast.ilifesmart.com", None),
             ("api.ilifesmart.com", "auto"),
             ("https://api.ilifesmart.com/app", "auto"),
             ("https://api.ilifesmart.com/", "auto"),

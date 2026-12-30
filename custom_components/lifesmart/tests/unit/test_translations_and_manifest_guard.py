@@ -16,8 +16,16 @@ except ModuleNotFoundError:  # pragma: no cover - stdlib-only fallback
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 REPO_ROOT = PACKAGE_ROOT.parents[1]
 TRANSLATIONS_DIR = PACKAGE_ROOT / "translations"
+TRANSLATION_FILENAMES = (
+    "en.json",
+    "zh-Hans.json",
+    "ar.json",
+    "th.json",
+    "ja.json",
+    "ko.json",
+    "ru.json",
+)
 EN_TRANSLATION_PATH = TRANSLATIONS_DIR / "en.json"
-ZH_HANS_TRANSLATION_PATH = TRANSLATIONS_DIR / "zh-Hans.json"
 MANIFEST_PATH = PACKAGE_ROOT / "manifest.json"
 HACS_PATH = REPO_ROOT / "hacs.json"
 SERVICES_YAML_PATH = PACKAGE_ROOT / "services.yaml"
@@ -177,10 +185,12 @@ def check_translation_top_keys(data: dict[str, Any], label: str) -> None:
 
 
 def test_json_metadata_and_translations_have_no_duplicate_keys() -> None:
-    """en.json, zh-Hans.json, manifest.json, and hacs.json have zero duplicate keys."""
+    """All 7 translations, manifest.json, and hacs.json have zero duplicate keys."""
+    assert sorted(p.name for p in TRANSLATIONS_DIR.glob("*.json")) == sorted(
+        TRANSLATION_FILENAMES
+    )
     for path in (
-        EN_TRANSLATION_PATH,
-        ZH_HANS_TRANSLATION_PATH,
+        *(TRANSLATIONS_DIR / name for name in TRANSLATION_FILENAMES),
         MANIFEST_PATH,
         HACS_PATH,
     ):
@@ -224,20 +234,14 @@ def test_json_metadata_and_translations_have_no_duplicate_keys() -> None:
 
 
 def test_translations_top_level_keys_valid_and_aligned() -> None:
-    """en.json and zh-Hans.json share valid HassFest top-level keys (no 'error')."""
-    en = load_json_no_duplicates(
-        EN_TRANSLATION_PATH.read_text(encoding="utf-8"), "en.json"
-    )
-    zh = load_json_no_duplicates(
-        ZH_HANS_TRANSLATION_PATH.read_text(encoding="utf-8"), "zh-Hans.json"
-    )
-
-    check_translation_top_keys(en, "en.json")
-    check_translation_top_keys(zh, "zh-Hans.json")
-
-    assert set(en.keys()) == set(zh.keys()) == EXPECTED_TRANSLATION_TOP_KEYS
-    assert isinstance(en["title"], str) and en["title"].strip()
-    assert isinstance(zh["title"], str) and zh["title"].strip()
+    """All 7 translation files share valid HassFest top-level keys (no 'error')."""
+    for filename in TRANSLATION_FILENAMES:
+        data = load_json_no_duplicates(
+            (TRANSLATIONS_DIR / filename).read_text(encoding="utf-8"), filename
+        )
+        check_translation_top_keys(data, filename)
+        assert set(data.keys()) == EXPECTED_TRANSLATION_TOP_KEYS, filename
+        assert isinstance(data["title"], str) and data["title"].strip(), filename
 
     # Negative check: top-level "error" must fail loudly.
     try:
@@ -249,30 +253,32 @@ def test_translations_top_level_keys_valid_and_aligned() -> None:
 
 
 def test_translations_full_flat_keys_and_placeholders_aligned() -> None:
-    """en.json and zh-Hans.json are 100% aligned on every leaf key and placeholder."""
+    """All 7 translation files are 100% aligned on every leaf key and placeholder."""
     en = load_json_no_duplicates(
         EN_TRANSLATION_PATH.read_text(encoding="utf-8"), "en.json"
     )
-    zh = load_json_no_duplicates(
-        ZH_HANS_TRANSLATION_PATH.read_text(encoding="utf-8"), "zh-Hans.json"
-    )
-
     en_flat = flatten_translation_leaves(en)
-    zh_flat = flatten_translation_leaves(zh)
-
-    only_en = sorted(set(en_flat) - set(zh_flat))
-    only_zh = sorted(set(zh_flat) - set(en_flat))
-    assert only_en == [], f"Keys only in en.json: {only_en}"
-    assert only_zh == [], f"Keys only in zh-Hans.json: {only_zh}"
-
-    for key in sorted(en_flat):
-        en_val = en_flat[key]
-        zh_val = zh_flat[key]
+    for key, en_val in sorted(en_flat.items()):
         assert isinstance(en_val, str) and en_val.strip(), f"en.json empty: {key}"
-        assert isinstance(zh_val, str) and zh_val.strip(), f"zh-Hans.json empty: {key}"
-        assert sorted(_PLACEHOLDER_RE.findall(en_val)) == sorted(
-            _PLACEHOLDER_RE.findall(zh_val)
-        ), f"Placeholder mismatch at {key}"
+
+    for filename in TRANSLATION_FILENAMES[1:]:
+        lang = load_json_no_duplicates(
+            (TRANSLATIONS_DIR / filename).read_text(encoding="utf-8"), filename
+        )
+        lang_flat = flatten_translation_leaves(lang)
+        only_en = sorted(set(en_flat) - set(lang_flat))
+        only_lang = sorted(set(lang_flat) - set(en_flat))
+        assert only_en == [], f"Keys missing in {filename}: {only_en}"
+        assert only_lang == [], f"Extra keys in {filename}: {only_lang}"
+
+        for key in sorted(en_flat):
+            lang_val = lang_flat[key]
+            assert isinstance(lang_val, str) and lang_val.strip(), (
+                f"{filename} empty: {key}"
+            )
+            assert sorted(_PLACEHOLDER_RE.findall(en_flat[key])) == sorted(
+                _PLACEHOLDER_RE.findall(lang_val)
+            ), f"Placeholder mismatch in {filename} at {key}"
 
 
 def test_services_yaml_valid_no_response_and_synced_with_translations() -> None:
@@ -284,14 +290,15 @@ def test_services_yaml_valid_no_response_and_synced_with_translations() -> None:
     assert isinstance(yaml_services, dict)
     assert len(yaml_services) == 62
 
-    en_services = load_json_no_duplicates(
-        EN_TRANSLATION_PATH.read_text(encoding="utf-8"), "en.json"
-    )["services"]
-    zh_services = load_json_no_duplicates(
-        ZH_HANS_TRANSLATION_PATH.read_text(encoding="utf-8"), "zh-Hans.json"
-    )["services"]
+    all_services = {
+        filename: load_json_no_duplicates(
+            (TRANSLATIONS_DIR / filename).read_text(encoding="utf-8"), filename
+        )["services"]
+        for filename in TRANSLATION_FILENAMES
+    }
 
-    assert set(yaml_services) == set(en_services) == set(zh_services)
+    for filename, lang_services in all_services.items():
+        assert set(yaml_services) == set(lang_services), filename
 
     for service_name, cfg in yaml_services.items():
         assert isinstance(cfg, dict), service_name
@@ -299,12 +306,12 @@ def test_services_yaml_valid_no_response_and_synced_with_translations() -> None:
             f"services.yaml must not declare top-level 'response' on {service_name}"
         )
         yaml_fields = set((cfg.get("fields") or {}).keys())
-        en_fields = set((en_services[service_name].get("fields") or {}).keys())
-        zh_fields = set((zh_services[service_name].get("fields") or {}).keys())
-        assert yaml_fields == en_fields == zh_fields, (
-            f"Field mismatch for {service_name}: "
-            f"yaml={sorted(yaml_fields)} en={sorted(en_fields)} zh={sorted(zh_fields)}"
-        )
+        for filename, lang_services in all_services.items():
+            lang_fields = set((lang_services[service_name].get("fields") or {}).keys())
+            assert yaml_fields == lang_fields, (
+                f"Field mismatch for {service_name} in {filename}: "
+                f"yaml={sorted(yaml_fields)} {filename}={sorted(lang_fields)}"
+            )
 
     # Negative check: YAML duplicate key detector must catch duplicates.
     try:
@@ -339,16 +346,12 @@ def check_hassfest_keys_and_braces(data: Any, label: str) -> None:
 
 
 def test_translations_keys_and_placeholders_hassfest_valid() -> None:
-    """All keys and {placeholders} in en.json and zh-Hans.json satisfy HassFest."""
-    en = load_json_no_duplicates(
-        EN_TRANSLATION_PATH.read_text(encoding="utf-8"), "en.json"
-    )
-    zh = load_json_no_duplicates(
-        ZH_HANS_TRANSLATION_PATH.read_text(encoding="utf-8"), "zh-Hans.json"
-    )
-
-    check_hassfest_keys_and_braces(en, "en.json")
-    check_hassfest_keys_and_braces(zh, "zh-Hans.json")
+    """All keys and {placeholders} in all 7 translation files satisfy HassFest."""
+    for filename in TRANSLATION_FILENAMES:
+        data = load_json_no_duplicates(
+            (TRANSLATIONS_DIR / filename).read_text(encoding="utf-8"), filename
+        )
+        check_hassfest_keys_and_braces(data, filename)
 
     for bad_data in (
         {"services": {"a": {"fields": {"keyDetail": {"name": "x"}}}}},
