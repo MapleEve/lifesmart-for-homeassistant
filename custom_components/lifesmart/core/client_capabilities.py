@@ -27,6 +27,8 @@ class ClientCapability(StrEnum):
     SEARCH_IDEV = "search_idev"
     ADD_IDEV = "add_idev"
     EP_CMD = "ep_cmd"
+    EP_SET_VAR = "ep_set_var"
+    QUERY_HUB_CONFIG = "query_hub_config"
     GET_DEVICE_ATTRS = "get_device_attrs"
     BATCH_SET = "batch_set"
     NATURE_CTL = "nature_ctl"

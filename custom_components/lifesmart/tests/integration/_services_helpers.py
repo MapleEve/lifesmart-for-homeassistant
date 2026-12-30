@@ -38,6 +38,8 @@ SERVICES = (
     "press_switch",
     "batch_set",
     "ep_cmd",
+    "ep_set_var",
+    "query_hub_config",
     "get_device_attrs",
     "nature_control",
     "get_gateways",

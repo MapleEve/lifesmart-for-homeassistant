@@ -348,7 +348,7 @@
     },
     "ep_cmd": {
       "name": "Send advanced device command",
-      "description": "Send a composite device command via cloud EpCmd (for example audio/siren control).",
+      "description": "Send a composite device command via cloud EpCmd (for example audio/siren control or central AC sub-panel discovery).",
       "fields": {
         "config_entry_id": {
           "name": "Config entry",
@@ -364,11 +364,71 @@
         },
         "cmd": {
           "name": "Command",
-          "description": "The command directive name, such as 'audio'."
+          "description": "The command directive name, such as 'audio' or 'ctrl'."
         },
         "cmdargs": {
           "name": "Command arguments",
           "description": "Optional command argument object (mapping or JSON object string)."
+        },
+        "need_detailed": {
+          "name": "Return detailed response",
+          "description": "Optional: set to 1 or true to send needDetailed=1 and return the cloud message payload (for example central AC discovery results)."
+        }
+      }
+    },
+    "ep_set_var": {
+      "name": "Send low-level device command",
+      "description": "Cloud OpenAPI only: send a low-level EpSetVar command (such as meter reset or RS485 passthrough; payloads and responses are redacted in logs).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the hub."
+        },
+        "me": {
+          "name": "Device ID",
+          "description": "The 'me' identifier of the target device."
+        },
+        "idx": {
+          "name": "Index",
+          "description": "32-bit signed integer index (for example 129 for meter reset or 193 for RS485)."
+        },
+        "cmd": {
+          "name": "Command code",
+          "description": "32-bit signed integer command code (for example 0 for meter reset or 60 for RS485)."
+        },
+        "cmddata": {
+          "name": "Command byte array",
+          "description": "Non-empty byte array (list of 0-255 integers or JSON array string)."
+        },
+        "need_detailed": {
+          "name": "Return detailed response",
+          "description": "Optional: set to 1 or true to send needDetailed=1 and return the cloud message payload (for example RS485 reply bytes)."
+        }
+      }
+    },
+    "query_hub_config": {
+      "name": "Query hub configuration (read-only)",
+      "description": "Cloud OpenAPI only: query allowlisted read-only hub settings via EpConfigAgt (responses may contain network keys or passwords and are redacted in logs).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "The LifeSmart cloud config entry to use."
+        },
+        "agt": {
+          "name": "Hub ID",
+          "description": "The 'agt' identifier of the target hub."
+        },
+        "act": {
+          "name": "Read-only query action",
+          "description": "One of the 9 allowlisted read-only hub configuration query actions."
+        },
+        "actargs": {
+          "name": "Query arguments",
+          "description": "Optional: queryNifCfg requires {\"ifn\": ...} (eth0/eth1/ppp0/wlan0/usbeth0/wwan0/usb0/ra0, optional verbose); queryExSvs accepts optional {\"verbose\": 0|1}; other read-only actions reject non-empty arguments."
         }
       }
     },
@@ -391,6 +451,10 @@
         "attr_names": {
           "name": "Attribute names",
           "description": "Attribute name or list of attribute names to query, for example PairCfg."
+        },
+        "attr_metas": {
+          "name": "Attribute metadata",
+          "description": "Optional value encoding metadata (mapping or JSON object string); values must be 'serialize' or 'base64'."
         }
       }
     },

@@ -175,15 +175,56 @@ class OptionalCapabilitiesMixin:
         me: str,
         cmd: str,
         cmdargs: Mapping[str, Any] | str | None = None,
-    ) -> int:
+        *,
+        need_detailed: bool | int | None = None,
+    ) -> int | Any:
         """向设备发送复合高级命令。(API: EpCmd)"""
-        return await self._async_ep_cmd(agt, me, cmd, cmdargs)
+        if need_detailed is None:
+            return await self._async_ep_cmd(agt, me, cmd, cmdargs)
+        return await self._async_ep_cmd(
+            agt, me, cmd, cmdargs, need_detailed=need_detailed
+        )
+
+    async def async_ep_set_var(
+        self,
+        agt: str,
+        me: str,
+        idx: int,
+        cmd: int,
+        cmddata: Sequence[int] | str,
+        *,
+        need_detailed: bool | int | None = None,
+    ) -> int | Any:
+        """向设备发送低级命令（如计量插座清零、485 透传）。(API: EpSetVar)"""
+        if need_detailed is None:
+            return await self._async_ep_set_var(agt, me, idx, cmd, cmddata)
+        return await self._async_ep_set_var(
+            agt, me, idx, cmd, cmddata, need_detailed=need_detailed
+        )
+
+    async def async_query_hub_config(
+        self,
+        agt: str,
+        act: str,
+        actargs: Mapping[str, Any] | str | None = None,
+    ) -> Any:
+        """只读查询智慧中心配置（白名单动作）。(API: EpConfigAgt)"""
+        return await self._async_query_hub_config(agt, act, actargs)
 
     async def async_get_device_attrs(
-        self, agt: str, me: str, attr_names: Sequence[str] | str
+        self,
+        agt: str,
+        me: str,
+        attr_names: Sequence[str] | str,
+        *,
+        attr_metas: Mapping[str, Any] | str | None = None,
     ) -> dict[str, Any]:
         """获取设备的扩展属性。(API: EpGetAttrs)"""
-        return await self._async_get_device_attrs(agt, me, attr_names)
+        if attr_metas is None:
+            return await self._async_get_device_attrs(agt, me, attr_names)
+        return await self._async_get_device_attrs(
+            agt, me, attr_names, attr_metas=attr_metas
+        )
 
     async def async_batch_set(
         self,
@@ -742,12 +783,41 @@ class OptionalCapabilitiesMixin:
         me: str,
         cmd: str,
         cmdargs: Mapping[str, Any] | str | None = None,
-    ) -> int:
+        *,
+        need_detailed: bool | int | None = None,
+    ) -> int | Any:
         """[可选能力] 发送设备高级命令。"""
         raise self._unsupported(ClientCapability.EP_CMD)
 
+    async def _async_ep_set_var(
+        self,
+        agt: str,
+        me: str,
+        idx: int,
+        cmd: int,
+        cmddata: Sequence[int] | str,
+        *,
+        need_detailed: bool | int | None = None,
+    ) -> int | Any:
+        """[可选能力] 发送设备低级命令。(API: EpSetVar)"""
+        raise self._unsupported(ClientCapability.EP_SET_VAR)
+
+    async def _async_query_hub_config(
+        self,
+        agt: str,
+        act: str,
+        actargs: Mapping[str, Any] | str | None = None,
+    ) -> Any:
+        """[可选能力] 只读查询智慧中心配置。(API: EpConfigAgt)"""
+        raise self._unsupported(ClientCapability.QUERY_HUB_CONFIG)
+
     async def _async_get_device_attrs(
-        self, agt: str, me: str, attr_names: Sequence[str] | str
+        self,
+        agt: str,
+        me: str,
+        attr_names: Sequence[str] | str,
+        *,
+        attr_metas: Mapping[str, Any] | str | None = None,
     ) -> dict[str, Any]:
         """[可选能力] 获取设备扩展属性。"""
         raise self._unsupported(ClientCapability.GET_DEVICE_ATTRS)

@@ -715,6 +715,37 @@ class TestLocalWebCoreAPIs:
             index=1,
         )
 
+    @pytest.mark.asyncio
+    async def test_ep_get_attrs_with_attr_metas(self, hass):
+        """EpGetAttrs（云平台 v1.40 p73-75）：本地 Web 支持可选 attrMetas。"""
+        client = _make_local_client(hass)
+        reply = {"P_XX": "decoded"}
+        session, patched = _patch_session(reply)
+
+        with patched:
+            result = await client.async_get_device_attrs(
+                PUBLIC_GATEWAY,
+                "2e97",
+                ["P_XX"],
+                attr_metas={"P_XX": "serialize", "P_YY": "base64"},
+            )
+
+        assert result == reply
+        _assert_local_request(
+            session,
+            method="EpGetAttrs",
+            params={
+                "me": "2e97",
+                "attrNames": '["P_XX"]',
+                "attrMetas": '{"P_XX":"serialize","P_YY":"base64"}',
+            },
+            index=0,
+        )
+        with pytest.raises(ValueError):
+            await client.async_get_device_attrs(
+                PUBLIC_GATEWAY, "2e97", ["P_XX"], attr_metas={"P_XX": "invalid"}
+            )
+
 
 class TestLocalWebAIAPIs:
     """《LifeSmart 智慧中心本地web服务接口 - AIAPI.pdf》p17-25 全部 6 个接口。"""
@@ -2061,34 +2092,67 @@ class TestLocalWebF2d1CapabilitiesAndGuards:
             "capability": ClientCapability.ADD_SMART.value
         }
 
-    def test_forbidden_section_7_2_local_apis_not_implemented(self):
-        """report.md §7.2 禁止的本地接口与未定义 AI 模板绝不出现；EpConfigAgt 仅限推送。"""
+    def test_forbidden_section_7_2_local_apis_not_implemented(self, hass):
+        """report.md §7.2 禁止的本地接口与未定义 AI 模板绝不出现；EpConfigAgt 本地仅限推送。"""
         local_web_path = PACKAGE_ROOT / "core" / "client" / "local_web_client.py"
+        local_web_files = sorted(
+            (PACKAGE_ROOT / "core" / "client").glob("local_web*.py")
+        )
+        assert local_web_path in local_web_files
+
+        # 本地 Web 必须保持不支持 EpSetVar 与只读 EpConfigAgt 云端能力
+        local_client = _make_local_client(hass)
+        assert not local_client.supports(ClientCapability.EP_SET_VAR)
+        assert not local_client.supports(ClientCapability.QUERY_HUB_CONFIG)
+
+        ep_config_allowed_files = {
+            local_web_path,
+            PACKAGE_ROOT / "core" / "client" / "openapi_devices.py",
+            PACKAGE_ROOT / "core" / "client_optional_capabilities.py",
+            PACKAGE_ROOT / "services" / "device.py",
+            PACKAGE_ROOT / "services.yaml",
+        }
+        forbidden_ep_config_write_acts = (
+            "setLocalPermission",
+            "setLocalPwd",
+            "setTimezone",
+            "setLoc",
+            "setExSv",
+            "operExSv",
+            "setNifCfg",
+            "setLsiWhitelist",
+            "setLsiPolicy",
+            "resetRfModule",
+        )
         checked_files = (
             *sorted((PACKAGE_ROOT / "core" / "client").rglob("*.py")),
             PACKAGE_ROOT / "core" / "client_base.py",
             PACKAGE_ROOT / "core" / "client_capabilities.py",
             PACKAGE_ROOT / "core" / "client_device_commands.py",
             PACKAGE_ROOT / "core" / "client_optional_capabilities.py",
+            PACKAGE_ROOT / "core" / "validation.py",
             *sorted((PACKAGE_ROOT / "services").rglob("*.py")),
             PACKAGE_ROOT / "services.yaml",
         )
         for path in checked_files:
             content = path.read_text(encoding="utf-8")
             for forbidden in FORBIDDEN_LOCAL_WEB_METHODS:
+                if forbidden == "EpSetVar" and path not in local_web_files:
+                    # PM 2026-12-30 显式豁免云端 EpSetVar；本地 Web 仍严禁实现
+                    continue
                 assert (
                     forbidden not in content
                 ), f"禁止接口 {forbidden} 不得出现在 {path.name}"
-            if path != local_web_path:
+            for forbidden_act in forbidden_ep_config_write_acts:
+                assert (
+                    forbidden_act not in content
+                ), f"禁止 EpConfigAgt 写动作 {forbidden_act} 不得出现在 {path.name}"
+            if path not in ep_config_allowed_files:
                 assert (
                     "EpConfigAgt" not in content
                 ), f"EpConfigAgt 不得出现在 {path.name}"
 
         # AST 核实所有 local_web*.py 里所有 EpConfigAgt 调用都严格限定于 notifyTcpCfg
-        local_web_files = sorted(
-            (PACKAGE_ROOT / "core" / "client").glob("local_web*.py")
-        )
-        assert local_web_path in local_web_files
         ep_config_calls = []
         for path in local_web_files:
             source = path.read_text(encoding="utf-8")
