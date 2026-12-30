@@ -5,8 +5,10 @@
 """
 
 import copy
+import logging
 from contextlib import ExitStack, asynccontextmanager
 from types import MappingProxyType, SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
@@ -19,6 +21,7 @@ from homeassistant.components.climate import (
     SERVICE_SET_FAN_MODE,
     SERVICE_SET_HVAC_MODE,
     SERVICE_SET_TEMPERATURE,
+    ClimateEntity,
     ClimateEntityFeature,
     HVACMode,
 )
@@ -35,6 +38,7 @@ from homeassistant.const import (
     SERVICE_TURN_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -44,9 +48,11 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 import custom_components.lifesmart.climate as climate_module
 from custom_components.lifesmart.climate import (
+    _HAS_NATIVE_CLIMATE_TEMP,
     LIFESMART_CP_AIR_HVAC_MODE_MAP as HA_CP_AIR_HVAC_MODE_MAP,
     LifeSmartClimate,
     LifeSmartClimateEntityDescription,
+    LifeSmartIRClimateEntity,
     build_climate_description,
 )
 from custom_components.lifesmart.core.config.device_specs import (
@@ -72,6 +78,7 @@ from custom_components.lifesmart.core.helpers import (
     push_signal,
     refresh_signal,
 )
+from custom_components.lifesmart.core.ir_remotes import parse_ir_ac_ability
 from custom_components.lifesmart.core.resolver import get_device_resolver
 from ..utils.helpers import (
     async_return_to_table,
@@ -88,6 +95,18 @@ from ..utils.typed_factories import (
 
 _ENTRY_ID = "climate_a36_entry"
 _ON = {"type": CMD_TYPE_ON, "val": 1}
+
+
+def _current_temp(entity: Any) -> float | None:
+    if hasattr(type(entity), "native_current_temperature"):
+        return entity.native_current_temperature
+    return entity.current_temperature
+
+
+def _target_temp(entity: Any) -> float | None:
+    if hasattr(type(entity), "native_target_temperature"):
+        return entity.native_target_temperature
+    return entity.target_temperature
 
 
 def test_climate_adapter_maps_pure_device_spec_hvac_strings_to_ha_modes():
@@ -812,16 +831,16 @@ class TestClimateStateDecoding:
 
         assert climate.hvac_mode == HVACMode.COOL
         assert climate.fan_mode == FAN_MEDIUM
-        assert climate.current_temperature == 22.5
-        assert climate.target_temperature == 24.0
+        assert _current_temp(climate) == 22.5
+        assert _target_temp(climate) == 24.0
         assert climate.hvac_modes[0] == HVACMode.OFF
         assert (climate.min_temp, climate.max_temp) == (5.0, 35.0)
 
     def test_cp_dn_state_reads_bit_31(self):
         climate, _ = _unit_climate(_factory("SL_CP_DN"))
         assert climate.hvac_mode == HVACMode.AUTO
-        assert climate.current_temperature == 21.5
-        assert climate.target_temperature == 23.0
+        assert _current_temp(climate) == 21.5
+        assert _target_temp(climate) == 23.0
 
         climate._update_from_push("P1", {"type": CMD_TYPE_ON, "val": 1})
         assert climate.hvac_mode == HVACMode.HEAT
@@ -830,8 +849,8 @@ class TestClimateStateDecoding:
         climate, _ = _unit_climate(_factory("SL_CP_AIR"))
         assert climate.hvac_mode == HVACMode.HEAT
         assert climate.fan_mode == FAN_LOW
-        assert climate.target_temperature == 25.0
-        assert climate.current_temperature == 23.5
+        assert _target_temp(climate) == 25.0
+        assert _current_temp(climate) == 23.5
 
         climate._update_from_push(
             "P1", {"type": CMD_TYPE_ON, "val": (3 << 15) | (2 << 13)}
@@ -847,8 +866,8 @@ class TestClimateStateDecoding:
 
         assert climate.hvac_mode == HVACMode.COOL
         assert climate.fan_mode == FAN_MEDIUM
-        assert climate.current_temperature == 20.5
-        assert climate.target_temperature == 23.5
+        assert _current_temp(climate) == 20.5
+        assert _target_temp(climate) == 23.5
 
     def test_acipm_state_is_fresh_air(self):
         climate, _ = _unit_climate(_acipm())
@@ -856,8 +875,8 @@ class TestClimateStateDecoding:
         assert climate.hvac_mode == HVACMode.FAN_ONLY
         assert climate.preset_mode == "manual"
         assert climate.fan_mode == FAN_MEDIUM
-        assert climate.current_temperature is None
-        assert climate.target_temperature is None
+        assert _current_temp(climate) is None
+        assert _target_temp(climate) is None
 
     def test_power_off_and_unknown_power(self):
         climate, _ = _unit_climate(_factory("SL_NATURE"))
@@ -871,8 +890,8 @@ class TestClimateStateDecoding:
         climate._update_from_device({DEVICE_DATA_KEY: {}})
         assert climate.hvac_mode is None
         assert climate.fan_mode is None
-        assert climate.current_temperature is None
-        assert climate.target_temperature is None
+        assert _current_temp(climate) is None
+        assert _target_temp(climate) is None
 
     def test_unmapped_or_missing_mode_is_unknown(self):
         climate, _ = _unit_climate(_factory("SL_NATURE"))
@@ -984,7 +1003,7 @@ class TestClimateCommands:
             _sent(device, "P9", CMD_TYPE_SET_CONFIG, 0),
             _sent(device, "P8", CMD_TYPE_SET_TEMP_DECIMAL, 220),
         ]
-        assert climate.target_temperature == 22.0
+        assert _target_temp(climate) == 22.0
 
     @pytest.mark.parametrize(
         ("requested", "sent"), [(99, 350), (1, 50), (22.55, 226)]
@@ -1236,7 +1255,7 @@ class TestClimateCommands:
 
         assert climate.hvac_mode == HVACMode.COOL
         assert climate.fan_mode == FAN_MEDIUM
-        assert climate.target_temperature == 24.0
+        assert _target_temp(climate) == 24.0
         climate.async_write_ha_state.assert_not_called()
 
 
@@ -1831,3 +1850,76 @@ class TestClimateIntegrationContracts:
             get_devices.return_value = [device]
             await _refresh(hass)
             assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+
+def test_native_temperature_api_matches_ha_climate_entity(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """温控实体须与当前 HA ClimateEntity 的温度属性版本匹配且无 2027.11 弃用日志。"""
+    assert _HAS_NATIVE_CLIMATE_TEMP == hasattr(ClimateEntity, "native_temperature_unit")
+
+    ability = parse_ir_ac_ability(
+        {
+            "code_mode": "full",
+            "ability": [
+                {
+                    "mode": 1,
+                    "temperature": "16,17,18,19,20,21,22,23,24,25,26,27,28,29,30",
+                    "wind": "0,1,2,3",
+                    "swing": "0,1",
+                }
+            ],
+        }
+    )
+    assert ability is not None
+    entry = SimpleNamespace(
+        entry_id="e1",
+        runtime_data=SimpleNamespace(
+            get_client=lambda: SimpleNamespace(),
+            gateway_device_id=lambda _agt: None,
+        ),
+    )
+    climate, _ = _unit_climate(_factory("SL_NATURE"))
+    ir_climate = LifeSmartIRClimateEntity(
+        entry,
+        {
+            "remote_id": "hub1_ai1",
+            "hub_id": "hub1",
+            "device_id": "0001",
+            "ai": "ai1",
+            "category": "ac",
+            "brand": "gree",
+            "_ability": ability,
+            "_ac_state": {"power": 1, "mode": 1, "temp": 24, "wind": 1, "swing": 0},
+        },
+    )
+
+    with caplog.at_level(logging.WARNING):
+        climate._recompute_state()
+        if _HAS_NATIVE_CLIMATE_TEMP:
+            assert "_attr_native_temperature_unit" in vars(LifeSmartClimate)
+            assert "_attr_temperature_unit" not in vars(LifeSmartClimate)
+            assert "_attr_native_temperature_unit" in vars(LifeSmartIRClimateEntity)
+            assert "_attr_temperature_unit" not in vars(LifeSmartIRClimateEntity)
+            assert "native_target_temperature" in vars(LifeSmartIRClimateEntity)
+            assert "target_temperature" not in vars(LifeSmartIRClimateEntity)
+            assert climate.native_temperature_unit == UnitOfTemperature.CELSIUS
+            assert climate.native_current_temperature == 22.5
+            assert climate.native_target_temperature == 24.0
+            assert ir_climate.native_temperature_unit == UnitOfTemperature.CELSIUS
+            assert ir_climate.native_target_temperature == 24.0
+        else:
+            assert "_attr_temperature_unit" in vars(LifeSmartClimate)
+            assert "_attr_temperature_unit" in vars(LifeSmartIRClimateEntity)
+            assert "target_temperature" in vars(LifeSmartIRClimateEntity)
+            assert climate.temperature_unit == UnitOfTemperature.CELSIUS
+            assert climate.current_temperature == 22.5
+            assert climate.target_temperature == 24.0
+            assert ir_climate.temperature_unit == UnitOfTemperature.CELSIUS
+            assert ir_climate.target_temperature == 24.0
+
+    for record in caplog.records:
+        if record.name.startswith("custom_components.lifesmart"):
+            message = record.getMessage()
+            assert "2027.11" not in message
+            assert "deprecated" not in message.lower()
