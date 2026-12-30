@@ -2017,11 +2017,11 @@ delete_security_sub_area:
 
 set_device_attrs:
   name: "设置设备 P 扩展属性"
-  description: "通过本地 Web EpSetAttrs 设置或删除（值填 \"NULL\"）设备的 P 扩展属性。"
+  description: "通过云端 OpenAPI 或本地 Web EpSetAttrs 设置或删除（值填 \"NULL\"）设备的 P 扩展属性。"
   fields:
     config_entry_id:
       name: "配置项"
-      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      description: "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
       required: true
       selector:
         config_entry:
@@ -2045,6 +2045,13 @@ set_device_attrs:
       description: "待设置的 P 属性非空对象（dict 或 JSON 对象字符串）；删除属性请将值设为 \"NULL\"。"
       example: '{"P_tHT": 240, "P_tHC": 31}'
       required: true
+      selector:
+        object:
+    attr_metas:
+      name: "属性转义元信息"
+      description: "可选的值内容转义说明（dict 或 JSON 对象字符串）；每个属性值仅允许 \"serialize\" 或 \"base64\"。"
+      example: '{"P_XX": "serialize", "P_YY": "base64"}'
+      required: false
       selector:
         object:
 

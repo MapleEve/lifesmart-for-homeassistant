@@ -17,7 +17,7 @@ from .specs.command_types import (
 )
 
 # 总设备数量
-TOTAL_DEVICES = 127
+TOTAL_DEVICES = 128
 
 # 余量按规格章节顺序排列，各章节批迁出到 specs/。
 _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {

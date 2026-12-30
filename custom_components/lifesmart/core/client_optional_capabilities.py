@@ -505,10 +505,17 @@ class OptionalCapabilitiesMixin:
         return await self._async_delete_security_sub_area(agt, area_id)
 
     async def async_set_device_attrs(
-        self, agt: str, me: str, attrs: Mapping[str, Any] | str
+        self,
+        agt: str,
+        me: str,
+        attrs: Mapping[str, Any] | str,
+        *,
+        attr_metas: Mapping[str, Any] | str | None = None,
     ) -> int:
         """设置或删除设备的 P 扩展属性。(API: EpSetAttrs)"""
-        return await self._async_set_device_attrs(agt, me, attrs)
+        return await self._async_set_device_attrs(
+            agt, me, attrs, attr_metas=attr_metas
+        )
 
     async def async_query_keypad_users(
         self,
@@ -1055,7 +1062,12 @@ class OptionalCapabilitiesMixin:
         raise self._unsupported(ClientCapability.DELETE_SECURITY_SUB_AREA)
 
     async def _async_set_device_attrs(
-        self, agt: str, me: str, attrs: Mapping[str, Any] | str
+        self,
+        agt: str,
+        me: str,
+        attrs: Mapping[str, Any] | str,
+        *,
+        attr_metas: Mapping[str, Any] | str | None = None,
     ) -> int:
         """[可选能力] 设置设备 P 属性。"""
         raise self._unsupported(ClientCapability.SET_DEVICE_ATTRS)

@@ -1378,11 +1378,11 @@
     },
     "set_device_attrs": {
       "name": "Set device P attributes",
-      "description": "Set or delete (using 'NULL') device P extended attributes via local Web EpSetAttrs.",
+      "description": "Set or delete (using 'NULL') device P extended attributes via cloud OpenAPI or local Web EpSetAttrs.",
       "fields": {
         "config_entry_id": {
           "name": "Config entry",
-          "description": "The LifeSmart local Web config entry to use."
+          "description": "The LifeSmart cloud or local Web config entry to use."
         },
         "agt": {
           "name": "Hub ID",
@@ -1395,6 +1395,10 @@
         "attrs": {
           "name": "P attributes",
           "description": "Non-empty mapping (or JSON object string) of P attributes to set, or 'NULL' to delete an attribute."
+        },
+        "attr_metas": {
+          "name": "Attribute metadata",
+          "description": "Optional value encoding metadata (mapping or JSON object string); values must be 'serialize' or 'base64'."
         }
       }
     },
@@ -1632,6 +1636,7 @@
         "eur": "Europe (EUROPE)",
         "jp": "Japan (JAPAN)",
         "apz": "Asia Pacific (APAC)",
+        "mideast": "Middle East (MIDEAST)",
         "auto": "Global Auto"
       }
     },

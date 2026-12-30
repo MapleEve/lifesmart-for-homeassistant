@@ -784,3 +784,75 @@ class TestF2bCloudServices:
         io_items = json.loads(batch_params["ioItems"])
         assert io_items == [{"me": "2f14", "idx": "L1", "type": 129, "val": 1}]
         assert type(io_items[0]["type"]) is int
+
+    async def test_set_device_attrs_cloud_with_and_without_attr_metas(
+        self, hass: HomeAssistant, setup_services
+    ):
+        """云端 set_device_attrs 支持可选 attr_metas，空白省略且拒绝非法模式。"""
+        client = LifeSmartOpenAPIClient(hass, "cn2", "app", "apptok", "usertok", "uid")
+        client._post_and_parse = AsyncMock(return_value={"code": 0, "message": "success"})
+        cloud_entry = _attach_entry(hass, "cloud_set_attrs", client)
+
+        await hass.services.async_call(
+            DOMAIN,
+            "set_device_attrs",
+            {
+                ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                HUB_ID_KEY: "AGT1",
+                DEVICE_ID_KEY: "2711",
+                "attrs": {"P_tHT": 240},
+            },
+            blocking=True,
+        )
+        assert client._post_and_parse.await_args.args[1]["params"] == {
+            "agt": "AGT1",
+            "me": "2711",
+            "attrs": '{"P_tHT":240}',
+        }
+
+        await hass.services.async_call(
+            DOMAIN,
+            "set_device_attrs",
+            {
+                ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                HUB_ID_KEY: "AGT1",
+                DEVICE_ID_KEY: "2711",
+                "attrs": {"P_XX": "encoded"},
+                "attr_metas": "   ",
+            },
+            blocking=True,
+        )
+        assert "attrMetas" not in client._post_and_parse.await_args.args[1]["params"]
+
+        await hass.services.async_call(
+            DOMAIN,
+            "set_device_attrs",
+            {
+                ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                HUB_ID_KEY: "AGT1",
+                DEVICE_ID_KEY: "2711",
+                "attrs": {"P_XX": "encoded", "P_YY": "blob"},
+                "attr_metas": {"P_XX": "serialize", "P_YY": "base64"},
+            },
+            blocking=True,
+        )
+        assert client._post_and_parse.await_args.args[1]["params"] == {
+            "agt": "AGT1",
+            "me": "2711",
+            "attrs": '{"P_XX":"encoded","P_YY":"blob"}',
+            "attrMetas": '{"P_XX":"serialize","P_YY":"base64"}',
+        }
+
+        with pytest.raises(vol.Invalid):
+            await hass.services.async_call(
+                DOMAIN,
+                "set_device_attrs",
+                {
+                    ATTR_CONFIG_ENTRY_ID: cloud_entry.entry_id,
+                    HUB_ID_KEY: "AGT1",
+                    DEVICE_ID_KEY: "2711",
+                    "attrs": {"P_XX": "encoded"},
+                    "attr_metas": {"P_XX": "invalid"},
+                },
+                blocking=True,
+            )

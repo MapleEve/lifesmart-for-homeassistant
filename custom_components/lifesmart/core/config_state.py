@@ -44,6 +44,7 @@ def region_from_legacy_url(url: Any) -> str | None:
 
     支持：
     - 已知区域子域 api.<rgn>.ilifesmart.com（cn0/cn1/cn2/us/eur/jp/apz）
+    - 中东区域地址 mideast.api.ilifesmart.com -> "mideast"
     - 默认无子域地址 api.ilifesmart.com -> "auto"
     可带协议（https/http/wss）、端口、路径与首尾空白，大小写不敏感；
     无法识别或格式非法时返回 None，不抛异常。
@@ -63,6 +64,8 @@ def region_from_legacy_url(url: Any) -> str | None:
     host = host.rstrip(".")
     if host == "api.ilifesmart.com":
         return "auto"
+    if host == "mideast.api.ilifesmart.com":
+        return "mideast"
     if host.startswith("api.") and host.endswith(".ilifesmart.com"):
         region = host.removeprefix("api.").removesuffix(".ilifesmart.com")
         if region in _LEGACY_URL_REGIONS:

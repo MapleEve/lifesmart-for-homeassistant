@@ -1006,7 +1006,7 @@ def test_categories_are_disjoint() -> None:
         device_specs._UNSPLIT_DEVICES,
         specs.CATEGORY_DEVICES,
     )
-    assert len(specs.CATEGORY_DEVICES) == 118
+    assert len(specs.CATEGORY_DEVICES) == 119
 
 
 @pytest.mark.parametrize(

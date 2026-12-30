@@ -15,6 +15,7 @@ from enum import Enum
 
 from ..device_identity import identify_spec_model
 from ..log_redaction import get_logger
+from .cotp_resolver import build_cotp_device_spec, is_cotp_devtype
 from .zigbee_resolver import build_zigbee_device_spec, is_zigbee_devtype
 
 _LOGGER = get_logger(__name__)
@@ -134,6 +135,8 @@ class StaticDeviceResolver:
         if identified is None:
             if is_zigbee_devtype(device_type):
                 return self._resolve_zigbee_device(device, device_type)
+            if is_cotp_devtype(device_type):
+                return self._resolve_cotp_device(device)
             return ResolutionResult.error_result(f"Unknown device type: {device_type}")
         device_type, version = identified
         config = self.configs[device_type]
@@ -165,6 +168,25 @@ class StaticDeviceResolver:
         if spec is None:
             return ResolutionResult.error_result(
                 f"No supported ZigBee IOs found for device {device_type}"
+            )
+        return ResolutionResult.success_result(
+            DeviceConfig(
+                device_type=spec["device_type"],
+                name=spec["name"],
+                platforms=spec["platforms"],
+                features=spec["features"],
+                source_mapping=spec["source_mapping"],
+                category=spec["category"],
+                model=spec["model"],
+            )
+        )
+
+    def _resolve_cotp_device(self, device: Dict[str, Any]) -> ResolutionResult:
+        """动态解析官方 CoTP 组件设备 ``V_COTP``（PDF v2.33 §2.15）。"""
+        spec = build_cotp_device_spec(device)
+        if spec is None:
+            return ResolutionResult.error_result(
+                f"Invalid CoTP device payload for {device.get('devtype')}"
             )
         return ResolutionResult.success_result(
             DeviceConfig(

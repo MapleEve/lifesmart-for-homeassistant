@@ -100,6 +100,27 @@ def normalize_optional_json_object(
     return normalized if isinstance(normalized, dict) else parsed
 
 
+_VALID_ATTR_META_MODES = frozenset({"serialize", "base64"})
+
+
+def normalize_attr_metas(value: Any) -> dict[str, str] | None:
+    """归一化 EpSetAttrs 的可选 attrMetas；None/空白归为 None。"""
+    normalized = blank_str_to_none(value)
+    if normalized is None:
+        return None
+    parsed = parse_json_object(normalized, allow_empty=False)
+    result: dict[str, str] = {}
+    for key, mode in parsed.items():
+        if not is_non_empty_str(key):
+            raise ValueError("attr_metas keys must be non-empty strings")
+        if not isinstance(mode, str) or mode not in _VALID_ATTR_META_MODES:
+            raise ValueError(
+                f"invalid attr_metas mode for {key!r}: expected 'serialize' or 'base64'"
+            )
+        result[key] = mode
+    return result
+
+
 def parse_api_code(code: Any) -> int | None:
     """将服务端错误码规整为整数：严格拒 bool，数字串转 int，其余返回 None。"""
     if is_strict_int(code):

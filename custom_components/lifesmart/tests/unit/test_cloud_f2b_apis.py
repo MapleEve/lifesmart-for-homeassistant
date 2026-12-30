@@ -63,6 +63,7 @@ F2B_CAPABILITIES = (
     ClientCapability.ADD_IDEV,
     ClientCapability.EP_CMD,
     ClientCapability.GET_DEVICE_ATTRS,
+    ClientCapability.SET_DEVICE_ATTRS,
     ClientCapability.BATCH_SET,
     ClientCapability.NATURE_CTL,
     ClientCapability.ADD_IR_REMOTE,
@@ -664,6 +665,83 @@ class TestCloudPlatformF2bAPIs:
             },
             expected_sdata=expected_sdata,
         )
+
+    @pytest.mark.asyncio
+    async def test_ep_set_attrs_with_attr_metas_and_validation(self, hass):
+        """EpSetAttrs（云平台 PDF v1.40 p76-79）：attrs、NULL 删除、attrMetas 与校验。"""
+        client = _make_cloud_client(hass)
+
+        requests1, p_post1, p_time1 = _patch_wire(client, "success")
+        with p_post1, p_time1:
+            assert (
+                await client.async_set_device_attrs(
+                    "AGT_XXXXXXXX", "ME_XXXXXXXX", {"P_tHT": 240, "P_tHC": 31}
+                )
+                == 0
+            )
+        _assert_wire_request(
+            requests1,
+            url="https://api.ilifesmart.com/app/api.EpSetAttrs",
+            method="EpSetAttrs",
+            params={
+                "agt": "AGT_XXXXXXXX",
+                "me": "ME_XXXXXXXX",
+                "attrs": '{"P_tHT":240,"P_tHC":31}',
+            },
+            expected_sdata=(
+                "method:EpSetAttrs,agt:AGT_XXXXXXXX,"
+                'attrs:{"P_tHT":240,"P_tHC":31},me:ME_XXXXXXXX' + _USER_SUFFIX
+            ),
+        )
+
+        requests2, p_post2, p_time2 = _patch_wire(client, "success")
+        with p_post2, p_time2:
+            assert (
+                await client.async_set_device_attrs(
+                    "AGT_XXXXXXXX",
+                    "ME_XXXXXXXX",
+                    '{"P_tHT":"NULL"}',
+                    attr_metas={"P_XX": "serialize", "P_YY": "base64"},
+                )
+                == 0
+            )
+        _assert_wire_request(
+            requests2,
+            url="https://api.ilifesmart.com/app/api.EpSetAttrs",
+            method="EpSetAttrs",
+            params={
+                "agt": "AGT_XXXXXXXX",
+                "me": "ME_XXXXXXXX",
+                "attrs": '{"P_tHT":"NULL"}',
+                "attrMetas": '{"P_XX":"serialize","P_YY":"base64"}',
+            },
+            expected_sdata=(
+                "method:EpSetAttrs,agt:AGT_XXXXXXXX,"
+                'attrMetas:{"P_XX":"serialize","P_YY":"base64"},'
+                'attrs:{"P_tHT":"NULL"},me:ME_XXXXXXXX' + _USER_SUFFIX
+            ),
+        )
+
+        for bad_agt in ("", "   "):
+            with pytest.raises(ValueError, match="agt"):
+                await client.async_set_device_attrs(bad_agt, "ME_1", {"P_tHT": 1})
+        for bad_me in ("", "   "):
+            with pytest.raises(ValueError, match="me"):
+                await client.async_set_device_attrs("AGT_1", bad_me, {"P_tHT": 1})
+        for bad_attrs in ({}, "{}", "[]"):
+            with pytest.raises(ValueError):
+                await client.async_set_device_attrs("AGT_1", "ME_1", bad_attrs)
+        for bad_metas in (
+            {},
+            "{}",
+            {"": "serialize"},
+            {"P_XX": "hex"},
+            {"P_XX": 123},
+        ):
+            with pytest.raises(ValueError):
+                await client.async_set_device_attrs(
+                    "AGT_1", "ME_1", {"P_XX": "v"}, attr_metas=bad_metas
+                )
 
     @pytest.mark.asyncio
     async def test_ep_batch_set(self, hass):
@@ -1279,7 +1357,7 @@ class TestCloudSuperBowlF2bAPIs:
         )
 
 
-# F2b 与本地 Web 跨通道共享的 12 项能力（F2d-1 起由云端与本地 Web 共同实现）
+# F2b 与本地 Web 跨通道共享的 13 项能力（含云平台 v1.40 EpSetAttrs）
 F2B_CLOUD_AND_LOCAL_WEB_CAPABILITIES = (
     ClientCapability.GET_AGT_STATE,
     ClientCapability.ADD_DEVICE,
@@ -1287,6 +1365,7 @@ F2B_CLOUD_AND_LOCAL_WEB_CAPABILITIES = (
     ClientCapability.SEARCH_SMART,
     ClientCapability.ADD_SMART,
     ClientCapability.GET_DEVICE_ATTRS,
+    ClientCapability.SET_DEVICE_ATTRS,
     ClientCapability.BATCH_SET,
     ClientCapability.DEL_IR_REMOTE,
     ClientCapability.SET_IR_REMOTE_NAME,
@@ -1312,7 +1391,7 @@ class TestF2bCapabilitiesAndGuards:
     """能力声明隔离与 §7.2 禁用接口守卫。"""
 
     def test_f2b_capabilities_split_between_cloud_local_web_and_tcp(self, hass):
-        """云端支持全部 20 项，本地 Web 支持 12 项共享能力，8888 全部不支持。"""
+        """云端支持全部 21 项，本地 Web 支持 13 项共享能力，8888 全部不支持。"""
         assert set(F2B_CLOUD_AND_LOCAL_WEB_CAPABILITIES).isdisjoint(
             F2B_CLOUD_ONLY_CAPABILITIES
         )
@@ -1376,6 +1455,10 @@ class TestF2bCapabilitiesAndGuards:
             (
                 ClientCapability.GET_DEVICE_ATTRS,
                 lambda: client.async_get_device_attrs("agt", "me", ["PairCfg"]),
+            ),
+            (
+                ClientCapability.SET_DEVICE_ATTRS,
+                lambda: client.async_set_device_attrs("agt", "me", {"P_tHT": 240}),
             ),
             (
                 ClientCapability.BATCH_SET,

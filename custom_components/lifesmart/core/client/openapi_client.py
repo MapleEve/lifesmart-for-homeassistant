@@ -55,8 +55,8 @@ _IR_CATALOG_METHODS = {
     "GetACCodes",
 }
 
-# 服务代号对应的主机（云平台服务接口 PDF p117、p141）；欧洲区在这两页写作 EUROPE，
-# 在附录 1（p137-140）写作 EUR。
+# 服务代号对应的主机（云平台服务接口 PDF v1.40 p126、p150）；欧洲区在这两页写作
+# EUROPE，在附录 1（p146-149）写作 EUR。
 _SERVER_HOSTS = {
     "GS": "api.ilifesmart.com",
     "CN0": "api.cn0.ilifesmart.com",
@@ -67,6 +67,7 @@ _SERVER_HOSTS = {
     "EUR": "api.eur.ilifesmart.com",
     "JAP": "api.jp.ilifesmart.com",
     "APZ": "api.apz.ilifesmart.com",
+    "MIDEAST": "mideast.api.ilifesmart.com",
 }
 # 推送地址不带 8443 端口的主机（同上 p117，只有欧洲区）
 _WSS_DEFAULT_PORT_HOSTS = {"api.eur.ilifesmart.com"}
@@ -697,6 +698,8 @@ class LifeSmartOpenAPIClient(
             return self._svrurl.rstrip("/")
         if not self._region or self._region.upper() == "AUTO":
             return "https://api.ilifesmart.com/app"
+        if self._region.lower() == "mideast":
+            return "https://mideast.api.ilifesmart.com/app"
         return f"https://api.{self._region.lower()}.ilifesmart.com/app"
 
     def _mask_identity(self, message: str) -> str:

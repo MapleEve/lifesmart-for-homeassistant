@@ -1,7 +1,7 @@
-"""按设备品类组织的规格数据（PDF v2.32）。
+"""按设备品类组织的规格数据（PDF v2.33）。
 
 ``CATEGORIES`` 列出全部 10 个设备品类模块，每个模块导出 ``DEVICES``；
-``CATEGORY_DEVICES`` 合并全部品类的 ``DEVICES``（共 118 个型号），由
+``CATEGORY_DEVICES`` 合并全部品类的 ``DEVICES``（共 119 个型号），由
 ``device_specs`` 汇总入口使用。
 """
 

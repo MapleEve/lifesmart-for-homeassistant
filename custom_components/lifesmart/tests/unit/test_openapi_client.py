@@ -1988,6 +1988,7 @@ class TestAuthorizedServer:
             ("EUR", "api.eur", "wss://api.eur.ilifesmart.com/wsapp/"),
             ("JAP", "api.jp", "wss://api.jp.ilifesmart.com:8443/wsapp/"),
             ("APZ", "api.apz", "wss://api.apz.ilifesmart.com:8443/wsapp/"),
+            ("MIDEAST", "mideast.api", "wss://mideast.api.ilifesmart.com:8443/wsapp/"),
         ],
     )
     def test_urls_follow_authorized_server(self, hass, svrrgnid, host, wss_url):
@@ -2003,6 +2004,13 @@ class TestAuthorizedServer:
         for unknown in (None, "NEW"):
             client._svrrgnid = unknown
             assert client.get_wss_url() == wss_url
+
+    def test_mideast_region_urls_without_svrurl(self, hass):
+        """未返回 svrurl 时，mideast 地区直接拼出 mideast.api.ilifesmart.com 地址。"""
+        for region in ("mideast", "MIDEAST"):
+            client = LifeSmartOpenAPIClient(hass, region, "k", "t", "ut", "uid")
+            assert client._get_api_url() == "https://mideast.api.ilifesmart.com/app"
+            assert client.get_wss_url() == "wss://mideast.api.ilifesmart.com:8443/wsapp/"
 
     def test_non_https_address_is_ignored(self, hass):
         """PDF p13 规定 HTTPS；其他协议的地址不使用。"""

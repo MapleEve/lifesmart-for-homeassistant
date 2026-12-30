@@ -17,6 +17,7 @@ from ..core.validation import (
     coerce_int_or_hex,
     is_non_empty,
     is_non_empty_str,
+    normalize_attr_metas,
     normalize_optional_json_object,
     parse_json_object,
     validate_non_negative_number,
@@ -134,6 +135,14 @@ def _validate_optional_non_empty_json_object(
     """可选 JSON 对象：None、空白、空字典 {} 与空对象串 '{}' 归一化为 None。"""
     try:
         return normalize_optional_json_object(value, allow_empty=False)
+    except ValueError as err:
+        raise vol.Invalid(str(err)) from err
+
+
+def _validate_optional_attr_metas(value: Any) -> dict[str, str] | None:
+    """接受 EpSetAttrs 可选 attrMetas 映射或 JSON 对象字符串；None/空白归为 None。"""
+    try:
+        return normalize_attr_metas(value)
     except ValueError as err:
         raise vol.Invalid(str(err)) from err
 

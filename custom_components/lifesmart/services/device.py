@@ -22,6 +22,7 @@ from .validators import (
     _validate_dd_idx,
     _validate_json_object,
     _validate_non_empty_json_object,
+    _validate_optional_attr_metas,
     _validate_optional_json_object,
 )
 
@@ -87,6 +88,7 @@ SET_DEVICE_ATTRS_SCHEMA = vol.Schema(
     {
         **_STRICT_DEVICE_FIELDS,
         vol.Required("attrs"): _validate_non_empty_json_object,
+        vol.Optional("attr_metas"): _validate_optional_attr_metas,
     }
 )
 
@@ -266,13 +268,21 @@ async def _async_set_device_attrs(call: ServiceCall) -> None:
     entry = service.async_get_config_entry(
         call.hass, DOMAIN, data[ATTR_CONFIG_ENTRY_ID]
     )
-    await async_run_command(
-        call.hass,
-        entry,
-        entry.runtime_data.get_client().async_set_device_attrs(
+    client = entry.runtime_data.get_client()
+    attr_metas = data.get("attr_metas")
+    coro = (
+        client.async_set_device_attrs(
             data[HUB_ID_KEY], data[DEVICE_ID_KEY], data["attrs"]
-        ),
+        )
+        if attr_metas is None
+        else client.async_set_device_attrs(
+            data[HUB_ID_KEY],
+            data[DEVICE_ID_KEY],
+            data["attrs"],
+            attr_metas=attr_metas,
+        )
     )
+    await async_run_command(call.hass, entry, coro)
 
 
 async def _async_nature_control(call: ServiceCall) -> ServiceResponse:

@@ -1634,6 +1634,7 @@ class TestBuildLightDescription:
             "dynamic_effect",
         }
         dynamic_zigbee_light_data_types = {
+            "cotp_dimmer_light",
             "zigbee_color_temp_light",
             "zigbee_rgb_ww_light",
         }

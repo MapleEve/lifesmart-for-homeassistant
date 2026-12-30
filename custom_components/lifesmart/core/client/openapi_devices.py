@@ -3,8 +3,8 @@
 本模块承接 ``LifeSmartOpenAPIClient`` 的扩展管理接口：
 - 网关/子设备/智慧设备/IDev 管理（EpGetAllAgts / EpGetAgtState / EpAddAgt /
   EpAdd / EpRemove / EpSearchSmart / EpAddSmart / EpSearchIDev / EpAddIDev）；
-- 设备扩展命令/属性/批量设置/Nature 面板（EpCmd / EpGetAttrs / EpBatchSet /
-  NatureCtl / EpSetIcon / EpSetEeprom / EpAddTimer）；
+- 设备扩展命令/属性/批量设置/Nature 面板（EpCmd / EpGetAttrs / EpSetAttrs /
+  EpBatchSet / NatureCtl / EpSetIcon / EpSetEeprom / EpAddTimer）；
 - ZigBeeCtl 白名单动作（ExecuteDoorLockCommand / SetCommand / CancelCommand /
   RefreshNodeInfo）。
 """
@@ -15,6 +15,7 @@ import math
 from typing import Any
 
 from ..const import DEVICE_ID_KEY, HTTP_TIMEOUT, HUB_ID_KEY
+from ..validation import is_non_empty_str, normalize_attr_metas, parse_json_object
 
 # ZigBeeCtl 云端允许的用户态动作白名单（云端 ZigBeeAPI PDF v2.4 p11-26、p42-50）；
 # 显式白名单隔离 report.md §7.2 运维/诊断/危险指令，不提供任意 act 透传。
@@ -238,6 +239,31 @@ class OpenAPIDevicesMixin:
         response = await self._async_call_api("EpGetAttrs", params, api_path="/api")
         message = response.get("message")
         return message if isinstance(message, dict) else {}
+
+    async def _async_set_device_attrs(
+        self,
+        agt: str,
+        me: str,
+        attrs: Mapping[str, Any] | str,
+        *,
+        attr_metas: Mapping[str, Any] | str | None = None,
+    ) -> int:
+        """[云端实现] 设置或删除设备 P 扩展属性。(API: EpSetAttrs，PDF v1.40 p76-79)"""
+        if not is_non_empty_str(agt):
+            raise ValueError("agt must be a non-empty string")
+        if not is_non_empty_str(me):
+            raise ValueError("me must be a non-empty string")
+        parsed_attrs = parse_json_object(attrs, allow_empty=False)
+        params: dict[str, Any] = {
+            HUB_ID_KEY: agt,
+            DEVICE_ID_KEY: me,
+            "attrs": self._dump_json_param(parsed_attrs),
+        }
+        normalized_metas = normalize_attr_metas(attr_metas)
+        if normalized_metas is not None:
+            params["attrMetas"] = self._dump_json_param(normalized_metas)
+        response = await self._async_call_api("EpSetAttrs", params, api_path="/api")
+        return self._get_code_from_response(response, "EpSetAttrs")
 
     async def _async_batch_set(
         self,
