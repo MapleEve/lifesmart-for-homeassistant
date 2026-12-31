@@ -79,16 +79,16 @@ LifeSmart for Home Assistant 把 LifeSmart 中枢及其设备接入 Home Assista
 
 ## 安装方法
 
-<img src="./assets/zh-CN/installation.gif" alt="通过 HACS 安装" width="100%" />
+<img src="./assets/zh-CN/installation.gif" alt="通过市场（HACS）安装" width="100%" />
 
-### 通过 HACS 安装
+### 通过市场（HACS）安装
 
-1. 在 Home Assistant 中打开 **HACS**，搜索「LifeSmart」并进入仓库页面。
-2. 点击**下载**（Download）安装 `v2027.01.2`。
+1. 在 Home Assistant `2026.11+` 中打开**设置 → 市场**（`2026.8–2026.10` 打开 **HACS**），搜索 **LifeSmart IoT** 并进入仓库页面。
+2. 点击**安装**（HACS 中为**下载**）安装 `v2027.01.2`。
 3. 重启 Home Assistant。
-4. 进入**设置 → 设备与服务 → 添加集成**，搜索「LifeSmart」。
+4. 进入**设置 → 设备与服务 → 添加集成**，搜索 **LifeSmart IoT**。
 
-[![通过 HACS 添加](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
+[![通过市场打开](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
 [![添加集成](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart_iot)
 
 ### 从 `lifesmart`（`v2027.01.1` 及更早版本）迁移

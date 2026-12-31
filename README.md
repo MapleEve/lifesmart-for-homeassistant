@@ -79,16 +79,16 @@ For details, see [CHANGELOG.md](./CHANGELOG.md).
 
 ## Installation
 
-<img src="./docs/assets/en/installation.gif" alt="Installation via HACS" width="100%" />
+<img src="./docs/assets/en/installation.gif" alt="Installation via Marketplace (HACS)" width="100%" />
 
-### Install via HACS
+### Install via Marketplace (HACS)
 
-1. Open **HACS** in Home Assistant, search for "LifeSmart" and open the repository.
-2. Click **Download** to install `v2027.01.2`.
+1. Open **Settings → Marketplace** in Home Assistant `2026.11+` (or open **HACS** on Home Assistant `2026.8–2026.10`), search for **LifeSmart IoT**, and open the repository.
+2. Click **Install** (or **Download** in HACS) to install `v2027.01.2`.
 3. Restart Home Assistant.
-4. Go to **Settings → Devices & services → Add integration** and search for "LifeSmart".
+4. Go to **Settings → Devices & services → Add integration** and search for **LifeSmart IoT**.
 
-[![Add via HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
+[![Open in Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
 [![Add Integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart_iot)
 
 ### Migrating from `lifesmart` (`v2027.01.1` and earlier)

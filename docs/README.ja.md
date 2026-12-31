@@ -82,16 +82,16 @@ LifeSmart for Home Assistant は、LifeSmart のハブとそのデバイスを H
 
 ## インストール
 
-<img src="./assets/ja/installation.gif" alt="HACSからのインストール" width="100%" />
+<img src="./assets/ja/installation.gif" alt="Marketplace（HACS）からのインストール" width="100%" />
 
-### HACS からのインストール
+### Marketplace（HACS）からのインストール
 
-1. Home Assistant で **HACS** を開き、「LifeSmart」を検索してリポジトリを開きます。
-2. **ダウンロード**（Download）をクリックします。
+1. Home Assistant `2026.11+` では**設定 → マーケットプレイス**（Marketplace）（`2026.8–2026.10` では **HACS**）を開き、**LifeSmart IoT** を検索してリポジトリを開きます。
+2. **インストール**（HACS では**ダウンロード**）をクリックし、`v2027.01.2` を導入します。
 3. Home Assistant を再起動します。
-4. **設定 → デバイスとサービス → 統合を追加**（Add integration）で「LifeSmart」を検索します。
+4. **設定 → デバイスとサービス → 統合を追加**（Add integration）で **LifeSmart IoT** を検索します。
 
-[![HACSで追加](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
+[![Marketplaceで開く](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
 [![インテグレーションを追加](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart_iot)
 
 ### `lifesmart`（`v2027.01.1` 以前）からの移行

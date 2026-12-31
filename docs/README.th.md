@@ -81,16 +81,16 @@ LifeSmart for Home Assistant ช่วยเชื่อมต่อฮับแ
 
 ## การติดตั้ง
 
-<img src="./assets/th/installation.gif" alt="การติดตั้งผ่าน HACS" width="100%" />
+<img src="./assets/th/installation.gif" alt="การติดตั้งผ่าน Marketplace (HACS)" width="100%" />
 
-### ติดตั้งผ่าน HACS
+### ติดตั้งผ่าน Marketplace (HACS)
 
-1. เปิด **HACS** ใน Home Assistant ค้นหา "LifeSmart" แล้วเปิดหน้ารีโพสิทอรี
-2. คลิก **Download** เพื่อติดตั้งเวอร์ชันล่าสุด (`v2027.01.2`)
+1. เปิด **Settings → Marketplace** ใน Home Assistant `2026.11+` (หรือเปิด **HACS** บน `2026.8–2026.10`) ค้นหา **LifeSmart IoT** แล้วเปิดหน้ารีโพสิทอรี
+2. คลิก **Install** (หรือ **Download** ใน HACS) เพื่อติดตั้ง `v2027.01.2`
 3. รีสตาร์ท Home Assistant
-4. ไปที่ **Settings → Devices & services → Add integration** แล้วค้นหา "LifeSmart"
+4. ไปที่ **Settings → Devices & services → Add integration** แล้วค้นหา **LifeSmart IoT**
 
-[![เพิ่มผ่าน HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
+[![เปิดใน Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
 [![เพิ่มอินทิเกรชัน](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart_iot)
 
 ### การย้ายจาก `lifesmart` (`v2027.01.1` และก่อนหน้า)
@@ -227,6 +227,8 @@ data:
 |----------------|--------|------------|
 | **2026.8.0** (ขั้นต่ำ) | 3.14 | ✅ `14,731 passed / 0 failed` |
 | **2026.10.4** (ล่าสุดขณะทดสอบ) | 3.14 | ✅ `14,731 passed / 0 failed` |
+
+ตรวจสอบแล้วบน CI ของ `v2027.01.2` ทั้งสองสายเวอร์ชันของ Home Assistant
 
 ### การทดสอบบนฮาร์ดแวร์จริง
 

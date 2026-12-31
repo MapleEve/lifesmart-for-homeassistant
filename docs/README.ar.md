@@ -81,16 +81,16 @@
 
 ## التثبيت
 
-<img src="./assets/ar/installation.gif" alt="التثبيت عبر HACS" width="100%" />
+<img src="./assets/ar/installation.gif" alt="التثبيت عبر Marketplace (HACS)" width="100%" />
 
-### التثبيت عبر HACS
+### التثبيت عبر Marketplace (HACS)
 
-1. افتح **HACS** في Home Assistant، وابحث عن «LifeSmart»، ثم افتح المستودع.
-2. انقر على **تنزيل** (**Download**) لتثبيت الإصدار الرسمي `v2027.01.2`.
+1. افتح **الإعدادات → Marketplace** (Settings → Marketplace) في Home Assistant `2026.11+` (أو افتح **HACS** في `2026.8–2026.10`)، وابحث عن **LifeSmart IoT**، ثم افتح المستودع.
+2. انقر على **تثبيت** (**Install**؛ أو **Download** في HACS) لتثبيت `v2027.01.2`.
 3. أعد تشغيل Home Assistant.
-4. انتقل إلى **الإعدادات → الأجهزة والخدمات → إضافة تكامل** (**Settings → Devices & services → Add integration**) وابحث عن «LifeSmart».
+4. انتقل إلى **الإعدادات → الأجهزة والخدمات → إضافة تكامل** (**Settings → Devices & services → Add integration**) وابحث عن **LifeSmart IoT**.
 
-[![إضافة عبر HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
+[![فتح في Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
 [![إضافة تكامل](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart_iot)
 
 ### الترحيل من `lifesmart` (`v2027.01.1` والأقدم)
@@ -227,6 +227,8 @@ data:
 |----------------|--------|----------------|
 | **2026.8.0** (الحد الأدنى) | 3.14 | ✅ `14,731 passed / 0 failed` |
 | **2026.10.4** (الأحدث عند الاختبار) | 3.14 | ✅ `14,731 passed / 0 failed` |
+
+تم التحقق عبر CI لإصدار `v2027.01.2` على فرعي إصدارات Home Assistant.
 
 ### الاختبار على أجهزة حقيقية
 

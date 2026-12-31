@@ -82,16 +82,16 @@ LifeSmart for Home Assistant는 LifeSmart 허브와 기기를 Home Assistant에 
 
 ## 설치
 
-<img src="./assets/ko/installation.gif" alt="HACS를 통한 설치" width="100%" />
+<img src="./assets/ko/installation.gif" alt="Marketplace(HACS)를 통한 설치" width="100%" />
 
-### HACS를 통한 설치
+### Marketplace(HACS)를 통한 설치
 
-1. Home Assistant에서 **HACS**를 열고 "LifeSmart"를 검색한 뒤 저장소를 엽니다.
-2. **다운로드**(Download)를 클릭해 `v2027.01.2`을 설치합니다.
+1. Home Assistant `2026.11+`에서 **설정 → 마켓플레이스**(Marketplace)(`2026.8–2026.10`에서는 **HACS**)를 열고 **LifeSmart IoT**를 검색한 뒤 저장소를 엽니다.
+2. **설치**(HACS에서는 **다운로드**)를 클릭해 `v2027.01.2`을 설치합니다.
 3. Home Assistant를 다시 시작합니다.
-4. **설정 → 기기 및 서비스 → 통합 추가**(Add integration)에서 "LifeSmart"를 검색합니다.
+4. **설정 → 기기 및 서비스 → 통합 추가**(Add integration)에서 **LifeSmart IoT**를 검색합니다.
 
-[![HACS로 추가](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
+[![Marketplace에서 열기](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
 [![통합 추가](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart_iot)
 
 ### `lifesmart`(`v2027.01.1` 이하)에서 마이그레이션

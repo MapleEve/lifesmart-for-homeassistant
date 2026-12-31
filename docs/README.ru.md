@@ -82,16 +82,16 @@ LifeSmart для Home Assistant подключает хабы LifeSmart и их 
 
 ## Установка
 
-<img src="./assets/ru/installation.gif" alt="Установка через HACS" width="100%" />
+<img src="./assets/ru/installation.gif" alt="Установка через Marketplace (HACS)" width="100%" />
 
-### Установка через HACS
+### Установка через Marketplace (HACS)
 
-1. Откройте **HACS** в Home Assistant, найдите «LifeSmart» и откройте репозиторий.
-2. Нажмите **Download** (Скачать), чтобы установить последний стабильный выпуск (`v2027.01.2`).
+1. В Home Assistant `2026.11+` откройте **Настройки → Магазин** (Marketplace) (в `2026.8–2026.10` — **HACS**), найдите **LifeSmart IoT** и откройте репозиторий.
+2. Нажмите **Install** (Установить; в HACS — **Download**), чтобы установить `v2027.01.2`.
 3. Перезапустите Home Assistant.
-4. Откройте **Настройки → Устройства и службы → Добавить интеграцию** и найдите «LifeSmart».
+4. Откройте **Настройки → Устройства и службы → Добавить интеграцию** и найдите **LifeSmart IoT**.
 
-[![Добавить через HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
+[![Открыть в Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
 [![Добавить интеграцию](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart_iot)
 
 ### Миграция с `lifesmart` (`v2027.01.1` и ранее)
