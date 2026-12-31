@@ -1,0 +1,2348 @@
+{
+  "title": "LifeSmart スマートホーム",
+  "config": {
+    "flow_title": "LifeSmart: {name}",
+    "step": {
+      "user": {
+        "title": "LifeSmart インテグレーション設定",
+        "description": "LifeSmart ハブへの接続方法を選択してください。",
+        "data": {
+          "type": "接続方式"
+        }
+      },
+      "local": {
+        "title": "LifeSmart ローカルハブ設定",
+        "description": "LifeSmart ハブのローカルログイン認証情報を入力してください。",
+        "data": {
+          "host": "ハブの LAN IP アドレス",
+          "port": "ポート（デフォルト: 8888）",
+          "username": "ローカルユーザー名（デフォルト: admin）",
+          "password": "ローカルパスワード（デフォルト: admin）"
+        }
+      },
+      "cloud": {
+        "title": "LifeSmart クラウド設定（ステップ 1/2）",
+        "description": "LifeSmart プラットフォームの認証情報を入力し、認証方式を選択してください。",
+        "data": {
+          "appkey": "オープンプラットフォーム App Key",
+          "apptoken": "オープンプラットフォーム App Token",
+          "userid": "モバイルアプリ User ID",
+          "region": "認可された LifeSmart サーバーリージョン",
+          "auth_method": "認証方式"
+        }
+      },
+      "cloud_token": {
+        "title": "LifeSmart クラウド設定（ステップ 2/2）",
+        "description": "User Token を入力してください。",
+        "data": {
+          "usertoken": "User Token"
+        }
+      },
+      "cloud_password": {
+        "title": "LifeSmart クラウド設定（ステップ 2/2）",
+        "description": "アプリアカウントのパスワードを入力してください。パスワードは Home Assistant に安全に保存され、トークンの更新に使用されます。",
+        "data": {
+          "userpassword": "アプリアカウントのパスワード"
+        }
+      },
+      "local_web": {
+        "title": "ローカル Web ゲートウェイを追加",
+        "description": "2025 年以降のゲートウェイバージョンのみがローカル Web API に対応しており、デフォルトでは無効です。先に公式アプリで「WebAPI を有効化」の QR コードをスキャンして有効にしてください。ネットワーク上で検出されたゲートウェイがアドレス欄に表示されますが、直接入力することもできます。ゲートウェイのローカルユーザー名とパスワードを使用してください。",
+        "data": {
+          "host": "ゲートウェイの LAN IP",
+          "port": "ポート（デフォルト: 8008）",
+          "username": "ローカルユーザー名",
+          "password": "ローカルパスワード"
+        }
+      },
+      "local_web_reauth": {
+        "title": "ローカル Web ゲートウェイに再ログイン",
+        "description": "ゲートウェイのローカルユーザー名とパスワードを入力してください。",
+        "data": {
+          "username": "ローカルユーザー名",
+          "password": "ローカルパスワード"
+        }
+      },
+      "reconfigure_local": {
+        "title": "ローカルハブを再設定",
+        "description": "ハブのアドレスまたはログイン情報を変更します。新しいアドレスが別のゲートウェイのものである場合は拒否されます。",
+        "data": {
+          "host": "ハブの LAN IP アドレス",
+          "port": "ポート（デフォルト: 8888）",
+          "username": "ローカルユーザー名",
+          "password": "ローカルパスワード"
+        }
+      },
+      "reconfigure_local_web": {
+        "title": "ローカル Web ゲートウェイを再設定",
+        "description": "ゲートウェイのアドレスまたはログイン情報を変更します。新しいアドレスが別のゲートウェイのものである場合は拒否されます。",
+        "data": {
+          "host": "ゲートウェイの LAN IP",
+          "port": "ポート（デフォルト: 8008）",
+          "username": "ローカルユーザー名",
+          "password": "ローカルパスワード"
+        }
+      }
+    },
+    "abort": {
+      "already_in_progress": "設定フローはすでに進行中です。",
+      "reauth_successful": "再認証に成功しました。",
+      "local_web_updated": "このゲートウェイはすでに追加されています。アドレスとアカウント情報を更新しました。",
+      "already_configured": "このデバイスはすでに設定されています。",
+      "reconfigure_successful": "再設定に成功しました。",
+      "wrong_account": "これらの認証情報は別のアカウントのものです。別のアカウントを使用するには、新しいインテグレーションエントリを追加してください。",
+      "wrong_gateway": "このアドレスは別のゲートウェイのものです。別のゲートウェイを使用するには、新しいインテグレーションエントリを追加してください。",
+      "reauth_entry_not_found": "再認証に失敗しました: 設定エントリが見つかりませんでした。",
+      "local_no_auth_params": "ローカル TCP モードでは認証パラメータの変更はサポートされていません。",
+      "unknown_error": "不明なエラーが発生しました。ログを確認してください。"
+    },
+    "error": {
+      "local_web_no_devices": "このゲートウェイにはまだデバイスがありません。先に公式アプリでデバイスを追加してから、もう一度お試しください。",
+      "cannot_connect": "接続に失敗しました。ネットワークと IP アドレスを確認してください。",
+      "invalid_auth": "認証に失敗しました。認証情報が正しいか確認してください。",
+      "unknown": "不明なエラーが発生しました。ログを確認してください。",
+      "login_rejected": "LifeSmart がログインを拒否しました: {reason}",
+      "invalid_response": "API が無効な応答を返しました。認証情報とネットワークを確認してください。",
+      "invalid_region": "無効なサーバーリージョンです。有効なリージョンを選択してください。",
+      "invalid_auth_method": "無効な認証方式です。トークンまたはパスワードを選択してください。"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "LifeSmart インテグレーションオプション",
+        "description": "LifeSmart インテグレーションで編集する設定を選択してください。",
+        "menu_options": {
+          "main_params": "基本パラメータ",
+          "auth_params": "認証パラメータ",
+          "add_remote": "リモコンを追加"
+        }
+      },
+      "main_params": {
+        "title": "一般設定",
+        "description": "デバイスおよびハブの除外リストを設定します。",
+        "data": {
+          "exclude": "除外するデバイス（カンマ区切り）",
+          "exclude_agt": "除外するハブ（カンマ区切り）"
+        }
+      },
+      "auth_params": {
+        "title": "LifeSmart 認証パラメータを編集",
+        "description": "ここで認証方式または認証情報を更新できます。この操作によりインテグレーションが再読み込みされます。",
+        "data": {
+          "auth_method": "認証方式"
+        }
+      },
+      "auth_token": {
+        "title": "LifeSmart ハブ設定",
+        "description": "User Token を入力してください。",
+        "data": {
+          "usertoken": "User Token"
+        }
+      },
+      "auth_password": {
+        "title": "LifeSmart ハブ設定",
+        "description": "アプリアカウントのパスワードを入力してください。パスワードは Home Assistant に安全に保存され、トークンの更新に使用されます。",
+        "data": {
+          "userpassword": "アプリアカウントのパスワード"
+        }
+      },
+      "local_remote": {
+        "title": "リモコンを追加",
+        "description": "ゲートウェイ上にすでに作成されているリモコンと、送信に使用する SPOT を選択してください。",
+        "data": {
+          "ai": "リモコン",
+          "spot": "SPOT",
+          "remote_name": "名前（空欄のままにするとゲートウェイ上の名前を使用）"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "接続に失敗しました。ネットワークと IP アドレスを確認してください。",
+      "invalid_auth": "認証に失敗しました。認証情報が正しいか確認してください。",
+      "unknown": "不明なエラーが発生しました。ログを確認してください。",
+      "login_rejected": "LifeSmart がログインを拒否しました: {reason}",
+      "invalid_response": "API が無効な応答を返しました。認証情報とネットワークを確認してください。"
+    },
+    "abort": {
+      "api_error": "データを取得できませんでした。ゲートウェイの接続とアカウントを確認してください。",
+      "local_no_auth_params": "ローカル TCP モードでは認証パラメータの変更はサポートされていません。",
+      "no_spot": "このゲートウェイには SPOT デバイスがありません。",
+      "no_remotes": "ゲートウェイにまだリモコンがありません。先に公式アプリで作成してください。"
+    }
+  },
+  "services": {
+    "send_ir_keys": {
+      "name": "IR キーを送信",
+      "description": "指定した赤外線キーをリモコンデバイスに送信します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart の設定エントリ（インテグレーションのインスタンス）。"
+        },
+        "me": {
+          "name": "デバイス ID",
+          "description": "赤外線発信器を搭載したデバイスの 'me' 識別子。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "ハブの 'agt' 識別子。"
+        },
+        "ai": {
+          "name": "リモコン ID",
+          "description": "仮想リモコンの 'ai' 識別子。"
+        },
+        "idx": {
+          "name": "汎用コードライブラリインデックス",
+          "description": "汎用 IR コードライブラリ内のリモコンインデックス（'ai' の代替）。"
+        },
+        "category": {
+          "name": "カテゴリ",
+          "description": "対象デバイスのカテゴリ（例: 'tv'）。"
+        },
+        "brand": {
+          "name": "ブランド",
+          "description": "対象デバイスのブランド。"
+        },
+        "keys": {
+          "name": "キー",
+          "description": "送信するコマンドキー（例: 'power'）。"
+        }
+      }
+    },
+    "send_ackeys": {
+      "name": "エアコンキーを送信",
+      "description": "エアコンに赤外線キーコマンドを送信します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart の設定エントリ（インテグレーションのインスタンス）。"
+        },
+        "me": {
+          "name": "デバイス ID",
+          "description": "赤外線発信器を搭載したデバイスの 'me' 識別子。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "ハブの 'agt' 識別子。"
+        },
+        "ai": {
+          "name": "リモコン ID",
+          "description": "仮想リモコンの 'ai' 識別子。"
+        },
+        "idx": {
+          "name": "エアコンリモコンインデックス",
+          "description": "汎用 IR コードライブラリ内のエアコンリモコンインデックス（'ai' の代替）。"
+        },
+        "category": {
+          "name": "カテゴリ",
+          "description": "対象デバイスのカテゴリ（'ac'）。"
+        },
+        "brand": {
+          "name": "ブランド",
+          "description": "対象エアコンのブランド。"
+        },
+        "key": {
+          "name": "操作種別",
+          "description": "送信するキー操作（power、mode、temp、wind、または swing）。"
+        },
+        "key_detail": {
+          "name": "キー詳細",
+          "description": "分割操作用の任意のエアコンキー詳細（例: POWER_ONLY、TEMP_UP、TEMP_DOWN、MODE_CHANGE）。"
+        },
+        "power": {
+          "name": "電源",
+          "description": "電源状態（1: オン、0: オフ）。"
+        },
+        "mode": {
+          "name": "モード",
+          "description": "運転モード（例: 冷房、暖房）。"
+        },
+        "temp": {
+          "name": "温度",
+          "description": "設定温度。"
+        },
+        "wind": {
+          "name": "風量",
+          "description": "ファンの風量。"
+        },
+        "swing": {
+          "name": "スイングモード",
+          "description": "スイングまたは風向モード。"
+        }
+      }
+    },
+    "trigger_scene": {
+      "name": "シーンを実行",
+      "description": "LifeSmart シーンを有効化します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart の設定エントリ（インテグレーションのインスタンス）。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "シーンが定義されているハブの 'agt' 識別子。"
+        },
+        "name": {
+          "name": "シーン名",
+          "description": "実行するシーンの名前（id と両方指定された場合は id が優先されます）。"
+        },
+        "id": {
+          "name": "シーン ID",
+          "description": "実行するシーンの識別子。"
+        },
+        "type": {
+          "name": "シーン制御タイプ",
+          "description": "任意のクラウドシーン制御タイプ（0x81 オン、0x80 オフ、0xff カラーオン、0xfe カラーオフ）。"
+        },
+        "rgbw": {
+          "name": "RGBW カラー値",
+          "description": "クラウド RGBW グループシーン用の任意の 4 バイト WRGB カラー整数値。"
+        }
+      }
+    },
+    "press_switch": {
+      "name": "スイッチを押す",
+      "description": "スイッチエンティティを一時的に押します（指定した時間後に自動的にオフになります）。",
+      "fields": {
+        "duration": {
+          "name": "持続時間",
+          "description": "押下時間（ミリ秒）。デフォルトは 1000 ミリ秒（1 秒）です。分解能は 100 ミリ秒で、例えば 30000 は 30 秒です。"
+        }
+      }
+    },
+    "batch_set": {
+      "name": "デバイス IO を一括設定",
+      "description": "クラウドまたはローカル Web の EpBatchSet を介して、ハブ上の複数デバイスの IO 属性を高速に設定します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウドまたはローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "io_items": {
+          "name": "IO 項目リスト",
+          "description": "IO コマンド項目のリスト。各項目には me、idx、type、val を含みます。"
+        },
+        "speed": {
+          "name": "速度レベル",
+          "description": "実行速度レベル: 0（通常）、1（高速）、2（最速）。"
+        },
+        "retry": {
+          "name": "リトライ回数",
+          "description": "通常/高速モードでのタイムアウト時のリトライ回数（0-5）。"
+        },
+        "check_io_stat": {
+          "name": "IO 状態を確認",
+          "description": "1 に設定すると、現在の IO 状態が目標値と一致する場合にコマンドをスキップします（通常/高速モード）。"
+        },
+        "uid": {
+          "name": "コマンド UID",
+          "description": "この一括リクエスト用の任意の重複排除識別子。"
+        }
+      }
+    },
+    "ep_cmd": {
+      "name": "高度なデバイスコマンドを送信",
+      "description": "クラウドの EpCmd を介して複合デバイスコマンド（例: 音声/サイレン制御やセントラルエアコン子パネルの検出）を送信します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウド設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "ハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "デバイス ID",
+          "description": "対象デバイスの 'me' 識別子。"
+        },
+        "cmd": {
+          "name": "コマンド",
+          "description": "'audio' や 'ctrl' などのコマンド指示名。"
+        },
+        "cmdargs": {
+          "name": "コマンド引数",
+          "description": "任意のコマンド引数オブジェクト（dict または JSON オブジェクト文字列）。"
+        },
+        "need_detailed": {
+          "name": "詳細レスポンスを返す",
+          "description": "任意: 1 または true を指定すると needDetailed=1 を送信し、クラウドのメッセージペイロード（例: セントラルエアコン検出結果）を返します。"
+        }
+      }
+    },
+    "ep_set_var": {
+      "name": "低レベルデバイスコマンドを送信",
+      "description": "クラウド OpenAPI 専用: 低レベルの EpSetVar コマンド（例: メーターリセットや RS485 パススルー）を送信します。ペイロードとレスポンスはログでマスクされます。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart クラウド設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "ハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "デバイス ID",
+          "description": "対象デバイスの 'me' 識別子。"
+        },
+        "idx": {
+          "name": "インデックス",
+          "description": "32 ビット符号付き整数インデックス（例: メーターリセットは 129、RS485 は 193）。"
+        },
+        "cmd": {
+          "name": "コマンドコード",
+          "description": "32 ビット符号付き整数コマンドコード（例: メーターリセットは 0、RS485 は 60）。"
+        },
+        "cmddata": {
+          "name": "コマンドバイト配列",
+          "description": "空でないバイト配列（0〜255 の整数リストまたは JSON 配列文字列）。"
+        },
+        "need_detailed": {
+          "name": "詳細レスポンスを返す",
+          "description": "任意: 1 または true を指定すると needDetailed=1 を送信し、クラウドのメッセージペイロード（例: RS485 応答バイト）を返します。"
+        }
+      }
+    },
+    "query_hub_config": {
+      "name": "ハブ設定を取得（読み取り専用）",
+      "description": "クラウド OpenAPI 専用: EpConfigAgt 経由で許可された読み取り専用のハブ設定を取得します（レスポンスにはネットワークキーやパスワードが含まれる場合があり、ログでマスクされます）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart クラウド設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "act": {
+          "name": "読み取り専用クエリアクション",
+          "description": "許可された 9 個の読み取り専用ハブ設定クエリアクションのいずれか。"
+        },
+        "actargs": {
+          "name": "クエリ引数",
+          "description": "任意: queryNifCfg には 'ifn' (eth0/eth1/ppp0/wlan0/usbeth0/wwan0/usb0/ra0) と任意の 'verbose' (0 または 1) を含むオブジェクトが必要です。queryExSvs は任意の 'verbose' (0 または 1) を受け付けます。その他の読み取り専用アクションは空でない引数を拒否します。"
+        }
+      }
+    },
+    "get_device_attrs": {
+      "name": "デバイス拡張属性を取得",
+      "description": "クラウドまたはローカル Web の EpGetAttrs を介してデバイスの拡張属性（PairCfg など）を照会します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウドまたはローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "ハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "デバイス ID",
+          "description": "対象デバイスの 'me' 識別子。"
+        },
+        "attr_names": {
+          "name": "属性名",
+          "description": "照会する属性名または属性名のリスト（例: PairCfg）。"
+        },
+        "attr_metas": {
+          "name": "属性メタデータ",
+          "description": "任意の値エンコーディングメタデータ（dict または JSON オブジェクト文字列）。値は 'serialize' または 'base64' である必要があります。"
+        }
+      }
+    },
+    "nature_control": {
+      "name": "Nature パネル設定を制御",
+      "description": "クラウドの NatureCtl を介して Nature パネルのお気に入り、ショートカットページ、テーマを照会または更新します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウド設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "Nature パネルハブの 'agt' 識別子。"
+        },
+        "act": {
+          "name": "アクション",
+          "description": "NatureCtl アクション: QueryFavs、QueryFavsOnAgt、または SetFavs。"
+        },
+        "actargs": {
+          "name": "アクション引数",
+          "description": "任意のアクション引数オブジェクト（例: SetFavs 用の favId と items）。"
+        }
+      }
+    },
+    "get_gateways": {
+      "name": "ゲートウェイ一覧を取得",
+      "description": "EpGetAllAgts を介してクラウドアカウントに紐付けられたすべてのゲートウェイを一覧表示します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウド設定エントリ。"
+        }
+      }
+    },
+    "get_gateway_state": {
+      "name": "ゲートウェイ状態を取得",
+      "description": "クラウドまたはローカル Web の EpGetAgtState を介してゲートウェイのオンライン状態、ファームウェアバージョン、名前を照会します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウドまたはローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "照会するゲートウェイの 'agt' 識別子。"
+        }
+      }
+    },
+    "add_gateway": {
+      "name": "ゲートウェイを追加",
+      "description": "EpAddAgt を介してシリアル番号またはバーコードでゲートウェイをクラウドアカウントに紐付けます。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウド設定エントリ。"
+        },
+        "sn": {
+          "name": "シリアル番号",
+          "description": "ゲートウェイのシリアルバーコードまたは検出された AGT 文字列。"
+        },
+        "name": {
+          "name": "ゲートウェイ名",
+          "description": "追加するゲートウェイの表示名。"
+        }
+      }
+    },
+    "add_device": {
+      "name": "RF または ZigBee サブデバイスを追加",
+      "description": "クラウドまたはローカル Web の EpAdd を介してゲートウェイをペアリングモードにし、RF または ZigBee サブデバイスを追加します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウドまたはローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "optarg": {
+          "name": "任意のペアリング引数",
+          "description": "任意のペアリング設定オブジェクト（cls や exarg など）。"
+        }
+      }
+    },
+    "remove_device": {
+      "name": "デバイスを削除",
+      "description": "クラウドまたはローカル Web の EpRemove を介してハブから RF または ZigBee サブデバイスを削除します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウドまたはローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "ハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "デバイス ID",
+          "description": "削除するデバイスの 'me' 識別子。"
+        },
+        "optarg": {
+          "name": "任意の削除引数",
+          "description": "任意の削除設定オブジェクト（ZigBee デバイスでは必須。例: cls='ZG'、exarg.period=60）。"
+        }
+      }
+    },
+    "search_smart_devices": {
+      "name": "周辺のスマートデバイスを検索",
+      "description": "クラウドまたはローカル Web の EpSearchSmart を介して、ハブが検出した周辺の Wi-Fi スマートデバイスを検索します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウドまたはローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "ハブの 'agt' 識別子。"
+        },
+        "mode": {
+          "name": "検索モード",
+          "description": "未追加のデバイスのみの場合は 'notexist'、検出されたすべてのデバイスの場合は 'auto' を使用します。"
+        }
+      }
+    },
+    "add_smart_device": {
+      "name": "周辺のスマートデバイスを追加",
+      "description": "クラウドまたはローカル Web の EpAddSmart を介して、検出された Wi-Fi スマートデバイスをハブに追加します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウドまたはローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "lsid": {
+          "name": "デバイス UUID (lsid)",
+          "description": "search_smart_devices から返された LifeSmart UUID。"
+        },
+        "ip": {
+          "name": "デバイス IP",
+          "description": "スマートデバイスの LAN IP アドレス。"
+        },
+        "name": {
+          "name": "デバイス名",
+          "description": "追加するスマートデバイスの表示名。"
+        },
+        "user": {
+          "name": "ユーザー名",
+          "description": "任意（ローカル Web EpAddSmart）: ハブがスマートデバイスに接続するために使用するログインユーザー名。"
+        },
+        "pwd": {
+          "name": "パスワード",
+          "description": "任意（ローカル Web EpAddSmart）: ハブがスマートデバイスに接続するために使用するログインパスワード。"
+        }
+      }
+    },
+    "search_idev": {
+      "name": "周辺の IP ネットワークデバイスを検索",
+      "description": "EpSearchIDev を介して周辺の IP ネットワークデバイス（IP カメラなど）を検出します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウド設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "ハブの 'agt' 識別子。"
+        },
+        "mode": {
+          "name": "検索モード",
+          "description": "未追加のデバイスのみの場合は 'notexist'、検出されたすべてのデバイスの場合は 'auto' を使用します。"
+        }
+      }
+    },
+    "add_idev": {
+      "name": "周辺の IP ネットワークデバイスを追加",
+      "description": "EpAddIDev を介して、検出された IP ネットワークデバイスをハブに追加します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウド設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "uuid": {
+          "name": "デバイス UUID",
+          "description": "search_idev から返されたネットワークデバイス UUID。"
+        },
+        "dev_type": {
+          "name": "デバイスタイプ",
+          "description": "search_idev から返された devType 値。"
+        },
+        "host": {
+          "name": "ホスト",
+          "description": "ネットワークデバイスのホストアドレス。"
+        },
+        "port": {
+          "name": "ポート",
+          "description": "ネットワークデバイスのポート番号（1-65535）。"
+        },
+        "name": {
+          "name": "デバイス名",
+          "description": "追加するネットワークデバイスの表示名。"
+        },
+        "user": {
+          "name": "ユーザー名",
+          "description": "ネットワークデバイスの任意のログインユーザー名。"
+        },
+        "pwd": {
+          "name": "パスワード",
+          "description": "ネットワークデバイスの任意のログインパスワード。"
+        }
+      }
+    },
+    "add_ir_remote": {
+      "name": "SPOT IR リモコンを追加",
+      "description": "クラウドの AddRemote を介して SPOT デバイス上に赤外線リモコンを作成します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウド設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "SPOT ハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "SPOT デバイス ID",
+          "description": "SPOT デバイスの 'me' 識別子。"
+        },
+        "category": {
+          "name": "カテゴリ",
+          "description": "リモコンカテゴリ（例: tv、ac、fan、stb）。"
+        },
+        "brand": {
+          "name": "ブランド",
+          "description": "リモコンのブランド名。"
+        },
+        "idx": {
+          "name": "ライブラリインデックス",
+          "description": "IR ライブラリ内のリモコンインデックス（例: 005.irxs）。"
+        },
+        "name": {
+          "name": "リモコン名",
+          "description": "新しいリモコンの表示名。"
+        },
+        "ext_loc": {
+          "name": "拡張位置設定",
+          "description": "リモコン用の任意の ext_loc 拡張メタデータ。"
+        }
+      }
+    },
+    "delete_ir_remote": {
+      "name": "SPOT IR リモコンを削除",
+      "description": "クラウドまたはローカル Web の DelRemote を介して SPOT デバイスから赤外線リモコンを削除します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウドまたはローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "SPOT ハブの 'agt' 識別子。"
+        },
+        "id": {
+          "name": "リモコン ID",
+          "description": "削除するリモコンの識別子。"
+        }
+      }
+    },
+    "rename_ir_remote": {
+      "name": "SPOT IR リモコン名を変更",
+      "description": "クラウドまたはローカル Web の SetRemoteName を介して SPOT リモコンの名前または ext_loc メタデータを更新します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウドまたはローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "SPOT ハブの 'agt' 識別子。"
+        },
+        "id": {
+          "name": "リモコン ID",
+          "description": "更新するリモコンの識別子。"
+        },
+        "name": {
+          "name": "新しい名前",
+          "description": "リモコンの新しい表示名（name、ext_loc、または両方を指定してください）。"
+        },
+        "ext_loc": {
+          "name": "拡張位置設定",
+          "description": "リモコンの ext_loc 拡張メタデータ（name、ext_loc、または両方を指定してください）。"
+        }
+      }
+    },
+    "send_multi_ir_keys": {
+      "name": "複数リモコンの IR キーを一括送信",
+      "description": "クラウドまたはローカル Web の SendRemotesKeys を介して、1 回の呼び出しで複数リモコンのキーコマンドを送信します（クラウドはエアコン状態項目にも対応し、brand が必須です）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウドまたはローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "SPOT ハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "SPOT デバイス ID",
+          "description": "SPOT デバイスの 'me' 識別子。"
+        },
+        "keys": {
+          "name": "リモコンコマンド項目",
+          "description": "リモコンコマンド項目のリスト（各項目に category、brand、ai、任意の delay、および keys またはエアコンフィールドを含みます）。"
+        }
+      }
+    },
+    "get_ir_remote": {
+      "name": "SPOT IR リモコン詳細を取得",
+      "description": "クラウドまたはローカル Web の GetRemote を介して SPOT リモコンのメタデータと任意のキー/コードを取得します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウドまたはローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "SPOT ハブの 'agt' 識別子。"
+        },
+        "ai": {
+          "name": "リモコン ID",
+          "description": "照会するリモコンの 'ai' 識別子。"
+        },
+        "need_keys": {
+          "name": "キー詳細レベル",
+          "description": "0: メタデータのみ、1: キー名を含む、2: キー名と IR コードを含む。"
+        }
+      }
+    },
+    "get_ac_remote_state": {
+      "name": "エアコンリモコンの現在状態を取得",
+      "description": "クラウドまたはローカル Web の GetACRemoteState を介して SPOT エアコンリモコンの現在の電源、モード、温度、風量、スイング状態を照会します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウドまたはローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "SPOT ハブの 'agt' 識別子。"
+        },
+        "ai": {
+          "name": "リモコン ID",
+          "description": "照会するエアコンリモコンの 'ai' 識別子。"
+        }
+      }
+    },
+    "zigbee_door_lock_command": {
+      "name": "ZigBee ドアロックコマンドを実行",
+      "description": "クラウドまたはローカル Web で ZigBeeCtl.ExecuteDoorLockCommand を実行し、ドアロックの PIN/RFID ユーザー管理やロック情報・設定の照会を行います。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart の設定エントリ（クラウドまたはローカル Web）。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "ZigBee ドアロックを所有するハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "デバイス ID",
+          "description": "ZigBee ドアロックの 'me' 識別子（me または idx を指定。me が優先されます）。"
+        },
+        "idx": {
+          "name": "ZigBee ノード ID",
+          "description": "ZigBee の nodeId（EpGetAll の zg_nodeid。me または idx を指定）。"
+        },
+        "zcl": {
+          "name": "ZCL クラスター ID",
+          "description": "整数または 16 進文字列の ZCL クラスター ID（例: 標準ドアロックは 0x0101、FUKI は 0x0fa0）。"
+        },
+        "endpoint": {
+          "name": "エンドポイント",
+          "description": "ZigBee エンドポイント番号（通常は 1）。"
+        },
+        "command": {
+          "name": "ドアロックサブコマンド ID",
+          "description": "整数または 16 進文字列のドアロックコマンド ID（例: 5/6/7、0x16/0x17/0x18、FUKI の 0x6031/0x6061/0x6041）。"
+        },
+        "command_data": {
+          "name": "コマンドバイトペイロード",
+          "description": "任意のバイト整数のリスト（0-255、空リスト [] 可）。認証情報が平文でログに記録されることはありません。"
+        }
+      }
+    },
+    "zigbee_set_command": {
+      "name": "ZigBee ZCL コマンドを送信",
+      "description": "クラウドの ZigBeeCtl.SetCommand を介して ZCL クラスターコマンドを送信します（クラウド接続のみ）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウド設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "ZigBee デバイスを所有するハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "デバイス ID",
+          "description": "ZigBee デバイスの 'me' 識別子（me または idx を指定。me が優先されます）。"
+        },
+        "idx": {
+          "name": "ZigBee ノード ID",
+          "description": "ZigBee の nodeId（EpGetAll の zg_nodeid。me または idx を指定）。"
+        },
+        "zcl": {
+          "name": "ZCL クラスター ID",
+          "description": "整数または 16 進文字列の対象 ZCL クラスター ID（例: 0xef00）。"
+        },
+        "endpoint": {
+          "name": "エンドポイント",
+          "description": "ZigBee エンドポイント番号（通常は 1）。"
+        },
+        "command_data": {
+          "name": "コマンドバイトペイロード",
+          "description": "プロトコルフィールド commandData として送信される、空でないバイト整数のリスト（0-255）。"
+        }
+      }
+    },
+    "zigbee_cancel_command": {
+      "name": "ZigBee コマンドをキャンセル",
+      "description": "クラウドまたはローカル Web の ZigBeeCtl.CancelCommand を介して、進行中の ZigBee ペアリングまたは削除コマンドをキャンセルします。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart の設定エントリ（クラウドまたはローカル Web）。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        }
+      }
+    },
+    "zigbee_refresh_node_info": {
+      "name": "ZigBee ノードクラスター属性を更新",
+      "description": "ZigBeeCtl.RefreshNodeInfo を介して、ZigBee デバイス（または me=\"all\" でハブ上の全 ZigBee デバイス）のクラスター属性を更新します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart の設定エントリ（クラウドまたはローカル Web）。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "ZigBee デバイスを所有するハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "デバイス ID",
+          "description": "ZigBee デバイスの 'me' 識別子、またはハブ上の全 ZigBee デバイスを更新する \"all\"（me または idx を指定。me が優先されます）。"
+        },
+        "idx": {
+          "name": "ZigBee ノード ID",
+          "description": "ZigBee の nodeId（EpGetAll の zg_nodeid。me または idx を指定）。"
+        }
+      }
+    },
+    "get_device": {
+      "name": "単一デバイス情報を取得",
+      "description": "ローカル Web の EpGet を介して単一サブデバイスの完全な状態とメタデータを照会します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "デバイス ID",
+          "description": "照会するサブデバイスの 'me' 識別子。"
+        }
+      }
+    },
+    "get_device_dd": {
+      "name": "サブデバイス IO 状態を直接読み取り",
+      "description": "ローカル Web の EpGetDD を介してサブデバイスから IO 状態レコードを直接取得します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "デバイス ID",
+          "description": "照会するサブデバイスの 'me' 識別子。"
+        },
+        "idx": {
+          "name": "IO インデックス",
+          "description": "照会する任意の IO インデックス番号または IO キー名。"
+        }
+      }
+    },
+    "get_all_ais": {
+      "name": "全ローカル AI を取得",
+      "description": "ローカル Web の GetAllAIs を介してすべての AI 設定（scene、groupsw、grouprgbw、grouphw、schedule、aib）を一覧表示します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        }
+      }
+    },
+    "get_ai": {
+      "name": "ローカル AI 詳細を取得",
+      "description": "ローカル Web の GetAI を介して AI の完全な設定と実行状態を取得します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "id": {
+          "name": "AI ID",
+          "description": "照会する AI の識別子。"
+        },
+        "lang": {
+          "name": "言語",
+          "description": "ローカライズされた AIB リソース用の任意の言語コード。"
+        }
+      }
+    },
+    "create_ai": {
+      "name": "ローカル AI を作成",
+      "description": "ローカル Web の CreateAI を介して新しい AI インスタンス（scene、groupsw、grouprgbw、schedule）を作成します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "ai": {
+          "name": "AI 設定",
+          "description": "AI 定義オブジェクト（name、cls、config を含む dict または JSON オブジェクト文字列）。"
+        }
+      }
+    },
+    "modify_ai": {
+      "name": "ローカル AI を変更",
+      "description": "ローカル Web の ModifyAI を介して既存の AI の名前、ext_loc メタデータ、または設定を更新します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "id": {
+          "name": "AI ID",
+          "description": "変更する AI の識別子。"
+        },
+        "name": {
+          "name": "新しい名前",
+          "description": "AI の任意の新しい表示名（name、ext_loc、config のいずれか 1 つ以上を指定してください）。"
+        },
+        "ext_loc": {
+          "name": "拡張メタデータ (ext_loc)",
+          "description": "AI 用の任意の拡張メタデータオブジェクトまたは文字列。"
+        },
+        "config": {
+          "name": "新しい AI 設定",
+          "description": "置き換える任意の AI config オブジェクト（dict または JSON オブジェクト文字列）。"
+        }
+      }
+    },
+    "delete_ai": {
+      "name": "ローカル AI を削除",
+      "description": "ローカル Web の DeleteAI を介してハブから AI インスタンスを削除します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "id": {
+          "name": "AI ID",
+          "description": "削除する AI の識別子。"
+        }
+      }
+    },
+    "control_ai": {
+      "name": "ローカル AI を制御",
+      "description": "ローカル Web の ControlAI を介して AI に制御コマンド（pause、resume、runOnce、turn）を送信します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "id": {
+          "name": "AI ID",
+          "description": "制御する AI の識別子。"
+        },
+        "control": {
+          "name": "制御コマンド",
+          "description": "制御コマンドオブジェクト（'command' および任意の 'param' を含む dict または JSON オブジェクト文字列）。"
+        },
+        "non_resp": {
+          "name": "即座に返す (nonResp)",
+          "description": "true の場合、nonResp=1 を送信してすべての AI アクション完了を待たずに戻ります。"
+        }
+      }
+    },
+    "get_all_favorites": {
+      "name": "すべての Favorite を取得",
+      "description": "ローカル Web の FavGetAll を介してハブ上のすべての Favorite エリアグループ設定を照会します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "degree": {
+          "name": "詳細レベル",
+          "description": "1: 名前と順序のみ、2: メンバー項目設定を含む（デフォルト: 2）。"
+        }
+      }
+    },
+    "get_favorite": {
+      "name": "Favorite を取得",
+      "description": "ローカル Web の FavGetOne を介して単一の Favorite グループ設定を照会します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "fav_id": {
+          "name": "Favorite ID",
+          "description": "照会する Favorite グループの favId 識別子。"
+        }
+      }
+    },
+    "create_favorite": {
+      "name": "Favorite を作成",
+      "description": "ローカル Web の FavAddOne を介してハブ上に新しい Favorite グループを作成します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "name": {
+          "name": "Favorite 名",
+          "description": "新しい Favorite グループの表示名。"
+        },
+        "loc": {
+          "name": "場所",
+          "description": "Favorite グループの任意の場所ラベル。"
+        },
+        "index": {
+          "name": "並び替えインデックス",
+          "description": "任意の並び順インデックス（小さい値ほど先頭に表示されます）。"
+        },
+        "items": {
+          "name": "項目",
+          "description": "任意のデバイス/IO/AI 項目オブジェクトのリスト（または JSON 配列文字列）。"
+        }
+      }
+    },
+    "modify_favorite": {
+      "name": "Favorite を変更",
+      "description": "ローカル Web の FavSetOne を介して既存の Favorite の名前、場所、順序インデックス、または項目を更新します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "fav_id": {
+          "name": "Favorite ID",
+          "description": "更新する Favorite グループの favId 識別子。"
+        },
+        "name": {
+          "name": "新しい名前",
+          "description": "任意の新しい表示名（name、loc、index、items のいずれか 1 つ以上を指定してください）。"
+        },
+        "loc": {
+          "name": "新しい場所",
+          "description": "任意の新しい場所ラベル。"
+        },
+        "index": {
+          "name": "新しい並び替えインデックス",
+          "description": "任意の新しい並び順インデックス。"
+        },
+        "items": {
+          "name": "新しい項目",
+          "description": "置き換える任意のデバイス/IO/AI 項目オブジェクトのリスト。"
+        }
+      }
+    },
+    "delete_favorite": {
+      "name": "Favorite を削除",
+      "description": "ローカル Web の FavRemoveOne を介して既存の Favorite グループを削除します（デフォルトの 'home' は削除できません）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "fav_id": {
+          "name": "Favorite ID",
+          "description": "削除する Favorite グループの favId 識別子。"
+        }
+      }
+    },
+    "get_custom_ir_keys": {
+      "name": "カスタム IR リモコンキーを取得",
+      "description": "ローカル Web の GetCustomKeys を介してカスタム SPOT リモコンのキー名とキー ID を取得します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "SPOT ハブの 'agt' 識別子。"
+        },
+        "ai": {
+          "name": "リモコン ID",
+          "description": "カスタムリモコンの 'ai' 識別子。"
+        }
+      }
+    },
+    "get_ir_remote_feature": {
+      "name": "IR リモコン機能を取得",
+      "description": "ローカル Web の GetRemoteFeature を介して既存の SPOT リモコンの機能と対応キー名を取得します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "SPOT ハブの 'agt' 識別子。"
+        },
+        "category": {
+          "name": "カテゴリ",
+          "description": "リモコンカテゴリ（例: tv、ac、fan、stb、custom）。"
+        },
+        "ai": {
+          "name": "リモコン ID",
+          "description": "既存リモコンの 'ai' 識別子。"
+        }
+      }
+    },
+    "send_ir_codes": {
+      "name": "生の IR コードを送信",
+      "description": "クラウドまたはローカル Web の SendCodes を介して、SPOT デバイスから 1 つ以上の生の赤外線コードを直接送信します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウドまたはローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "SPOT ハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "SPOT デバイス ID",
+          "description": "SPOT デバイスの 'me' 識別子。"
+        },
+        "keys": {
+          "name": "IR コードリスト",
+          "description": "IR コード項目のリスト（各項目に param.data と type、または直接 data/type/duty を含みます）。"
+        }
+      }
+    },
+    "learn_ir_code": {
+      "name": "IR コードを学習",
+      "description": "ローカル Web の LearnCode を介して SPOT デバイスを IR 学習モードにし、取得したコードを返します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "SPOT ハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "SPOT デバイス ID",
+          "description": "SPOT デバイスの 'me' 識別子。"
+        }
+      }
+    },
+    "add_custom_ir_remote": {
+      "name": "カスタム IR リモコンを追加",
+      "description": "ローカル Web の AddCustomRemote を介して、学習済みキーコードから SPOT デバイス上にカスタム赤外線リモコンを作成します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "SPOT ハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "SPOT デバイス ID",
+          "description": "SPOT デバイスの 'me' 識別子。"
+        },
+        "name": {
+          "name": "リモコン名",
+          "description": "新しいカスタムリモコンの表示名。"
+        },
+        "keys": {
+          "name": "キーコードマッピング",
+          "description": "キー名から data、type、duty を含むコードオブジェクトへのマッピング。"
+        }
+      }
+    },
+    "set_ir_remote_codes": {
+      "name": "IR リモコンキーコードを設定",
+      "description": "ローカル Web の SetRemoteCodes を介して SPOT リモコンのキー IR コードを追加、更新、または削除（'NULL' を使用）します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "SPOT ハブの 'agt' 識別子。"
+        },
+        "ai": {
+          "name": "リモコン ID",
+          "description": "更新するリモコンの 'ai' 識別子。"
+        },
+        "codes": {
+          "name": "キーコード更新内容",
+          "description": "キー名からコードオブジェクト（data/type/duty/任意の name）またはキー削除用の 'NULL' へのマッピング。"
+        }
+      }
+    },
+    "get_security_area": {
+      "name": "セキュリティエリアを取得",
+      "description": "ローカル Web の DfGetArea を介して指定した DEFED メインまたはサブセキュリティエリアの状態とメンバーデバイスを照会します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "area_type": {
+          "name": "エリア種別",
+          "description": "セキュリティエリア種別: 'main' または 'sub'。"
+        },
+        "area_id": {
+          "name": "エリア ID",
+          "description": "照会するセキュリティエリアの識別子（例: 'main' または 'area1'）。"
+        },
+        "detailed": {
+          "name": "詳細情報を返す",
+          "description": "1: エリア詳細情報とデバイスリストを返す（デフォルト: 1）、0: 概要のみ。"
+        }
+      }
+    },
+    "create_security_sub_area": {
+      "name": "セキュリティサブエリアを作成",
+      "description": "ローカル Web の DfCreateSubArea を介してメンバーデバイスを含む新しい DEFED セキュリティサブエリアを作成します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "area_id": {
+          "name": "サブエリア ID",
+          "description": "新しいセキュリティサブエリアの一意の識別子。"
+        },
+        "name": {
+          "name": "サブエリア名",
+          "description": "新しいセキュリティサブエリアの表示名。"
+        },
+        "devices": {
+          "name": "メンバーデバイス",
+          "description": "メンバーデバイスオブジェクトのリスト（または JSON 配列文字列）。各項目に 'me' と任意の 'idx' を含みます。"
+        }
+      }
+    },
+    "modify_security_area": {
+      "name": "セキュリティエリアを変更",
+      "description": "ローカル Web の DfModifyArea を介して DEFED セキュリティエリアの表示名またはメンバーデバイスリストを更新します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "area_type": {
+          "name": "エリア種別",
+          "description": "変更するセキュリティエリア種別: 'main' または 'sub'。"
+        },
+        "area_id": {
+          "name": "エリア ID",
+          "description": "変更するセキュリティエリアの識別子。"
+        },
+        "name": {
+          "name": "新しいエリア名",
+          "description": "任意の新しい表示名（name または devices のいずれか 1 つ以上を指定してください）。"
+        },
+        "devices": {
+          "name": "新しいメンバーデバイス",
+          "description": "置き換える任意のメンバーデバイスオブジェクトのリスト（省略または空欄の場合は現在のリストを維持します）。"
+        }
+      }
+    },
+    "delete_security_sub_area": {
+      "name": "セキュリティサブエリアを削除",
+      "description": "ローカル Web の DfDeleteSubArea を介して既存の DEFED セキュリティサブエリアを削除します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "area_id": {
+          "name": "サブエリア ID",
+          "description": "削除するセキュリティサブエリアの識別子。"
+        }
+      }
+    },
+    "set_device_attrs": {
+      "name": "デバイス P 属性を設定",
+      "description": "クラウド OpenAPI またはローカル Web の EpSetAttrs を介してデバイスの P 拡張属性を設定または削除（'NULL' を使用）します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のクラウドまたはローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "デバイスを所有するハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "デバイス ID",
+          "description": "対象デバイスの 'me' 識別子。"
+        },
+        "attrs": {
+          "name": "P 属性",
+          "description": "設定する P 属性（または属性削除用の 'NULL'）を含む空でない dict（または JSON オブジェクト文字列）。"
+        },
+        "attr_metas": {
+          "name": "属性メタデータ",
+          "description": "任意の値エンコーディングメタデータ（dict または JSON オブジェクト文字列）。値は 'serialize' または 'base64' である必要があります。"
+        }
+      }
+    },
+    "query_keypad_users": {
+      "name": "DEFED キーパッドユーザーを照会",
+      "description": "ローカル Web の DfKeypadQueryUsers を介して DEFED キーパッドユーザーをページングおよびフィルタ付きで照会します（応答には認証情報が含まれますが、ログには記録されません）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "page": {
+          "name": "ページ番号",
+          "description": "任意の 1 始まりページインデックス（ハブのデフォルト: 1）。"
+        },
+        "page_size": {
+          "name": "ページサイズ",
+          "description": "任意の 1 ページあたりの最大レコード数（1-200、ハブのデフォルト: 50）。"
+        },
+        "column_mode": {
+          "name": "データレイアウトモード",
+          "description": "任意のレイアウトモード: 0 は行モード（デフォルト）、1 は列モード。"
+        },
+        "where_cond": {
+          "name": "フィルタ条件",
+          "description": "完全一致、範囲一致、パターン一致に対応する任意の whereCond フィルタオブジェクト。"
+        },
+        "sort_column": {
+          "name": "並べ替え列",
+          "description": "並べ替えに使用する任意の列名（id、st、ty、tk、kp、ts_cr など）。"
+        },
+        "sort_descending": {
+          "name": "降順で並べ替え",
+          "description": "任意の並べ替え方向: 0 は昇順（デフォルト）、1 は降順。"
+        }
+      }
+    },
+    "operate_keypad_user": {
+      "name": "DEFED キーパッドユーザーを操作",
+      "description": "ローカル Web の DfKeypadOperUser を介して DEFED キーパッドユーザーを追加、変更、または削除します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "act": {
+          "name": "操作",
+          "description": "操作種別: 'Add'、'Modify'、または 'Delete'。"
+        },
+        "actargs": {
+          "name": "操作引数",
+          "description": "dict または JSON オブジェクト文字列: Add/Modify は id/st/ty/tk/kp/pl/mn を使用し、Delete は ids および/または tks 配列を使用します。"
+        }
+      }
+    },
+    "rf4ce_shutter_command": {
+      "name": "RF4CE シャッターを制御",
+      "description": "ローカル Web の RF4CECtl を介して RF4CE シャッターに開、閉、停止、またはお気に入り位置コマンドを送信します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "シャッターデバイス ID",
+          "description": "RF4CE シャッターデバイスの 'me' 識別子。"
+        },
+        "command": {
+          "name": "シャッターコマンド",
+          "description": "許可されるシャッター操作: open、close、stop、setFavorite1、setFavorite2、favorite1、favorite2。"
+        }
+      }
+    },
+    "rf4ce_cancel_command": {
+      "name": "RF4CE コマンドをキャンセル",
+      "description": "ローカル Web の RF4CECtl を介してハブ上で進行中の RF4CE ペアリングまたは削除コマンドをキャンセルします。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "対象ハブの 'agt' 識別子。"
+        }
+      }
+    },
+    "get_door_lock_users": {
+      "name": "ローカルドアロックユーザーを取得",
+      "description": "ローカル Web の GetDoorLockUsers を介してドアロックに設定されている指紋、パスワード、NFC、一時パスワードユーザーを取得します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "ドアロックを所有するハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "ドアロックデバイス ID",
+          "description": "ドアロックデバイスの 'me' 識別子。"
+        }
+      }
+    },
+    "unlock_door": {
+      "name": "ローカルドアロックを解錠",
+      "description": "ローカル Web の UnlockDoor を介してドアロックモジュールをリモート解錠します（ビデオドアロックには適用されません）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "ドアロックを所有するハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "ドアロックデバイス ID",
+          "description": "ドアロックデバイスの 'me' 識別子。"
+        },
+        "tag": {
+          "name": "操作タグ",
+          "description": "任意の操作タグ（例: 'm' または省略）。"
+        }
+      }
+    },
+    "set_door_lock_temp_password": {
+      "name": "ドアロック一時パスワードユーザーを設定",
+      "description": "ローカル Web の SetDoorLockTempPwUser を介してドアロックの一時パスワードユーザーを作成、完全変更、または削除します。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "ドアロックを所有するハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "ドアロックデバイス ID",
+          "description": "ドアロックデバイスの 'me' 識別子。"
+        },
+        "args": {
+          "name": "一時パスワード引数",
+          "description": "'oper'（create/modify/delete）およびその属性（sn、name、6-12 桁の数字 pw、en、cnt、sts/ets、sprd/eprd）を含む dict または JSON オブジェクト文字列。"
+        }
+      }
+    },
+    "control_door_lock_v3": {
+      "name": "V3 ドアロックを制御",
+      "description": "ローカル Web の CtlDoorLockV3 を介して LifeSmart V3 ドアロックの統計照会、ユーザー一覧取得、またはパスワードユーザーの追加/削除を行います。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "ドアロックを所有するハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "ドアロックデバイス ID",
+          "description": "V3 ドアロックデバイスの 'me' 識別子。"
+        },
+        "act": {
+          "name": "アクション",
+          "description": "許可されるアクション: Info、GetUsers、AddUser、または DelUser。"
+        },
+        "actargs": {
+          "name": "アクション引数",
+          "description": "任意のアクション引数オブジェクト（GetUsers は fromAID/maxcnt、AddUser は userid と 6-24 桁の数字 userpwd、DelUser は userid）。"
+        }
+      }
+    },
+    "control_door_lock_swifte": {
+      "name": "SWIFTE ドアロックを制御",
+      "description": "ローカル Web の CtlDoorLockSwifte を介して SL_LK_SWIFTE ロックでユーザー向け照会、ユーザー管理、設定、または開閉操作を実行します（ファームウェア更新は除く）。",
+      "fields": {
+        "config_entry_id": {
+          "name": "設定エントリ",
+          "description": "使用する LifeSmart のローカル Web 設定エントリ。"
+        },
+        "agt": {
+          "name": "ハブ ID",
+          "description": "ドアロックを所有するハブの 'agt' 識別子。"
+        },
+        "me": {
+          "name": "ドアロックデバイス ID",
+          "description": "SWIFTE ドアロックデバイスの 'me' 識別子。"
+        },
+        "act": {
+          "name": "アクション",
+          "description": "許可リストに含まれるアクション: Sync、Info、GetUsers、AddUser、DelUser、GetUser、SetMode、GetMode、Oper、または HwInfo。"
+        },
+        "actargs": {
+          "name": "アクション引数",
+          "description": "任意のアクション引数オブジェクト（例: Oper は operType、AddUser は userid と userpwd/userpwdRaw）。"
+        }
+      }
+    }
+  },
+  "selector": {
+    "connection_type": {
+      "options": {
+        "local_push": "ローカル接続",
+        "cloud_push": "クラウド接続",
+        "local_web": "ローカル Web 接続"
+      }
+    },
+    "auth_method": {
+      "options": {
+        "token": "User Token",
+        "password": "アプリアカウントのパスワード"
+      }
+    },
+    "region": {
+      "options": {
+        "cn0": "中国 VIP (cn0)",
+        "cn1": "中国バックアップ (cn1)",
+        "cn2": "中国メイン (cn2)",
+        "us": "北米 (US/NA)",
+        "eur": "ヨーロッパ (EUROPE)",
+        "jp": "日本 (JAPAN)",
+        "apz": "アジア太平洋 (APAC)",
+        "mideast": "中東 (MIDEAST)",
+        "auto": "Global 自動選択"
+      }
+    },
+    "unlock_method": {
+      "options": {
+        "0": "なし",
+        "1": "パスワード",
+        "2": "指紋",
+        "3": "NFC",
+        "4": "鍵",
+        "5": "リモート",
+        "6": "12V 信号",
+        "7": "アプリ",
+        "8": "Bluetooth",
+        "9": "手動",
+        "15": "エラー"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "pairing_button": {
+        "name": "ペアリングボタン"
+      },
+      "gateway_charging": {
+        "name": "充電中"
+      },
+      "gateway_tamper": {
+        "name": "タンパー（不正開封）"
+      },
+      "gateway_low_battery": {
+        "name": "バッテリー残量低下"
+      },
+      "gateway_poe_power_loss": {
+        "name": "PoE 電源喪失"
+      },
+      "gateway_dc_power_loss": {
+        "name": "DC 電源喪失"
+      },
+      "gateway_connection_fault": {
+        "name": "接続障害"
+      },
+      "gateway_ethernet_fault": {
+        "name": "イーサネット障害"
+      },
+      "gateway_wifi_fault": {
+        "name": "Wi-Fi 障害"
+      },
+      "gateway_cellular_fault": {
+        "name": "セルラー回線障害"
+      },
+      "gateway_secondary_ethernet_fault": {
+        "name": "セカンダリイーサネット障害"
+      }
+    },
+    "climate": {
+      "thermostat": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "auto": "自動",
+              "manual": "手動",
+              "timer": "タイマー",
+              "eco": "エコ",
+              "heating": "暖房",
+              "floor_heating": "床暖房"
+            }
+          }
+        }
+      },
+      "ir_ac": {
+        "state_attributes": {
+          "swing_mode": {
+            "state": {
+              "auto": "自動",
+              "position_1": "位置 1",
+              "position_2": "位置 2",
+              "position_3": "位置 3",
+              "position_4": "位置 4"
+            }
+          }
+        }
+      }
+    },
+    "number": {
+      "indicator_brightness_on": {
+        "name": "点灯時のインジケーター輝度"
+      },
+      "indicator_brightness_off": {
+        "name": "消灯時のインジケーター輝度"
+      },
+      "default_brightness": {
+        "name": "物理ボタンのデフォルト輝度"
+      },
+      "min_brightness": {
+        "name": "最小調光輝度"
+      },
+      "max_brightness": {
+        "name": "最大調光輝度"
+      },
+      "motion_lock_time": {
+        "name": "モーションロック時間"
+      },
+      "motion_sensitivity": {
+        "name": "モーション感度（小さいほど高感度）"
+      },
+      "siren_duration": {
+        "name": "サイレン鳴動時間"
+      },
+      "siren_volume": {
+        "name": "サイレン音量"
+      },
+      "noise_threshold": {
+        "name": "騒音アラームしきい値"
+      },
+      "noise_over_count": {
+        "name": "アラーム発報に必要な超過回数"
+      },
+      "noise_sample_count": {
+        "name": "サンプリングウィンドウサイズ"
+      },
+      "noise_alarm_duration": {
+        "name": "騒音アラーム持続時間"
+      },
+      "alarm_duration_value": {
+        "name": "再生時間または回数"
+      },
+      "alarm_playback_volume": {
+        "name": "再生音量（0 の場合はアラーム音量を使用）"
+      },
+      "alarm_tone_number": {
+        "name": "サウンド番号"
+      },
+      "alarm_volume": {
+        "name": "アラーム音量"
+      },
+      "controller_auto_off_delay": {
+        "name": "自動オフ遅延"
+      },
+      "voc_setpoint": {
+        "name": "VOC 設定値"
+      },
+      "temperature_limit": {
+        "name": "温度上限"
+      },
+      "outer_probe_diff": {
+        "name": "外部プローブ温度差"
+      },
+      "inner_probe_diff": {
+        "name": "内部プローブ温度差"
+      },
+      "outer_probe_hysteresis": {
+        "name": "外部プローブヒステリシス"
+      },
+      "temperature_correction": {
+        "name": "温度補正"
+      },
+      "hysteresis": {
+        "name": "ヒステリシス"
+      }
+    },
+    "select": {
+      "panel_key1_function": {
+        "name": "ボタン 1 機能",
+        "state": {
+          "auto_off_5s": "5 秒後に自動オフ",
+          "relay_l1": "リレー L1",
+          "relay_l2": "リレー L2",
+          "relay_l3": "リレー L3",
+          "auto_off_20s": "20 秒後に自動オフ",
+          "auto_off_35s": "35 秒後に自動オフ",
+          "auto_off_50s": "50 秒後に自動オフ",
+          "auto_off_65s": "65 秒後に自動オフ",
+          "auto_off_80s": "80 秒後に自動オフ",
+          "auto_off_95s": "95 秒後に自動オフ",
+          "auto_off_110s": "110 秒後に自動オフ",
+          "auto_off_125s": "125 秒後に自動オフ",
+          "auto_off_140s": "140 秒後に自動オフ",
+          "auto_off_155s": "155 秒後に自動オフ",
+          "auto_off_170s": "170 秒後に自動オフ",
+          "no_auto_off": "自動オフなし"
+        }
+      },
+      "panel_key2_function": {
+        "name": "ボタン 2 機能",
+        "state": {
+          "auto_off_5s": "5 秒後に自動オフ",
+          "relay_l1": "リレー L1",
+          "relay_l2": "リレー L2",
+          "relay_l3": "リレー L3",
+          "auto_off_20s": "20 秒後に自動オフ",
+          "auto_off_35s": "35 秒後に自動オフ",
+          "auto_off_50s": "50 秒後に自動オフ",
+          "auto_off_65s": "65 秒後に自動オフ",
+          "auto_off_80s": "80 秒後に自動オフ",
+          "auto_off_95s": "95 秒後に自動オフ",
+          "auto_off_110s": "110 秒後に自動オフ",
+          "auto_off_125s": "125 秒後に自動オフ",
+          "auto_off_140s": "140 秒後に自動オフ",
+          "auto_off_155s": "155 秒後に自動オフ",
+          "auto_off_170s": "170 秒後に自動オフ",
+          "no_auto_off": "自動オフなし"
+        }
+      },
+      "panel_key3_function": {
+        "name": "ボタン 3 機能",
+        "state": {
+          "auto_off_5s": "5 秒後に自動オフ",
+          "relay_l1": "リレー L1",
+          "relay_l2": "リレー L2",
+          "relay_l3": "リレー L3",
+          "auto_off_20s": "20 秒後に自動オフ",
+          "auto_off_35s": "35 秒後に自動オフ",
+          "auto_off_50s": "50 秒後に自動オフ",
+          "auto_off_65s": "65 秒後に自動オフ",
+          "auto_off_80s": "80 秒後に自動オフ",
+          "auto_off_95s": "95 秒後に自動オフ",
+          "auto_off_110s": "110 秒後に自動オフ",
+          "auto_off_125s": "125 秒後に自動オフ",
+          "auto_off_140s": "140 秒後に自動オフ",
+          "auto_off_155s": "155 秒後に自動オフ",
+          "auto_off_170s": "170 秒後に自動オフ",
+          "no_auto_off": "自動オフなし"
+        }
+      },
+      "panel_key4_function": {
+        "name": "ボタン 4 機能",
+        "state": {
+          "auto_off_5s": "5 秒後に自動オフ",
+          "relay_l1": "リレー L1",
+          "relay_l2": "リレー L2",
+          "relay_l3": "リレー L3",
+          "auto_off_20s": "20 秒後に自動オフ",
+          "auto_off_35s": "35 秒後に自動オフ",
+          "auto_off_50s": "50 秒後に自動オフ",
+          "auto_off_65s": "65 秒後に自動オフ",
+          "auto_off_80s": "80 秒後に自動オフ",
+          "auto_off_95s": "95 秒後に自動オフ",
+          "auto_off_110s": "110 秒後に自動オフ",
+          "auto_off_125s": "125 秒後に自動オフ",
+          "auto_off_140s": "140 秒後に自動オフ",
+          "auto_off_155s": "155 秒後に自動オフ",
+          "auto_off_170s": "170 秒後に自動オフ",
+          "no_auto_off": "自動オフなし"
+        }
+      },
+      "panel_key5_function": {
+        "name": "ボタン 5 機能",
+        "state": {
+          "auto_off_5s": "5 秒後に自動オフ",
+          "relay_l1": "リレー L1",
+          "relay_l2": "リレー L2",
+          "relay_l3": "リレー L3",
+          "auto_off_20s": "20 秒後に自動オフ",
+          "auto_off_35s": "35 秒後に自動オフ",
+          "auto_off_50s": "50 秒後に自動オフ",
+          "auto_off_65s": "65 秒後に自動オフ",
+          "auto_off_80s": "80 秒後に自動オフ",
+          "auto_off_95s": "95 秒後に自動オフ",
+          "auto_off_110s": "110 秒後に自動オフ",
+          "auto_off_125s": "125 秒後に自動オフ",
+          "auto_off_140s": "140 秒後に自動オフ",
+          "auto_off_155s": "155 秒後に自動オフ",
+          "auto_off_170s": "170 秒後に自動オフ",
+          "no_auto_off": "自動オフなし"
+        }
+      },
+      "panel_key6_function": {
+        "name": "ボタン 6 機能",
+        "state": {
+          "auto_off_5s": "5 秒後に自動オフ",
+          "relay_l1": "リレー L1",
+          "relay_l2": "リレー L2",
+          "relay_l3": "リレー L3",
+          "auto_off_20s": "20 秒後に自動オフ",
+          "auto_off_35s": "35 秒後に自動オフ",
+          "auto_off_50s": "50 秒後に自動オフ",
+          "auto_off_65s": "65 秒後に自動オフ",
+          "auto_off_80s": "80 秒後に自動オフ",
+          "auto_off_95s": "95 秒後に自動オフ",
+          "auto_off_110s": "110 秒後に自動オフ",
+          "auto_off_125s": "125 秒後に自動オフ",
+          "auto_off_140s": "140 秒後に自動オフ",
+          "auto_off_155s": "155 秒後に自動オフ",
+          "auto_off_170s": "170 秒後に自動オフ",
+          "no_auto_off": "自動オフなし"
+        }
+      },
+      "dimming_type": {
+        "name": "調光タイプ",
+        "state": {
+          "auto": "自動",
+          "hz_50": "50 Hz",
+          "hz_60": "60 Hz",
+          "binary": "調光オフ（スイッチのみ）"
+        }
+      },
+      "dimming_speed": {
+        "name": "調光速度",
+        "state": {
+          "x8": "8×",
+          "x4": "4×",
+          "x2": "2×",
+          "x1": "1×"
+        }
+      },
+      "dimming_sensitivity": {
+        "name": "調光感度",
+        "state": {
+          "high": "高",
+          "middle_high": "中高",
+          "middle_low": "中低",
+          "low": "低"
+        }
+      },
+      "keep_default_brightness": {
+        "name": "常にデフォルト輝度を使用",
+        "state": {
+          "disabled": "無効",
+          "enabled": "有効"
+        }
+      },
+      "motion_turns_on": {
+        "name": "モーション検出時に点灯",
+        "state": {
+          "disabled": "無効",
+          "enabled": "有効"
+        }
+      },
+      "motion_end_turns_off": {
+        "name": "モーション終了時に消灯",
+        "state": {
+          "disabled": "無効",
+          "enabled": "有効"
+        }
+      },
+      "motion_keeps_brightness": {
+        "name": "モーション点灯時に輝度を維持",
+        "state": {
+          "disabled": "無効",
+          "enabled": "有効"
+        }
+      },
+      "nightlight_level": {
+        "name": "ナイトライト輝度",
+        "state": {
+          "off": "オフ",
+          "level_1": "レベル 1",
+          "level_2": "レベル 2",
+          "level_3": "レベル 3",
+          "level_4": "レベル 4"
+        }
+      },
+      "siren_tone": {
+        "name": "サイレン音",
+        "state": {
+          "none": "なし",
+          "info": "通知",
+          "alarm": "アラーム"
+        }
+      },
+      "noise_tone_mode": {
+        "name": "アラーム音モード",
+        "state": {
+          "none": "消音",
+          "indicator": "インジケーター音",
+          "alarm": "アラーム音",
+          "test": "テスト音",
+          "custom": "カスタム"
+        }
+      },
+      "alarm_duration_mode": {
+        "name": "再生制限",
+        "state": {
+          "time": "時間指定（秒）",
+          "count": "繰り返し回数指定"
+        }
+      },
+      "purifier_mode": {
+        "name": "モード",
+        "state": {
+          "auto": "自動",
+          "fan_1": "風量 1",
+          "fan_2": "風量 2",
+          "fan_3": "風量 3",
+          "fan_max": "最大風量",
+          "sleep": "スリープ"
+        }
+      },
+      "controller_work_mode": {
+        "name": "動作モード",
+        "state": {
+          "free": "フリー",
+          "two_wire_curtain": "2 線式カーテン",
+          "three_wire_curtain": "3 線式カーテン",
+          "dc_motor": "DC モーター",
+          "three_switch": "3 連スイッチ",
+          "three_switch_momentary": "3 連スイッチ（自動復帰）"
+        }
+      },
+      "controller_switch_action": {
+        "name": "スイッチ動作",
+        "state": {
+          "latching": "ラッチ（保持）",
+          "momentary": "モーメンタリ"
+        }
+      },
+      "exhaust_fan_speed": {
+        "name": "換気扇",
+        "state": {
+          "off": "停止",
+          "low": "弱",
+          "medium": "中",
+          "high": "強"
+        }
+      },
+      "mode_function": {
+        "name": "機能",
+        "state": {
+          "heat_exchange": "熱交換",
+          "anti_frost": "霜防止"
+        }
+      },
+      "control_mode": {
+        "name": "温度制御モード",
+        "state": {
+          "in": "内部",
+          "out": "外部",
+          "all": "すべて"
+        }
+      },
+      "thermostat_config": {
+        "name": "システムタイプ",
+        "state": {
+          "fresh_air": "外気換気",
+          "fan_coil_single_valve": "ファンコイル（単弁）",
+          "floor_heating": "床暖房",
+          "fan_coil_floor_heating": "ファンコイル + 床暖房",
+          "fan_coil_dual_valve": "ファンコイル（二弁）",
+          "floor_heating_fresh_air": "床暖房 + 外気換気",
+          "cool_heat_fan_independent": "冷房/暖房/送風独立"
+        }
+      }
+    },
+    "sensor": {
+      "knob_enable": {
+        "name": "ノブ",
+        "state": {
+          "disabled": "無効",
+          "enabled": "有効"
+        }
+      },
+      "fan_speed": {
+        "name": "風量",
+        "state": {
+          "off": "停止",
+          "low": "弱",
+          "medium": "中",
+          "high": "強",
+          "auto": "自動"
+        }
+      },
+      "battery_voltage": {
+        "name": "バッテリー電圧（12V 給電時は無効）"
+      },
+      "gateway_battery_voltage": {
+        "name": "バッテリー電圧"
+      },
+      "panel_type": {
+        "name": "パネル種別",
+        "state": {
+          "switch_panel": "スイッチパネル",
+          "poe_panel": "PoE パネル",
+          "thermostat_panel": "サーモスタットパネル"
+        }
+      },
+      "rs485_value": {
+        "name": "値"
+      },
+      "rs485_energy": {
+        "name": "電力量"
+      },
+      "rs485_energy_indexed": {
+        "name": "電力量 {index}"
+      },
+      "rs485_power": {
+        "name": "電力"
+      },
+      "rs485_power_indexed": {
+        "name": "電力 {index}"
+      },
+      "rs485_power_factor": {
+        "name": "力率"
+      },
+      "rs485_power_factor_indexed": {
+        "name": "力率 {index}"
+      },
+      "rs485_frequency": {
+        "name": "交流周波数"
+      },
+      "rs485_frequency_indexed": {
+        "name": "交流周波数 {index}"
+      },
+      "rs485_current": {
+        "name": "電流"
+      },
+      "rs485_current_indexed": {
+        "name": "電流 {index}"
+      },
+      "rs485_voltage": {
+        "name": "電圧"
+      },
+      "rs485_voltage_indexed": {
+        "name": "電圧 {index}"
+      },
+      "rs485_temperature": {
+        "name": "温度"
+      },
+      "rs485_humidity": {
+        "name": "湿度"
+      },
+      "rs485_pm25": {
+        "name": "PM2.5"
+      },
+      "rs485_pm10": {
+        "name": "PM10"
+      },
+      "rs485_co": {
+        "name": "一酸化炭素"
+      },
+      "rs485_co2": {
+        "name": "二酸化炭素"
+      },
+      "rs485_ch2o": {
+        "name": "ホルムアルデヒド"
+      },
+      "rs485_o2": {
+        "name": "酸素"
+      },
+      "rs485_nh3": {
+        "name": "アンモニア"
+      },
+      "rs485_h2s": {
+        "name": "硫化水素"
+      },
+      "rs485_tvoc": {
+        "name": "TVOC"
+      },
+      "rs485_noise": {
+        "name": "騒音"
+      },
+      "rs485_smoke": {
+        "name": "煙"
+      }
+    },
+    "switch": {
+      "controller_auto_off_1": {
+        "name": "自動オフ 1"
+      },
+      "controller_auto_off_2": {
+        "name": "自動オフ 2"
+      },
+      "controller_auto_off_3": {
+        "name": "自動オフ 3"
+      },
+      "anti_freeze": {
+        "name": "凍結防止"
+      },
+      "power_restore": {
+        "name": "停電復帰時の状態"
+      },
+      "backlight": {
+        "name": "バックライト"
+      },
+      "fan_fn": {
+        "name": "ファン Fn"
+      },
+      "child_lock": {
+        "name": "チャイルドロック"
+      }
+    }
+  },
+  "exceptions": {
+    "setting_locked_by_device": {
+      "message": "このデバイスでは DIP スイッチでのみ {entity_id} を変更できるため、設定は送信されませんでした。"
+    },
+    "ac_state_unknown": {
+      "message": "エアコンリモコン {name} の現在のモード、温度などの状態が不明なため、何も送信されませんでした。完全な状態を指定して lifesmart.send_ackeys アクションを使用するか、キー型のエアコンには lifesmart.send_ir_keys を使用してください。"
+    },
+    "capability_unsupported": {
+      "message": "機能「{capability}」はこの接続方式ではサポートされていません。"
+    },
+    "unknown_connection_type": {
+      "message": "不明な接続方式「{type}」です。このエントリを削除してもう一度追加してください。"
+    },
+    "command_not_supported": {
+      "message": "エンティティ {entity_id} はコマンド {command} をサポートしていません。"
+    },
+    "io_state_unknown": {
+      "message": "{entity_id} の IO {io} の現在の状態が不明なため、設定は送信されませんでした。デバイスが状態を報告してから再試行してください。"
+    },
+    "api_error": {
+      "message": "LifeSmart API エラー: {error}"
+    },
+    "communication_error": {
+      "message": "LifeSmart との通信エラー: {error}"
+    },
+    "command_failed": {
+      "message": "LifeSmart コマンドがリターンコード {code} で失敗しました。"
+    },
+    "auth_failed": {
+      "message": "LifeSmart の認証情報が無効であるか期限切れです。再認証してください。"
+    },
+    "cannot_connect": {
+      "message": "LifeSmart クラウドに接続できません: {error}"
+    },
+    "auth_error": {
+      "message": "LifeSmart の認証情報が無効であるか期限切れのため、再認証を開始しました: {error}"
+    },
+    "non_volatile_unsupported": {
+      "message": "この設定には不揮発性ストレージが必要ですが、ローカル TCP 接続ではサポートされていません。"
+    },
+    "scene_not_found": {
+      "message": "このハブに「{name}」という名前のシーンは見つかりませんでした。"
+    },
+    "scene_name_ambiguous": {
+      "message": "このハブには「{name}」という名前のシーンが複数あります（ID: {ids}）。代わりにシーン ID を使用してください。"
+    },
+    "local_cannot_connect": {
+      "message": "{host} の LifeSmart ハブからデバイスを読み込めません: {error}"
+    },
+    "local_no_devices": {
+      "message": "{host} の LifeSmart ハブから自身のデバイスが返されませんでした。"
+    },
+    "local_login_rejected": {
+      "message": "{host} の LifeSmart ハブがログインを拒否しました: {error}"
+    },
+    "command_rejected": {
+      "message": "LifeSmart ハブがコマンドを拒否しました: {error}"
+    },
+    "foreign_hub_device": {
+      "message": "このデバイスは接続中の LifeSmart ハブに属していません（指定されたハブ: {agt}）。このデバイス自身のハブを別のローカル接続として追加し、そちらを使用してください。"
+    }
+  }
+}

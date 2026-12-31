@@ -1886,16 +1886,17 @@ class TestF2bServicesMetadataAndTranslations:
     """services.yaml 与中英 translations 的 services 段一致性检查。"""
 
     def test_services_yaml_and_translations_complete_and_synced(self):
-        """所有服务在 services.yaml 与中英翻译完整登记，且中英 services 键集完全一致。"""
+        """所有服务在 services.yaml 与全部 7 语种翻译完整登记且键集完全一致。"""
         yaml_services = yaml.safe_load(
             (PACKAGE_ROOT / "services.yaml").read_text(encoding="utf-8")
         )
-        en_services = json.loads(
-            (TRANSLATIONS_DIR / "en.json").read_text(encoding="utf-8")
-        )["services"]
-        zh_services = json.loads(
-            (TRANSLATIONS_DIR / "zh-Hans.json").read_text(encoding="utf-8")
-        )["services"]
+        translation_files = sorted(TRANSLATIONS_DIR.glob("*.json"))
+        assert len(translation_files) == 7
+        all_services = {
+            path.name: json.loads(path.read_text(encoding="utf-8"))["services"]
+            for path in translation_files
+        }
+        en_flat = _flat_keys(all_services["en.json"])
 
         expected_services = {
             "send_ir_keys",
@@ -1925,16 +1926,17 @@ class TestF2bServicesMetadataAndTranslations:
             "get_ac_remote_state",
         }
         assert expected_services <= set(yaml_services)
-        assert set(yaml_services) == set(en_services) == set(zh_services)
-        assert _flat_keys(en_services) == _flat_keys(zh_services)
+        for filename, lang_services in all_services.items():
+            assert set(yaml_services) == set(lang_services), filename
+            assert _flat_keys(lang_services) == en_flat, filename
 
         # HassFest 规则：services.yaml 不允许出现顶层 response 键
         for service_name, cfg in yaml_services.items():
             assert "response" not in cfg, f"{service_name} 不应在 services.yaml 写 response"
 
-        # 所有 62 项服务的字段须在 services.yaml 和双语翻译完全对齐
+        # 所有 62 项服务的字段须在 services.yaml 和全部 7 语种翻译完全对齐
         for service_name in set(yaml_services):
             yaml_fields = set(yaml_services[service_name].get("fields", {}))
-            en_fields = set(en_services[service_name].get("fields", {}))
-            zh_fields = set(zh_services[service_name].get("fields", {}))
-            assert yaml_fields == en_fields == zh_fields, service_name
+            for filename, lang_services in all_services.items():
+                lang_fields = set(lang_services[service_name].get("fields", {}))
+                assert yaml_fields == lang_fields, (service_name, filename)

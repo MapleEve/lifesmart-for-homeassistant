@@ -368,8 +368,10 @@ class TestSelectEntities:
 
 
 def test_every_translation_key_and_option_is_translated():
-    """规格里的 translation_key、选项与预设名在两种语言里都有文案。"""
-    for filename in ("en.json", "zh-Hans.json"):
+    """规格里的 translation_key、选项与预设名在全部 7 种语言里都有文案。"""
+    filenames = sorted(p.name for p in _TRANSLATIONS.glob("*.json"))
+    assert len(filenames) == 7
+    for filename in filenames:
         entity = json.loads((_TRANSLATIONS / filename).read_text(encoding="utf-8"))[
             "entity"
         ]

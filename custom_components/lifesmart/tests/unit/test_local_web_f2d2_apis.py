@@ -1559,27 +1559,29 @@ class TestLocalWebF2d2IsolationAndGuards:
                 ), f"禁止项 {forbidden} 不得出现在 {path.name}"
 
     def test_f2d2_services_yaml_and_translations_synced(self):
-        """14 项 F2d-2 服务在 services.yaml 与双语翻译完全对齐，无顶层 response 键。"""
+        """14 项 F2d-2 服务在 services.yaml 与全部 7 语种翻译对齐，无顶层 response 键。"""
         yaml_services = yaml.safe_load(
             (PACKAGE_ROOT / "services.yaml").read_text(encoding="utf-8")
         )
-        en_services = json.loads(
-            (TRANSLATIONS_DIR / "en.json").read_text(encoding="utf-8")
-        )["services"]
-        zh_services = json.loads(
-            (TRANSLATIONS_DIR / "zh-Hans.json").read_text(encoding="utf-8")
-        )["services"]
+        translation_files = sorted(TRANSLATIONS_DIR.glob("*.json"))
+        assert len(translation_files) == 7
+        all_services = {
+            path.name: json.loads(path.read_text(encoding="utf-8"))["services"]
+            for path in translation_files
+        }
+        en_flat = _flat_keys(all_services["en.json"])
 
         assert F2D2_NEW_SERVICES <= set(yaml_services)
-        assert set(yaml_services) == set(en_services) == set(zh_services)
-        assert _flat_keys(en_services) == _flat_keys(zh_services)
+        for filename, lang_services in all_services.items():
+            assert set(yaml_services) == set(lang_services), filename
+            assert _flat_keys(lang_services) == en_flat, filename
 
         for service_name in F2D2_NEW_SERVICES:
             assert "response" not in yaml_services[service_name], service_name
             yaml_fields = set(yaml_services[service_name].get("fields", {}))
-            en_fields = set(en_services[service_name].get("fields", {}))
-            zh_fields = set(zh_services[service_name].get("fields", {}))
-            assert yaml_fields == en_fields == zh_fields, service_name
+            for filename, lang_services in all_services.items():
+                lang_fields = set(lang_services[service_name].get("fields", {}))
+                assert yaml_fields == lang_fields, (service_name, filename)
 
 
 class TestF2d2CredentialRedactionAndZeroLeak:

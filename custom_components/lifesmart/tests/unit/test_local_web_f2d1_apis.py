@@ -2177,27 +2177,31 @@ class TestLocalWebF2d1CapabilitiesAndGuards:
         ] == ["notifyTcpCfg"]
 
     def test_f2d1_services_yaml_and_translations_synced(self):
-        """19 项 F2d-1 新服务与双语翻译完全对齐，services.yaml 无顶层 response 键。"""
+        """19 项 F2d-1 新服务与全部 7 语种翻译对齐，services.yaml 无顶层 response 键。"""
         yaml_services = yaml.safe_load(
             (PACKAGE_ROOT / "services.yaml").read_text(encoding="utf-8")
         )
-        en_services = json.loads(
-            (TRANSLATIONS_DIR / "en.json").read_text(encoding="utf-8")
-        )["services"]
-        zh_services = json.loads(
-            (TRANSLATIONS_DIR / "zh-Hans.json").read_text(encoding="utf-8")
-        )["services"]
+        translation_files = sorted(TRANSLATIONS_DIR.glob("*.json"))
+        assert len(translation_files) == 7
+        all_services = {
+            path.name: json.loads(path.read_text(encoding="utf-8"))["services"]
+            for path in translation_files
+        }
+        en_services = all_services["en.json"]
+        zh_services = all_services["zh-Hans.json"]
+        en_flat = _flat_keys(en_services)
 
         assert F2D1_NEW_SERVICES <= set(yaml_services)
-        assert set(yaml_services) == set(en_services) == set(zh_services)
-        assert _flat_keys(en_services) == _flat_keys(zh_services)
+        for filename, lang_services in all_services.items():
+            assert set(yaml_services) == set(lang_services), filename
+            assert _flat_keys(lang_services) == en_flat, filename
 
         for service_name in F2D1_NEW_SERVICES:
             assert "response" not in yaml_services[service_name], service_name
             yaml_fields = set(yaml_services[service_name].get("fields", {}))
-            en_fields = set(en_services[service_name].get("fields", {}))
-            zh_fields = set(zh_services[service_name].get("fields", {}))
-            assert yaml_fields == en_fields == zh_fields, service_name
+            for filename, lang_services in all_services.items():
+                lang_fields = set(lang_services[service_name].get("fields", {}))
+                assert yaml_fields == lang_fields, (service_name, filename)
 
         # 12 项跨通道共享服务文案须准确描述云端或本地 Web，而非仅云端
         shared_services = (

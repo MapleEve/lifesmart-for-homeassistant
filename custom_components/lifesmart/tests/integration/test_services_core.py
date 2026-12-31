@@ -83,7 +83,18 @@ class TestServiceRegistration:
             HOMEASSISTANT_DOMAIN,
         )
 
-    @pytest.mark.parametrize("filename", ["en.json", "zh-Hans.json"])
+    @pytest.mark.parametrize(
+        "filename",
+        [
+            "en.json",
+            "zh-Hans.json",
+            "ar.json",
+            "th.json",
+            "ja.json",
+            "ko.json",
+            "ru.json",
+        ],
+    )
     def test_exception_translations_present(self, filename):
         """exceptions 段的键集合等于 EXCEPTION_KEYS（服务与 hub setup 用到的键），消息含对应占位符。"""
         exceptions = json.loads(

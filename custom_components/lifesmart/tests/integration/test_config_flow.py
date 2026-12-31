@@ -1948,25 +1948,35 @@ def _translation_keys(node: dict, prefix: str = "") -> set[str]:
 
 
 def test_english_translation_is_complete():
-    """英文翻译覆盖简体中文的键；config/options 键集严格一致且无已删 AI 选项键。"""
-    english, chinese = (
-        json.loads(
-            (INTEGRATION_DIR / "translations" / name).read_text(encoding="utf-8")
-        )
-        for name in ("en.json", "zh-Hans.json")
+    """全部 7 语种翻译键集与英文严格一致；config/options 对齐且无已删 AI 选项键。"""
+    filenames = (
+        "en.json",
+        "zh-Hans.json",
+        "ar.json",
+        "th.json",
+        "ja.json",
+        "ko.json",
+        "ru.json",
     )
-    chinese.pop("error", None)
+    translations_dir = INTEGRATION_DIR / "translations"
+    assert sorted(p.name for p in translations_dir.glob("*.json")) == sorted(filenames)
+    loaded = {
+        name: json.loads((translations_dir / name).read_text(encoding="utf-8"))
+        for name in filenames
+    }
+    english = loaded["en.json"]
+    english_keys = _translation_keys(english)
 
-    assert "error" not in english
-    assert _translation_keys(chinese) - _translation_keys(english) == set()
-    for section in ("config", "options"):
-        assert _translation_keys(english[section]) == _translation_keys(
-            chinese[section]
-        )
-    for data in (english, chinese):
+    for name, data in loaded.items():
+        assert "error" not in data, name
+        assert _translation_keys(data) == english_keys, name
+        for section in ("config", "options"):
+            assert _translation_keys(data[section]) == _translation_keys(
+                english[section]
+            ), (name, section)
         main_data = data["options"]["step"]["main_params"]["data"]
-        assert "ai_include_agt" not in main_data
-        assert "ai_include_me" not in main_data
+        assert "ai_include_agt" not in main_data, name
+        assert "ai_include_me" not in main_data, name
 
 
 def test_manifest_has_no_diagnostics_key():

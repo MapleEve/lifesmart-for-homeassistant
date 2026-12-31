@@ -35,8 +35,8 @@ from homeassistant.const import CONF_REGION, CONF_URL
 
 _LOGGER = get_logger(__name__)
 
-# v25.05.01 url 子域允许换算出的已知区域（不含 auto）
-_LEGACY_URL_REGIONS = frozenset(LIFESMART_REGION_OPTIONS) - {"auto"}
+# v25.05.01 url 子域允许换算出的已知区域（不含 auto 与非 api.<rgn> 格式的 mideast）
+_LEGACY_URL_REGIONS = frozenset(LIFESMART_REGION_OPTIONS) - {"auto", "mideast"}
 
 
 def region_from_legacy_url(url: Any) -> str | None:
