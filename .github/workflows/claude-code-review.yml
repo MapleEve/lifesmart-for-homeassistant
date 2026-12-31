@@ -109,24 +109,29 @@ jobs:
           allow_fork_prs: "false"
           track_progress: true
           use_sticky_comment: true
-          exclude_comments_by_actor: MapleEve,github-actions,codecov,sourcery-ai,copilot-pull-request-reviewer
+          exclude_comments_by_actor: MapleEve,github-actions[bot],codecov[bot],coderabbitai[bot],sourcery-ai[bot],copilot-pull-request-reviewer[bot]
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}
 
-            Review this LifeSmart Home Assistant pull request with a focus on:
-            - Code quality and maintainability
-            - Home Assistant compatibility and platform behavior
-            - Potential bugs, regressions, and edge cases
-            - Security and secret hygiene
-            - Test coverage for changed behavior
-
+            Perform a high-signal, low-noise code review of this LifeSmart Home Assistant pull request.
             The PR branch is already checked out in the current working directory.
-            Post feedback only through the official Claude Code Action GitHub integration.
-            Use mcp__github_inline_comment__create_inline_comment for specific line findings.
-            Do not use the GitHub CLI and do not use a user-owned GitHub token.
-            If the official Claude GitHub App integration is unavailable, fail instead of posting as the repository owner.
-            If there are no actionable findings, post the standard no-findings confirmation through the action integration.
+
+            Reporting bar (strict):
+            - Report ONLY Critical or High severity issues with >= 80% confidence verified by tracing actual code paths in the repo: real logic bugs, regressions, async/concurrency races, Home Assistant 2026.8+ breaking compatibility issues, security or secret-redaction flaws, or data corruption.
+            - Cap at 5 findings maximum, ordered by severity.
+            - Use mcp__github_inline_comment__create_inline_comment for specific line findings. Keep each finding to 2-3 lines: `**[Critical|High]** <trigger & concrete runtime impact> -> <minimal fix>`.
+
+            Do NOT report:
+            - Low/nit/style/naming/DRY/refactor suggestions, speculative "consider/might/confirm" remarks, or praise/"looks good" filler.
+            - Process narration (e.g., "I reviewed N files", "I did not run tests") or summaries restating the PR description.
+            - Anything already enforced by CI (Flake8, formatting, unused imports, HassFest, HACS validation) or pre-existing issues in untouched lines.
+            - Missing unit tests for CI/workflow/docs-only changes, or unless a high-risk production logic branch lacks coverage.
+
+            Delivery rules:
+            - Post feedback only through the official Claude Code Action GitHub integration; do not use `gh` CLI or a user-owned token.
+            - If the official Claude GitHub App integration is unavailable, fail instead of posting as the repository owner.
+            - If zero findings meet the >= 80% Critical/High bar, post a single line `No blocking issues found.` and nothing else.
           claude_args: |
             --model ${{ env.CLAUDE_MODEL }}
             --effort medium
@@ -311,9 +316,11 @@ jobs:
 
             Steps:
             1. Call `Read` on `.claude-pr-review-context.json`.
-            2. Optionally inspect relevant base-branch files via `Read`, `Grep`, or `Glob`.
-            3. Focus on code quality, Home Assistant compatibility, bugs/regressions/edge cases, security/secret hygiene, and test coverage.
-            4. Return concise structured JSON matching the required schema (summary <= 4000 chars, noting if any patches were truncated).
+            2. Inspect relevant base-branch files via `Read`, `Grep`, or `Glob` to trace real code paths before reporting anything.
+            3. Reporting bar (strict): report ONLY Critical or High severity issues with >= 80% confidence (real logic bugs, regressions, async/concurrency races, Home Assistant 2026.8+ breaking compatibility issues, security or secret-redaction flaws, or data corruption). Cap at 5 findings maximum, ordered by severity.
+            4. Format each finding in 2-3 lines: `- **[Critical|High]** \`path:line\` — <trigger & concrete runtime impact> -> <minimal fix>`.
+            5. Do NOT include Low/nit/style/naming/DRY/refactor suggestions, speculative "consider/might/confirm" remarks, praise/"looks good" filler, process narration ("I reviewed N files", "I did not run tests"), PR description recaps, CI-enforced issues (Flake8/formatting/HassFest/HACS), pre-existing untouched-line issues, or missing-test complaints on CI/workflow/docs-only changes.
+            6. Return strict JSON matching the required schema (summary <= 4000 chars). If zero findings meet the bar, set `has_findings: false` and `summary: "No blocking issues found."` (mention truncated patches only when relevant to an unverified risk).
           claude_args: |
             --model ${{ env.CLAUDE_MODEL }}
             --effort medium
@@ -376,13 +383,15 @@ jobs:
                 .replace(/\]\(/g, "] (")
                 .slice(0, 4000);
             const marker = "<!-- claude-approved-pr-review -->";
-            const status = parsed.has_findings === true ? "Findings reported" : "No actionable findings";
-            const body = [
-              marker,
-              `### Claude Read-Only Review (${status})`,
-              "",
-              sanitize(parsed.summary),
-            ].join("\n");
+            const cleanSummary = sanitize(parsed.summary).trim();
+            const isPlainClean =
+              !cleanSummary || /^no blocking issues found\.?$/i.test(cleanSummary);
+            const body =
+              parsed.has_findings === true
+                ? [marker, "### Claude Review (Blocking findings)", "", cleanSummary].join("\n")
+                : isPlainClean
+                  ? [marker, "### Claude Review — No blocking issues found."].join("\n")
+                  : [marker, "### Claude Review — No blocking issues found.", "", cleanSummary].join("\n");
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner: context.repo.owner,
               repo: context.repo.repo,

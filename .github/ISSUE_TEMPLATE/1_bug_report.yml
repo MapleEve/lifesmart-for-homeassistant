@@ -1,67 +1,96 @@
 name: '🐛 Bug Report'
 description: 'Report a bug'
 title: '[BUG] '
-labels: [ '🔍 Unconfirmed' ]
+labels: [ '🐛 Bug', '🔍 Unconfirmed' ]
 body:
-  - type: dropdown
+  - type: markdown
     attributes:
-      label: '📦 HomeAssistant Deployment'
-      multiple: true
+      value: |
+        Before opening a new issue, please [search existing issues](https://github.com/MapleEve/lifesmart-for-homeassistant/issues) first to avoid duplicates.
+
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: '📦 Home Assistant Deployment'
       options:
-        - 'Docker'
-        - 'Self hosting'
-        - 'Cloud hosting'
-        - 'Local/Router etc.'
+        - 'Home Assistant OS (HAOS)'
+        - 'Home Assistant Container (Docker)'
+        - 'Home Assistant Supervised'
+        - 'Home Assistant Core'
         - 'Other'
     validations:
       required: true
+
   - type: input
+    id: ha_version
     attributes:
-      label: '📌 Version'
+      label: '🏠 Home Assistant Version'
+      placeholder: 'e.g. 2026.11.0 (minimum supported: 2026.8.0+)'
     validations:
       required: true
+
+  - type: input
+    id: integration_version
+    attributes:
+      label: '📌 Integration Version'
+      placeholder: 'e.g. v2027.01.2'
+    validations:
+      required: true
+
   - type: dropdown
+    id: connection_mode
     attributes:
-      label: '🌐 Browser'
-      multiple: true
+      label: '🔌 Connection Mode'
       options:
-        - 'Chrome'
-        - 'Edge'
-        - 'Safari'
-        - 'Firefox'
-        - 'Other'
+        - 'Cloud (OpenAPI)'
+        - 'Local TCP (8888)'
+        - 'Local Web (8083)'
+        - 'Not sure'
     validations:
       required: true
+
+  - type: input
+    id: device_model
+    attributes:
+      label: '📱 Device Name or Model (Optional)'
+      description: |
+        Plain product names like `Nature Mini`, `Starry Switch`, or `Smart Lock` are totally fine.
+        If you see an internal model code like `SL_SW_ND2` in Device Info or Diagnostics, feel free to include it — otherwise leave blank and attach diagnostics below.
+      placeholder: 'e.g. Starry Switch / SL_SW_ND2 (optional)'
+    validations:
+      required: false
+
   - type: textarea
+    id: description
     attributes:
       label: '🐛 Bug Description'
-      description: A clear and concise description of the bug, if the above option is `Other`, please also explain in detail.
+      description: A clear and concise description of the bug. If you chose `Other` above, please explain in detail.
     validations:
       required: true
+
   - type: textarea
+    id: steps
     attributes:
-      label: '📷 Recurrence Steps'
-      description: A clear and concise description of how to recurrence.
+      label: '📷 Reproduction Steps'
+      description: A clear and concise description of how to reproduce the issue.
+
   - type: textarea
+    id: expected
     attributes:
       label: '🚦 Expected Behavior'
       description: A clear and concise description of what you expected to happen.
+
   - type: textarea
+    id: diagnostics
     attributes:
-      label: '📝 Additional Information & Diagnostics'
+      label: '📝 Diagnostics & Logs'
       description: |
-        **Please provide additional information about your issue:**
-        
-        If your problem needs further explanation, or if the issue you're seeing cannot be reproduced easily, please add more information here.
-        
         **📊 Diagnostics Data (Highly Recommended):**
-        To help us identify issues quickly, please upload the diagnostics file from Home Assistant:
-        1. Go to Settings → Devices & Services → LifeSmart
-        2. Click "Download diagnostics" button
-        3. Upload the .json file here or paste the content
-        
+        Most credentials and tokens are automatically redacted in HA diagnostics downloads (except default local credentials literally equal to `admin`, which are kept to help diagnose default setups). Please briefly inspect the downloaded file before uploading.
+        1. Go to Settings → Devices & Services → **LifeSmart IoT** (or **LifeSmart Smart Home**)
+        2. Click **"Download diagnostics"**
+        3. Upload the `.json` file here or paste the relevant section
+
         For device-specific issues, you can also download device-level diagnostics:
-        1. Go to Settings → Devices & Services → LifeSmart → [Select specific device]
-        2. Click "Download diagnostics" for that device
-        
-        The diagnostics data contains comprehensive system information that helps us identify issues without requiring manual log collection.
+        1. Go to Settings → Devices & Services → **LifeSmart IoT** (or **LifeSmart Smart Home**) → [Select specific device]
+        2. Click **"Download diagnostics"** for that device
