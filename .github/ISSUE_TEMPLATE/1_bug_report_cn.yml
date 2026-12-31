@@ -1,71 +1,96 @@
 name: '🐛 反馈缺陷'
 description: '反馈一个问题缺陷'
 title: '[缺陷] '
-labels: [ '🔍 Unconfirmed' ]
+labels: [ '🐛 Bug', '🔍 Unconfirmed' ]
 body:
   - type: markdown
     attributes:
       value: |
         在创建新的 Issue 之前，请先[搜索已有问题](https://github.com/MapleEve/lifesmart-for-homeassistant/issues)，如果发现已有类似的问题，请给它 **👍 点赞**，这样可以帮助我们更快地解决问题。
+
   - type: dropdown
+    id: deployment
     attributes:
-      label: '📦 HomeAssistant 部署环境'
-      multiple: true
+      label: '📦 Home Assistant 部署方式'
       options:
-        - 'Docker'
-        - '自托管'
-        - '云托管'
-        - '本地/路由器等运行'
-        - 'Other'
+        - 'Home Assistant OS (HAOS)'
+        - 'Home Assistant Container (Docker)'
+        - 'Home Assistant Supervised'
+        - 'Home Assistant Core'
+        - '其他 (Other)'
     validations:
       required: true
+
   - type: input
+    id: ha_version
     attributes:
-      label: '📌 插件版本'
+      label: '🏠 Home Assistant 版本'
+      placeholder: '例如：2026.11.0（最低支持：2026.8.0+）'
     validations:
       required: true
+
+  - type: input
+    id: integration_version
+    attributes:
+      label: '📌 集成版本'
+      placeholder: '例如：v2027.01.2'
+    validations:
+      required: true
+
   - type: dropdown
+    id: connection_mode
     attributes:
-      label: '🌐 浏览器'
-      multiple: true
+      label: '🔌 连接模式'
       options:
-        - 'Chrome'
-        - 'Edge'
-        - 'Safari'
-        - 'Firefox'
-        - 'Other'
+        - '云端模式 (Cloud OpenAPI)'
+        - '本地 TCP (8888)'
+        - '本地 Web (8083)'
+        - '不确定'
     validations:
       required: true
+
+  - type: input
+    id: device_model
+    attributes:
+      label: '📱 设备名称或型号（选填）'
+      description: |
+        填通俗设备名即可（如超级碗、流光开关、智能门锁）。
+        如果在设备信息或诊断文件里看到类似 `SL_SW_ND2` 的型号代码也可填上，不清楚直接留空并上传下方诊断文件即可。
+      placeholder: '例如：流光开关 / SL_SW_ND2（不清楚可留空）'
+    validations:
+      required: false
+
   - type: textarea
+    id: description
     attributes:
       label: '🐛 问题描述'
-      description: 请提供一个清晰且简洁的问题描述，若上述选项为`Other`，也请详细说明。
+      description: 请提供一个清晰且简洁的问题描述，若上方选择了 `其他 (Other)`，请同时说明详情。
     validations:
       required: true
+
   - type: textarea
+    id: steps
     attributes:
       label: '📷 复现步骤'
       description: 请提供一个清晰且简洁的描述，说明如何复现问题。
+
   - type: textarea
+    id: expected
     attributes:
       label: '🚦 期望结果'
       description: 请提供一个清晰且简洁的描述，说明您期望发生什么。
+
   - type: textarea
+    id: diagnostics
     attributes:
-      label: '📝 补充信息与诊断数据'
+      label: '📝 诊断数据与日志'
       description: |
-        **请提供问题的补充信息：**
-        
-        如果您的问题需要进一步说明，或者您遇到的问题无法轻松复现，请在这里添加更多信息。
-        
         **📊 诊断数据（强烈推荐）：**
-        为了帮助我们快速定位问题，请上传 Home Assistant 的诊断数据文件：
-        1. 进入 设置 → 设备与服务 → LifeSmart
-        2. 点击 "下载诊断" 按钮
-        3. 在此上传 .json 文件或粘贴内容
-        
-        对于特定设备问题，您还可以下载设备级别的诊断数据：
-        1. 进入 设置 → 设备与服务 → LifeSmart → [选择具体设备]
-        2. 为该设备点击 "下载诊断"
-        
-        诊断数据包含全面的系统信息，帮助我们在无需手动收集日志的情况下定位问题。
+        Home Assistant 导出的诊断文件会自动脱敏凭据与令牌，不会泄露账号密码或 Token。
+        1. 进入 设置 → 设备与服务 → **LifeSmart IoT**（或 **LifeSmart 智能家居**）
+        2. 点击 **「下载诊断」** 按钮
+        3. 在此上传 `.json` 文件或粘贴相关内容
+
+        对于特定设备问题，您也可以下载设备级别的诊断数据：
+        1. 进入 设置 → 设备与服务 → **LifeSmart IoT**（或 **LifeSmart 智能家居**）→ [选择具体设备]
+        2. 为该设备点击 **「下载诊断」**

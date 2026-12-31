@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+
+reviews:
+  profile: "chill"
+  high_level_summary: false
+  review_status: false
+  collapse_walkthrough: true
+  poem: false
+  in_progress_fortune: false
+
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+
+  path_filters:
+    - "!docs/assets/**/*.gif"
+    - "!**/*.min.js"
+
+  path_instructions:
+    - path: "custom_components/lifesmart_iot/**"
+      instructions: |
+        - Enforce Home Assistant 2026.8.0+ compatibility and the `lifesmart_iot` domain (never reintroduce legacy `lifesmart` domain references).
+        - Check secret/credential redaction in logs and diagnostics, and zero-prefill for passwords/tokens in config flows.
+        - Verify `admin_only` protections on privileged services and use `core/const.py` integer `CMD_TYPE_*` constants for command types.
+    - path: "custom_components/lifesmart_iot/translations/**"
+      instructions: |
+        - Ensure translation keys remain synchronized with `en.json`.
+        - Preserve all format placeholders identically across languages.
+    - path: ".github/workflows/**"
+      instructions: |
+        - Enforce least-privilege `permissions` blocks.
+        - Prevent script or prompt injection from untrusted PR/issue metadata, bodies, or comments.
+        - Pin third-party GitHub Actions to full commit SHAs or trusted official tags.

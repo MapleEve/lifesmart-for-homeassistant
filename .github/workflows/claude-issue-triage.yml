@@ -243,8 +243,8 @@ jobs:
             2. Classify the issue (`bug`, `feature`, `docs`, or `question`).
             3. Detect any LifeSmart device `devtype` or SUBLIME CoTP `modelKey`/`product_id` mentioned in the issue and compare against `known_static_devtypes` and `known_cotp_v_cotp_model_keys`.
             4. Check `recent_issues` for a true duplicate (be conservative: use `null` if not clearly the same issue).
-            5. Identify missing diagnostic details (`ha_version`, `integration_version`, `connection_mode`, `devtype`, `diagnostics_or_logs`, `steps_to_reproduce`). If `issue.body_truncated` is `true`, do NOT treat details that could appear after the cutoff as missing and set `apply_need_reproduce` to `false`.
-            6. Set `language` to `"zh"` if the issue is primarily written in Chinese, otherwise `"en"`.
+            5. Identify missing diagnostic details (`ha_version`, `integration_version`, `connection_mode`, `devtype`, `diagnostics_or_logs`, `steps_to_reproduce`). Regular users may not know internal LifeSmart `devtype` codes: do NOT treat `devtype` as missing if the user already provided diagnostics/logs, clearly named the product, or the issue is not device-specific (e.g., login/cloud/hub setup). If `issue.body_truncated` is `true`, do NOT treat details that could appear after the cutoff as missing and set `apply_need_reproduce` to `false`.
+            6. Set `language` to `"zh"` if the issue is primarily written in Chinese (write `summary` in Chinese, and write a faithful 2-3 sentence English summary in `english_summary`). Otherwise set `language` to `"en"` (write `summary` in English, and set `english_summary` to `""`).
             7. Output strict JSON matching the required schema.
           claude_args: |
             --model ${{ env.CLAUDE_MODEL }}
@@ -253,7 +253,7 @@ jobs:
             --max-budget-usd 0.30
             --allowedTools "Read(./.claude-triage-context.json)"
             --disallowedTools "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Glob,Grep"
-            --json-schema '{"type":"object","properties":{"category":{"type":"string","enum":["bug","feature","docs","question"]},"apply_unconfirmed":{"type":"boolean"},"apply_need_reproduce":{"type":"boolean"},"detected_devtypes":{"type":"array","maxItems":8,"items":{"type":"string","maxLength":40}},"devtype_support_summary":{"type":"string","maxLength":300},"duplicate_of":{"type":["integer","null"]},"duplicate_reason":{"type":"string","maxLength":200},"missing_info":{"type":"array","items":{"type":"string","enum":["ha_version","integration_version","connection_mode","devtype","diagnostics_or_logs","steps_to_reproduce"]}},"language":{"type":"string","enum":["zh","en"]},"summary":{"type":"string","maxLength":300}},"required":["category","apply_unconfirmed","apply_need_reproduce","detected_devtypes","devtype_support_summary","duplicate_of","duplicate_reason","missing_info","language","summary"]}'
+            --json-schema '{"type":"object","properties":{"category":{"type":"string","enum":["bug","feature","docs","question"]},"apply_unconfirmed":{"type":"boolean"},"apply_need_reproduce":{"type":"boolean"},"detected_devtypes":{"type":"array","maxItems":8,"items":{"type":"string","maxLength":40}},"devtype_support_summary":{"type":"string","maxLength":300},"duplicate_of":{"type":["integer","null"]},"duplicate_reason":{"type":"string","maxLength":200},"missing_info":{"type":"array","items":{"type":"string","enum":["ha_version","integration_version","connection_mode","devtype","diagnostics_or_logs","steps_to_reproduce"]}},"language":{"type":"string","enum":["zh","en"]},"summary":{"type":"string","maxLength":300},"english_summary":{"type":"string","maxLength":500}},"required":["category","apply_unconfirmed","apply_need_reproduce","detected_devtypes","devtype_support_summary","duplicate_of","duplicate_reason","missing_info","language","summary","english_summary"]}'
 
   triage-apply:
     needs: triage-analyze
@@ -338,25 +338,45 @@ jobs:
               ? Array.from(new Set(parsed.missing_info.filter((k) => ALLOWED_MISSING.has(k))))
               : [];
 
+            const existingLabels = new Set(
+              (currentIssue.labels || [])
+                .map((l) => (typeof l === "string" ? l : l.name))
+                .filter(Boolean),
+            );
+            const CATEGORY_LABELS = new Set(["🐛 Bug", "🌠 Feature Request", "📝 Documentation"]);
+            const RESOLVED_OR_ACTIVE_LABELS = new Set(["✅ Fixed", "👷🏻‍♂️ Working On", "🙅🏻‍♀️ WON'T DO"]);
+            const hasCategoryLabel = Array.from(existingLabels).some((l) => CATEGORY_LABELS.has(l));
+            const hasResolvedOrActive = Array.from(existingLabels).some((l) => RESOLVED_OR_ACTIVE_LABELS.has(l));
+            const isBugTrack =
+              (parsed.category === "bug" && !hasCategoryLabel) || existingLabels.has("🐛 Bug");
+
             const labelsToAdd = [];
-            if (parsed.category === "bug") {
-              labelsToAdd.push("🐛 Bug");
-              if (parsed.apply_unconfirmed === true) {
+            if (!hasCategoryLabel) {
+              if (parsed.category === "bug") {
+                labelsToAdd.push("🐛 Bug");
+              } else if (parsed.category === "feature") {
+                labelsToAdd.push("🌠 Feature Request");
+              } else if (parsed.category === "docs") {
+                labelsToAdd.push("📝 Documentation");
+              }
+            }
+            if (isBugTrack && !hasResolvedOrActive) {
+              if (parsed.apply_unconfirmed === true && !existingLabels.has("🔍 Unconfirmed")) {
                 labelsToAdd.push("🔍 Unconfirmed");
               }
               if (
                 parsed.apply_need_reproduce === true &&
                 missing.length >= 2 &&
                 !bodyTruncated &&
-                !issueEditedSinceAnalysis
+                !issueEditedSinceAnalysis &&
+                !existingLabels.has("🤔 Need Reproduce")
               ) {
                 labelsToAdd.push("🤔 Need Reproduce");
               }
-            } else if (parsed.category === "feature") {
-              labelsToAdd.push("🌠 Feature Request");
-            } else if (parsed.category === "docs") {
-              labelsToAdd.push("📝 Documentation");
             }
+            const finalLabelsToAdd = Array.from(new Set(labelsToAdd)).filter(
+              (l) => !existingLabels.has(l),
+            );
 
             let verifiedDup = null;
             const dupCandidate = parsed.duplicate_of;
@@ -389,6 +409,7 @@ jobs:
 
             const isZh = parsed.language === "zh";
             const summary = sanitize(parsed.summary, 300);
+            const englishSummary = sanitize(parsed.english_summary, 500);
             const devSummary = sanitize(parsed.devtype_support_summary, 300);
             const dupReason = sanitize(parsed.duplicate_reason, 200);
             const missingLabels = isZh
@@ -396,7 +417,7 @@ jobs:
                   ha_version: "Home Assistant 版本",
                   integration_version: "本集成版本",
                   connection_mode: "连接模式（Cloud / Local TCP / Local Web）",
-                  devtype: "设备型号（`devtype`）",
+                  devtype: "设备名称或型号（如超级碗/流光开关；如有 `devtype` 代码更好，不清楚可上传下方诊断文件）",
                   diagnostics_or_logs: "HA 诊断文件（会自动脱敏凭据）或相关 debug 日志",
                   steps_to_reproduce: "复现步骤",
                 }
@@ -404,7 +425,7 @@ jobs:
                   ha_version: "Home Assistant version",
                   integration_version: "Integration version",
                   connection_mode: "Connection mode (Cloud / Local TCP / Local Web)",
-                  devtype: "Device model (`devtype`)",
+                  devtype: "Device name or model (e.g., Starry Switch; internal `devtype` code is optional if diagnostics are attached)",
                   diagnostics_or_logs: "HA diagnostics download (credentials are auto-redacted) or debug logs",
                   steps_to_reproduce: "Steps to reproduce",
                 };
@@ -413,6 +434,10 @@ jobs:
             if (isZh) {
               lines.push("### 自动初筛摘要");
               if (summary) lines.push(summary);
+              if (englishSummary && englishSummary.toLowerCase() !== summary.toLowerCase()) {
+                lines.push("");
+                lines.push(`**English Summary**: ${englishSummary}`);
+              }
               if (devtypes.length > 0 || devSummary) {
                 lines.push("");
                 lines.push(
@@ -424,12 +449,12 @@ jobs:
                 lines.push("");
                 lines.push(`**可能重复**：#${verifiedDup}${dupReason ? ` — ${dupReason}` : ""}`);
               }
-              if (missing.length > 0) {
+              if (isBugTrack && !hasResolvedOrActive && missing.length > 0) {
                 lines.push("");
                 lines.push("**建议补充信息**：");
                 for (const key of missing) lines.push(`- ${missingLabels[key]}`);
               }
-              if (labelsToAdd.includes("🤔 Need Reproduce")) {
+              if (finalLabelsToAdd.includes("🤔 Need Reproduce")) {
                 lines.push("");
                 lines.push("> 本 Issue 已标记为 `🤔 Need Reproduce`；若 7 天内未补充信息，自动化将按仓库规则暂时关闭（补充后可重开或回复）。");
               }
@@ -447,12 +472,12 @@ jobs:
                 lines.push("");
                 lines.push(`**Possible duplicate**: #${verifiedDup}${dupReason ? ` — ${dupReason}` : ""}`);
               }
-              if (missing.length > 0) {
+              if (isBugTrack && !hasResolvedOrActive && missing.length > 0) {
                 lines.push("");
                 lines.push("**Helpful details to add**:");
                 for (const key of missing) lines.push(`- ${missingLabels[key]}`);
               }
-              if (labelsToAdd.includes("🤔 Need Reproduce")) {
+              if (finalLabelsToAdd.includes("🤔 Need Reproduce")) {
                 lines.push("");
                 lines.push("> This issue has been labeled `🤔 Need Reproduce`. Per repository automation rules, it will be closed if there is no reply within 7 days (you can comment anytime to follow up).");
               }
@@ -465,11 +490,11 @@ jobs:
               body: lines.join("\n"),
             });
 
-            if (labelsToAdd.length > 0) {
+            if (finalLabelsToAdd.length > 0) {
               await github.rest.issues.addLabels({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 issue_number: issueNumber,
-                labels: labelsToAdd,
+                labels: finalLabelsToAdd,
               });
             }
