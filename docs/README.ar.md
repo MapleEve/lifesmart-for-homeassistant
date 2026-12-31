@@ -86,12 +86,20 @@
 ### التثبيت عبر HACS
 
 1. افتح **HACS** في Home Assistant، وابحث عن «LifeSmart»، ثم افتح المستودع.
-2. انقر على **تنزيل** (**Download**) لتثبيت الإصدار الرسمي `v2027.01.1`.
+2. انقر على **تنزيل** (**Download**) لتثبيت الإصدار الرسمي `v2027.01.2`.
 3. أعد تشغيل Home Assistant.
 4. انتقل إلى **الإعدادات → الأجهزة والخدمات → إضافة تكامل** (**Settings → Devices & services → Add integration**) وابحث عن «LifeSmart».
 
 [![إضافة عبر HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
-[![إضافة تكامل](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart)
+[![إضافة تكامل](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart_iot)
+
+### الترحيل من `lifesmart` (`v2027.01.1` والأقدم)
+
+لتفادي التعارض مع تكامل آخر موجود في HACS، تم تغيير النطاق من `lifesmart` إلى `lifesmart_iot` (`custom_components/lifesmart_iot`).
+
+1. حدّث إلى `v2027.01.2` وأعد تشغيل Home Assistant.
+2. احذف إدخال `lifesmart` القديم ثم أضف **LifeSmart IoT** (`lifesmart_iot`) مجددًا.
+3. حدّث بادئة الإجراءات في الأتمتة والسكربتات من `lifesmart.*` إلى `lifesmart_iot.*`.
 
 ---
 
@@ -148,11 +156,12 @@
 - **`press_switch` هو الاستثناء الوحيد.** إذ يستهدف كيان مفتاح مباشرةً بدلًا من ذلك.
 - **تعتمد الإجراءات المتاحة على نوع الاتصال.** تعمل **5** إجراءات عبر الأنواع الثلاثة (`trigger_scene`، `send_ir_keys`، `send_ackeys`، `send_ir_codes`، `press_switch`)، و**10** عبر السحابة فقط، و**16** عبر السحابة واتصال Web المحلي، و**31** عبر اتصال Web المحلي فقط (الإجمالي **62**). يُرجع أي إجراء لا يدعمه نوع اتصالك رسالة خطأ.
 - **الإجراء الفاشل يوقف السكربت.** أضف `continue_on_error: true` للخطوات التي قد تفشل.
+- **40 إجراءً حساسًا تتطلب صلاحيات المسؤول.** إجراءات الأقفال ولوحة المفاتيح والمناطق الأمنية وإدارة المحور والأوامر الخام مقتصرة على المسؤولين مع إزالة المفاتيح ورموز PIN النصية من الردود.
 
 إرسال زر أشعة تحت حمراء (IR):
 
 ```yaml
-action: lifesmart.send_ir_keys
+action: lifesmart_iot.send_ir_keys
 data:
   config_entry_id: "YOUR_CONFIG_ENTRY_ID" # مطلوب
   agt: "_xXXXXXXXXXXXXXXXXX"
@@ -166,7 +175,7 @@ data:
 الضغط على مفتاح لمدة ثانية واحدة:
 
 ```yaml
-action: lifesmart.press_switch
+action: lifesmart_iot.press_switch
 target:
   entity_id: switch.your_switch
 data:
@@ -204,7 +213,7 @@ data:
 - يُتعرَّف على أجهزة SUBLIME CoTP (`V_COTP`) ديناميكيًا عبر 37 قيمة `modelKey` ضمن وحدة تحكم شبكة CoTP الفرعية `SL_COLW`، ولا تُدرج بشكل منفصل في هذا الجدول.
 - تظهر أقفال الأبواب كمستشعرات ومستشعرات ثنائية، لا ككيانات قفل (`lock`). يتوفر فتح القفل عن بُعد كإجراء عبر اتصال Web المحلي.
 
-للاطلاع على التعريفات الكاملة، راجع [مواصفات الأجهزة](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart/core/config/specs).
+للاطلاع على التعريفات الكاملة، راجع [مواصفات الأجهزة](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs).
 
 ---
 
@@ -254,9 +263,9 @@ pip install flake8 black
 ### الاختبار
 
 ```bash
-PYTHONPATH=. pytest -v custom_components/lifesmart/tests/  # تشغيل الاختبارات
-flake8 custom_components/lifesmart                         # فحص جودة الشيفرة
-black custom_components/lifesmart/                         # تنسيق الشيفرة
+PYTHONPATH=. pytest -v custom_components/lifesmart_iot/tests/  # تشغيل الاختبارات
+flake8 custom_components/lifesmart_iot                         # فحص جودة الشيفرة
+black custom_components/lifesmart_iot/                         # تنسيق الشيفرة
 ```
 
 ### إرشادات المساهمة

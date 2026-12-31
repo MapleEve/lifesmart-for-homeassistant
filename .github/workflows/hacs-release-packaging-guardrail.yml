@@ -4,7 +4,7 @@ on:
   pull_request:
     paths:
       - "hacs.json"
-      - "custom_components/lifesmart/manifest.json"
+      - "custom_components/lifesmart_iot/manifest.json"
       - ".github/workflows/**"
       - "scripts/check_hacs_release_packaging.py"
   push:
@@ -12,7 +12,7 @@ on:
       - main
     paths:
       - "hacs.json"
-      - "custom_components/lifesmart/manifest.json"
+      - "custom_components/lifesmart_iot/manifest.json"
       - ".github/workflows/**"
       - "scripts/check_hacs_release_packaging.py"
   workflow_dispatch:

@@ -1,0 +1,451 @@
+"""PURE UNIT/SYNTHETIC 覆盖 Gen2 resolver 与 platform 检测分支。
+
+这里的 synthetic resolver/source_mapping fixture 仅用于分支隔离，不作为
+release-positive 元数据；release-positive 必须走真实 DEVICE_SPECS_DATA 和
+production resolver。
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from custom_components.lifesmart_iot.core.config.extended_static_config_preprocessor import (
+    DeviceSpecProcessor,
+    ExtendedStaticConfigPreprocessor,
+)
+from custom_components.lifesmart_iot.core.config.device_specs import DEVICE_SPECS_DATA
+from custom_components.lifesmart_iot.core.config.static_config_validator import StaticConfigValidator
+from custom_components.lifesmart_iot.core.platform import platform_detection as pd
+from custom_components.lifesmart_iot.core.resolver.static_device_resolver import (
+    DeviceConfig,
+    ResolutionResult,
+    ResolutionStatus,
+    StaticDeviceResolver,
+)
+
+
+class DummyResolver:
+    """PURE UNIT/SYNTHETIC resolver stub，不作为 release-positive 元数据。"""
+
+    def __init__(self, platforms=None, platform_configs=None, source_mapping=None, result=None):
+        self.platforms = platforms or {}
+        self.platform_configs = platform_configs or {}
+        self.source_mapping = source_mapping
+        self.result = result
+        self.resolved_devices = []
+        self.platform_config_requests = []
+
+    def resolve_device_config(self, device):
+        self.resolved_devices.append(device)
+        if self.result is not None:
+            return self.result
+        config = SimpleNamespace(
+            device_type=device.get("devtype"),
+            platforms=self.platforms,
+            source_mapping=self.source_mapping,
+        )
+        return SimpleNamespace(device_config=config)
+
+    def get_platform_config(self, device, platform):
+        self.platform_config_requests.append((device, platform))
+        return self.platform_configs.get(platform)
+
+
+def _io(data_type="binary_switch", *, valid=True, **overrides):
+    values = {
+        "description": "desc",
+        "data_type": data_type,
+        "cmd_type": "cmd",
+        "idx": 1,
+        "device_class": "opening",
+        "state_class": None,
+        "unit_of_measurement": None,
+        "conversion": {"source": "v"},
+        "processor_type": "raw",
+        "icon": "mdi:test",
+        "entity_category": None,
+        "value_template": None,
+        "state_mapping": {0: "off", 1: "on"},
+        "momentary": False,
+    }
+    values.update(overrides)
+    values["valid"] = valid
+    if not valid:
+        values["description"] = None
+    return values
+
+
+def test_static_device_resolver_all_status_paths_and_native_helpers():
+    configs = {
+        "PLAIN": {
+            "name": "Plain",
+            "_features": {"has_light": True, "model": "P", "disabled": False, "is_versioned": False, "is_dynamic": False},
+            "platforms": {"switch": {"P1": {"data_type": "binary_switch"}}},
+        },
+        "DYN": {
+            "name": "Dynamic",
+            "_features": {"is_dynamic": True, "is_versioned": False},
+            "_mode_configs": {
+                "switch_mode": {
+                    "condition": {"type": "expression", "field": "P5", "evaluation_method": "bitwise_and", "mask": 0xFF, "value": 1},
+                    "platforms": {"switch": {"P1": {}}},
+                },
+                "cover_mode": {
+                    "condition": {"type": "expression", "field": "P5", "evaluation_method": "bitwise_and", "mask": 0x0F, "values": [3, 6]},
+                    "platforms": {"cover": {"P2": {}}},
+                },
+            },
+        },
+        "VER": {
+            "name": "Versioned",
+            "_features": {"is_versioned": True, "version_required": True},
+            "platforms": {},
+            "_version_configs": {
+                "v1": {"name": "Versioned V1", "platforms": {"switch": {"P1": {}}}, "model": "VER_v1"},
+                "V2": {"name": "Versioned V2", "platforms": {"light": {"L1": {}}}, "model": "VER_V2"},
+            },
+        },
+        "BROKEN_VER": {"name": "Broken", "_features": {"is_versioned": True}},
+        "SPECIAL": {"name": "Special", "_features": {"cover_type": "positional", "virtual_subdevice_type": "bitmask"}, "platforms": {}},
+        "SL_P": {"name": "Aliased", "_features": {"is_versioned": False, "is_dynamic": False}, "platforms": {"sensor": {"P1": {}}}},
+        "SL_SC_BG": {"name": "Suffixed", "_features": {"is_versioned": False, "is_dynamic": False}, "platforms": {"sensor": {"V": {}}}},
+    }
+    resolver = StaticDeviceResolver(configs)
+
+    plain = resolver.resolve_device_config({"devtype": "PLAIN", "data": {}})
+    assert plain.status is ResolutionStatus.SUCCESS
+    assert plain.device_config.get_platform_config("switch") == {"P1": {"data_type": "binary_switch"}}
+
+    assert resolver.resolve_device_config({}).error_message == "Missing device type"
+    assert resolver.resolve_device_config({"devtype": "UNKNOWN"}).error_message == "Unknown device type: UNKNOWN"
+    # PM 2026-12-22：任何型号都可能带 _Vn 后缀，未见过的后缀按基础码解析（issue #93）
+    for suffixed, base in (("SL_P_V1", "SL_P"), ("SL_SC_BG_V1", "SL_SC_BG")):
+        config = resolver.resolve_device_config({"devtype": suffixed}).device_config
+        assert config.device_type == base
+        assert config.platforms == configs[base]["platforms"]
+
+    dyn_switch = resolver.resolve_device_config({"devtype": "DYN", "data": {"P5": {"val": 0x101}}})
+    assert dyn_switch.device_config.device_mode == "switch_mode"
+    dyn_cover = resolver.resolve_device_config({"devtype": "DYN", "data": {"P5": {"v": 0x16}}})
+    assert dyn_cover.device_config.device_mode == "cover_mode"
+    assert resolver.resolve_device_config({"devtype": "DYN", "data": {"P5": {"val": "bad"}}}).status is ResolutionStatus.ERROR
+    assert resolver.resolve_device_config({"devtype": "DYN", "data": {}}).error_message.startswith("No matching strict dynamic mode")
+
+    ver_from_full_cls = resolver.resolve_device_config({"devtype": "VER", "fullCls": "x.ver_v1.y"})
+    assert ver_from_full_cls.device_config.device_mode == "V1"
+    ver_from_field = resolver.resolve_device_config({"devtype": "VER", "version": " v2 "})
+    assert ver_from_field.device_config.platforms == {"light": {"L1": {}}}
+    assert resolver.resolve_device_config({"devtype": "VER"}).error_message.startswith("Missing explicit version")
+    assert "version V3" in resolver.resolve_device_config({"devtype": "VER", "version": "V3"}).error_message
+
+    assert resolver._check_static_condition({"type": "expression", "field": "P1", "value": "on"}, {"P1": "on"}) is True
+    assert resolver._find_matching_mode({}, {}) is None
+
+    assert resolver.get_platform_config({"devtype": "PLAIN"}, "switch") == {"P1": {"data_type": "binary_switch"}}
+    assert resolver.get_platform_config({"devtype": "UNKNOWN"}, "switch") is None
+    assert (resolver.get_platform_config({"devtype": "PLAIN"}, "switch") or {}).get("P1") == {"data_type": "binary_switch"}
+    assert list(
+        resolver.resolve_device_config({"devtype": "PLAIN"}).device_config.platforms
+    ) == ["switch"]
+
+    assert ResolutionResult.error_result("bad").error_message == "bad"
+    assert ResolutionResult.success_result(DeviceConfig("S", "Success", {}, {})).warnings == []
+
+
+def test_strict_specs_without_fan_valve_siren_blocks_do_not_claim_support():
+    """Hints must not infer fan/valve; SL_DF_SR.P1 is documented siren support."""
+    from custom_components.lifesmart_iot.core.resolver import get_device_resolver
+
+    resolver = get_device_resolver()
+    cases = [
+        ("OD_MFRESH_M8088", "fan", {"O": {"type": 1}, "RM": {"val": 1}}),
+        ("SL_CP_AIR", "valve", {"P1": {"val": 1}, "P2": {"type": 1}}),
+    ]
+
+    for devtype, platform, data in cases:
+        device = {"agt": "hub", "me": devtype.lower(), "devtype": devtype, "data": data}
+        result = resolver.resolve_device_config(device)
+        assert result.device_config is not None
+        assert platform not in result.device_config.platforms
+        assert resolver.get_platform_config(device, platform) is None
+        assert (resolver.get_platform_config(device, platform) or {}).get(
+            next(iter(data))
+        ) is None
+        assert platform not in pd.get_device_platform_mapping(device)
+
+    siren = {
+        "agt": "hub",
+        "me": "sl_df_sr",
+        "devtype": "SL_DF_SR",
+        "data": {"P1": {"type": 1}, "SR": {"type": 1}},
+    }
+    result = resolver.resolve_device_config(siren)
+    assert result.device_config is not None
+    assert list(result.device_config.platforms["siren"]) == ["P1"]
+    assert resolver.get_platform_config(siren, "siren")["P1"]["data_type"] == "alarm_playback"
+    assert (resolver.get_platform_config(siren, "siren") or {}).get("P1")["rw"] == "RW"
+    assert "siren" in pd.get_device_platform_mapping(siren)
+    assert pd.get_siren_subdevices(siren) == ["P1"]
+
+
+def test_production_gen2_lock_alm_bitmask_expands_from_resolver_schema():
+    """Real Gen2 lock specs expose ALM under platforms.*.io_configs via resolver."""
+    from custom_components.lifesmart_iot.core.resolver import get_device_resolver
+
+    devtype = "SL_LK_LS"
+    device = {
+        "agt": "hub",
+        "me": "production_lock",
+        "devtype": devtype,
+        "data": {"ALM": {"val": 0b101}, "BAT": {"val": 88}},
+    }
+    resolver = get_device_resolver()
+
+    # This production Gen2 schema intentionally has no legacy top-level
+    # DEVICE_SPECS_DATA[devtype]["binary_sensor"] block; the source of truth is
+    # platforms.binary_sensor.io_configs normalized by the resolver.
+    assert "binary_sensor" not in DEVICE_SPECS_DATA[devtype]
+    assert "ALM" in DEVICE_SPECS_DATA[devtype]["platforms"]["binary_sensor"]["io_configs"]
+
+    platform_config = resolver.get_platform_config(device, "binary_sensor")
+    assert platform_config is not None
+    assert platform_config["ALM"]["data_type"] == "alarm_status"
+
+    assert pd.get_device_platform_mapping(device)["binary_sensor"] == ["EVTLO", "ALM"]
+
+
+def test_platform_detection_mapping_subdevices_and_io_config(monkeypatch):
+    """PURE UNIT/SYNTHETIC resolver/source_mapping 分支覆盖，不作为 release-positive。"""
+    platforms = {
+        "switch": {"P1": {}, "P2": {}},
+        "binary_sensor": {"B1": {}},
+        "climate": ["T"],
+        "cover": {"O": {}, "C": {}},
+        "sensor": {"S1": {}},
+        "camera": ["CAM"],
+        "air_quality": ["AQI"],
+        "siren": ["SIR"],
+        "scene": ["SCN"],
+        "valve": ["VAL"],
+        "button": ["BTN"],
+        "fan": ["FAN"],
+        "name": ["ignored"],
+    }
+    source_mapping = {"cover_features": {"control_mapping": {"open": "O", "close": "C", 1: "bad", "stop": 3}}}
+    light_platform = {
+        "L1": _io("dual_rgbw_light"),
+        "L2": _io("dynamic_effect"),
+        "L3": _io("color_temperature"),
+        "L4": _io("brightness_light"),
+    }
+    binary_platform = {"B1": _io("motion_status", momentary=True), "BAD": _io(valid=False)}
+    resolver = DummyResolver(
+        platforms={**platforms, "light": {"L1": {}, "L2": {}, "L3": {}, "L4": {}}},
+        platform_configs={"light": light_platform, "binary_sensor": binary_platform},
+        source_mapping=source_mapping,
+    )
+    monkeypatch.setattr(pd, "get_device_resolver", lambda: resolver)
+
+    int_device = {"devtype": 123, "fullCls": "abc.123_V2", "data": {"P1": {}, "ALM": {"val": 7}}}
+    mapping = pd.get_device_platform_mapping(int_device)
+    assert mapping["switch"] == ["P1", "P2"]
+    assert mapping["light"] == ["L1", "L2", "L3", "L4"]
+    assert resolver.resolved_devices[0]["devtype"] == "123"
+
+    device = {"devtype": "ANY", "fullCls": "abc.ANY_V2", "data": {"P1": {}, "ALM": {"val": 7}}}
+    mapping_of_device = pd.get_device_platform_mapping(device)
+    assert "switch" in mapping_of_device
+    assert "binary_sensor" in mapping_of_device
+    assert "climate" in mapping_of_device
+    assert "cover" in mapping_of_device
+    assert "light" in mapping_of_device
+    assert "sensor" in mapping_of_device
+    assert "camera" in mapping_of_device
+    assert "air_quality" in mapping_of_device
+    assert "siren" in mapping_of_device
+    assert "scene" in mapping_of_device
+    assert "valve" in mapping_of_device
+    assert "button" in mapping_of_device
+    assert "fan" in mapping_of_device
+
+    assert mapping_of_device.get("switch", []) == ["P1", "P2"]
+    assert mapping_of_device.get("binary_sensor", []) == ["B1"]
+    assert mapping_of_device.get("climate", []) == ["T"]
+    assert pd.get_cover_subdevices(device) == ["O"]
+    assert pd.get_light_subdevices(device) == ["L1", "L4"]
+    assert pd.get_sensor_subdevices(device) == ["S1"]
+    assert mapping_of_device.get("camera", []) == ["CAM"]
+    assert mapping_of_device.get("air_quality", []) == ["AQI"]
+    assert pd.get_siren_subdevices(device) == ["SIR"]
+    assert mapping_of_device.get("scene", []) == ["SCN"]
+    assert mapping_of_device.get("valve", []) == ["VAL"]
+    assert pd.get_button_subdevices(device) == ["BTN"]
+    assert mapping_of_device.get("fan", []) == ["FAN"]
+
+
+def test_platform_detection_edge_cases_and_bitmask_helpers(monkeypatch):
+    """PURE UNIT/SYNTHETIC resolver 分支覆盖，不作为 release-positive。"""
+    empty_resolver = DummyResolver(platforms={})
+    monkeypatch.setattr(pd, "get_device_resolver", lambda: empty_resolver)
+    assert pd.safe_get({"a": {"b": ["zero", {"c": 3}]}}, "a", "b", 1, "c") == 3
+    assert pd.safe_get({"a": []}, "a", 0, default="missing") == "missing"
+    assert pd.safe_get(None, "a", default="missing") == "missing"
+    assert pd.get_device_platform_mapping({"devtype": "UNKNOWN"}) == {}
+    assert pd.get_cover_subdevices({"devtype": "UNKNOWN"}) == []
+    assert pd.get_light_subdevices({"devtype": "UNKNOWN"}) == []
+    assert pd.expand_wildcard_ios("P*", {"P2": {}, "P1": {}, "L1": {}}) == ["P1", "P2"]
+    assert pd.expand_wildcard_ios("P1", {"P1": {}}) == ["P1"]
+    assert pd.expand_wildcard_ios("P9", {"P1": {}}) == []
+    assert pd.get_device_effective_type({"devtype": "SL_SW_V1"}) == "SL_SW_V1"
+    assert pd.get_device_effective_type({"devtype": "SL_SW", "fullCls": "root.sl_sw_v1"}) == "SL_SW_V1"
+    assert pd.get_device_effective_type({"devtype": "SL_SW", "fullCls": "root.sl_sw_v2"}) == "SL_SW_V2"
+    assert pd.get_device_effective_type({"devtype": "SL_SW", "fullCls": "root.sl_sw"}) == "SL_SW"
+
+    slp_resolver = DummyResolver(platforms={"sensor": {"P1": {}}})
+    monkeypatch.setattr(pd, "get_device_resolver", lambda: slp_resolver)
+    # 平台映射照搬解析结果，不再对 SL_P 的 sensor P1 单独过滤
+    assert pd.get_device_platform_mapping({"devtype": "SL_P", "data": {"P1": {}}}) == {
+        "sensor": ["P1"]
+    }
+
+    no_source = DummyResolver(platforms={"cover": {"O": {}}}, source_mapping=None)
+    monkeypatch.setattr(pd, "get_device_resolver", lambda: no_source)
+    assert pd.get_cover_subdevices({"devtype": "COVER", "data": {}}) == ["O"]
+
+    non_composite = DummyResolver(
+        platforms={"light": {"L5": {}}},
+        platform_configs={"light": {"L5": _io("brightness_light")}},
+    )
+    monkeypatch.setattr(pd, "get_device_resolver", lambda: non_composite)
+    assert pd.get_light_subdevices({"devtype": "LIGHT", "data": {}}) == ["L5"]
+
+
+def test_extended_preprocessor_rich_embedded_configs_and_validation_errors():
+    """PURE UNIT/SYNTHETIC legacy input schema 覆盖，不作为 release-positive。"""
+    raw = {
+        "RICH": {
+            "name": "Rich Device",
+            "category": "climate",
+            "dynamic": True,
+            "platforms": {
+                "sensor": {"io_configs": {"P5": {"description": "mode", "data_type": "sensor"}}},
+                "switch": {"io_configs": {"P0": {"description": "native io_configs shape"}}},
+            },
+            "cover_features": {
+                "control_modes": {
+                    "free_mode": {"condition": "(P1>>24)&0xe in [2,4]", "switch": {"P2": {}}, "sensor": {"P3": {}}},
+                    "bad_rhs": {"condition": "P1&0xFF in nope", "switch": {"P4": {}}},
+                    "cover_mode": {"condition": "P1&0xFF==1", "cover": {"P6": {}}},
+                    "skip": "not-dict",
+                }
+            },
+            "climate_config": {
+                "template": "heat_pump",
+                "capabilities": ["target_temperature", "fan_mode"],
+                "hvac_modes": {"io_field": "P1", "modes": {0: "off", 1: "heat"}},
+                "temperature": {"target_io": "P2", "current_io": "P3", "range": [5, 40], "precision": 0.5},
+                "fan_modes": {"io_field": "P4", "modes": {0: "low", 1: "high"}},
+            },
+        },
+        "_metadata": {},
+    }
+    preprocessor = ExtendedStaticConfigPreprocessor(raw)
+    configs = preprocessor.generate_static_configs()
+    rich = configs["RICH"]
+
+    assert rich["platforms"]["sensor"]["P5"]["description"] == "mode"
+    assert rich["platforms"]["switch"] == {"P0": {"description": "native io_configs shape"}}
+    assert rich["_mode_configs"]["free_mode"]["condition"]["shift"] == 24
+    assert rich["_mode_configs"]["free_mode"]["condition"]["values"] == [2, 4]
+    assert "values" not in rich["_mode_configs"]["bad_rhs"]["condition"]
+    assert rich["_mode_configs"]["cover_mode"]["platforms"]["sensor"]["P5"]["description"] == "mode"
+    assert rich["climate_config"] is raw["RICH"]["climate_config"]
+
+    processor = DeviceSpecProcessor()
+    platforms = {}
+    processor._merge_root_dynamic_platform_ios({"platforms": []}, platforms)
+    assert platforms == {}
+    assert processor._extract_static_condition({"condition": "not parseable"}) == {
+        "type": "expression",
+        "expression": "not parseable",
+        "evaluation_method": "equality",
+    }
+
+
+def test_static_config_validator_success_and_low_level_errors():
+    validator = StaticConfigValidator()
+    good_dynamic_versioned = {
+        "name": "Good",
+        "_features": {
+            "is_dynamic": True,
+            "is_versioned": True,
+            "has_positioning": False,
+            "default_mode": "switch_mode",
+            "version": "V1",
+        },
+        "platforms": {"switch": {"P1": {"description": "relay", "data_type": "binary_switch", "rw": "RW"}}},
+        "_mode_configs": {"switch_mode": {"condition": {"P1": [1]}, "platforms": {"switch": {"P1": {}}}}},
+    }
+    result = validator.validate_all_configs({"GOOD_V1": good_dynamic_versioned})
+    assert result.valid is True
+    assert result.errors == []
+    assert "没有发现动态设备配置" not in result.warnings
+
+    errors, warnings = [], []
+    with pytest.raises(AttributeError):
+        validator._validate_basic_structure("BAD", {"name": 1}, errors, warnings)
+    assert "BAD: name 必须是字符串" in errors
+    errors, warnings = [], []
+    validator._validate_platforms("BAD", {"switch": []}, errors, warnings)
+    assert "BAD.switch: 平台配置必须是字典" in errors
+    errors, warnings = [], []
+    validator._validate_mode_configs("BAD", {"switch_mode": []}, errors, warnings)
+    assert "BAD.switch_mode: 模式配置必须是字典" in errors
+    errors, warnings = [], []
+    validator._validate_mode_configs("BAD", {"switch_mode": {"condition": {}, "platforms": {}}}, errors, warnings)
+    assert "BAD.switch_mode: 模式没有平台配置" in warnings
+
+
+def test_batch5_remaining_pure_branch_edges(monkeypatch):
+    """PURE UNIT/SYNTHETIC resolver/source_mapping 边界覆盖，不作为 release-positive。"""
+    class ExplodingDict(dict):
+        def __contains__(self, key):
+            raise TypeError("explode")
+
+    assert pd.safe_get(ExplodingDict(), "x", default="safe") == "safe"
+
+    bad_control = DummyResolver(platforms={"cover": {"O": {}, "C": {}}}, source_mapping={"cover_features": {"control_mapping": []}})
+    monkeypatch.setattr(pd, "get_device_resolver", lambda: bad_control)
+    assert pd.get_cover_subdevices({"devtype": "COVER", "data": {}}) == ["O", "C"]
+
+    missing_open = DummyResolver(platforms={"cover": {"C": {}}}, source_mapping={"cover_features": {"control_mapping": {"open": "O"}}})
+    monkeypatch.setattr(pd, "get_device_resolver", lambda: missing_open)
+    assert pd.get_cover_subdevices({"devtype": "COVER", "data": {}}) == []
+
+    no_light_config = DummyResolver(platforms={"light": {"L1": {}}}, platform_configs={"light": None})
+    monkeypatch.setattr(pd, "get_device_resolver", lambda: no_light_config)
+    assert pd.get_light_subdevices({"devtype": "LIGHT", "data": {}}) == ["L1"]
+
+    resolver = DummyResolver(platforms={"cover": {"O": {}}}, source_mapping={"cover_features": {}})
+    monkeypatch.setattr(pd, "get_device_resolver", lambda: resolver)
+    assert pd.get_cover_subdevices({"devtype": "COVER", "data": {"O": {}}}) == ["O"]
+
+    processor = DeviceSpecProcessor()
+    platforms = {}
+    processor._merge_root_dynamic_platform_ios({"platforms": []}, platforms)
+    assert platforms == {}
+    processor._merge_root_dynamic_platform_ios({"platforms": {"switch": {"io_configs": {"P1": {}}}}}, {})
+
+    validator = StaticConfigValidator()
+    warning_only = validator.validate_all_configs({"PLAIN": {"name": "Plain", "_features": {"is_dynamic": False, "is_versioned": True, "has_positioning": False, "version": "V1"}, "platforms": {}}})
+    assert warning_only.valid is True
+    assert "没有发现动态设备配置" in warning_only.warnings
+
+    static_resolver = StaticDeviceResolver({})
+    assert static_resolver._check_static_condition({}, {}) is False
+    assert static_resolver._check_static_condition({"type": "expression", "field": "P1", "evaluation_method": "bitwise_and", "mask": 0xFF, "shift": 4, "value": 1}, {"P1": {"val": 0x10}}) is True
+    assert static_resolver._check_static_condition({"type": "expression", "field": "P1"}, {"P1": {"val": 7}}) is False
+    assert static_resolver._check_static_condition({"type": "expression", "field": "P1", "value": 1}, {"P1": {}}) is False
+    assert static_resolver._check_static_condition({"type": "expression", "field": "P1"}, {"P1": {"type": "ready"}}) is False

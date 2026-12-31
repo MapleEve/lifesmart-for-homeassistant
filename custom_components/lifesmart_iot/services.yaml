@@ -1,0 +1,2560 @@
+send_ir_keys:
+  name: "发送红外按键"
+  description: "发送红外按键命令到指定的遥控设备。支持已创建的虚拟遥控器(ai)或通用码库遥控器(idx)。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 配置项（集成实例）。命令经该配置项的连接下发。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      description: "智慧中心 (网关) 的 agt 标识符。"
+      example: "_xXXXXXXXXXXXXXXXXX"
+      required: true
+      selector:
+        text:
+    me:
+      description: "红外发射器所属设备的 me 标识符。"
+      example: "sl_spot_xxxxxxxx"
+      required: true
+      selector:
+        text:
+    ai:
+      name: "虚拟遥控器ID (推荐)"
+      description: "已在超级碗APP中创建的虚拟遥控器ID。如果您已经在LifeSmart APP中学习并保存了遥控器，请使用此参数。与idx参数二选一，优先使用ai。"
+      example: "AI_IR_xxxx_xxxxxxxx"
+      required: false
+      selector:
+        text:
+    idx:
+      name: "通用码库索引"
+      description: "通用码库中的遥控器索引。如果您的遥控器型号在LifeSmart通用码库中，可使用此参数。需要与category和brand配合使用。与ai参数二选一。"
+      example: "005.irxs"
+      required: false
+      selector:
+        text:
+    category:
+      name: "设备类别"
+      description: "遥控设备的类别。tv=电视机, stb=机顶盒, dvd=录像机, box=网络盒子, fan=风扇, acl=空气净化器, custom=自定义。"
+      example: "tv"
+      required: true
+      selector:
+        select:
+          options:
+            - label: "电视机"
+              value: "tv"
+            - label: "机顶盒"
+              value: "stb"
+            - label: "录像机"
+              value: "dvd"
+            - label: "网络盒子"
+              value: "box"
+            - label: "风扇"
+              value: "fan"
+            - label: "空气净化器"
+              value: "acl"
+            - label: "自定义"
+              value: "custom"
+    brand:
+      name: "品牌"
+      description: "遥控器的品牌名称。例如：tcl、sony、samsung等。使用idx参数时必须准确匹配码库中的品牌名。"
+      example: "tcl"
+      required: true
+      selector:
+        text:
+    keys:
+      name: "按键列表"
+      description: "要发送的命令按键，JSON数组格式。常用按键：POWER(电源), VOL_UP(音量+), VOL_DOWN(音量-), CH_UP(频道+), CH_DOWN(频道-)等。"
+      example: '["POWER", "VOL_UP"]'
+      required: true
+      selector:
+        text:
+
+send_ackeys:
+  name: "发送空调按键"
+  description: "向空调设备发送红外按键指令。支持已创建的虚拟空调遥控器(ai)或通用码库空调遥控器(idx)。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 配置项（集成实例）。命令经该配置项的连接下发。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "智慧中心 (网关) 的 agt 标识符。"
+      example: "_xXXXXXXXXXXXXXXXXX"
+      required: true
+      selector:
+        text:
+    me:
+      name: "设备 ID"
+      description: "红外发射器所属设备的 me 标识符。"
+      example: "sl_spot_xxxxxxxx"
+      required: true
+      selector:
+        text:
+    ai:
+      name: "虚拟空调遥控器ID (推荐)"
+      description: "已在超级碗APP中创建的虚拟空调遥控器ID。如果您已经在LifeSmart APP中学习并保存了空调遥控器，请使用此参数。与idx参数二选一，优先使用ai。"
+      example: "AI_AC_xxxx_xxxxxxxx"
+      required: false
+      selector:
+        text:
+    idx:
+      name: "空调遥控器索引"
+      description: "通用码库中的空调遥控器索引。如果您的空调型号在LifeSmart通用码库中，可使用此参数。需要与category和brand配合使用。与ai参数二选一。"
+      example: "33.irxs"
+      required: false
+      selector:
+        text:
+    category:
+      name: "类别"
+      description: "目标设备的类别，空调设备必须是 'ac'。"
+      example: "ac"
+      required: true
+      selector:
+        select:
+          options:
+            - label: "空调"
+              value: "ac"
+    brand:
+      name: "品牌"
+      description: "目标空调的品牌名称。例如：Gree、Midea、Haier等。使用idx参数时必须准确匹配码库中的品牌名。"
+      example: "Gree"
+      required: true
+      selector:
+        text:
+    key:
+      name: "操作类型"
+      description: "当前键值操作方式。power=电源开关, mode=模式切换, temp=温度变化, wind=风速变化, swing=风向变化。"
+      example: "power"
+      required: true
+      selector:
+        select:
+          options:
+            - label: "电源开关"
+              value: "power"
+            - label: "模式切换"
+              value: "mode"
+            - label: "温度调节"
+              value: "temp"
+            - label: "风速调节"
+              value: "wind"
+            - label: "摆风控制"
+              value: "swing"
+    key_detail:
+      name: "按键详情"
+      description: "空调按键详情 (可选)。某些空调支持分离式操作，如仅开机而不设置温度等参数。POWER_ONLY=仅开关机, TEMP_UP=温度上调, TEMP_DOWN=温度下调, MODE_CHANGE=模式切换。"
+      example: "POWER_ONLY"
+      required: false
+      selector:
+        select:
+          options:
+            - label: "仅开关机"
+              value: "POWER_ONLY"
+            - label: "温度上调"
+              value: "TEMP_UP"
+            - label: "温度下调"
+              value: "TEMP_DOWN"
+            - label: "模式切换"
+              value: "MODE_CHANGE"
+    power:
+      name: "电源状态"
+      description: "电源状态设置。1=开机, 0=关机。"
+      example: 1
+      required: true
+      selector:
+        select:
+          options:
+            - label: "开机"
+              value: "1"
+            - label: "关机"
+              value: "0"
+    mode:
+      name: "运行模式"
+      description: "空调运行模式设置。0=自动, 1=制冷, 2=除湿, 3=送风, 4=制热。"
+      example: 1
+      required: true
+      selector:
+        select:
+          options:
+            - label: "自动模式"
+              value: "0"
+            - label: "制冷模式"
+              value: "1"
+            - label: "除湿模式"
+              value: "2"
+            - label: "送风模式"
+              value: "3"
+            - label: "制热模式"
+              value: "4"
+    temp:
+      name: "目标温度"
+      description: "设置目标温度 (16-30°C)。根据空调型号不同，支持的温度范围可能有所差异。"
+      example: 26
+      required: true
+      selector:
+        number:
+          min: 16
+          max: 30
+          mode: slider
+          unit_of_measurement: "°C"
+    wind:
+      name: "风速等级"
+      description: "风扇速度等级设置。0=自动风速, 1=低风速, 2=中风速, 3=高风速。"
+      example: 0
+      required: true
+      selector:
+        select:
+          options:
+            - label: "自动风速"
+              value: "0"
+            - label: "低风速"
+              value: "1"
+            - label: "中风速"
+              value: "2"
+            - label: "高风速"
+              value: "3"
+    swing:
+      name: "摆风模式"
+      description: "摆风/叶片方向控制。0=自动摆风, 1=风向1, 2=风向2, 3=风向3, 4=风向4。具体风向含义因空调型号而异。"
+      example: 0
+      required: true
+      selector:
+        select:
+          options:
+            - label: "自动摆风"
+              value: "0"
+            - label: "风向1"
+              value: "1"
+            - label: "风向2"
+              value: "2"
+            - label: "风向3"
+              value: "3"
+            - label: "风向4"
+              value: "4"
+
+trigger_scene:
+  name: "触发场景"
+  description: "激活一个 LifeSmart 场景。可以使用场景名称或场景ID，ID优先级更高。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 配置项（集成实例）。命令经该配置项的连接下发。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "定义了该场景的智慧中心 (网关) 的 agt 标识符。场景必须在此中枢下创建。"
+      example: "_xXXXXXXXXXXXXXXXXX"
+      required: true
+      selector:
+        text:
+    name:
+      name: "场景名称"
+      description: "要触发的场景名称。使用在LifeSmart APP中设置的场景名称；有多个同名场景时会报错，请改用id。与id参数二选一，当同时提供时id优先。"
+      example: "回家模式"
+      required: false
+      selector:
+        text:
+    id:
+      name: "场景 ID (推荐)"
+      description: "要触发的场景ID。比场景名称更精确，建议优先使用。与name参数二选一，当同时提供时id优先。"
+      example: "AIxxxxxxxxxxxx"
+      required: false
+      selector:
+        text:
+    type:
+      name: "场景控制类型"
+      description: "可选（云端彩灯组/一键开关场景）。0x81(129)=打开, 0x80(128)=关闭, 0xff(255)=设置颜色并开灯, 0xfe(254)=设置颜色并关灯。"
+      example: 129
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 255
+          mode: box
+    rgbw:
+      name: "RGBW 颜色值"
+      description: "可选（云端彩灯组场景）。4 字节 WRGB 颜色整数，配合 type=255 或 254 下发。"
+      example: 16711680
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 4294967295
+          mode: box
+
+press_switch:
+  name: "点动开关"
+  description: "对一个开关实体执行点动操作（按下后在指定时间后自动关闭）。适用于门铃、车库门等需要短暂触发的设备。"
+  target:
+    entity:
+      integration: lifesmart_iot
+      domain: switch
+  fields:
+    duration:
+      name: "持续时间"
+      description: "点动持续时间（毫秒）。设备将在此时间后自动关闭。默认为1000毫秒（1秒）。精度为100毫秒，例如30000为30秒。"
+      example: 1000
+      default: 1000
+      required: false
+      selector:
+        number:
+          min: 100
+          max: 214748364700
+          unit_of_measurement: "ms"
+          mode: box
+
+batch_set:
+  name: "批量设置设备属性"
+  description: "通过云端或本地 Web EpBatchSet 批量快速设置同一智慧中心下多个设备的 IO 属性，可选返回失败项列表。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    io_items:
+      name: "IO 属性列表"
+      description: "要批量设置的 IO 项数组，每项包含 me、idx、type、val。"
+      example: '[{"me": "2f14", "idx": "L1", "type": 129, "val": 1}]'
+      required: true
+      selector:
+        object:
+    speed:
+      name: "速度等级"
+      description: "执行速度等级。0=正常(normal), 1=快速(fast), 2=极速(extreme)。"
+      example: 1
+      required: false
+      selector:
+        select:
+          options:
+            - label: "正常 (0)"
+              value: "0"
+            - label: "快速 (1)"
+              value: "1"
+            - label: "极速 (2)"
+              value: "2"
+    retry:
+      name: "重试次数"
+      description: "在 normal/fast 模式下的超时重试次数（0-5，缺省为 2）。"
+      example: 2
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 5
+          mode: box
+    check_io_stat:
+      name: "检查当前 IO 状态"
+      description: "等于 1 时若子设备当前值与目标值一致则忽略下发（仅 normal/fast 生效）。"
+      example: 0
+      required: false
+      selector:
+        select:
+          options:
+            - label: "不检查 (0)"
+              value: "0"
+            - label: "检查 (1)"
+              value: "1"
+    uid:
+      name: "命令唯一标识"
+      description: "可选的操作防重标识；短时间内重复提交相同 uid 将被服务端忽略。"
+      example: "batch_001"
+      required: false
+      selector:
+        text:
+
+ep_cmd:
+  name: "发送设备高级命令"
+  description: "通过云端 EpCmd 向指定设备发送复合高级指令（如智慧中心/摄像头语音与声光警报、中央空调智控网关检索子空调面板）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "智慧中心的 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    me:
+      name: "设备 ID"
+      description: "目标设备的 me 标识符。"
+      example: "2e97"
+      required: true
+      selector:
+        text:
+    cmd:
+      name: "指令名"
+      description: "高级指令名称，例如 audio 或 ctrl。"
+      example: "audio"
+      required: true
+      selector:
+        text:
+    cmdargs:
+      name: "指令参数"
+      description: "可选的指令参数对象（dict 或 JSON 对象字符串）。"
+      example: '{"adcmd": "play", "id": 5, "opt": {"vol": 95, "loop": 2, "clear": true}}'
+      required: false
+      selector:
+        object:
+    need_detailed:
+      name: "返回详细信息"
+      description: "可选：设为 1 或 true 时向云端传入 needDetailed=1 并通过服务响应返回原始 message（如中央空调子面板检索结果）。"
+      example: 1
+      required: false
+      selector:
+        boolean:
+
+ep_set_var:
+  name: "发送设备低级命令"
+  description: "仅限云端 OpenAPI：通过 EpSetVar 发送低级命令（如计量插座电量清零、485 转换器透传收发；载荷与响应均脱敏）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "智慧中心的 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    me:
+      name: "设备 ID"
+      description: "目标设备的 me 标识符。"
+      example: "2e97"
+      required: true
+      selector:
+        text:
+    idx:
+      name: "索引号"
+      description: "32 位有符号整数索引号（如计量插座清零 129、485 透传 193）。"
+      example: 129
+      required: true
+      selector:
+        number:
+          min: -2147483648
+          max: 2147483647
+          mode: box
+    cmd:
+      name: "命令号"
+      description: "32 位有符号整数命令号（如计量插座清零 0、485 透传 60）。"
+      example: 0
+      required: true
+      selector:
+        number:
+          min: -2147483648
+          max: 2147483647
+          mode: box
+    cmddata:
+      name: "命令字节数组"
+      description: "非空字节数组（0-255 整数列表或 JSON 数组字符串）。"
+      example: "[0, 0, 0]"
+      required: true
+      selector:
+        object:
+    need_detailed:
+      name: "返回详细信息"
+      description: "可选：设为 1 或 true 时向云端传入 needDetailed=1 并通过服务响应返回原始 message（如 485 返回字节数组）。"
+      example: 1
+      required: false
+      selector:
+        boolean:
+
+query_hub_config:
+  name: "查询智慧中心配置（只读）"
+  description: "仅限云端 OpenAPI：通过 EpConfigAgt 只读查询白名单配置项（返回值可能包含网络密钥或密码，日志已全量脱敏，仅通过服务响应返回）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    act:
+      name: "只读查询动作"
+      description: "仅允许 9 项只读查询动作。"
+      example: "querySys"
+      required: true
+      selector:
+        select:
+          options:
+            - "queryLocalPermission"
+            - "queryTimezone"
+            - "queryLoc"
+            - "querySys"
+            - "queryExSvs"
+            - "netInfo"
+            - "queryNifCfg"
+            - "queryLsiWhitelist"
+            - "queryLsiPolicy"
+          custom_value: false
+    actargs:
+      name: "查询参数"
+      description: "可选：queryNifCfg 必填 {\"ifn\": ...}（支持 eth0/eth1/ppp0/wlan0/usbeth0/wwan0/usb0/ra0，可选 verbose）；queryExSvs 可选 {\"verbose\": 0|1}；其余只读动作不接受非空参数。"
+      example: '{"ifn": "wlan0", "verbose": 1}'
+      required: false
+      selector:
+        object:
+
+get_device_attrs:
+  name: "获取设备扩展属性"
+  description: "通过云端或本地 Web EpGetAttrs 查询设备的扩展属性（如射频对码配置 PairCfg）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "智慧中心的 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    me:
+      name: "设备 ID"
+      description: "目标设备的 me 标识符。"
+      example: "2e97"
+      required: true
+      selector:
+        text:
+    attr_names:
+      name: "属性名称列表"
+      description: "要查询的扩展属性名（字符串或字符串数组），例如 PairCfg。"
+      example: '["PairCfg"]'
+      required: true
+      selector:
+        object:
+    attr_metas:
+      name: "属性转义元信息"
+      description: "可选的值内容转义说明（dict 或 JSON 对象字符串）；每个属性值仅允许 \"serialize\" 或 \"base64\"。"
+      example: '{"P_XX": "serialize", "P_YY": "base64"}'
+      required: false
+      selector:
+        object:
+
+nature_control:
+  name: "Nature 面板配置控制"
+  description: "通过云端 NatureCtl 查询或设置 Nature 面板首页按键、快捷页与主题配置。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "Nature 面板对应的智慧中心 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    act:
+      name: "操作指令"
+      description: "NatureCtl 操作指令：QueryFavs、QueryFavsOnAgt 或 SetFavs。"
+      example: "QueryFavs"
+      required: true
+      selector:
+        select:
+          options:
+            - label: "从云端查询 Favs (QueryFavs)"
+              value: "QueryFavs"
+            - label: "从面板实时查询 Favs (QueryFavsOnAgt)"
+              value: "QueryFavsOnAgt"
+            - label: "设置面板 Favs (SetFavs)"
+              value: "SetFavs"
+          custom_value: true
+    actargs:
+      name: "指令参数"
+      description: "可选的操作指令参数对象（SetFavs 时传入 favId 与 items）。"
+      example: '{"favId": "NM_HOME", "items": {"FAV_theme": "black"}}'
+      required: false
+      selector:
+        object:
+
+get_gateways:
+  name: "获取智慧中心列表"
+  description: "通过云端 EpGetAllAgts 查询账号下所有智慧中心（网关）列表。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+
+get_gateway_state:
+  name: "获取智慧中心状态"
+  description: "通过云端或本地 Web EpGetAgtState 查询指定智慧中心的在线状态、固件版本与名称。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "要查询的智慧中心 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+
+add_gateway:
+  name: "添加智慧中心"
+  description: "通过云端 EpAddAgt 将指定条码/发现序列号的智慧中心绑定到当前账号。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    sn:
+      name: "序列号 / 条码"
+      description: "智慧中心背部条码或发现协议获取的 AGT 标识。"
+      example: "xxxxxxxx"
+      required: true
+      selector:
+        text:
+    name:
+      name: "智慧中心名称"
+      description: "为新添加的智慧中心设置的名称。"
+      example: "我的智慧中心"
+      required: true
+      selector:
+        text:
+
+add_device:
+  name: "添加射频或 ZigBee 子设备"
+  description: "通过云端或本地 Web EpAdd 触发智慧中心对码以添加射频或 ZigBee 子设备，可选返回新设备 me（ZigBee 同步返回 zg_nodeid）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABdADQQXXXXXXXXXX"
+      required: true
+      selector:
+        text:
+    optarg:
+      name: "配对扩展参数"
+      description: "可选的对码扩展参数对象（如 cls 与 exarg）。"
+      example: '{"cls": "SL_SW_ND1"}'
+      required: false
+      selector:
+        object:
+
+remove_device:
+  name: "删除设备"
+  description: "通过云端或本地 Web EpRemove 从指定智慧中心删除射频或 ZigBee 子设备。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "智慧中心的 agt 标识符。"
+      example: "A3EAAABdADQQXXXXXXXXXX"
+      required: true
+      selector:
+        text:
+    me:
+      name: "设备 ID"
+      description: "要删除设备的 me 标识符。"
+      example: "2832"
+      required: true
+      selector:
+        text:
+
+    optarg:
+      name: "删除扩展参数"
+      description: "可选的删除扩展参数对象；删除 ZigBee 设备时需传入 {\"cls\": \"ZG\", \"exarg\": {\"period\": 60}}（可另带 idx）。"
+      example: '{"cls": "ZG", "exarg": {"period": 60}}'
+      required: false
+      selector:
+        object:
+
+search_smart_devices:
+  name: "搜索附近智慧设备"
+  description: "通过云端或本地 Web EpSearchSmart 获取智慧中心在局域网内搜索到的附近 Wi-Fi 智慧设备。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "智慧中心的 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    mode:
+      name: "查询模式"
+      description: "notexist 仅返回未添加的设备，auto 返回所有搜索到的设备。"
+      example: "notexist"
+      default: "notexist"
+      required: false
+      selector:
+        select:
+          options:
+            - label: "仅未添加 (notexist)"
+              value: "notexist"
+            - label: "全部设备 (auto)"
+              value: "auto"
+
+add_smart_device:
+  name: "添加附近智慧设备"
+  description: "通过云端或本地 Web EpAddSmart 将搜索到的附近 Wi-Fi 智慧设备添加到智慧中心。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    lsid:
+      name: "设备 UUID (lsid)"
+      description: "由 search_smart_devices 返回的智慧设备 LifeSmart UUID。"
+      example: "A9IAAEJDMzQwMDJGMUY3QQ"
+      required: true
+      selector:
+        text:
+    ip:
+      name: "设备 IP"
+      description: "智慧设备的局域网 IP 地址。"
+      example: "192.168.1.145"
+      required: true
+      selector:
+        text:
+    name:
+      name: "设备名称"
+      description: "添加到智慧中心后的设备名称。"
+      example: "CameraByOpenApi"
+      required: true
+      selector:
+        text:
+    user:
+      name: "登录账号"
+      description: "可选（本地 Web EpAddSmart）：智慧中心连接该智慧设备所需的用户名。"
+      example: "admin"
+      required: false
+      selector:
+        text:
+    pwd:
+      name: "登录密码"
+      description: "可选（本地 Web EpAddSmart）：智慧中心连接该智慧设备所需的密码（不记录明文日志）。"
+      required: false
+      selector:
+        text:
+          type: password
+
+search_idev:
+  name: "搜索附近 IP 网络设备"
+  description: "通过云端 EpSearchIDev 获取智慧中心搜索到的附近 IP 网络设备（如 IP 摄像头）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "智慧中心的 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    mode:
+      name: "查询模式"
+      description: "notexist 仅返回未添加的设备，auto 返回所有搜索到的设备。"
+      example: "notexist"
+      default: "notexist"
+      required: false
+      selector:
+        select:
+          options:
+            - label: "仅未添加 (notexist)"
+              value: "notexist"
+            - label: "全部设备 (auto)"
+              value: "auto"
+
+add_idev:
+  name: "添加附近 IP 网络设备"
+  description: "通过云端 EpAddIDev 将搜索到的附近 IP 网络设备添加到智慧中心。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "AGT_XXXXXXXX"
+      required: true
+      selector:
+        text:
+    uuid:
+      name: "设备 UUID"
+      description: "由 search_idev 返回的网络设备 UUID。"
+      example: "4d756c74-694d-xxxx-xxxx-xxxxxxxxxxxx"
+      required: true
+      selector:
+        text:
+    dev_type:
+      name: "设备类型"
+      description: "由 search_idev 返回的 devType 设备类型。"
+      example: "iControl:iCamera2"
+      required: true
+      selector:
+        text:
+    host:
+      name: "主机地址"
+      description: "网络设备的 Host 地址。"
+      example: "192.168.1.222"
+      required: true
+      selector:
+        text:
+    port:
+      name: "端口号"
+      description: "网络设备的主机端口号（1-65535）。"
+      example: 443
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 65535
+          mode: box
+    name:
+      name: "设备名称"
+      description: "为添加后的网络设备指定的名称。"
+      example: "iCamera2"
+      required: true
+      selector:
+        text:
+    user:
+      name: "登录账号"
+      description: "可选的网络设备登录账号（未修改时可使用缺省账号 defUser）。"
+      example: "administrator"
+      required: false
+      selector:
+        text:
+    pwd:
+      name: "登录密码"
+      description: "可选的网络设备登录密码（敏感凭据不记录明文日志）。"
+      required: false
+      selector:
+        text:
+          type: password
+
+add_ir_remote:
+  name: "添加超级碗红外遥控器"
+  description: "通过云端 AddRemote 在超级碗上创建遥控器，可选返回新创建的遥控器 ai。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "超级碗所属智慧中心的 agt 标识符。"
+      example: "_3MAAG1nYTAwMDA"
+      required: true
+      selector:
+        text:
+    me:
+      name: "超级碗设备 ID"
+      description: "超级碗设备的 me 标识符。"
+      example: "2718"
+      required: true
+      selector:
+        text:
+    category:
+      name: "遥控器类别"
+      description: "遥控器设备类别（如 tv、ac、fan、stb 等）。"
+      example: "tv"
+      required: true
+      selector:
+        text:
+    brand:
+      name: "品牌"
+      description: "遥控器品牌名称。"
+      example: "tcl"
+      required: true
+      selector:
+        text:
+    idx:
+      name: "码库索引"
+      description: "通用码库中的遥控器索引。"
+      example: "005.irxs"
+      required: true
+      selector:
+        text:
+    name:
+      name: "遥控器名称"
+      description: "新遥控器的显示名称。"
+      example: "TCLRemote"
+      required: true
+      selector:
+        text:
+    ext_loc:
+      name: "扩展位置配置"
+      description: "可选的遥控器 ext_loc 扩展配置（dict 或字符串）。"
+      example: '{"key": "LS", "location": "HangZhou"}'
+      required: false
+      selector:
+        object:
+
+delete_ir_remote:
+  name: "删除超级碗红外遥控器"
+  description: "通过云端或本地 Web DelRemote 从超级碗删除已创建的红外遥控器。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "超级碗所属智慧中心的 agt 标识符。"
+      example: "_3MAAG1nYTAwMDA"
+      required: true
+      selector:
+        text:
+    id:
+      name: "遥控器 ID"
+      description: "要删除的遥控器 ID（来自 GetRemoteList）。"
+      example: "AI_IR_2718_1470028017"
+      required: true
+      selector:
+        text:
+
+rename_ir_remote:
+  name: "重命名超级碗红外遥控器"
+  description: "通过云端或本地 Web SetRemoteName 修改超级碗上遥控器的名称或 ext_loc 扩展配置。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "超级碗所属智慧中心的 agt 标识符。"
+      example: "_3MAAG1nYTAwMDA"
+      required: true
+      selector:
+        text:
+    id:
+      name: "遥控器 ID"
+      description: "要修改的遥控器 ID（来自 GetRemoteList）。"
+      example: "AI_IR_2718_1470028017"
+      required: true
+      selector:
+        text:
+    name:
+      name: "新名称"
+      description: "要设置的遥控器名称（与 ext_loc 至少提供其一）。"
+      example: "REMOTE_CONTROLLER"
+      required: false
+      selector:
+        text:
+    ext_loc:
+      name: "扩展位置配置"
+      description: "要设置的遥控器 ext_loc 扩展配置（与 name 至少提供其一）。"
+      example: '{"key": "LS", "location": "HangZhou"}'
+      required: false
+      selector:
+        object:
+
+send_multi_ir_keys:
+  name: "多遥控器批量发送红外按键"
+  description: "通过云端或本地 Web SendRemotesKeys 一次向超级碗下发多个遥控器的多按键指令（云端另支持空调全态项且必填 brand）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "超级碗所属智慧中心的 agt 标识符。"
+      example: "_3MAAG1nYTAwMDA"
+      required: true
+      selector:
+        text:
+    me:
+      name: "超级碗设备 ID"
+      description: "超级碗设备的 me 标识符。"
+      example: "2735"
+      required: true
+      selector:
+        text:
+    keys:
+      name: "多遥控器指令列表"
+      description: "遥控器与按键指令数组；每项含 category、brand、ai，空调含 key/power/mode/temp/wind/swing，其余含 keys，可选 delay。"
+      example: '[{"category": "tv", "brand": "changhong", "ai": "AI_IR_2735_1503631196", "delay": 1, "keys": ["POWER", "MENU"]}]'
+      required: true
+      selector:
+        object:
+
+get_ir_remote:
+  name: "获取超级碗红外遥控器信息"
+  description: "通过云端或本地 Web GetRemote 查询超级碗上指定遥控器的信息及可选按键/红外码。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "超级碗所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX"
+      required: true
+      selector:
+        text:
+    ai:
+      name: "遥控器 ID"
+      description: "要查询的遥控器 ai 标识符。"
+      example: "AI_IR_2d14_1537154656"
+      required: true
+      selector:
+        text:
+    need_keys:
+      name: "返回键值级别"
+      description: "0=不返回键值，1=返回键名称数组，2=返回键名称数组及对应红外码与名称。"
+      example: 0
+      required: false
+      selector:
+        select:
+          options:
+            - label: "不返回键值 (0)"
+              value: "0"
+            - label: "返回键名称 (1)"
+              value: "1"
+            - label: "返回键名称与红外码 (2)"
+              value: "2"
+
+get_ac_remote_state:
+  name: "获取空调遥控器当前设置"
+  description: "通过云端或本地 Web GetACRemoteState 查询超级碗上指定空调遥控器当前的模式、温度、风速等状态。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "超级碗所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX"
+      required: true
+      selector:
+        text:
+    ai:
+      name: "遥控器 ID"
+      description: "要查询的空调遥控器 ai 标识符。"
+      example: "AI_IR_2d14_1537154656"
+      required: true
+      selector:
+        text:
+
+# --- ZigBeeCtl ---
+
+zigbee_door_lock_command:
+  name: "执行 ZigBee 门锁命令"
+  description: "通过云端或本地 Web 的 ZigBeeCtl.ExecuteDoorLockCommand 管理 ZigBee 门锁密码/门卡用户或查询门锁信息与设置。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 配置项（云端或本地 Web）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "ZigBee 门锁所属智慧中心的 agt 标识符。"
+      example: "A3MAAABPADIQRzUwNTE5Mw"
+      required: true
+      selector:
+        text:
+    me:
+      name: "设备 ID"
+      description: "ZigBee 门锁设备的 me 标识符（与 idx 二选一，同时提供时以 me 为准）。"
+      example: "6e04"
+      required: false
+      selector:
+        text:
+    idx:
+      name: "ZigBee 节点 ID"
+      description: "ZigBee 门锁的 nodeId（对应 EpGetAll 的 zg_nodeid，与 me 二选一）。"
+      example: 14537
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 65535
+          mode: box
+    zcl:
+      name: "ZCL 簇 ID"
+      description: "门锁所属 ZCL Cluster ID（整数或十六进制字符串，如标准门锁 0x0101 / 257，FUKI 门锁 0x0fa0）。"
+      example: "0x0101"
+      required: true
+      selector:
+        text:
+    endpoint:
+      name: "Endpoint 编号"
+      description: "ZigBee 设备端点编号（通常为 1）。"
+      example: 1
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 255
+          mode: box
+    command:
+      name: "门锁子命令 ID"
+      description: "门锁子命令编号（整数或十六进制字符串，如 5/6/7、0x16/0x17/0x18 或 FUKI 0x6031/0x6061/0x6041 等）。"
+      example: 6
+      required: true
+      selector:
+        text:
+    command_data:
+      name: "命令字节数据"
+      description: "可选的字节数组（0-255 整数或十六进制字符串列表，可为空列表 []；含密码/卡密时绝不写入明文日志）。"
+      example: '[41, 0, 5]'
+      required: false
+      selector:
+        object:
+
+zigbee_set_command:
+  name: "发送 ZigBee ZCL 命令"
+  description: "通过云端 ZigBeeCtl.SetCommand 向指定 ZigBee 设备下发特定 ZCL 簇命令（仅云端通道支持）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "ZigBee 设备所属智慧中心的 agt 标识符。"
+      example: "A3MAAABPADIQRzUwNTE5Mw"
+      required: true
+      selector:
+        text:
+    me:
+      name: "设备 ID"
+      description: "ZigBee 设备的 me 标识符（与 idx 二选一，同时提供时以 me 为准）。"
+      example: "59ff"
+      required: false
+      selector:
+        text:
+    idx:
+      name: "ZigBee 节点 ID"
+      description: "ZigBee 设备的 nodeId（对应 EpGetAll 的 zg_nodeid，与 me 二选一）。"
+      example: 14537
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 65535
+          mode: box
+    zcl:
+      name: "ZCL 簇 ID"
+      description: "目标 ZCL Cluster ID（整数或十六进制字符串，例如 0xef00）。"
+      example: "0xef00"
+      required: true
+      selector:
+        text:
+    endpoint:
+      name: "Endpoint 编号"
+      description: "ZigBee 设备端点编号（通常为 1）。"
+      example: 1
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 255
+          mode: box
+    command_data:
+      name: "命令字节数据"
+      description: "要下发的非空字节数组（0-255 整数或十六进制字符串列表，对应协议字段 commandData）。"
+      example: '[33, 0, 0, 33, 1, 107, 33, 1, 0, 32, 1]'
+      required: true
+      selector:
+        object:
+
+zigbee_cancel_command:
+  name: "取消 ZigBee 命令"
+  description: "通过云端或本地 Web 的 ZigBeeCtl.CancelCommand 中途取消智慧中心正在执行的 ZigBee 添加或删除操作。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 配置项（云端或本地 Web）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3MAAABPADIQRzUwNTE5Mw"
+      required: true
+      selector:
+        text:
+
+zigbee_refresh_node_info:
+  name: "刷新 ZigBee 设备簇属性"
+  description: "通过云端或本地 Web 的 ZigBeeCtl.RefreshNodeInfo 批量刷新指定 ZigBee 设备（或 me=\"all\" 全部设备）的簇属性。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 配置项（云端或本地 Web）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "ZigBee 设备所属智慧中心的 agt 标识符。"
+      example: "A3MAAABPADIQRzUwNTE5Mw"
+      required: true
+      selector:
+        text:
+    me:
+      name: "设备 ID"
+      description: "ZigBee 设备的 me 标识符，或填 \"all\" 刷新该网关下所有 ZigBee 设备（与 idx 二选一，同时提供时以 me 为准）。"
+      example: "6e04"
+      required: false
+      selector:
+        text:
+    idx:
+      name: "ZigBee 节点 ID"
+      description: "ZigBee 设备的 nodeId（对应 EpGetAll 的 zg_nodeid，与 me 二选一）。"
+      example: 14537
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 65535
+          mode: box
+
+# --- Local Web Core / AI / Fav / Spot ---
+
+get_device:
+  name: "获取单个设备信息"
+  description: "通过本地 Web EpGet 查询指定子设备的完整状态与属性信息。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符（含本地通道后缀）。"
+      example: "A3EAAABdADQQXXXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    me:
+      name: "设备 ID"
+      description: "要查询子设备的 me 标识符。"
+      example: "2711"
+      required: true
+      selector:
+        text:
+
+get_device_dd:
+  name: "直接读取子设备 IO 状态"
+  description: "通过本地 Web EpGetDD 直接从指定子设备自身拉取 IO 状态记录。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABdADQQXXXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    me:
+      name: "设备 ID"
+      description: "要查询子设备的 me 标识符。"
+      example: "0001"
+      required: true
+      selector:
+        text:
+    idx:
+      name: "IO 编号"
+      description: "可选：要查询的设备 IO 编号（如整数 4 或 IO 名称）。"
+      example: 4
+      required: false
+      selector:
+        text:
+
+get_all_ais:
+  name: "获取所有本地 AI 配置"
+  description: "通过本地 Web GetAllAIs 获取智慧中心上的全部 AI 列表（场景、彩灯组、开关组、极速组、定时、AIB 等）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3UAAAAEAA4YRzQyNDUxOQ_web"
+      required: true
+      selector:
+        text:
+
+get_ai:
+  name: "获取单个本地 AI 详情"
+  description: "通过本地 Web GetAI 查询指定 AI 的详细配置与状态。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3UAAAAEAA4YRzQyNDUxOQ_web"
+      required: true
+      selector:
+        text:
+    id:
+      name: "AI ID"
+      description: "要查询的 AI 标识符。"
+      example: "AI1535517960"
+      required: true
+      selector:
+        text:
+    lang:
+      name: "语言资源"
+      description: "可选（仅对 AIB 有效）：指定返回配置资源所使用的语言代码。"
+      example: "zh"
+      required: false
+      selector:
+        text:
+
+create_ai:
+  name: "创建本地 AI"
+  description: "通过本地 Web CreateAI 在智慧中心上创建场景、开关组、彩灯组或定时 AI。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3UAAAAEAA4YRzQyNDUxOQ_web"
+      required: true
+      selector:
+        text:
+    ai:
+      name: "AI 配置对象"
+      description: "要创建的 AI 配置对象（dict 或 JSON 对象字符串，含 name、cls 与 config）。"
+      example: '{"name": "Scene Test2", "cls": "scene", "config": {"items": [{"act": "SET", "arg": {"RGBW": "FLIP"}, "me": "2d24", "type": "io"}]}}'
+      required: true
+      selector:
+        object:
+
+modify_ai:
+  name: "修改本地 AI"
+  description: "通过本地 Web ModifyAI 修改已有 AI 的名称、扩展属性 ext_loc 或配置。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3UAAAAEAA4YRzQyNDUxOQ_web"
+      required: true
+      selector:
+        text:
+    id:
+      name: "AI ID"
+      description: "要修改的 AI 标识符。"
+      example: "AI1535517960"
+      required: true
+      selector:
+        text:
+    name:
+      name: "AI 新名称"
+      description: "可选：新的 AI 名称（name、ext_loc、config 至少提供其一）。"
+      example: "回家模式"
+      required: false
+      selector:
+        text:
+    ext_loc:
+      name: "扩展属性 ext_loc"
+      description: "可选：AI 扩展属性（dict 或字符串）。"
+      example: '{"key": "LS", "location": "HangZhou"}'
+      required: false
+      selector:
+        object:
+    config:
+      name: "AI 新配置"
+      description: "可选：要替换的 AI config 对象（dict 或 JSON 对象字符串）。"
+      example: '{"items": [{"act": "SET", "arg": {"L1": "on"}, "me": "2cd6", "type": "io"}]}'
+      required: false
+      selector:
+        object:
+
+delete_ai:
+  name: "删除本地 AI"
+  description: "通过本地 Web DeleteAI 从智慧中心删除指定的 AI 实例。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3UAAAAEAA4YRzQyNDUxOQ_web"
+      required: true
+      selector:
+        text:
+    id:
+      name: "AI ID"
+      description: "要删除的 AI 标识符。"
+      example: "AI1535517960"
+      required: true
+      selector:
+        text:
+
+control_ai:
+  name: "控制本地 AI"
+  description: "通过本地 Web ControlAI 向指定 AI 下发 pause、resume、runOnce、turn 等控制指令。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3UAAAAEAA4YRzQyNDUxOQ_web"
+      required: true
+      selector:
+        text:
+    id:
+      name: "AI ID"
+      description: "要控制的 AI 标识符。"
+      example: "sys_sch_2f09_P1"
+      required: true
+      selector:
+        text:
+    control:
+      name: "控制指令"
+      description: "控制指令对象（dict 或 JSON 对象字符串），如 {\"command\": \"resume\"} 或 {\"command\": \"turn\", \"param\": 1}。"
+      example: '{"command": "resume"}'
+      required: true
+      selector:
+        object:
+    non_resp:
+      name: "立即返回 (nonResp)"
+      description: "为 true 时下发 nonResp=1，不等 AI 全部动作执行完毕即返回。"
+      example: false
+      default: false
+      required: false
+      selector:
+        boolean:
+
+get_all_favorites:
+  name: "获取所有区域组 (Favorites)"
+  description: "通过本地 Web FavGetAll 查询智慧中心上所有的 Favorite 区域组配置。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzM0Njg5NA_web"
+      required: true
+      selector:
+        text:
+    degree:
+      name: "查询粒度"
+      description: "1=仅返回名称与排列序号，2=同时返回包含的设备/AI 节点条目配置（默认 2）。"
+      example: 2
+      default: 2
+      required: false
+      selector:
+        select:
+          options:
+            - label: "基本信息 (1)"
+              value: "1"
+            - label: "含节点配置 (2)"
+              value: "2"
+
+get_favorite:
+  name: "获取单个区域组 (Favorite)"
+  description: "通过本地 Web FavGetOne 查询指定 favId 的 Favorite 区域组配置。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzM0Njg5NA_web"
+      required: true
+      selector:
+        text:
+    fav_id:
+      name: "Favorite ID"
+      description: "要查询的 Favorite 区域组 ID。"
+      example: "ugrp1"
+      required: true
+      selector:
+        text:
+
+create_favorite:
+  name: "创建区域组 (Favorite)"
+  description: "通过本地 Web FavAddOne 创建新的 Favorite 区域组，可选返回新建 favId。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzM0Njg5NA_web"
+      required: true
+      selector:
+        text:
+    name:
+      name: "区域组名称"
+      description: "新建 Favorite 区域组的显示名称。"
+      example: "客厅"
+      required: true
+      selector:
+        text:
+    loc:
+      name: "位置标识"
+      description: "可选的 Favorite 位置标识。"
+      example: "living_room"
+      required: false
+      selector:
+        text:
+    index:
+      name: "排列序号"
+      description: "可选的排列序号，越小排越前，不提供则排在最后。"
+      example: 20
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 100000
+          mode: box
+    items:
+      name: "条目列表"
+      description: "可选的设备/IO/AI 条目数组（list 或 JSON 数组字符串）。"
+      example: '[{"cgy": "ep", "agt": "A3EAAABtAEwQRzM0Njg5NA_web", "me": "2f2a"}]'
+      required: false
+      selector:
+        object:
+
+modify_favorite:
+  name: "修改区域组 (Favorite)"
+  description: "通过本地 Web FavSetOne 修改已存在 Favorite 的名称、位置、序号或条目配置。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzM0Njg5NA_web"
+      required: true
+      selector:
+        text:
+    fav_id:
+      name: "Favorite ID"
+      description: "要修改的 Favorite 区域组 ID。"
+      example: "ugrp7"
+      required: true
+      selector:
+        text:
+    name:
+      name: "新名称"
+      description: "可选：新的 Favorite 名称（name、loc、index、items 至少提供其一）。"
+      example: "客厅2"
+      required: false
+      selector:
+        text:
+    loc:
+      name: "新位置标识"
+      description: "可选：新的 Favorite 位置标识。"
+      example: "living_room"
+      required: false
+      selector:
+        text:
+    index:
+      name: "新排列序号"
+      description: "可选：新的排列序号。"
+      example: 10
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 100000
+          mode: box
+    items:
+      name: "新条目列表"
+      description: "可选：替换该 Favorite 的设备/IO/AI 条目数组。"
+      example: '[{"cgy": "ep", "agt": "A3EAAABtAEwQRzM0Njg5NA_web", "me": "2f2a"}]'
+      required: false
+      selector:
+        object:
+
+delete_favorite:
+  name: "删除区域组 (Favorite)"
+  description: "通过本地 Web FavRemoveOne 删除指定的 Favorite 区域组（系统默认 home 不可删除）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzM0Njg5NA_web"
+      required: true
+      selector:
+        text:
+    fav_id:
+      name: "Favorite ID"
+      description: "要删除的 Favorite 区域组 ID。"
+      example: "ugrp7"
+      required: true
+      selector:
+        text:
+
+get_custom_ir_keys:
+  name: "获取自定义遥控器按键列表"
+  description: "通过本地 Web GetCustomKeys 获取超级碗自定义遥控器的按键名与键值映射。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "超级碗所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    ai:
+      name: "遥控器 ID"
+      description: "超级碗上已创建的自定义遥控器 ai 标识符。"
+      example: "AI_IR_2713_1477029095"
+      required: true
+      selector:
+        text:
+
+get_ir_remote_feature:
+  name: "获取遥控器特性与按键集"
+  description: "通过本地 Web GetRemoteFeature 获取超级碗上已创建遥控器的特性及支持按键列表。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "超级碗所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    category:
+      name: "遥控器类别"
+      description: "遥控器类别（如 tv、ac、fan、stb、custom 等）。"
+      example: "tv"
+      required: true
+      selector:
+        text:
+    ai:
+      name: "遥控器 ID"
+      description: "已创建遥控器的 ai 标识符。"
+      example: "AI_IR_2713_1477029095"
+      required: true
+      selector:
+        text:
+
+send_ir_codes:
+  name: "超级碗直接发射原始红外码"
+  description: "通过云端或本地 Web SendCodes 直接向超级碗下发一条或多条原始红外码数据。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "超级碗所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    me:
+      name: "超级碗设备 ID"
+      description: "超级碗设备的 me 标识符。"
+      example: "2718"
+      required: true
+      selector:
+        text:
+    keys:
+      name: "红外码列表"
+      description: "待发射的红外码对象数组（每项含 param.data 与 type，或直接含 data/type/duty）。"
+      example: '[{"param": {"data": "018B4F0538016F4F3E57FF57FF7FFDD554FF0001AD8B0360014F6F0340C2", "type": 1}}]'
+      required: true
+      selector:
+        object:
+
+learn_ir_code:
+  name: "超级碗学习红外键码"
+  description: "通过本地 Web LearnCode 触发超级碗进入学习模式并返回捕获的原始红外键码。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "超级碗所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    me:
+      name: "超级碗设备 ID"
+      description: "超级碗设备的 me 标识符。"
+      example: "2711"
+      required: true
+      selector:
+        text:
+
+add_custom_ir_remote:
+  name: "添加自定义红外遥控器"
+  description: "通过本地 Web AddCustomRemote 使用学习到的键码在超级碗上创建自定义遥控器。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "超级碗所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    me:
+      name: "超级碗设备 ID"
+      description: "超级碗设备的 me 标识符。"
+      example: "2711"
+      required: true
+      selector:
+        text:
+    name:
+      name: "遥控器名称"
+      description: "新自定义遥控器的名称。"
+      example: "custom remote"
+      required: true
+      selector:
+        text:
+    keys:
+      name: "键码字典"
+      description: "按键名到键码对象（含 data、type、duty）的映射字典。"
+      example: '{"POWER": {"data": "POWER_NEW_CODE_XXXXX", "type": 1, "duty": 3}}'
+      required: true
+      selector:
+        object:
+
+set_ir_remote_codes:
+  name: "修改遥控器键红外码"
+  description: "通过本地 Web SetRemoteCodes 新增、更新或删除（值填 \"NULL\"）超级碗遥控器的按键红外码。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "超级碗所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    ai:
+      name: "遥控器 ID"
+      description: "要修改键码的遥控器 ai 标识符。"
+      example: "AI_IR_2d14_1537154656"
+      required: true
+      selector:
+        text:
+    codes:
+      name: "键码变更映射"
+      description: "按键名到新键码对象（含 data/type/duty/可选 name）或 \"NULL\"（删除该键）的映射。"
+      example: '{"UP": "NULL", "POWER": {"data": "7F6101556C046052", "type": 1, "duty": 3, "name": "ON/OFF"}}'
+      required: true
+      selector:
+        object:
+
+get_security_area:
+  name: "获取指定安防防区信息"
+  description: "通过本地 Web DfGetArea 查询指定主防区或子防区的详细状态与成员设备列表。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    area_type:
+      name: "防区类型"
+      description: "防区类型：main（主防区）或 sub（子防区）。"
+      example: "sub"
+      required: true
+      selector:
+        select:
+          options:
+            - label: "主防区 (main)"
+              value: "main"
+            - label: "子防区 (sub)"
+              value: "sub"
+    area_id:
+      name: "防区 ID"
+      description: "要查询的防区 ID（主防区为 main，子防区如 area1）。"
+      example: "area1"
+      required: true
+      selector:
+        text:
+    detailed:
+      name: "返回详细信息"
+      description: "1=返回完整防区信息与成员列表（默认 1），0=基本信息。"
+      example: 1
+      default: 1
+      required: false
+      selector:
+        select:
+          options:
+            - label: "基本信息 (0)"
+              value: "0"
+            - label: "详细信息 (1)"
+              value: "1"
+
+create_security_sub_area:
+  name: "创建安防子防区"
+  description: "通过本地 Web DfCreateSubArea 创建新的安防子防区并绑定成员设备。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    area_id:
+      name: "子防区 ID"
+      description: "新建子防区的唯一标识符（若已存在会返回错误）。"
+      example: "area4"
+      required: true
+      selector:
+        text:
+    name:
+      name: "子防区名称"
+      description: "新建子防区的显示名称。"
+      example: "AREA4"
+      required: true
+      selector:
+        text:
+    devices:
+      name: "防区设备列表"
+      description: "防区成员设备数组（list 或 JSON 数组字符串），每项包含 me 及可选 idx。"
+      example: '[{"me": "5401"}, {"me": "5403"}]'
+      required: true
+      selector:
+        object:
+
+modify_security_area:
+  name: "修改安防防区"
+  description: "通过本地 Web DfModifyArea 修改主防区或子防区的名称或成员设备列表。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    area_type:
+      name: "防区类型"
+      description: "要修改的防区类型：main（主防区）或 sub（子防区）。"
+      example: "main"
+      required: true
+      selector:
+        select:
+          options:
+            - label: "主防区 (main)"
+              value: "main"
+            - label: "子防区 (sub)"
+              value: "sub"
+    area_id:
+      name: "防区 ID"
+      description: "要修改的防区标识符。"
+      example: "main"
+      required: true
+      selector:
+        text:
+    name:
+      name: "新防区名称"
+      description: "可选：新的防区名称（name 与 devices 至少提供其一）。"
+      example: "Entrance"
+      required: false
+      selector:
+        text:
+    devices:
+      name: "新防区设备列表"
+      description: "可选：替换该防区的成员设备数组（每项含 me 及可选 idx；未提供或留空时保持原列表）。"
+      example: '[{"me": "5401", "idx": "A"}, {"me": "5402"}]'
+      required: false
+      selector:
+        object:
+
+delete_security_sub_area:
+  name: "删除安防子防区"
+  description: "通过本地 Web DfDeleteSubArea 删除指定的安防子防区。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    area_id:
+      name: "子防区 ID"
+      description: "要删除的子防区标识符。"
+      example: "area4"
+      required: true
+      selector:
+        text:
+
+set_device_attrs:
+  name: "设置设备 P 扩展属性"
+  description: "通过云端 OpenAPI 或本地 Web EpSetAttrs 设置或删除（值填 \"NULL\"）设备的 P 扩展属性。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 云端或本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "设备所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    me:
+      name: "设备 ID"
+      description: "目标设备的 me 标识符。"
+      example: "2711"
+      required: true
+      selector:
+        text:
+    attrs:
+      name: "P 属性集合"
+      description: "待设置的 P 属性非空对象（dict 或 JSON 对象字符串）；删除属性请将值设为 \"NULL\"。"
+      example: '{"P_tHT": 240, "P_tHC": 31}'
+      required: true
+      selector:
+        object:
+    attr_metas:
+      name: "属性转义元信息"
+      description: "可选的值内容转义说明（dict 或 JSON 对象字符串）；每个属性值仅允许 \"serialize\" 或 \"base64\"。"
+      example: '{"P_XX": "serialize", "P_YY": "base64"}'
+      required: false
+      selector:
+        object:
+
+query_keypad_users:
+  name: "查询云防键盘用户"
+  description: "通过本地 Web DfKeypadQueryUsers 分页查询 DEFED 键盘用户列表（返回值含敏感密钥，仅通过服务响应返回）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    page:
+      name: "页码"
+      description: "可选：分页索引（从 1 开始，网关缺省 1）。"
+      example: 1
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 10000
+          mode: box
+    page_size:
+      name: "每页条数"
+      description: "可选：每页最大条数（1-200，网关缺省 50）。"
+      example: 10
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 200
+          mode: box
+    column_mode:
+      name: "数据模式"
+      description: "可选：0=行模式（默认），1=列模式。"
+      example: 0
+      required: false
+      selector:
+        select:
+          options:
+            - label: "行模式 (0)"
+              value: "0"
+            - label: "列模式 (1)"
+              value: "1"
+    where_cond:
+      name: "过滤条件"
+      description: "可选：whereCond 过滤对象（支持 id/st/ty/tk/kp/ts_cr/rel 等精确、范围与模糊匹配）。"
+      example: '{"st": 2, "ty": "key"}'
+      required: false
+      selector:
+        object:
+    sort_column:
+      name: "排序列"
+      description: "可选：排序字段名（如 id、st、ty、tk、kp、ts_cr）。"
+      example: "id"
+      required: false
+      selector:
+        text:
+    sort_descending:
+      name: "是否降序"
+      description: "可选：0=升序（默认），1=降序。"
+      example: 0
+      required: false
+      selector:
+        select:
+          options:
+            - label: "升序 (0)"
+              value: "0"
+            - label: "降序 (1)"
+              value: "1"
+
+operate_keypad_user:
+  name: "操作云防键盘用户"
+  description: "通过本地 Web DfKeypadOperUser 新增（Add）、修改（Modify）或删除（Delete）DEFED 键盘用户。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    act:
+      name: "操作类型"
+      description: "支持 Add（添加用户）、Modify（修改用户）或 Delete（删除用户）。"
+      example: "Add"
+      required: true
+      selector:
+        select:
+          options:
+            - label: "添加用户 (Add)"
+              value: "Add"
+            - label: "修改用户 (Modify)"
+              value: "Modify"
+            - label: "删除用户 (Delete)"
+              value: "Delete"
+    actargs:
+      name: "操作参数"
+      description: "JSON 对象或字典：Add/Modify 含 id/st/ty/tk/kp/pl/mn；Delete 含 ids 和/或 tks 数组。"
+      example: '{"id": 10, "ty": "key", "tk": "654310", "kp": "[ep/2712][ep/2711]"}'
+      required: true
+      selector:
+        object:
+
+rf4ce_shutter_command:
+  name: "控制 RF4CE 卷帘门"
+  description: "通过本地 Web RF4CECtl（ShutterCmd）向 RF4CE 卷帘门发送开、关、停或常用位控制指令。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    me:
+      name: "卷帘门设备 ID"
+      description: "RF4CE 卷帘门设备的 me 标识符。"
+      example: "6e04"
+      required: true
+      selector:
+        text:
+    command:
+      name: "卷帘门指令"
+      description: "仅允许面向用户的开、关、停与常用位动作。"
+      example: "open"
+      required: true
+      selector:
+        select:
+          options:
+            - label: "打开 (open)"
+              value: "open"
+            - label: "关闭 (close)"
+              value: "close"
+            - label: "停止 (stop)"
+              value: "stop"
+            - label: "设置常用位 1 (setFavorite1)"
+              value: "setFavorite1"
+            - label: "设置常用位 2 (setFavorite2)"
+              value: "setFavorite2"
+            - label: "前往常用位 1 (favorite1)"
+              value: "favorite1"
+            - label: "前往常用位 2 (favorite2)"
+              value: "favorite2"
+
+rf4ce_cancel_command:
+  name: "取消 RF4CE 命令"
+  description: "通过本地 Web RF4CECtl（CancelCommand）取消智慧中心正在执行的 RF4CE 对码或移除操作。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "目标智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+
+get_door_lock_users:
+  name: "获取本地门锁用户列表"
+  description: "通过本地 Web GetDoorLockUsers 查询门锁已配置的指纹、密码、NFC 与临时密码用户列表。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "门锁所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    me:
+      name: "门锁设备 ID"
+      description: "门锁设备的 me 标识符。"
+      example: "2d77"
+      required: true
+      selector:
+        text:
+
+unlock_door:
+  name: "远程打开本地门锁"
+  description: "通过本地 Web UnlockDoor 远程开启门锁模块（不适用于可视视频门锁）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "门锁所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    me:
+      name: "门锁设备 ID"
+      description: "门锁设备的 me 标识符。"
+      example: "2d77"
+      required: true
+      selector:
+        text:
+    tag:
+      name: "操作标签"
+      description: "可选操作标签（例如填 \"m\" 或留空）。"
+      example: "m"
+      required: false
+      selector:
+        text:
+
+set_door_lock_temp_password:
+  name: "设置门锁临时密码用户"
+  description: "通过本地 Web SetDoorLockTempPwUser 创建、全量修改或删除本地门锁临时密码用户。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "门锁所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    me:
+      name: "门锁设备 ID"
+      description: "门锁设备的 me 标识符。"
+      example: "2d77"
+      required: true
+      selector:
+        text:
+    args:
+      name: "临时密码配置参数"
+      description: "含 oper（create/modify/delete）及对应属性（sn、name、6-12 位数字 pw、en、cnt、sts/ets、sprd/eprd）的字典或 JSON 字符串。"
+      example: '{"oper": "create", "name": "TempUser", "pw": "222222", "cnt": 1}'
+      required: true
+      selector:
+        object:
+
+control_door_lock_v3:
+  name: "控制 V3 本地门锁"
+  description: "通过本地 Web CtlDoorLockV3 查询 V3 门锁用户统计、列表或增删密码用户。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "门锁所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    me:
+      name: "门锁设备 ID"
+      description: "V3 门锁设备的 me 标识符。"
+      example: "a072"
+      required: true
+      selector:
+        text:
+    act:
+      name: "操作指令"
+      description: "支持 Info、GetUsers、AddUser、DelUser。"
+      example: "Info"
+      required: true
+      selector:
+        select:
+          options:
+            - label: "获取门锁信息 (Info)"
+              value: "Info"
+            - label: "获取用户列表 (GetUsers)"
+              value: "GetUsers"
+            - label: "创建密码用户 (AddUser)"
+              value: "AddUser"
+            - label: "删除密码用户 (DelUser)"
+              value: "DelUser"
+    actargs:
+      name: "指令参数"
+      description: "可选参数对象（GetUsers 需 fromAID/可选 maxcnt；AddUser 需 userid 与 6-24 位数字 userpwd；DelUser 需 userid）。"
+      example: '{"fromAID": 4096}'
+      required: false
+      selector:
+        object:
+
+control_door_lock_swifte:
+  name: "控制 SWIFTE 本地门锁"
+  description: "通过本地 Web CtlDoorLockSwifte 对 SL_LK_SWIFTE 门锁执行用户态查询、用户管理、模式设定或开关锁操作（不含固件升级）。"
+  fields:
+    config_entry_id:
+      name: "配置项"
+      description: "要使用的 LifeSmart 本地 Web 配置项（集成实例）。"
+      required: true
+      selector:
+        config_entry:
+          integration: lifesmart_iot
+    agt:
+      name: "中枢 ID"
+      description: "门锁所属智慧中心的 agt 标识符。"
+      example: "A3EAAABtAEwQRzXXXXXXXX_web"
+      required: true
+      selector:
+        text:
+    me:
+      name: "门锁设备 ID"
+      description: "SWIFTE 门锁设备的 me 标识符。"
+      example: "8cb0"
+      required: true
+      selector:
+        text:
+    act:
+      name: "操作指令"
+      description: "白名单允许的用户态指令：Sync、Info、GetUsers、AddUser、DelUser、GetUser、SetMode、GetMode、Oper、HwInfo。"
+      example: "GetMode"
+      required: true
+      selector:
+        select:
+          options:
+            - label: "同步用户列表 (Sync)"
+              value: "Sync"
+            - label: "获取门锁信息 (Info)"
+              value: "Info"
+            - label: "获取用户列表 (GetUsers)"
+              value: "GetUsers"
+            - label: "创建/更新用户 (AddUser)"
+              value: "AddUser"
+            - label: "删除用户 (DelUser)"
+              value: "DelUser"
+            - label: "查询用户详情 (GetUser)"
+              value: "GetUser"
+            - label: "设置门锁设定 (SetMode)"
+              value: "SetMode"
+            - label: "查询门锁设定 (GetMode)"
+              value: "GetMode"
+            - label: "远程开关锁 (Oper)"
+              value: "Oper"
+            - label: "获取固件版本信息 (HwInfo)"
+              value: "HwInfo"
+    actargs:
+      name: "指令参数"
+      description: "可选参数对象（如 Oper 传 {\"operType\": \"Open\"}，AddUser 传 userid 与 userpwd/userpwdRaw 等）。"
+      example: '{"operType": "Open"}'
+      required: false
+      selector:
+        object:

@@ -56,8 +56,8 @@ jobs:
 
       - name: Run Flake8 Lint
         run: |
-          flake8 --count --show-source --statistics custom_components/lifesmart
-          flake8 --isolated --select=F401 custom_components/lifesmart/tests
+          flake8 --count --show-source --statistics custom_components/lifesmart_iot
+          flake8 --isolated --select=F401 custom_components/lifesmart_iot/tests
 
       - name: Run unit tests with pytest (HA ${{ matrix.homeassistant-version }})
         env:

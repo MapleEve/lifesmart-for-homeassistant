@@ -84,12 +84,20 @@ LifeSmart for Home Assistant 把 LifeSmart 中枢及其设备接入 Home Assista
 ### 通过 HACS 安装
 
 1. 在 Home Assistant 中打开 **HACS**，搜索「LifeSmart」并进入仓库页面。
-2. 点击**下载**（Download）安装 `v2027.01.1`。
+2. 点击**下载**（Download）安装 `v2027.01.2`。
 3. 重启 Home Assistant。
 4. 进入**设置 → 设备与服务 → 添加集成**，搜索「LifeSmart」。
 
 [![通过 HACS 添加](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
-[![添加集成](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart)
+[![添加集成](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart_iot)
+
+### 从 `lifesmart`（`v2027.01.1` 及更早版本）迁移
+
+为避免与 HACS 目录中既有集成冲突，集成域名已从 `lifesmart` 变更为 `lifesmart_iot`（目录 `custom_components/lifesmart_iot`）：
+
+1. 升级到 `v2027.01.2` 并重启 Home Assistant。
+2. 删除旧的 `lifesmart` 集成条目，然后重新添加 **LifeSmart IoT**（`lifesmart_iot`）。
+3. 将自动化与脚本中的动作前缀从 `lifesmart.*` 替换为 `lifesmart_iot.*`。
 
 ---
 
@@ -146,11 +154,12 @@ LifeSmart for Home Assistant 把 LifeSmart 中枢及其设备接入 Home Assista
 - **`press_switch` 是唯一的例外**，它直接选择开关实体。
 - **可用服务取决于连接方式**：三种都能用的有 5 个（`trigger_scene`、`send_ir_keys`、`send_ackeys`、`send_ir_codes`、`press_switch`），仅云端 10 个，云端和本地 Web 共用 16 个（含 `set_device_attrs`），仅本地 Web 31 个。当前连接不支持时会报错。
 - **服务失败会中断脚本**。允许失败的步骤请加 `continue_on_error: true`。
+- **40 个敏感服务仅限管理员调用**：门锁与键盘凭据、安防防区、中枢管理及底层原始命令需管理员权限，且响应会自动剥离明文密钥与 PIN。
 
 发送红外按键：
 
 ```yaml
-action: lifesmart.send_ir_keys
+action: lifesmart_iot.send_ir_keys
 data:
   config_entry_id: "你的配置条目 ID" # 必填
   agt: "_xXXXXXXXXXXXXXXXXX"
@@ -164,7 +173,7 @@ data:
 点动开关一秒：
 
 ```yaml
-action: lifesmart.press_switch
+action: lifesmart_iot.press_switch
 target:
   entity_id: switch.your_switch
 data:
@@ -202,7 +211,7 @@ data:
 - SUBLIME CoTP 组件设备（`SL_COLW` 下的 `V_COTP`，共 37 个官方 `modelKey`）按上报的 `L`/`O`/`WW` IO 口与 `modelKey` 动态识别。
 - 门锁显示为传感器和二元传感器，没有门锁实体。远程开锁是本地 Web 连接下的服务。
 
-完整定义请参见[设备规格配置](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart/core/config/specs)。
+完整定义请参见[设备规格配置](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs)。
 
 ---
 
@@ -217,7 +226,7 @@ data:
 | **2026.8.0**（最低版本） | 3.14 | ✅ `14,731 passed / 0 failed` |
 | **2026.10.4**（测试时的最新版本） | 3.14 | ✅ `14,731 passed / 0 failed` |
 
-经 `v2027.01.1` CI 在两条 Home Assistant 版本线上验证通过。
+经 `v2027.01.2` CI 在两条 Home Assistant 版本线上验证通过。
 
 ### 实机验证
 
@@ -254,9 +263,9 @@ pip install flake8 black
 ### 测试
 
 ```bash
-PYTHONPATH=. pytest -v custom_components/lifesmart/tests/  # 运行测试
-flake8 custom_components/lifesmart                         # 代码检查
-black custom_components/lifesmart/                         # 格式化代码
+PYTHONPATH=. pytest -v custom_components/lifesmart_iot/tests/  # 运行测试
+flake8 custom_components/lifesmart_iot                         # 代码检查
+black custom_components/lifesmart_iot/                         # 格式化代码
 ```
 
 ### 贡献指南
