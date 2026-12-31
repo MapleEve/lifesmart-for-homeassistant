@@ -78,11 +78,34 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Prepare Claude Code wrapper
+        if: ${{ steps.check-key.outputs.configured == 'true' && steps.claude-workflow-change.outputs.self_changed != 'true' }}
+        run: |
+          # Temporary workaround for anthropics/claude-code-action#1901, #2047, #2134:
+          # unset CLAUDE_CODE_ENTRYPOINT and CLAUDE_CODE_ACTION before exec'ing Claude Code.
+          for attempt in 1 2 3; do
+            echo "Installing Claude Code (attempt $attempt)..."
+            timeout --foreground --kill-after=10 120 bash -o pipefail -c "curl -fsSL https://claude.ai/install.sh | bash -s -- 2.1.345" && break
+            if [ "$attempt" -eq 3 ]; then
+              echo "Failed to install Claude Code after 3 attempts"
+              exit 1
+            fi
+            sleep 5
+          done
+          CLAUDE_BIN="${HOME}/.local/bin/claude"
+          if [ ! -x "$CLAUDE_BIN" ]; then
+            echo "Expected Claude Code binary at $CLAUDE_BIN"
+            exit 1
+          fi
+          printf '#!/bin/sh\nunset CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_ACTION\nexec "%s" "$@"\n' "$CLAUDE_BIN" > "${RUNNER_TEMP}/claude-wrapper"
+          chmod 0755 "${RUNNER_TEMP}/claude-wrapper"
+
       - name: Run Claude Code Review
         if: ${{ steps.check-key.outputs.configured == 'true' && steps.claude-workflow-change.outputs.self_changed != 'true' }}
         uses: anthropics/claude-code-action@v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          path_to_claude_code_executable: ${{ runner.temp }}/claude-wrapper
           allow_fork_prs: "false"
           track_progress: true
           use_sticky_comment: true
@@ -246,6 +269,28 @@ jobs:
             fs.writeFileSync(".claude-pr-review-context.json", JSON.stringify(payload, null, 2));
             core.setOutput("pr_number", String(prNumber));
 
+      - name: Prepare Claude Code wrapper
+        if: ${{ steps.check-key.outputs.configured == 'true' }}
+        run: |
+          # Temporary workaround for anthropics/claude-code-action#1901, #2047, #2134:
+          # unset CLAUDE_CODE_ENTRYPOINT and CLAUDE_CODE_ACTION before exec'ing Claude Code.
+          for attempt in 1 2 3; do
+            echo "Installing Claude Code (attempt $attempt)..."
+            timeout --foreground --kill-after=10 120 bash -o pipefail -c "curl -fsSL https://claude.ai/install.sh | bash -s -- 2.1.345" && break
+            if [ "$attempt" -eq 3 ]; then
+              echo "Failed to install Claude Code after 3 attempts"
+              exit 1
+            fi
+            sleep 5
+          done
+          CLAUDE_BIN="${HOME}/.local/bin/claude"
+          if [ ! -x "$CLAUDE_BIN" ]; then
+            echo "Expected Claude Code binary at $CLAUDE_BIN"
+            exit 1
+          fi
+          printf '#!/bin/sh\nunset CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_ACTION\nexec "%s" "$@"\n' "$CLAUDE_BIN" > "${RUNNER_TEMP}/claude-wrapper"
+          chmod 0755 "${RUNNER_TEMP}/claude-wrapper"
+
       - name: Run read-only Claude review
         id: review
         if: ${{ steps.check-key.outputs.configured == 'true' }}
@@ -254,6 +299,7 @@ jobs:
         uses: anthropics/claude-code-action@v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          path_to_claude_code_executable: ${{ runner.temp }}/claude-wrapper
           github_token: ${{ secrets.GITHUB_TOKEN }}
           allow_fork_prs: "false"
           prompt: |
