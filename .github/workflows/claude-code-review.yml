@@ -16,7 +16,7 @@ on:
         type: string
 
 concurrency:
-  group: claude-review-${{ github.event.pull_request.number || inputs.pr_number || github.run_id }}
+  group: claude-review-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.pr_number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -112,7 +112,12 @@ jobs:
             --allowedTools "mcp__github_inline_comment__create_inline_comment"
 
   claude-review-approved-analyze:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.actor == 'MapleEve' }}
+    if: >-
+      ${{
+        github.event_name == 'workflow_dispatch' &&
+        github.actor == 'MapleEve' &&
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -121,6 +126,7 @@ jobs:
     outputs:
       review_json: ${{ steps.review.outputs.structured_output }}
       pr_number: ${{ steps.prep.outputs.pr_number }}
+      head_sha: ${{ steps.fetch-meta.outputs.head_sha }}
 
     steps:
       - name: Check ANTHROPIC_API_KEY configuration
@@ -135,10 +141,40 @@ jobs:
             echo "ANTHROPIC_API_KEY is not configured; skipping approved Claude review."
           fi
 
-      - name: Checkout base branch
+      - name: Fetch PR metadata (read-only)
+        id: fetch-meta
+        if: ${{ steps.check-key.outputs.configured == 'true' }}
+        uses: actions/github-script@v8
+        env:
+          PR_NUMBER: ${{ inputs.pr_number }}
+        with:
+          script: |
+            const raw = String(process.env.PR_NUMBER || "").trim();
+            if (!/^[1-9][0-9]*$/.test(raw)) {
+              core.setFailed(`Invalid pr_number input: ${raw}`);
+              return;
+            }
+            const prNumber = Number(raw);
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: prNumber,
+            });
+            const baseSha = String(pr.base ? pr.base.sha || "" : "");
+            const headSha = String(pr.head ? pr.head.sha || "" : "");
+            if (!/^[0-9a-f]{40}$/.test(baseSha) || !/^[0-9a-f]{40}$/.test(headSha)) {
+              core.setFailed("PR base/head SHA is invalid.");
+              return;
+            }
+            core.setOutput("pr_number", String(prNumber));
+            core.setOutput("base_sha", baseSha);
+            core.setOutput("head_sha", headSha);
+
+      - name: Checkout PR base commit
         if: ${{ steps.check-key.outputs.configured == 'true' }}
         uses: actions/checkout@v6
         with:
+          ref: ${{ steps.fetch-meta.outputs.base_sha }}
           fetch-depth: 1
           persist-credentials: false
 
@@ -147,13 +183,13 @@ jobs:
         if: ${{ steps.check-key.outputs.configured == 'true' }}
         uses: actions/github-script@v8
         env:
-          PR_NUMBER: ${{ inputs.pr_number }}
+          PR_NUMBER: ${{ steps.fetch-meta.outputs.pr_number }}
         with:
           script: |
             const fs = require("fs");
             const raw = String(process.env.PR_NUMBER || "").trim();
             if (!/^[1-9][0-9]*$/.test(raw)) {
-              core.setFailed(`Invalid pr_number input: ${raw}`);
+              core.setFailed(`Invalid pr_number output: ${raw}`);
               return;
             }
             const prNumber = Number(raw);
@@ -261,11 +297,28 @@ jobs:
         env:
           REVIEW_JSON: ${{ needs.claude-review-approved-analyze.outputs.review_json }}
           PR_NUMBER: ${{ needs.claude-review-approved-analyze.outputs.pr_number }}
+          HEAD_SHA: ${{ needs.claude-review-approved-analyze.outputs.head_sha }}
         with:
           script: |
             const prNumber = Number(String(process.env.PR_NUMBER || "").trim());
             if (!Number.isInteger(prNumber) || prNumber <= 0) {
               core.setFailed("Invalid PR_NUMBER output");
+              return;
+            }
+            const analyzedHeadSha = String(process.env.HEAD_SHA || "").trim();
+            if (!/^[0-9a-f]{40}$/.test(analyzedHeadSha)) {
+              core.setFailed("Invalid HEAD_SHA output");
+              return;
+            }
+            const { data: currentPr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: prNumber,
+            });
+            if (!currentPr.head || currentPr.head.sha !== analyzedHeadSha) {
+              core.info(
+                `PR head changed from ${analyzedHeadSha} to ${currentPr.head ? currentPr.head.sha : "unknown"}; skipping stale review comment.`
+              );
               return;
             }
             const parsed = JSON.parse(String(process.env.REVIEW_JSON || "{}"));
@@ -291,7 +344,11 @@ jobs:
               per_page: 100,
             });
             const existing = comments.find(
-              (c) => typeof c.body === "string" && c.body.includes(marker),
+              (c) =>
+                c.user &&
+                c.user.login === "github-actions[bot]" &&
+                typeof c.body === "string" &&
+                c.body.includes(marker),
             );
             if (existing) {
               await github.rest.issues.updateComment({

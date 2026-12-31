@@ -21,7 +21,11 @@ jobs:
   triage-analyze:
     if: >-
       ${{
-        (github.event_name == 'workflow_dispatch' && github.actor == 'MapleEve') ||
+        (
+          github.event_name == 'workflow_dispatch' &&
+          github.actor == 'MapleEve' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        ) ||
         (github.event_name == 'issues' && github.event.issue.user.type != 'Bot')
       }}
     runs-on: ubuntu-latest
@@ -32,6 +36,9 @@ jobs:
     outputs:
       triage_json: ${{ steps.triage.outputs.structured_output }}
       issue_number: ${{ steps.prep.outputs.issue_number }}
+      body_truncated: ${{ steps.prep.outputs.body_truncated }}
+      issue_updated_at: ${{ steps.prep.outputs.issue_updated_at }}
+      candidate_numbers: ${{ steps.prep.outputs.candidate_numbers }}
 
     steps:
       - name: Check ANTHROPIC_API_KEY configuration
@@ -77,7 +84,15 @@ jobs:
               issue_number: issueNumber,
               per_page: 100,
             });
-            if (comments.some((c) => typeof c.body === "string" && c.body.includes(marker))) {
+            if (
+              comments.some(
+                (c) =>
+                  c.user &&
+                  c.user.login === "github-actions[bot]" &&
+                  typeof c.body === "string" &&
+                  c.body.includes(marker),
+              )
+            ) {
               core.info(`Issue #${issueNumber} already triaged; skipping.`);
               core.setOutput("skip", "true");
               core.setOutput("issue_number", String(issueNumber));
@@ -94,32 +109,37 @@ jobs:
               core.setOutput("issue_number", String(issueNumber));
               return;
             }
-            const openResp = await github.rest.issues.listForRepo({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              state: "open",
-              sort: "updated",
-              direction: "desc",
-              per_page: 50,
-            });
-            const closedResp = await github.rest.issues.listForRepo({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              state: "closed",
-              sort: "updated",
-              direction: "desc",
-              per_page: 30,
-            });
-            const normalizeList = (items, limit) =>
-              items
-                .filter((it) => !it.pull_request && it.number !== issueNumber)
-                .slice(0, limit)
-                .map((it) => ({
-                  number: it.number,
-                  title: String(it.title || "").slice(0, 160),
-                  state: it.state,
-                  labels: (it.labels || []).map((l) => (typeof l === "string" ? l : l.name)).filter(Boolean),
-                }));
+            const fetchIssues = async (state, limit) => {
+              const collected = [];
+              for (let page = 1; page <= 3 && collected.length < limit; page += 1) {
+                const resp = await github.rest.issues.listForRepo({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  state,
+                  sort: "updated",
+                  direction: "desc",
+                  per_page: 100,
+                  page,
+                });
+                if (!resp.data || resp.data.length === 0) break;
+                for (const it of resp.data) {
+                  if (it.pull_request || it.number === issueNumber) continue;
+                  collected.push({
+                    number: it.number,
+                    title: String(it.title || "").slice(0, 160),
+                    state: it.state,
+                    labels: (it.labels || []).map((l) => (typeof l === "string" ? l : l.name)).filter(Boolean),
+                  });
+                  if (collected.length >= limit) break;
+                }
+                if (resp.data.length < 100) break;
+              }
+              return collected;
+            };
+            const recentIssues = [
+              ...(await fetchIssues("open", 40)),
+              ...(await fetchIssues("closed", 20)),
+            ];
 
             // Intentionally matches uppercase production keys (DEVICE_SPECS_DATA: 128 models, excluding lowercase "cam").
             const staticDevtypes = new Set();
@@ -158,23 +178,26 @@ jobs:
                 }
               }
             }
+            const rawBody = String(issue.body || "");
+            const bodyTruncated = rawBody.length > 6000;
             const payload = {
               issue: {
                 number: issue.number,
                 title: String(issue.title || "").slice(0, 300),
-                body: String(issue.body || "").slice(0, 6000),
+                body: rawBody.slice(0, 6000),
+                body_truncated: bodyTruncated,
                 existing_labels: (issue.labels || []).map((l) => (typeof l === "string" ? l : l.name)).filter(Boolean),
               },
-              recent_issues: [
-                ...normalizeList(openResp.data, 40),
-                ...normalizeList(closedResp.data, 20),
-              ],
+              recent_issues: recentIssues,
               known_static_devtypes: Array.from(staticDevtypes).sort(),
               known_cotp_v_cotp_model_keys: cotpModelKeys,
             };
             fs.writeFileSync(".claude-triage-context.json", JSON.stringify(payload, null, 2));
             core.setOutput("skip", "false");
             core.setOutput("issue_number", String(issueNumber));
+            core.setOutput("body_truncated", bodyTruncated ? "true" : "false");
+            core.setOutput("issue_updated_at", String(issue.updated_at || ""));
+            core.setOutput("candidate_numbers", JSON.stringify(recentIssues.map((it) => it.number)));
 
       - name: Run read-only Claude triage
         id: triage
@@ -197,7 +220,7 @@ jobs:
             2. Classify the issue (`bug`, `feature`, `docs`, or `question`).
             3. Detect any LifeSmart device `devtype` or SUBLIME CoTP `modelKey`/`product_id` mentioned in the issue and compare against `known_static_devtypes` and `known_cotp_v_cotp_model_keys`.
             4. Check `recent_issues` for a true duplicate (be conservative: use `null` if not clearly the same issue).
-            5. Identify missing diagnostic details (`ha_version`, `integration_version`, `connection_mode`, `devtype`, `diagnostics_or_logs`, `steps_to_reproduce`).
+            5. Identify missing diagnostic details (`ha_version`, `integration_version`, `connection_mode`, `devtype`, `diagnostics_or_logs`, `steps_to_reproduce`). If `issue.body_truncated` is `true`, do NOT treat details that could appear after the cutoff as missing and set `apply_need_reproduce` to `false`.
             6. Set `language` to `"zh"` if the issue is primarily written in Chinese, otherwise `"en"`.
             7. Output strict JSON matching the required schema.
           claude_args: |
@@ -227,6 +250,9 @@ jobs:
         env:
           TRIAGE_JSON: ${{ needs.triage-analyze.outputs.triage_json }}
           ISSUE_NUMBER: ${{ needs.triage-analyze.outputs.issue_number }}
+          BODY_TRUNCATED: ${{ needs.triage-analyze.outputs.body_truncated }}
+          ISSUE_UPDATED_AT: ${{ needs.triage-analyze.outputs.issue_updated_at }}
+          CANDIDATE_NUMBERS: ${{ needs.triage-analyze.outputs.candidate_numbers }}
         with:
           script: |
             const issueNumber = Number(String(process.env.ISSUE_NUMBER || "").trim());
@@ -241,10 +267,32 @@ jobs:
               issue_number: issueNumber,
               per_page: 100,
             });
-            if (comments.some((c) => typeof c.body === "string" && c.body.includes(marker))) {
+            if (
+              comments.some(
+                (c) =>
+                  c.user &&
+                  c.user.login === "github-actions[bot]" &&
+                  typeof c.body === "string" &&
+                  c.body.includes(marker),
+              )
+            ) {
               core.info(`Issue #${issueNumber} already has triage comment; skipping.`);
               return;
             }
+            const { data: currentIssue } = await github.rest.issues.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issueNumber,
+            });
+            const bodyTruncated = String(process.env.BODY_TRUNCATED || "") === "true";
+            const analyzedUpdatedAt = String(process.env.ISSUE_UPDATED_AT || "");
+            const issueEditedSinceAnalysis =
+              analyzedUpdatedAt !== "" && String(currentIssue.updated_at || "") !== analyzedUpdatedAt;
+            const candidateSet = new Set(
+              JSON.parse(String(process.env.CANDIDATE_NUMBERS || "[]")).filter(
+                (n) => Number.isInteger(n) && n > 0,
+              ),
+            );
             const parsed = JSON.parse(String(process.env.TRIAGE_JSON || "{}"));
             const sanitize = (s, maxLen) =>
               String(s || "")
@@ -273,7 +321,12 @@ jobs:
               if (parsed.apply_unconfirmed === true) {
                 labelsToAdd.push("🔍 Unconfirmed");
               }
-              if (parsed.apply_need_reproduce === true && missing.length >= 2) {
+              if (
+                parsed.apply_need_reproduce === true &&
+                missing.length >= 2 &&
+                !bodyTruncated &&
+                !issueEditedSinceAnalysis
+              ) {
                 labelsToAdd.push("🤔 Need Reproduce");
               }
             } else if (parsed.category === "feature") {
@@ -282,18 +335,14 @@ jobs:
               labelsToAdd.push("📝 Documentation");
             }
 
-            if (labelsToAdd.length > 0) {
-              await github.rest.issues.addLabels({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: issueNumber,
-                labels: labelsToAdd,
-              });
-            }
-
             let verifiedDup = null;
             const dupCandidate = parsed.duplicate_of;
-            if (Number.isInteger(dupCandidate) && dupCandidate > 0 && dupCandidate !== issueNumber) {
+            if (
+              Number.isInteger(dupCandidate) &&
+              dupCandidate > 0 &&
+              dupCandidate !== issueNumber &&
+              candidateSet.has(dupCandidate)
+            ) {
               try {
                 const { data: dupIssue } = await github.rest.issues.get({
                   owner: context.repo.owner,
@@ -392,3 +441,12 @@ jobs:
               issue_number: issueNumber,
               body: lines.join("\n"),
             });
+
+            if (labelsToAdd.length > 0) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issueNumber,
+                labels: labelsToAdd,
+              });
+            }
