@@ -21,7 +21,7 @@
 <br>
 
 LifeSmart 스마트홈 기기를 클라우드 또는 로컬 네트워크로 Home Assistant에 연결합니다.<br>
-연결 방식 3가지, 플랫폼 15개, 액션 62개, 정적 기기 모델 128개를 지원합니다.<br>
+연결 방식 3가지, 플랫폼 15개, 액션 62개, 기기 모델 165개(정적 128 + SUBLIME CoTP 37, ZigBee 동적 인식)를 지원합니다.<br>
 14,731개의 자동화 테스트가 Home Assistant 2026.8.0과 2026.10.4에서 모두 통과했습니다.
 
 
@@ -48,7 +48,7 @@ LifeSmart for Home Assistant는 LifeSmart 허브와 기기를 Home Assistant에 
 - **클라우드와 로컬**: 3가지 연결 방식(아래 표 참조)
 - **플랫폼 15개**: `alarm_control_panel`, `binary_sensor`, `button`, `climate`, `cover`, `event`, `light`, `lock`, `number`, `remote`, `scene`, `select`, `sensor`, `siren`, `switch`. 카메라와 온수기는 지원하지 않습니다
 - **액션 62개**: 장면, 적외선 및 에어컨 리모컨, ZigBee, LifeSmart 자동화, 보안, 도어록
-- **정적 기기 모델 128개**: 기기 사양 v2.33 기준이며, 이 외에 ZigBee 모델과 SUBLIME CoTP(`V_COTP`, `modelKey` 37개)를 동적으로 인식합니다
+- **기기 모델 165개**: 정적 128개(10개 모듈 119 + 미분류 9) + SUBLIME CoTP(`V_COTP`) 37개 `modelKey`, ZigBee 동적 인식 포함
 - **자동 복구**: 연결이 끊기면 자동으로 다시 연결하고, 복구 후 전체 상태를 동기화합니다
 - **인증 정보 가림**: 로그와 진단 파일에서 비밀번호와 토큰이 가려집니다
 - **UI에서 설정**: YAML이 필요 없습니다. 설정 화면은 7개 언어(영어, 중국어 간체, 아랍어, 태국어, 일본어, 한국어, 러시아어)로 제공됩니다
@@ -184,22 +184,23 @@ data:
 
 <img src="./assets/ko/devices.gif" alt="지원 기기" width="100%" />
 
-지원하는 정적 기기 모델 128개의 전체 목록입니다.
+지원하는 기기 모델 165개(정적 128 + SUBLIME CoTP `V_COTP` 37)의 전체 목록입니다.
 
-| 카테고리 | 모델 |
-|---------|------|
-| **스위치 및 디머** | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S, V_HG_L, V_HG_XX |
-| **버튼 및 장면 패널** | SL_SC_BB, SL_SC_BB_V2, SL_P_B, SL_SW_NS6 |
-| **콘센트** | SL_OL, SL_OL_3C, SL_OL_DE, SL_OL_UK, SL_OL_UL, SL_OL_W, SL_OE_3C, SL_OE_DE, SL_OE_W, OD_WE_OT1 |
-| **조명** | SL_LI_WW, SL_LI_RGBW, SL_CT_RGBW, SL_SC_RGB, OD_WE_QUAN, SL_LI_GD1, SL_LI_UG1, SL_LI_IR |
-| **커튼 및 차고문** | SL_SW_WIN, SL_CN_IF, SL_CN_FE, SL_DOOYA, SL_P_V2, SL_ETDOOR |
-| **센서** | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, LSSSMINIV1, ELIQ_EM, V_DLT645_P |
-| **냉난방 및 환기** | SL_NATURE, SL_FCU, V_AIR_P, SL_UACCB, SL_CP_AIR, SL_CP_DN, SL_DN, SL_CP_VL, V_T8600_P, SL_TR_ACIPM, V_FRESH_P, V_SZJSXR_P, OD_MFRESH_M8088 |
-| **도어록** | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_LK_SWIFTE, SL_LK_TY, SL_LK_DJ, SL_P_BDLK, OD_JIUWANLI_LOCK1, V_DUNJIA_P |
-| **보안** | SL_DF_GG, SL_DF_MM, SL_DF_SR, SL_DF_BB, SL_DF_KP, V_SI, SL_ALM |
-| **SPOT 및 적외선** | MSL_IRCTL, OD_WE_IRCTL, SL_SPOT, SL_P_IR |
-| **컨트롤러** | SL_P, SL_JEMA, V_485_P, SL_COLW |
-| **음성** | SL_SC_CV(인식되지만 아직 엔티티를 만들지 않음) |
+| 분류 | 개수 | 모델 |
+|------|------|------|
+| **스위치 및 디머** | 39 | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S, V_HG_L, V_HG_XX |
+| **SUBLIME CoTP(`V_COTP`)** | 37 | `SL_COLW` 하위 `V_COTP`: URA, SRA, URB, SRB, URC, SRC, URD, SRD, URE, SRE, URF, SRF, URG, SRG, UYA, SYA, UFA, UFB, UAU, UOA, ULA, UM1, US3, US6, UB4, US4, UD3, AA1, AA2, AM1, AB1, AB2, AB3, AB4, ABV, AC4, AC8, AL2, AL3, BC1, BY1, BY2, BY4, BE1, BE2 |
+| **센서** | 21 | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, LSSSMINIV1, ELIQ_EM, V_DLT645_P |
+| **냉난방 및 환기** | 13 | SL_NATURE, SL_FCU, V_AIR_P, SL_UACCB, SL_CP_AIR, SL_CP_DN, SL_DN, SL_CP_VL, V_T8600_P, SL_TR_ACIPM, V_FRESH_P, V_SZJSXR_P, OD_MFRESH_M8088 |
+| **도어록** | 11 | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_LK_SWIFTE, SL_LK_TY, SL_LK_DJ, SL_P_BDLK, OD_JIUWANLI_LOCK1, V_DUNJIA_P |
+| **콘센트** | 10 | SL_OL, SL_OL_3C, SL_OL_DE, SL_OL_UK, SL_OL_UL, SL_OL_W, SL_OE_3C, SL_OE_DE, SL_OE_W, OD_WE_OT1 |
+| **조명** | 8 | SL_LI_WW, SL_LI_RGBW, SL_CT_RGBW, SL_SC_RGB, OD_WE_QUAN, SL_LI_GD1, SL_LI_UG1, SL_LI_IR |
+| **보안** | 7 | SL_DF_GG, SL_DF_MM, SL_DF_SR, SL_DF_BB, SL_DF_KP, V_SI, SL_ALM |
+| **커튼 및 차고문** | 6 | SL_SW_WIN, SL_CN_IF, SL_CN_FE, SL_DOOYA, SL_P_V2, SL_ETDOOR |
+| **버튼 및 장면 패널** | 4 | SL_SC_BB, SL_SC_BB_V2, SL_P_B, SL_SW_NS6 |
+| **SPOT 및 적외선** | 4 | MSL_IRCTL, OD_WE_IRCTL, SL_SPOT, SL_P_IR |
+| **컨트롤러** | 4 | SL_P, SL_JEMA, V_485_P, SL_COLW |
+| **음성** | 1 | SL_SC_CV (인식됨, 아직 엔티티 없음) |
 
 - 버전이 붙은 모델명은 표에 따로 없으면 기본 모델로 처리합니다. 예를 들어 `SL_LK_YL_V1`은 표의 SL_LK_YL에 해당합니다.
 - ZigBee 모델은 공식 명명 규칙에 따라 동적으로 인식하므로 표에 넣지 않았습니다.

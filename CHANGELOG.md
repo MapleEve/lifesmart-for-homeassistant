@@ -14,7 +14,7 @@ Breaking changes:
 - The two "include in Scenes" options are removed.
 
 Release scope:
-- Device Specification v2.33: 128 static device models across 10 category modules plus 9 unsplit models, dynamic ZigBee recognition, `V_SI` gateway status indicator (per DEFED Local Web PDF §2.5 p.15-16), and SUBLIME CoTP (`SL_COLW` / `V_COTP`, 37 `modelKey` entries).
+- Device Specification v2.33: 165 documented device models — 128 static models (119 across 10 category modules + 9 unsplit) plus 37 SUBLIME CoTP (`V_COTP`) official `modelKey` devices under `SL_COLW`, dynamic ZigBee recognition, and `V_SI` gateway status indicator (per DEFED Local Web PDF §2.5 p.15-16).
 - Cloud OpenAPI v1.40 full update: Middle East (`MIDEAST`) region (API and WebSocket endpoints), cloud and local Web `EpSetAttrs` / `EpGetAttrs` (`attrMetas`), `EpCmd` optional `needDetailed=1` response, cloud-only `EpSetVar`, and cloud-only read-only `EpConfigAgt` (strictly 9 allowlisted query actions; responses redacted in logs).
 - Three connection types (Cloud OpenAPI + WS, Local TCP `8888`, Local Web HTTP `8008` + TCP `8083` push) and 15 platforms.
 - 62 actions (5 all three channels, 10 cloud-only, 16 cloud and Local Web, 31 Local Web-only).

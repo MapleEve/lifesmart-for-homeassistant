@@ -21,7 +21,7 @@
 <br>
 
 Connect LifeSmart smart home devices to Home Assistant over the cloud or your local network.<br>
-3 connection types, 15 platforms, 62 actions and 128 static device models (plus dynamic ZigBee & SUBLIME CoTP).<br>
+3 connection types, 15 platforms, 62 actions and 165 device models (128 static + 37 SUBLIME CoTP, plus dynamic ZigBee).<br>
 14,731 automated tests pass on Home Assistant 2026.8.0 and 2026.10.4.
 
 <br>
@@ -47,7 +47,7 @@ LifeSmart for Home Assistant connects LifeSmart hubs and their devices to Home A
 - **Cloud and local**: 3 connection types, listed below
 - **15 platforms**: `alarm_control_panel`, `binary_sensor`, `button`, `climate`, `cover`, `event`, `light`, `lock`, `number`, `remote`, `scene`, `select`, `sensor`, `siren`, `switch`. Cameras and water heaters are not supported
 - **62 actions**: scenes, IR and A/C remotes, ZigBee, LifeSmart automations, security and door locks
-- **128 static device models**: plus dynamic ZigBee and SUBLIME CoTP (`V_COTP`, 37 `modelKey` entries)
+- **165 device models**: 128 static (119 in 10 spec modules + 9 unsplit) plus 37 SUBLIME CoTP (`V_COTP` `modelKey`s) and dynamic ZigBee
 - **Automatic recovery**: reconnects by itself, then does a full sync
 - **Masked credentials**: passwords and tokens are hidden in logs and diagnostics
 - **Set up in the UI**: no YAML needed. The interface is available in 7 languages: English, Simplified Chinese, Arabic, Thai, Japanese, Korean, and Russian
@@ -65,7 +65,7 @@ Local Web also adds security panels, keypads, RF4CE roller doors and door lock m
 
 ### Highlights
 
-- **Rebuilt device support**, aligned with official device specification **v2.33** (including SUBLIME `SL_COLW` & dynamic `V_COTP`)
+- **Rebuilt device support**, aligned with official device specification **v2.33** (165 models: 128 static incl. `SL_COLW` + 37 dynamic `V_COTP`)
 - **Cloud OpenAPI v1.40**: added Middle East (`MIDEAST`) region, `EpSetAttrs` / `EpGetAttrs` (`attrMetas`), `EpCmd` (`needDetailed`), cloud-only `EpSetVar`, and cloud-only read-only `EpConfigAgt` (9 allowlisted query actions)
 - **Local Web API** as a third connection type, plus `V_SI` gateway status indicator support
 - **SPOT IR auto-discovery & climate entities**, plus dual-version HA `native_*` climate temperature API support
@@ -179,22 +179,23 @@ Something not working? See the [troubleshooting guide](./troubleshooting.md).
 
 <img src="./docs/assets/en/devices.gif" alt="Supported Devices" width="100%" />
 
-All 128 static device models:
+All 165 documented device models (128 static + 37 SUBLIME CoTP `V_COTP`):
 
-| Category | Models |
-|----------|--------|
-| **Switches and dimmers** | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S, V_HG_L, V_HG_XX |
-| **Buttons and scene panels** | SL_SC_BB, SL_SC_BB_V2, SL_P_B, SL_SW_NS6 |
-| **Outlets** | SL_OL, SL_OL_3C, SL_OL_DE, SL_OL_UK, SL_OL_UL, SL_OL_W, SL_OE_3C, SL_OE_DE, SL_OE_W, OD_WE_OT1 |
-| **Lights** | SL_LI_WW, SL_LI_RGBW, SL_CT_RGBW, SL_SC_RGB, OD_WE_QUAN, SL_LI_GD1, SL_LI_UG1, SL_LI_IR |
-| **Curtains and garage doors** | SL_SW_WIN, SL_CN_IF, SL_CN_FE, SL_DOOYA, SL_P_V2, SL_ETDOOR |
-| **Sensors** | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, LSSSMINIV1, ELIQ_EM, V_DLT645_P |
-| **Climate and air** | SL_NATURE, SL_FCU, V_AIR_P, SL_UACCB, SL_CP_AIR, SL_CP_DN, SL_DN, SL_CP_VL, V_T8600_P, SL_TR_ACIPM, V_FRESH_P, V_SZJSXR_P, OD_MFRESH_M8088 |
-| **Door locks** | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_LK_SWIFTE, SL_LK_TY, SL_LK_DJ, SL_P_BDLK, OD_JIUWANLI_LOCK1, V_DUNJIA_P |
-| **Security** | SL_DF_GG, SL_DF_MM, SL_DF_SR, SL_DF_BB, SL_DF_KP, V_SI, SL_ALM |
-| **SPOT and IR** | MSL_IRCTL, OD_WE_IRCTL, SL_SPOT, SL_P_IR |
-| **Controllers** | SL_P, SL_JEMA, V_485_P, SL_COLW |
-| **Voice** | SL_SC_CV (recognized, but creates no entities yet) |
+| Category | Count | Models |
+|------|------|------|
+| **Switches and dimmers** | 39 | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S, V_HG_L, V_HG_XX |
+| **SUBLIME CoTP (`V_COTP`)** | 37 | `V_COTP` under `SL_COLW`: URA, SRA, URB, SRB, URC, SRC, URD, SRD, URE, SRE, URF, SRF, URG, SRG, UYA, SYA, UFA, UFB, UAU, UOA, ULA, UM1, US3, US6, UB4, US4, UD3, AA1, AA2, AM1, AB1, AB2, AB3, AB4, ABV, AC4, AC8, AL2, AL3, BC1, BY1, BY2, BY4, BE1, BE2 |
+| **Sensors** | 21 | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, LSSSMINIV1, ELIQ_EM, V_DLT645_P |
+| **Climate and air** | 13 | SL_NATURE, SL_FCU, V_AIR_P, SL_UACCB, SL_CP_AIR, SL_CP_DN, SL_DN, SL_CP_VL, V_T8600_P, SL_TR_ACIPM, V_FRESH_P, V_SZJSXR_P, OD_MFRESH_M8088 |
+| **Door locks** | 11 | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_LK_SWIFTE, SL_LK_TY, SL_LK_DJ, SL_P_BDLK, OD_JIUWANLI_LOCK1, V_DUNJIA_P |
+| **Outlets** | 10 | SL_OL, SL_OL_3C, SL_OL_DE, SL_OL_UK, SL_OL_UL, SL_OL_W, SL_OE_3C, SL_OE_DE, SL_OE_W, OD_WE_OT1 |
+| **Lights** | 8 | SL_LI_WW, SL_LI_RGBW, SL_CT_RGBW, SL_SC_RGB, OD_WE_QUAN, SL_LI_GD1, SL_LI_UG1, SL_LI_IR |
+| **Security** | 7 | SL_DF_GG, SL_DF_MM, SL_DF_SR, SL_DF_BB, SL_DF_KP, V_SI, SL_ALM |
+| **Curtains and garage doors** | 6 | SL_SW_WIN, SL_CN_IF, SL_CN_FE, SL_DOOYA, SL_P_V2, SL_ETDOOR |
+| **Buttons and scene panels** | 4 | SL_SC_BB, SL_SC_BB_V2, SL_P_B, SL_SW_NS6 |
+| **SPOT and IR** | 4 | MSL_IRCTL, OD_WE_IRCTL, SL_SPOT, SL_P_IR |
+| **Controllers** | 4 | SL_P, SL_JEMA, V_485_P, SL_COLW |
+| **Voice** | 1 | SL_SC_CV (recognized, but creates no entities yet) |
 
 - Codes with a version suffix use the base model unless they are listed separately. For example, `SL_LK_YL_V1` is listed as SL_LK_YL.
 - ZigBee models are recognized dynamically by the official naming rules, so they are not listed here.

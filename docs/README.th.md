@@ -21,7 +21,7 @@
 <br>
 
 เชื่อมต่ออุปกรณ์สมาร์ทโฮม LifeSmart เข้ากับ Home Assistant ผ่านคลาวด์หรือเครือข่ายภายในบ้าน<br>
-รองรับ 3 รูปแบบการเชื่อมต่อ, 15 แพลตฟอร์ม, 62 แอ็กชัน และอุปกรณ์คงที่ 128 รุ่น (พร้อมจดจำอุปกรณ์ ZigBee และ CoTP `V_COTP` แบบไดนามิก)<br>
+รองรับ 3 รูปแบบการเชื่อมต่อ, 15 แพลตฟอร์ม, 62 แอ็กชัน และอุปกรณ์ 165 รุ่น (คงที่ 128 + SUBLIME CoTP 37 พร้อมจดจำ ZigBee แบบไดนามิก)<br>
 ผ่านการทดสอบอัตโนมัติ 14,731 รายการบน Home Assistant 2026.8.0 และ 2026.10.4
 
 <br>
@@ -47,7 +47,7 @@ LifeSmart for Home Assistant ช่วยเชื่อมต่อฮับแ
 - **คลาวด์และเครือข่ายภายใน**: รองรับการเชื่อมต่อ 3 รูปแบบ ตามตารางด้านล่าง
 - **15 แพลตฟอร์ม**: `alarm_control_panel`, `binary_sensor`, `button`, `climate`, `cover`, `event`, `light`, `lock`, `number`, `remote`, `scene`, `select`, `sensor`, `siren`, `switch` (ไม่รองรับกล้องและเครื่องทำน้ำอุ่น)
 - **62 แอ็กชัน**: ครอบคลุมซีน รีโมตอินฟราเรดและแอร์ อุปกรณ์ ZigBee ระบบอัตโนมัติของ LifeSmart ระบบรักษาความปลอดภัย และกลอนประตู
-- **อุปกรณ์คงที่ 128 รุ่น**: พร้อมรองรับการจดจำอุปกรณ์ ZigBee และ SUBLIME CoTP `V_COTP` (37 `modelKey`) แบบไดนามิก
+- **อุปกรณ์ 165 รุ่น**: คงที่ 128 รุ่น (119 ใน 10 โมดูล + 9 ไม่แยก) + SUBLIME CoTP (`V_COTP`) 37 `modelKey` พร้อมจดจำ ZigBee แบบไดนามิก
 - **กู้คืนการเชื่อมต่ออัตโนมัติ**: เชื่อมต่อใหม่ได้เองเมื่อหลุด และซิงก์ข้อมูลทั้งหมดใหม่อัตโนมัติหลังกลับมาเชื่อมต่อได้
 - **ซ่อนข้อมูลสำคัญอัตโนมัติ**: ปิดบังรหัสผ่านและโทเคนในล็อกและไฟล์วินิจฉัย
 - **ตั้งค่าผ่านหน้า UI**: ไม่ต้องเขียน YAML รองรับหน้าจออินเทอร์เฟซ 7 ภาษา ได้แก่ อังกฤษ จีนตัวย่อ อาหรับ ไทย ญี่ปุ่น เกาหลี และรัสเซีย
@@ -65,7 +65,7 @@ LifeSmart for Home Assistant ช่วยเชื่อมต่อฮับแ
 
 ### จุดเด่นหลัก
 
-- **ออกแบบการรองรับอุปกรณ์ใหม่ทั้งหมด** อิงตามเอกสารข้อมูลจำเพาะอุปกรณ์อย่างเป็นทางการ v2.33 รวม 128 รุ่นคงที่ พร้อมรองรับ ZigBee แบบไดนามิก และ SUBLIME CoTP (`SL_COLW` / `V_COTP` ที่มี 37 `modelKey`)
+- **ออกแบบการรองรับอุปกรณ์ใหม่ทั้งหมด** อิงตามเอกสารข้อมูลจำเพาะอุปกรณ์อย่างเป็นทางการ v2.33 รวม 165 รุ่น (คงที่ 128 + `V_COTP` ไดนามิก 37) พร้อมรองรับ ZigBee แบบไดนามิก
 - **เพิ่ม Local Web API** เป็นช่องทางการเชื่อมต่อแบบที่ 3
 - **เพิ่ม 8 แพลตฟอร์มใหม่**: `alarm_control_panel`, `button`, `event`, `lock`, `number`, `scene`, `select`, `siren`
 - **รองรับ Cloud OpenAPI v1.40**: เพิ่มภูมิภาคตะวันออกกลาง (`MIDEAST`), `EpSetAttrs` / `EpGetAttrs` (`attrMetas`), การตอบกลับแบบละเอียด `EpCmd` (`needDetailed`), `EpSetVar` เฉพาะ Cloud และ `EpConfigAgt` แบบอ่านอย่างเดียวเฉพาะ Cloud (9 คำสั่งที่อนุญาต)
@@ -181,22 +181,23 @@ data:
 
 <img src="./assets/th/devices.gif" alt="อุปกรณ์ที่รองรับ" width="100%" />
 
-อุปกรณ์คงที่ทั้งหมด 128 รุ่น:
+อุปกรณ์ทั้งหมด 165 รุ่น (คงที่ 128 + SUBLIME CoTP `V_COTP` 37):
 
-| หมวดหมู่ | รุ่นอุปกรณ์ |
-|----------|-------------|
-| **สวิตช์และสวิตช์หรี่ไฟ** | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S, V_HG_L, V_HG_XX |
-| **ปุ่มกดและแผงซีน** | SL_SC_BB, SL_SC_BB_V2, SL_P_B, SL_SW_NS6 |
-| **ปลั๊กไฟ** | SL_OL, SL_OL_3C, SL_OL_DE, SL_OL_UK, SL_OL_UL, SL_OL_W, SL_OE_3C, SL_OE_DE, SL_OE_W, OD_WE_OT1 |
-| **หลอดไฟ** | SL_LI_WW, SL_LI_RGBW, SL_CT_RGBW, SL_SC_RGB, OD_WE_QUAN, SL_LI_GD1, SL_LI_UG1, SL_LI_IR |
-| **ผ้าม่านและประตูโรงรถ** | SL_SW_WIN, SL_CN_IF, SL_CN_FE, SL_DOOYA, SL_P_V2, SL_ETDOOR |
-| **เซนเซอร์** | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, LSSSMINIV1, ELIQ_EM, V_DLT645_P |
-| **เครื่องปรับอากาศและคุณภาพอากาศ** | SL_NATURE, SL_FCU, V_AIR_P, SL_UACCB, SL_CP_AIR, SL_CP_DN, SL_DN, SL_CP_VL, V_T8600_P, SL_TR_ACIPM, V_FRESH_P, V_SZJSXR_P, OD_MFRESH_M8088 |
-| **กลอนประตู** | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_LK_SWIFTE, SL_LK_TY, SL_LK_DJ, SL_P_BDLK, OD_JIUWANLI_LOCK1, V_DUNJIA_P |
-| **ระบบรักษาความปลอดภัย** | SL_DF_GG, SL_DF_MM, SL_DF_SR, SL_DF_BB, SL_DF_KP, V_SI, SL_ALM |
-| **SPOT และอินฟราเรด** | MSL_IRCTL, OD_WE_IRCTL, SL_SPOT, SL_P_IR |
-| **ตัวควบคุม** | SL_P, SL_JEMA, V_485_P, SL_COLW |
-| **เสียง** | SL_SC_CV (ระบบจดจำได้ แต่ยังไม่สร้างเอนทิตี) |
+| หมวดหมู่ | จำนวน | รุ่น |
+|------|------|------|
+| **สวิตช์และหรี่ไฟ** | 39 | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S, V_HG_L, V_HG_XX |
+| **SUBLIME CoTP (`V_COTP`)** | 37 | `V_COTP` ภายใต้ `SL_COLW`: URA, SRA, URB, SRB, URC, SRC, URD, SRD, URE, SRE, URF, SRF, URG, SRG, UYA, SYA, UFA, UFB, UAU, UOA, ULA, UM1, US3, US6, UB4, US4, UD3, AA1, AA2, AM1, AB1, AB2, AB3, AB4, ABV, AC4, AC8, AL2, AL3, BC1, BY1, BY2, BY4, BE1, BE2 |
+| **เซนเซอร์** | 21 | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, LSSSMINIV1, ELIQ_EM, V_DLT645_P |
+| **เครื่องปรับอากาศและคุณภาพอากาศ** | 13 | SL_NATURE, SL_FCU, V_AIR_P, SL_UACCB, SL_CP_AIR, SL_CP_DN, SL_DN, SL_CP_VL, V_T8600_P, SL_TR_ACIPM, V_FRESH_P, V_SZJSXR_P, OD_MFRESH_M8088 |
+| **กลอนประตู** | 11 | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_LK_SWIFTE, SL_LK_TY, SL_LK_DJ, SL_P_BDLK, OD_JIUWANLI_LOCK1, V_DUNJIA_P |
+| **ปลั๊กไฟ** | 10 | SL_OL, SL_OL_3C, SL_OL_DE, SL_OL_UK, SL_OL_UL, SL_OL_W, SL_OE_3C, SL_OE_DE, SL_OE_W, OD_WE_OT1 |
+| **หลอดไฟ** | 8 | SL_LI_WW, SL_LI_RGBW, SL_CT_RGBW, SL_SC_RGB, OD_WE_QUAN, SL_LI_GD1, SL_LI_UG1, SL_LI_IR |
+| **ความปลอดภัย** | 7 | SL_DF_GG, SL_DF_MM, SL_DF_SR, SL_DF_BB, SL_DF_KP, V_SI, SL_ALM |
+| **ผ้าม่านและประตูโรงรถ** | 6 | SL_SW_WIN, SL_CN_IF, SL_CN_FE, SL_DOOYA, SL_P_V2, SL_ETDOOR |
+| **ปุ่มกดและแผงซีน** | 4 | SL_SC_BB, SL_SC_BB_V2, SL_P_B, SL_SW_NS6 |
+| **SPOT และรีโมต IR** | 4 | MSL_IRCTL, OD_WE_IRCTL, SL_SPOT, SL_P_IR |
+| **คอนโทรลเลอร์** | 4 | SL_P, SL_JEMA, V_485_P, SL_COLW |
+| **สั่งงานด้วยเสียง** | 1 | SL_SC_CV (จดจำได้แล้ว แต่ยังไม่สร้างเอนทิตี) |
 
 - รหัสรุ่นที่มีส่วนต่อท้ายเวอร์ชันจะใช้การกำหนดค่าของรุ่นหลัก หากไม่ได้ระบุแยกไว้ในตาราง เช่น `SL_LK_YL_V1` จะอ้างอิงจาก SL_LK_YL
 - รุ่น ZigBee จะถูกจดจำแบบไดนามิกตามกฎการตั้งชื่ออย่างเป็นทางการ จึงไม่ได้แสดงรายชื่อไว้ในตารางนี้

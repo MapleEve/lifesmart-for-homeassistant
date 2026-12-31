@@ -21,7 +21,7 @@
 <br>
 
 اربط أجهزة LifeSmart للمنزل الذكي بمنصة Home Assistant عبر السحابة أو شبكتك المحلية.<br>
-3 أنواع للاتصال، و15 منصة، و62 إجراءً، و128 طرازًا ثابتًا من الأجهزة (بالإضافة إلى أجهزة ZigBee وSUBLIME CoTP الديناميكية).<br>
+3 أنواع للاتصال، و15 منصة، و62 إجراءً، و165 طرازًا من الأجهزة (128 ثابتًا + 37 SUBLIME CoTP، بالإضافة إلى ZigBee الديناميكي).<br>
 اجتياز 14,731 اختبارًا مؤتمتًا على Home Assistant 2026.8.0 و2026.10.4.
 
 <br>
@@ -47,7 +47,7 @@
 - **السحابة والمحلي**: 3 أنواع للاتصال، موضحة في الجدول أدناه
 - **15 منصة**: `alarm_control_panel`، `binary_sensor`، `button`، `climate`، `cover`، `event`، `light`، `lock`، `number`، `remote`، `scene`، `select`، `sensor`، `siren`، `switch`. الكاميرات وسخانات المياه غير مدعومة
 - **62 إجراءً**: المشاهد، وأجهزة التحكم بالأشعة تحت الحمراء والمكيفات، وZigBee، وأتمتة LifeSmart، والأمان، وأقفال الأبواب
-- **128 طرازًا ثابتًا من الأجهزة**: وفق المواصفة الرسمية v2.33، بالإضافة إلى التعرف الديناميكي على طرازات ZigBee وSUBLIME CoTP (`V_COTP` عبر 37 قيمة `modelKey`)
+- **165 طرازًا من الأجهزة**: 128 ثابتًا (119 في 10 وحدات + 9 غير مقسمة) + 37 SUBLIME CoTP (`V_COTP` `modelKey`)، بالإضافة إلى ZigBee الديناميكي
 - **الاستعادة التلقائية**: يعيد الاتصال تلقائيًا عند الانقطاع ثم يجري مزامنة كاملة
 - **إخفاء بيانات الاعتماد**: تُحجب كلمات المرور والرموز في السجلات وملفات التشخيص
 - **الإعداد عبر الواجهة**: لا حاجة إلى كتابة YAML. تدعم الواجهة 7 لغات (الإنجليزية، والصينية المبسطة، والعربية، والتايلاندية، واليابانية، والكورية، والروسية)
@@ -65,7 +65,7 @@
 
 ### أبرز المزايا
 
-- **إعادة بناء دعم الأجهزة**: وفق مواصفات الأجهزة الرسمية v2.33، مع 128 طرازًا ثابتًا تشمل `SL_COLW` والتعرف الديناميكي على أجهزة SUBLIME CoTP (`V_COTP` عبر 37 قيمة `modelKey`)
+- **إعادة بناء دعم الأجهزة**: وفق مواصفات الأجهزة الرسمية v2.33، بإجمالي 165 طرازًا (128 ثابتًا تشمل `SL_COLW` + 37 `V_COTP` ديناميكيًا) مع ZigBee الديناميكي
 - **واجهة Web المحلية (Local Web API)**: كنوع اتصال ثالث
 - **8 منصات جديدة**: `alarm_control_panel`، `button`، `event`، `lock`، `number`، `scene`، `select`، `siren`
 - **تحديث السحابة OpenAPI v1.40**: إضافة منطقة الشرق الأوسط (`MIDEAST`)، ودعم `EpSetAttrs` و`EpGetAttrs` (`attrMetas`)، واستجابة `EpCmd` الاختيارية (`needDetailed`)، و`EpSetVar` السحابي فقط، و`EpConfigAgt` السحابي للقراءة فقط (9 إجراءات استعلام مسموح بها)
@@ -181,22 +181,23 @@ data:
 
 <img src="./assets/ar/devices.gif" alt="الأجهزة المدعومة" width="100%" />
 
-جميع الطرازات الثابتة الـ 128 (المواصفة v2.33):
+جميع الطرازات الـ 165 (128 ثابتًا + 37 SUBLIME CoTP `V_COTP`، المواصفة v2.33):
 
-| الفئة | الطرازات |
-|-------|----------|
-| **المفاتيح ومخففات الإضاءة** | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S, V_HG_L, V_HG_XX |
-| **الأزرار ولوحات المشاهد** | SL_SC_BB, SL_SC_BB_V2, SL_P_B, SL_SW_NS6 |
-| **المقابس** | SL_OL, SL_OL_3C, SL_OL_DE, SL_OL_UK, SL_OL_UL, SL_OL_W, SL_OE_3C, SL_OE_DE, SL_OE_W, OD_WE_OT1 |
-| **الإضاءة** | SL_LI_WW, SL_LI_RGBW, SL_CT_RGBW, SL_SC_RGB, OD_WE_QUAN, SL_LI_GD1, SL_LI_UG1, SL_LI_IR |
-| **الستائر وأبواب المرآب** | SL_SW_WIN, SL_CN_IF, SL_CN_FE, SL_DOOYA, SL_P_V2, SL_ETDOOR |
-| **المستشعرات** | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, LSSSMINIV1, ELIQ_EM, V_DLT645_P |
-| **التكييف والهواء** | SL_NATURE, SL_FCU, V_AIR_P, SL_UACCB, SL_CP_AIR, SL_CP_DN, SL_DN, SL_CP_VL, V_T8600_P, SL_TR_ACIPM, V_FRESH_P, V_SZJSXR_P, OD_MFRESH_M8088 |
-| **أقفال الأبواب** | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_LK_SWIFTE, SL_LK_TY, SL_LK_DJ, SL_P_BDLK, OD_JIUWANLI_LOCK1, V_DUNJIA_P |
-| **الأمان** | SL_DF_GG, SL_DF_MM, SL_DF_SR, SL_DF_BB, SL_DF_KP, V_SI, SL_ALM |
-| **SPOT والأشعة تحت الحمراء** | MSL_IRCTL, OD_WE_IRCTL, SL_SPOT, SL_P_IR |
-| **وحدات التحكم** | SL_P, SL_JEMA, V_485_P, SL_COLW |
-| **الصوت** | SL_SC_CV (يُتعرَّف عليه، لكنه لا ينشئ كيانات بعد) |
+| الفئة | العدد | الطرازات |
+|------|------|------|
+| **المفاتيح ومخفتات الإضاءة** | 39 | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S, V_HG_L, V_HG_XX |
+| **SUBLIME CoTP (`V_COTP`)** | 37 | `V_COTP` ضمن `SL_COLW`: URA, SRA, URB, SRB, URC, SRC, URD, SRD, URE, SRE, URF, SRF, URG, SRG, UYA, SYA, UFA, UFB, UAU, UOA, ULA, UM1, US3, US6, UB4, US4, UD3, AA1, AA2, AM1, AB1, AB2, AB3, AB4, ABV, AC4, AC8, AL2, AL3, BC1, BY1, BY2, BY4, BE1, BE2 |
+| **المستشعرات** | 21 | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, LSSSMINIV1, ELIQ_EM, V_DLT645_P |
+| **التكييف والهواء** | 13 | SL_NATURE, SL_FCU, V_AIR_P, SL_UACCB, SL_CP_AIR, SL_CP_DN, SL_DN, SL_CP_VL, V_T8600_P, SL_TR_ACIPM, V_FRESH_P, V_SZJSXR_P, OD_MFRESH_M8088 |
+| **أقفال الأبواب** | 11 | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_LK_SWIFTE, SL_LK_TY, SL_LK_DJ, SL_P_BDLK, OD_JIUWANLI_LOCK1, V_DUNJIA_P |
+| **المقابس** | 10 | SL_OL, SL_OL_3C, SL_OL_DE, SL_OL_UK, SL_OL_UL, SL_OL_W, SL_OE_3C, SL_OE_DE, SL_OE_W, OD_WE_OT1 |
+| **الإضاءة** | 8 | SL_LI_WW, SL_LI_RGBW, SL_CT_RGBW, SL_SC_RGB, OD_WE_QUAN, SL_LI_GD1, SL_LI_UG1, SL_LI_IR |
+| **الأمان** | 7 | SL_DF_GG, SL_DF_MM, SL_DF_SR, SL_DF_BB, SL_DF_KP, V_SI, SL_ALM |
+| **الستائر وأبواب المرآب** | 6 | SL_SW_WIN, SL_CN_IF, SL_CN_FE, SL_DOOYA, SL_P_V2, SL_ETDOOR |
+| **الأزرار ولوحات المشاهد** | 4 | SL_SC_BB, SL_SC_BB_V2, SL_P_B, SL_SW_NS6 |
+| **SPOT والأشعة تحت الحمراء** | 4 | MSL_IRCTL, OD_WE_IRCTL, SL_SPOT, SL_P_IR |
+| **وحدات التحكم** | 4 | SL_P, SL_JEMA, V_485_P, SL_COLW |
+| **الصوت** | 1 | SL_SC_CV (يُتعرَّف عليه دون إنشاء كيانات حاليًا) |
 
 - تستخدم الرموز ذات لاحقة الإصدار الطراز الأساسي ما لم تُدرج بشكل منفصل. فعلى سبيل المثال، يُدرج `SL_LK_YL_V1` تحت SL_LK_YL.
 - يُتعرَّف على طرازات ZigBee ديناميكيًا وفق قواعد التسمية الرسمية، لذلك لا تُدرج في هذا الجدول.
