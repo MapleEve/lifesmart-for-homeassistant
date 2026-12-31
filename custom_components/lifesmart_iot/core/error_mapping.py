@@ -1,0 +1,250 @@
+"""LifeSmart API 错误代码映射和用户友好错误处理模块。
+
+此模块提供从 LifeSmart API 错误代码到本地化描述、解决方案建议和逻辑分类的映射，
+以改善用户体验和故障排除。这有助于在日志中提供更清晰的错误消息并指导用户解决问题。
+
+架构重构的一部分，由 @MapleEve 创建。
+
+API错误处理的核心模块：
+- 错误代码映射：将数字错误代码转换为可读的错误描述
+- 分类管理：按照错误类型进行逻辑分组（认证、设备、网络等）
+- 多语言支持：支持中英文错误信息（预留国际化接口）
+- 用户指导：为每个错误提供具体的解决建议
+- 未映射错误处理：对未知错误代码提供明确 UNKNOWN/UNMAPPED 语义
+"""
+
+from typing import Tuple, Optional, TYPE_CHECKING
+
+from .const import DOMAIN
+from .exceptions import LifeSmartAuthError, LifeSmartCredentialError
+from .validation import parse_api_code
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+
+# 错误代码映射 -> (翻译键前缀, 分类键)
+# 翻译键格式将是: {prefix}.description, {prefix}.advice
+# 每个错误代码对应一个翻译键前缀和逻辑分类，便于统一管理和本地化
+ERROR_CODE_MAPPING = {
+    # --- 请求和认证相关错误 ---
+    10001: ("error.api.10001", "data_validation"),
+    10002: ("error.api.10002", "config_issues"),
+    10003: ("error.api.10003", "method_call"),
+    10004: ("error.api.10004", "security_policy"),
+    10005: ("error.api.10005", "user_authorization"),
+    10006: ("error.api.10006", "user_authorization"),
+    10007: ("error.api.10007", "security_policy"),
+    10010: ("error.api.10010", "method_call"),
+    10012: ("error.api.10012", "config_issues"),
+    10015: ("error.api.10015", "permission_management"),
+    10018: ("error.api.10018", "security_policy"),
+    10022: ("error.api.10022", "server_error"),
+    # --- 服务器和网络相关错误 ---
+    10008: ("error.api.10008", "server_error"),
+    10011: ("error.api.10011", "network_issues"),
+    # --- 设备和资源相关错误 ---
+    10009: ("error.api.10009", "device_operation"),
+    10013: ("error.api.10013", "device_operation"),
+    10014: ("error.api.10014", "device_management"),
+    10016: ("error.api.10016", "device_operation"),
+    10017: ("error.api.10017", "data_validation"),
+    10019: ("error.api.10019", "resource_location"),
+    10020: ("error.api.10020", "device_management"),
+}
+
+
+UNMAPPED_ERROR_ADVICE = "这是一个未映射的错误，请检查日志或联系开发者获取帮助。"
+
+UNMAPPED_ERROR_RANGE_DESCRIPTIONS = {
+    "api_auth": "API请求或认证错误范围",
+    "device_operation": "设备操作或状态错误范围",
+    "server_internal": "服务器内部错误范围",
+    "unknown": "未知业务错误范围",
+}
+
+
+def get_error_advice(
+    error_code: int,
+    hass: Optional["HomeAssistant"] = None,
+    translation_domain: str = DOMAIN,
+) -> Tuple[str, str, Optional[str]]:
+    """获取错误代码的描述、建议和分类信息。
+
+    这是错误处理的核心函数，将API返回的数字错误代码转换为用户友好的描述、
+    解决建议和逻辑分类，支持多语言本地化。
+
+    Args:
+        error_code: 来自API响应的数字错误代码
+        hass: HomeAssistant实例，用于翻译（可选）
+        translation_domain: 使用的翻译域（默认: DOMAIN）
+
+    Returns:
+        包含以下内容的元组:
+        - desc (str): 错误描述（如果提供hass则为翻译版本）
+        - advice (str): 解决建议（如果提供hass则为翻译版本）
+        - category (str | None): 错误逻辑分类，或None
+    """
+    _ = translation_domain
+
+    if error_code in ERROR_CODE_MAPPING:
+        _, category_key = ERROR_CODE_MAPPING[error_code]
+
+        # 翻译字符串已存入 translations/{lang}.json → error.api.{code}.*
+        # 前端通过 HA 翻译系统消费；后端使用 _get_known_error_messages()
+        # 提供即时回退消息（中文），确保 hass=None 时也能返回有效文本。
+        desc, advice = _get_known_error_messages(error_code)
+        category = category_key
+
+        return desc, advice, category
+
+    # 对于未映射的错误代码，仅提供显式 UNMAPPED 描述。
+    # 数值范围只作为排查线索，不作为已知错误分类返回。
+    error_ranges = {
+        (10000, 10100): "api_auth",
+        (10100, 10200): "device_operation",
+        (20000, 20100): "server_internal",
+    }
+
+    range_key = next(
+        (v for k, v in error_ranges.items() if k[0] <= error_code < k[1]),
+        "unknown",
+    )
+
+    desc = _get_unmapped_error_description(range_key, error_code)
+    advice = UNMAPPED_ERROR_ADVICE
+
+    return desc, advice, None
+
+
+def _get_unmapped_error_description(range_key: str, error_code: int) -> str:
+    """获取未映射错误代码的显式 UNKNOWN/UNMAPPED 描述。
+
+    对未出现在 ERROR_CODE_MAPPING 中的错误代码，只返回排查线索，
+    不返回已知错误分类，避免把未知错误伪装成已有映射。
+
+    Args:
+        range_key: 范围键（api_auth, device_operation 等）
+        error_code: 错误代码数字
+
+    Returns:
+        范围描述字符串
+    """
+    range_description = UNMAPPED_ERROR_RANGE_DESCRIPTIONS.get(
+        range_key, UNMAPPED_ERROR_RANGE_DESCRIPTIONS["unknown"]
+    )
+    return f"未映射LifeSmart错误 {error_code}（{range_description}）"
+
+
+def _get_known_error_messages(error_code: int) -> Tuple[str, str]:
+    """获取显式映射的 LifeSmart API 错误代码中文消息。
+
+    这个函数只为 ERROR_CODE_MAPPING 中的已知 LifeSmart API 错误代码
+    提供中文的错误描述和解决建议。若映射表新增了错误码但未同步消息，
+    直接抛出 KeyError，避免静默降级为未知错误或吞掉映射不一致问题。
+
+    Args:
+        error_code: 数字错误代码
+
+    Returns:
+        包含中文（描述，建议）的元组
+
+    Raises:
+        KeyError: ERROR_CODE_MAPPING 中存在但缺少对应消息时抛出
+    """
+    known_error_messages = {
+        10001: (
+            "请求格式无效",
+            "请验证JSON数据结构和字段类型是否符合API文档要求。",
+        ),
+        10002: (
+            "AppKey不存在",
+            "请检查您的AppKey是否在集成配置中正确填写。",
+        ),
+        10003: (
+            "不支持HTTP GET请求",
+            "这是一个开发错误，该接口应使用POST方法。",
+        ),
+        10004: (
+            "签名无效",
+            "请检查签名算法、时间戳或凭据是否正确。",
+        ),
+        10005: (
+            "用户未授权",
+            "请检查用户令牌（UserToken）是否正确，或检查在LifeSmart平台上的授权。",
+        ),
+        10006: (
+            "用户授权已过期",
+            "用户令牌（UserToken）已过期，请在选项中重新认证以获取新令牌。",
+        ),
+        10007: (
+            "非法访问",
+            "您的IP地址可能不在白名单中，请检查LifeSmart平台安全设置。",
+        ),
+        10008: (
+            "内部错误",
+            "LifeSmart服务器内部发生未知错误，请稍后重试或联系技术支持。",
+        ),
+        10009: (
+            "设置属性失败",
+            "检查设备是否在线并支持此属性设置，或查看日志获取详细信息。",
+        ),
+        10010: (
+            "非法方法",
+            "调用的API方法名不存在或已被弃用。",
+        ),
+        10011: (
+            "操作超时",
+            "网络连接不稳定或LifeSmart服务器响应超时，请检查您的网络连接。",
+        ),
+        10012: (
+            "用户名已存在",
+            "此用户名已被注册，请更换用户名。",
+        ),
+        10013: (
+            "设备未就绪",
+            "设备可能当前处于离线或繁忙状态，请确保设备在线后重试。",
+        ),
+        10014: (
+            "设备已被其他账户注册",
+            "请先从原账户解绑此设备，然后再尝试添加。",
+        ),
+        10015: (
+            "权限不足",
+            "当前账户权限不足以执行此操作，请联系管理员提升权限。",
+        ),
+        10016: (
+            "设备不支持此操作",
+            "您尝试的操作不被此设备型号支持，请查阅设备文档。",
+        ),
+        10017: (
+            "数据无效",
+            "提交给设备的参数值或格式不正确，请检查。",
+        ),
+        10018: (
+            "GPS位置非法访问被拒绝",
+            "请检查应用程序的地理位置权限或相关场景地理围栏设置。",
+        ),
+        10019: (
+            "请求的对象不存在",
+            "请求中的设备ID、场景ID等不存在，请检查配置或设备是否已被删除。",
+        ),
+        10020: (
+            "设备已在账户中存在",
+            "此设备已在您的账户下，无需重复添加。",
+        ),
+        10022: (
+            "请求地址需要重定向",
+            "API服务器地址可能已更改，请尝试更新集成。",
+        ),
+    }
+
+    return known_error_messages[error_code]
+
+
+def is_credential_error(err: Exception) -> bool:
+    """服务端明确表示凭据失效时为 True：10005、10006，或登录时密码错误。"""
+    return isinstance(err, LifeSmartCredentialError) or (
+        isinstance(err, LifeSmartAuthError)
+        and ERROR_CODE_MAPPING.get(parse_api_code(err.code), (None, None))[1]
+        == "user_authorization"
+    )

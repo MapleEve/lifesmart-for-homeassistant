@@ -1,0 +1,286 @@
+"""LifeSmart集成常量模块 - 核心系统配置文件
+
+@author: MapleEve
+@description: LifeSmart智能家居平台与Home Assistant集成的核心常量定义模块
+
+⚠️ 重要技术说明 ⚠️
+本文件定义了LifeSmart集成所需的全部硬编码常量、设备类型代码、API命令代码和映射关系。
+维护本文件的准确性和清晰性对整个集成的稳定性和可扩展性至关重要。
+
+🏗️ 架构重构说明:
+本文件已从原始const.py重构，移除所有辅助函数和旧设备映射常量，
+遵循单一职责原则，仅定义纯常量。符合万人协作级别的代码规范。
+
+📁 功能模块迁移路径:
+- 设备规格定义 -> core/config/device_specs.py（基于官方文档的设备规格）
+- 平台检测逻辑 -> core/platform/platform_detection.py（动态平台检测）
+
+📚 技术文档参考:
+所有设备类型和IO口信息严格按照 docs/LifeSmart智慧设备规格属性说明.md 为准
+不得从代码中推断或猜测任何信息，必须以官方文档为准
+"""
+
+from homeassistant.const import (
+    Platform,
+)
+
+from .reconnect import (
+    BACKOFF_MULTIPLIER,
+    JITTER_FACTOR,
+    MAX_BACKOFF_SECONDS,
+)
+
+# ================= 重要技术说明 (Critical Technical Documentation) =================
+
+"""
+⚠️ 重要：LifeSmart设备动态分类和IO口处理技术说明 ⚠️
+
+本集成支持LifeSmart平台的全系列智能设备，包含复杂的动态设备分类逻辑和精确的IO口控制协议。
+以下是进行任何修改时必须理解的关键技术要点，每个开发者都必须深入理解：
+
+1. [动态设备分类规则] - 核心业务逻辑
+   某些设备根据配置参数动态确定功能类型：
+   - SL_P 通用控制器：根据P1口工作模式 (P1>>24)&0xE 判断是开关、窗帘还是传感器
+   - SL_NATURE 超级面板：根据P5口数值 (P5&0xFF) 判断是开关版本(1)还是温控版本(3/6)
+   - 动态分类实现位于 core/platform/platform_detection.py，不能仅依靠设备类型判断
+   - 每个设备的分类逻辑都有详细的官方文档说明和测试用例验证
+
+2. [IO口数据格式和位运算规则] - 数据处理核心
+   LifeSmart使用type和val字段表示IO口状态：
+   - type字段：奇偶性 (type&1) 代表开关状态，1=开启/0=关闭
+   - val字段：根据设备类型表示亮度、温度、颜色等具体数值
+   - 浮点数据：当 (type&0x7e)==0x2 时，val为IEEE754浮点数的32位整数表示
+   - 详细转换逻辑见 core/data/conversion.py 中的转换函数
+   - 每种数据类型都有对应的解析和验证逻辑
+
+3. [设备版本区分机制] - 设备识别关键
+   某些设备通过fullCls字段区分版本，必须正确识别：
+   - SL_SW_DM1_V1：动态调光开关（带传感器功能）
+   - SL_SW_DM1_V2：基础调光开关（可控硅调光）
+   - 版本区分逻辑位于 core/platform/platform_detection.py
+   - 版本信息直接影响设备功能和控制协议
+
+4. [多平台设备支持] - 设备功能映射
+   单个物理设备可支持多个Home Assistant平台：
+   - 示例 SL_OE_3C：同时支持switch（开关功能）、sensor（功耗、功率）
+   - 平台映射在 core/config/specs/ 各品类模块中定义，由 core/resolver/ 解析
+   - 动态平台检测通过 core/platform/platform_detection.py 实现
+   - 每个平台的实体创建都有独立的逻辑和验证
+
+5. [运行时边界] - 当前 Gen2 原生生产路径
+   - 生产代码直接使用 Home Assistant 原生 API 和 Gen2 静态配置
+   - 不通过 compatibility facade、downward-compat helper 或 fallback 适配旧路径
+   - 平台集合直接由 Home Assistant Platform 枚举声明
+
+💡 开发者注意事项：
+- 所有设备信息必须以官方文档为准，不得猜测
+- 修改任何设备逻辑前必须先阅读对应文档和映射注释
+- 测试必须覆盖所有设备类型和版本变化
+- 代码注释必须达到万人协作级别的详细程度
+"""
+
+# ================= 核心配置常量 (Core Configuration Constants) =================
+
+# 集成基础信息
+DOMAIN = "lifesmart_iot"
+MANUFACTURER = "LifeSmart"
+
+# 设备数据结构键名
+HUB_ID_KEY = "agt"  # 智慧中心 (网关) 的唯一标识符
+DEVICE_ID_KEY = "me"  # 设备的唯一标识符
+DEVICE_TYPE_KEY = "devtype"  # 设备的类型代码，用于区分不同种类的设备
+DEVICE_FULLCLS_KEY = "fullCls"  # 包含版本号的完整设备类型，用于区分设备版本
+DEVICE_NAME_KEY = "name"  # 设备的用户自定义名称
+DEVICE_DATA_KEY = "data"  # 包含设备所有IO口状态的字典
+DEVICE_VERSION_KEY = "ver"  # 设备的固件或软件版本
+SUBDEVICE_INDEX_KEY = "idx"  # 子设备或IO口的索引键，如 'L1', 'P1'
+
+# ================= 配置参数键名 (Configuration Parameter Keys) =================
+CONF_LIFESMART_APPKEY = "appkey"
+CONF_LIFESMART_APPTOKEN = "apptoken"
+CONF_LIFESMART_USERTOKEN = "usertoken"
+CONF_LIFESMART_AUTH_METHOD = "auth_method"
+CONF_LIFESMART_USERPASSWORD = "userpassword"
+CONF_LIFESMART_USERID = "userid"
+# 授权返回的服务地址与服务代号（云平台服务接口 PDF p10），键名与返回字段一致
+CONF_LIFESMART_SVRURL = "svrurl"
+CONF_LIFESMART_SVRRGNID = "svrrgnid"
+CONF_EXCLUDE_ITEMS = "exclude"
+CONF_EXCLUDE_AGTS = "exclude_agt"
+
+
+# ================= IO数据类型常量 (IO Data Type Constants) =================
+# 用于判断和处理不同类型的IO数据，如浮点数、异常数据等
+
+IO_TYPE_FLOAT_MASK = 0x7E  # 用于判断是否为浮点类型
+IO_TYPE_FLOAT_VALUE = 0x02  # 浮点类型标识
+IO_TYPE_EXCEPTION = 0x1E  # 异常数据类型
+
+# IO精度计算相关
+IO_TYPE_PRECISION_MASK = 0x78
+IO_TYPE_PRECISION_BASE = 0x08
+IO_TYPE_PRECISION_BITS = 0x06
+
+# ================= 命令类型常量 (Command Type Constants) =================
+# LifeSmart设备的标准控制命令码，用于向设备发送操作指令
+#
+# ⚠️ 重要说明：命令码复用机制
+# LifeSmart官方协议中，同一个命令码可能在不同设备类型中具有不同的语义。
+# 这是正常的协议设计，开发者应根据设备类型选择正确的常量名称。
+
+CMD_TYPE_ON = 0x81  # 通用开启命令
+CMD_TYPE_OFF = 0x80  # 通用关闭命令
+
+# 0x89 命令码的两种不同用途 (官方协议复用)
+CMD_TYPE_PRESS = 0x89  # 点动命令 - 用于开关类设备
+# 设置打开持续时长后自动关闭，val为持续时长(单位100ms)
+# 适用设备: SL_P_SW等开关设备
+# 参考文档: LifeSmart智慧设备规格属性说明.md 第125-139行
+
+CMD_TYPE_SET_TEMP_FCU = 0x89  # FCU温控器设置目标温度 - 用于温控设备
+# val为目标温度值*10 (如25°C则val=250)
+# 适用设备: SL_FCU温控器设备的P8口
+# 参考文档: LifeSmart智慧设备规格属性说明.md 第955行
+
+CMD_TYPE_SET_VAL = 0xCF  # 设置数值/启用功能 (如亮度、窗帘位置、功率门限启用)
+CMD_TYPE_SET_CONFIG = 0xCE  # 设置配置/禁用功能 (如空调模式、风速、功率门限禁用)
+CMD_TYPE_SET_TEMP_DECIMAL = 0x88  # 设置温度 (值为实际温度*10)
+CMD_TYPE_SET_RAW_ON = 0xFF  # 开灯亮度/配置设置开始(颜色、动态、配置值等)
+CMD_TYPE_SET_RAW_OFF = 0xFE  # 关灯亮度设置/配置设置停止（颜色、动态、配置值等）
+
+# 语义化命令码
+CMD_TYPE_SET_INDICATOR_BRIGHTNESS = 0xDF  # SL_SW_DM1 指示灯亮度控制
+CMD_TYPE_SET_SENSITIVITY_CH2O = 0x8D  # 甲醛气体感应器告警门限设置（SL_SC_CH P2，PDF p.38）
+CMD_TYPE_SET_SENSITIVITY = 0xDF  # 感应器告警门限/参数设置（SL_SC_CP/SL_P_RM P2，PDF p.39/p.42）
+
+# 注意: CMD_TYPE_UNKNOWN_144 (0x90) 和 CMD_TYPE_UNKNOWN_999 (0x3E7) 已删除
+# 原因: 基于ZEN专家评审，这些不是有效的命令码
+
+
+# ================= 红外码API类型常量 (IR Code API Type Constants) =================
+# 用于超级碗红外码API的数据类型标识
+IR_CODE_TYPE_STANDARD = 1  # 标准红外码数据类型 (用于SendCodes API的type字段)
+
+
+# ================= 认证配置常量 (Authentication Configuration Constants) =================
+# 默认配置值
+DEFAULT_LOCAL_PORT = 8888
+
+# ================= 网络通信常量 (Network Communication Constants) =================
+
+# Normal network WebSocket timeout configuration
+WS_TIMEOUT_NORMAL_NETWORK = {
+    "receive": 30,  # Receive timeout (seconds)
+    "auth": 20,  # Authentication timeout (seconds)
+    "close": 8.0,  # Close timeout (seconds)
+    "heartbeat": 8.0,  # Heartbeat timeout (seconds)
+    "reconnect_base": 5,  # Base reconnection interval (seconds)
+}
+
+# Reconnection strategy configuration
+WS_RECONNECT_CONFIG = {
+    "max_attempts_normal": 40,  # Standard network maximum retry attempts
+    "backoff_multiplier": BACKOFF_MULTIPLIER,  # Exponential backoff multiplier
+    "max_backoff_seconds": MAX_BACKOFF_SECONDS,  # Max backoff cap (seconds)
+    "jitter_factor": JITTER_FACTOR,  # Random jitter factor
+}
+
+# Heartbeat configuration
+WS_HEARTBEAT_CONFIG = {
+    "normal_network": 25,  # Standard network heartbeat interval (seconds)
+}
+
+
+# HTTP请求配置
+HTTP_TIMEOUT = 30  # HTTP请求超时时间(秒)
+
+
+# TCP连接配置
+TCP_CONNECT_TIMEOUT = 5  # TCP连接超时(秒)
+TCP_READ_TIMEOUT = 10  # TCP读取超时(秒)
+TCP_DEFAULT_TIMEOUT = 10  # TCP默认超时(秒)
+
+# 条目的连接类型：与 HA 旧常量 CONN_CLASS_* 同值，已写进存量条目，不得改
+CONN_TYPE_CLOUD_PUSH = "cloud_push"
+CONN_TYPE_LOCAL_PUSH = "local_push"
+
+# 本地 Web 通道（《智慧中心本地 web 服务接口》PDF p4、p60）
+CONN_TYPE_LOCAL_WEB = "local_web"  # 条目的连接类型
+# 本地 Web 条目数据里记录的网关标识列表，用来认出同一批网关
+CONF_LOCAL_WEB_GATEWAYS = "gateways"
+DEFAULT_LOCAL_WEB_PORT = 8008  # HTTP 端口
+LOCAL_WEB_PUSH_PORT = 8083  # TCP 明文推送端口
+LOCAL_WEB_HEARTBEAT_INTERVAL = 60  # 推送心跳间隔(秒)，文档要求不超过 5 分钟
+# 接在网关标识后，使本通道的实体、设备标识与云端、8888 分开
+LOCAL_WEB_GATEWAY_SUFFIX = "_web"
+
+
+# ================= Home Assistant 平台支持 (HA Platform Support) =================
+# Home Assistant 支持的平台列表；设备平台判定仍由 Gen2 mapping 驱动。
+SUPPORTED_PLATFORMS: set[Platform] = {
+    Platform.SWITCH,
+    Platform.BINARY_SENSOR,
+    Platform.SENSOR,
+    Platform.COVER,
+    Platform.LIGHT,
+    Platform.CLIMATE,
+    Platform.BUTTON,  # 新增: 按钮平台
+    Platform.LOCK,  # 新增: 门锁平台
+    Platform.REMOTE,
+    Platform.NUMBER,  # 新增: 数值平台
+    Platform.SELECT,  # 新增: 选项平台
+    Platform.SIREN,  # 新增: 警报平台
+    Platform.SCENE,  # 新增: 场景平台
+    Platform.EVENT,  # 新增: 事件平台
+}
+
+# ================= 新增平台相关常量 (New Platform Constants) =================
+
+
+# 数值平台相关
+NUMBER_MIN_VALUE = 0
+NUMBER_MAX_VALUE = 100
+NUMBER_STEP = 1
+
+
+# Cover平台相关配置已迁移到新架构
+# 车库门类型和杜亚类型配置现在位于: core/config/device_specs.py
+
+# ================= 注意：设备类型映射已迁移 =================
+#
+# 设备类型到平台的映射已迁移到配置层，遵循"所有的东西以doc为准，不要信const"原则：
+# - 设备规格定义: core/config/device_specs.py (基于官方文档《LifeSmart智慧设备规格属性说明.md》)
+# - 动态平台检测: core/platform/platform_detection.py (运行时检测)
+# - 规格解析: core/config/extended_static_config_preprocessor.py 与 core/resolver/
+# - 设备数据处理: core/data/processors/ (数据处理和验证)
+#
+# 生产路径使用 Home Assistant 原生 API 和 Gen2 静态配置，不保留兼容 facade。
+# 不再在const.py中硬编码设备类型集合，所有设备类型信息应从官方文档获取。
+#
+# 门锁解锁方式映射
+UNLOCK_METHOD = {
+    0: "None",
+    1: "Password",
+    2: "Fingerprint",
+    3: "NFC",
+    4: "Keys",
+    5: "Remote",
+    6: "12V Signal",
+    7: "App",
+    8: "Bluetooth",
+    9: "Manual",
+    15: "Error",
+}
+
+# Server region options (for configuration flow)
+LIFESMART_REGION_OPTIONS = [
+    "cn0",
+    "cn1",
+    "cn2",
+    "us",
+    "eur",
+    "jp",
+    "apz",
+    "mideast",
+    "auto",
+]

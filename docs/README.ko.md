@@ -82,17 +82,25 @@ LifeSmart for Home Assistant는 LifeSmart 허브와 기기를 Home Assistant에 
 
 ## 설치
 
-<img src="./assets/ko/installation.gif" alt="HACS를 통한 설치" width="100%" />
+<img src="./assets/ko/installation.gif" alt="Marketplace(HACS)를 통한 설치" width="100%" />
 
-### HACS를 통한 설치
+### Marketplace(HACS)를 통한 설치
 
-1. Home Assistant에서 **HACS**를 열고 "LifeSmart"를 검색한 뒤 저장소를 엽니다.
-2. **다운로드**(Download)를 클릭해 `v2027.01.1`을 설치합니다.
+1. Home Assistant `2026.11+`에서 **설정 → 마켓플레이스**(Marketplace)(`2026.8–2026.10`에서는 **HACS**)를 열고 **LifeSmart IoT**를 검색한 뒤 저장소를 엽니다.
+2. **설치**(HACS에서는 **다운로드**)를 클릭해 `v2027.01.2`을 설치합니다.
 3. Home Assistant를 다시 시작합니다.
-4. **설정 → 기기 및 서비스 → 통합 추가**(Add integration)에서 "LifeSmart"를 검색합니다.
+4. **설정 → 기기 및 서비스 → 통합 추가**(Add integration)에서 **LifeSmart IoT**를 검색합니다.
 
-[![HACS로 추가](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
-[![통합 추가](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart)
+[![Marketplace에서 열기](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
+[![통합 추가](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart_iot)
+
+### `lifesmart`(`v2027.01.1` 이하)에서 마이그레이션
+
+기존 HACS 통합과의 충돌을 피하기 위해 도메인이 `lifesmart`에서 `lifesmart_iot`(`custom_components/lifesmart_iot`)로 변경되었습니다.
+
+1. `v2027.01.2`로 업데이트한 뒤 Home Assistant를 재시작합니다.
+2. 기존 `lifesmart` 항목을 삭제하고 **LifeSmart IoT**(`lifesmart_iot`)를 다시 추가합니다.
+3. 자동화·스크립트의 액션 접두사를 `lifesmart.*`에서 `lifesmart_iot.*`로 변경합니다.
 
 ---
 
@@ -151,11 +159,12 @@ LifeSmart for Home Assistant는 LifeSmart 허브와 기기를 Home Assistant에 
 - **예외는 `press_switch`뿐입니다.** 대신 스위치 엔티티를 지정합니다.
 - **사용할 수 있는 액션은 연결 방식에 따라 다릅니다.** 세 방식 모두에서 5개(`trigger_scene`, `send_ir_keys`, `send_ackeys`, `send_ir_codes`, `press_switch`), 클라우드에서만 10개, 클라우드와 로컬 Web에서 16개(`set_device_attrs` 포함), 로컬 Web에서만 31개를 사용할 수 있습니다(총 62개). 지원하지 않는 연결에서 실행하면 오류가 발생합니다.
 - **액션이 실패하면 스크립트가 중단됩니다.** 실패해도 되는 단계에는 `continue_on_error: true`를 추가하세요.
+- **40개 민감 액션은 관리자 권한이 필요합니다.** 도어락/키패드, 보안 구역, 허브 관리 및 원시 명령 액션은 관리자 전용이며 응답에서 평문 키와 PIN을 제거합니다。
 
 적외선 키 전송:
 
 ```yaml
-action: lifesmart.send_ir_keys
+action: lifesmart_iot.send_ir_keys
 data:
   config_entry_id: "YOUR_CONFIG_ENTRY_ID" # 필수
   agt: "_xXXXXXXXXXXXXXXXXX"
@@ -169,7 +178,7 @@ data:
 스위치를 1초 동안 켜기:
 
 ```yaml
-action: lifesmart.press_switch
+action: lifesmart_iot.press_switch
 target:
   entity_id: switch.your_switch
 data:
@@ -207,7 +216,7 @@ data:
 - SUBLIME CoTP(`V_COTP`) 기기는 `modelKey` 37개를 기준으로 동적으로 인식합니다.
 - 도어록은 잠금 엔티티가 아니라 센서와 이진 센서로 표시됩니다. 원격 잠금 해제는 로컬 Web 연결의 액션으로 할 수 있습니다.
 
-전체 정의는 [기기 사양](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart/core/config/specs)을 참조하세요.
+전체 정의는 [기기 사양](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs)을 참조하세요.
 
 ---
 
@@ -222,7 +231,7 @@ data:
 | **2026.8.0**(최소 버전) | 3.14 | ✅ `14,731 passed / 0 failed` |
 | **2026.10.4**(테스트 당시 최신 버전) | 3.14 | ✅ `14,731 passed / 0 failed` |
 
-`v2027.01.1` CI 검증 결과입니다.
+`v2027.01.2` CI 검증 결과입니다.
 
 ### 실제 기기 검증
 
@@ -259,9 +268,9 @@ pip install flake8 black
 ### 테스트
 
 ```bash
-PYTHONPATH=. pytest -v custom_components/lifesmart/tests/  # 테스트 실행
-flake8 custom_components/lifesmart                         # 린트
-black custom_components/lifesmart/                         # 코드 포맷
+PYTHONPATH=. pytest -v custom_components/lifesmart_iot/tests/  # 테스트 실행
+flake8 custom_components/lifesmart_iot                         # 린트
+black custom_components/lifesmart_iot/                         # 코드 포맷
 ```
 
 ### 기여 가이드라인

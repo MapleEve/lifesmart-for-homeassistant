@@ -3,7 +3,7 @@
 
 This repository should be consumed by HACS from the GitHub source archive.
 Do not re-enable hacs.json zip_release/filename or publish a custom
-lifesmart.zip release asset unless a separate validated packaging flow is
+lifesmart_iot.zip release asset unless a separate validated packaging flow is
 introduced. The v2026.05.2 incident combined those settings with a custom zip
 asset and made HACS install the integration under a nested path.
 """
@@ -18,12 +18,13 @@ from typing import Iterable
 
 ROOT = Path(__file__).resolve().parents[1]
 HACS_JSON = ROOT / "hacs.json"
-MANIFEST_JSON = ROOT / "custom_components" / "lifesmart" / "manifest.json"
+MANIFEST_JSON = ROOT / "custom_components" / "lifesmart_iot" / "manifest.json"
 WORKFLOW_DIR = ROOT / ".github" / "workflows"
 RELEASE_WORKFLOW_NAMES = {"release.yml", "release.yaml"}
 FORBIDDEN_HACS_KEYS = {"zip_release", "filename"}
 FORBIDDEN_RELEASE_ASSET_PATTERNS = {
     "lifesmart.zip": re.compile(r"lifesmart\.zip", re.IGNORECASE),
+    "lifesmart_iot.zip": re.compile(r"lifesmart_iot\.zip", re.IGNORECASE),
 }
 
 
@@ -62,7 +63,7 @@ def check_hacs_json() -> None:
         )
 
     if hacs.get("content_in_root") is not False:
-        fail("hacs.json must keep content_in_root=false for custom_components/lifesmart layout")
+        fail("hacs.json must keep content_in_root=false for custom_components/lifesmart_iot layout")
 
     if "homeassistant" not in hacs:
         fail("hacs.json must declare the minimum supported Home Assistant version")
@@ -71,11 +72,11 @@ def check_hacs_json() -> None:
 def check_manifest_layout() -> None:
     manifest = load_json(MANIFEST_JSON)
 
-    if manifest.get("domain") != "lifesmart":
-        fail("custom_components/lifesmart/manifest.json must declare domain=lifesmart")
+    if manifest.get("domain") != "lifesmart_iot":
+        fail("custom_components/lifesmart_iot/manifest.json must declare domain=lifesmart_iot")
 
-    if not (ROOT / "custom_components" / "lifesmart" / "__init__.py").is_file():
-        fail("custom_components/lifesmart/__init__.py is missing")
+    if not (ROOT / "custom_components" / "lifesmart_iot" / "__init__.py").is_file():
+        fail("custom_components/lifesmart_iot/__init__.py is missing")
 
 
 def check_release_workflows() -> None:

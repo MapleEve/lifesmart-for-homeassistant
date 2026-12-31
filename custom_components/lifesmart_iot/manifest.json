@@ -1,0 +1,18 @@
+{
+  "domain": "lifesmart_iot",
+  "name": "LifeSmart IoT Integration",
+  "categories": [
+    "hubs_protocols.smart_home_hubs"
+  ],
+  "codeowners": [
+    "@MapleEve"
+  ],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/MapleEve/lifesmart-for-homeassistant",
+  "integration_type": "hub",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/MapleEve/lifesmart-for-homeassistant/issues",
+  "requirements": [],
+  "version": "v2027.01.2"
+}

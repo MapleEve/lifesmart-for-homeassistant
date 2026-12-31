@@ -79,17 +79,25 @@ For details, see [CHANGELOG.md](./CHANGELOG.md).
 
 ## Installation
 
-<img src="./docs/assets/en/installation.gif" alt="Installation via HACS" width="100%" />
+<img src="./docs/assets/en/installation.gif" alt="Installation via Marketplace (HACS)" width="100%" />
 
-### Install via HACS
+### Install via Marketplace (HACS)
 
-1. Open **HACS** in Home Assistant, search for "LifeSmart" and open the repository.
-2. Click **Download** to install `v2027.01.1`.
+1. Open **Settings → Marketplace** in Home Assistant `2026.11+` (or open **HACS** on Home Assistant `2026.8–2026.10`), search for **LifeSmart IoT**, and open the repository.
+2. Click **Install** (or **Download** in HACS) to install `v2027.01.2`.
 3. Restart Home Assistant.
-4. Go to **Settings → Devices & services → Add integration** and search for "LifeSmart".
+4. Go to **Settings → Devices & services → Add integration** and search for **LifeSmart IoT**.
 
-[![Add via HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
-[![Add Integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart)
+[![Open in Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
+[![Add Integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart_iot)
+
+### Migrating from `lifesmart` (`v2027.01.1` and earlier)
+
+The integration domain changed from `lifesmart` to `lifesmart_iot` (`custom_components/lifesmart_iot`) to avoid colliding with an existing HACS integration:
+
+1. Upgrade to `v2027.01.2` and restart Home Assistant.
+2. Remove the old `lifesmart` integration entry, then add **LifeSmart IoT** (`lifesmart_iot`) again.
+3. Update automation/script action calls from `lifesmart.*` to `lifesmart_iot.*`.
 
 ---
 
@@ -146,11 +154,12 @@ Actions were called services in older Home Assistant versions.
 - **`press_switch` is the only exception.** It targets a switch entity instead.
 - **Available actions depend on the connection type.** 5 work on all three (`trigger_scene`, `send_ir_keys`, `send_ackeys`, `send_ir_codes`, `press_switch`), 10 on cloud only, 16 on cloud and Local Web (including `set_device_attrs`), and 31 on Local Web only. An action your connection does not support returns an error.
 - **A failed action stops the script.** Add `continue_on_error: true` to steps that may fail.
+- **40 sensitive actions require administrator access.** Door lock/keypad, security area, hub management, and raw command actions are admin-only, and responses strip plaintext keys and PINs.
 
 Send an IR key:
 
 ```yaml
-action: lifesmart.send_ir_keys
+action: lifesmart_iot.send_ir_keys
 data:
   config_entry_id: "YOUR_CONFIG_ENTRY_ID" # required
   agt: "_xXXXXXXXXXXXXXXXXX"
@@ -164,7 +173,7 @@ data:
 Press a switch for one second:
 
 ```yaml
-action: lifesmart.press_switch
+action: lifesmart_iot.press_switch
 target:
   entity_id: switch.your_switch
 data:
@@ -202,7 +211,7 @@ All 165 documented device models (128 static + 37 SUBLIME CoTP `V_COTP`):
 - SUBLIME CoTP components (`V_COTP`, 37 official `modelKey` entries under `SL_COLW`) are recognized dynamically from their reported `L`/`O`/`WW` IO ports and `modelKey` attribute.
 - Door locks appear as sensors and binary sensors, not as lock entities. Remote unlocking is an action on Local Web connections.
 
-For the full definitions, see the [device specifications](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart/core/config/specs).
+For the full definitions, see the [device specifications](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs).
 
 ---
 
@@ -217,7 +226,7 @@ For the full definitions, see the [device specifications](https://github.com/Map
 | **2026.8.0** (minimum) | 3.14 | ✅ `14,731 passed / 0 failed` |
 | **2026.10.4** (latest when tested) | 3.14 | ✅ `14,731 passed / 0 failed` |
 
-Verified on `v2027.01.1` CI across both Home Assistant lines.
+Verified on `v2027.01.2` CI across both Home Assistant lines.
 
 ### Tested on Real Hardware
 
@@ -254,9 +263,9 @@ pip install flake8 black
 ### Testing
 
 ```bash
-PYTHONPATH=. pytest -v custom_components/lifesmart/tests/  # run tests
-flake8 custom_components/lifesmart                         # lint code
-black custom_components/lifesmart/                         # format code
+PYTHONPATH=. pytest -v custom_components/lifesmart_iot/tests/  # run tests
+flake8 custom_components/lifesmart_iot                         # lint code
+black custom_components/lifesmart_iot/                         # format code
 ```
 
 ### Contributing Guidelines

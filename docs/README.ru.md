@@ -82,17 +82,25 @@ LifeSmart для Home Assistant подключает хабы LifeSmart и их 
 
 ## Установка
 
-<img src="./assets/ru/installation.gif" alt="Установка через HACS" width="100%" />
+<img src="./assets/ru/installation.gif" alt="Установка через Marketplace (HACS)" width="100%" />
 
-### Установка через HACS
+### Установка через Marketplace (HACS)
 
-1. Откройте **HACS** в Home Assistant, найдите «LifeSmart» и откройте репозиторий.
-2. Нажмите **Download** (Скачать), чтобы установить последний стабильный выпуск (`v2027.01.1`).
+1. В Home Assistant `2026.11+` откройте **Настройки → Магазин** (Marketplace) (в `2026.8–2026.10` — **HACS**), найдите **LifeSmart IoT** и откройте репозиторий.
+2. Нажмите **Install** (Установить; в HACS — **Download**), чтобы установить `v2027.01.2`.
 3. Перезапустите Home Assistant.
-4. Откройте **Настройки → Устройства и службы → Добавить интеграцию** и найдите «LifeSmart».
+4. Откройте **Настройки → Устройства и службы → Добавить интеграцию** и найдите **LifeSmart IoT**.
 
-[![Добавить через HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
-[![Добавить интеграцию](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart)
+[![Открыть в Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
+[![Добавить интеграцию](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart_iot)
+
+### Миграция с `lifesmart` (`v2027.01.1` и ранее)
+
+Чтобы избежать конфликта с уже существующей интеграцией в HACS, домен изменён с `lifesmart` на `lifesmart_iot` (`custom_components/lifesmart_iot`).
+
+1. Обновитесь до `v2027.01.2` и перезапустите Home Assistant.
+2. Удалите старую запись `lifesmart`, затем заново добавьте **LifeSmart IoT** (`lifesmart_iot`).
+3. Обновите префикс действий в автоматизациях и скриптах с `lifesmart.*` на `lifesmart_iot.*`.
 
 ---
 
@@ -151,11 +159,12 @@ LifeSmart для Home Assistant подключает хабы LifeSmart и их 
 - **Единственное исключение — `press_switch`.** Для него указывается объект выключателя.
 - **Набор действий зависит от способа подключения.** 5 действий работают при любом подключении (`trigger_scene`, `send_ir_keys`, `send_ackeys`, `send_ir_codes`, `press_switch`), 10 — только через облако, 16 — через облако и локальный Web (включая `set_device_attrs`), 31 — только через локальный Web. Если подключение не поддерживает действие, возвращается ошибка.
 - **Сбой действия останавливает скрипт.** Для шагов, которые могут завершиться ошибкой, добавьте `continue_on_error: true`.
+- **40 конфиденциальных действий требуют прав администратора.** Управление замками/клавиатурой, охранными зонами, хабом и «сырыми» командами доступно только администраторам, а открытые ключи и PIN-коды удаляются из ответов.
 
 Отправка ИК-команды:
 
 ```yaml
-action: lifesmart.send_ir_keys
+action: lifesmart_iot.send_ir_keys
 data:
   config_entry_id: "YOUR_CONFIG_ENTRY_ID" # обязательно
   agt: "_xXXXXXXXXXXXXXXXXX"
@@ -169,7 +178,7 @@ data:
 Нажатие выключателя на одну секунду:
 
 ```yaml
-action: lifesmart.press_switch
+action: lifesmart_iot.press_switch
 target:
   entity_id: switch.your_switch
 data:
@@ -207,7 +216,7 @@ data:
 - Компоненты SUBLIME CoTP (`V_COTP`, 37 `modelKey`) распознаются динамически согласно спецификации v2.33, поэтому в таблице их нет.
 - Дверные замки представлены датчиками и бинарными датчиками, а не объектами замка. Удалённое открытие доступно как действие при подключении через локальный Web.
 
-Полные определения см. в [спецификациях устройств](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart/core/config/specs).
+Полные определения см. в [спецификациях устройств](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs).
 
 ---
 
@@ -222,7 +231,7 @@ data:
 | **2026.8.0** (минимальная) | 3.14 | ✅ `14,731 passed / 0 failed` |
 | **2026.10.4** (последняя на момент тестов) | 3.14 | ✅ `14,731 passed / 0 failed` |
 
-Проверено в CI для выпуска `v2027.01.1`.
+Проверено в CI для выпуска `v2027.01.2`.
 
 ### Проверка на реальных устройствах
 
@@ -259,9 +268,9 @@ pip install flake8 black
 ### Тестирование
 
 ```bash
-PYTHONPATH=. pytest -v custom_components/lifesmart/tests/  # запуск тестов
-flake8 custom_components/lifesmart                         # линтинг
-black custom_components/lifesmart/                         # форматирование кода
+PYTHONPATH=. pytest -v custom_components/lifesmart_iot/tests/  # запуск тестов
+flake8 custom_components/lifesmart_iot                         # линтинг
+black custom_components/lifesmart_iot/                         # форматирование кода
 ```
 
 ### Руководство по вкладу

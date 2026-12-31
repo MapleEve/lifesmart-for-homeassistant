@@ -82,17 +82,25 @@ LifeSmart for Home Assistant は、LifeSmart のハブとそのデバイスを H
 
 ## インストール
 
-<img src="./assets/ja/installation.gif" alt="HACSからのインストール" width="100%" />
+<img src="./assets/ja/installation.gif" alt="Marketplace（HACS）からのインストール" width="100%" />
 
-### HACS からのインストール
+### Marketplace（HACS）からのインストール
 
-1. Home Assistant で **HACS** を開き、「LifeSmart」を検索してリポジトリを開きます。
-2. **ダウンロード**（Download）をクリックします。
+1. Home Assistant `2026.11+` では**設定 → マーケットプレイス**（Marketplace）（`2026.8–2026.10` では **HACS**）を開き、**LifeSmart IoT** を検索してリポジトリを開きます。
+2. **インストール**（HACS では**ダウンロード**）をクリックし、`v2027.01.2` を導入します。
 3. Home Assistant を再起動します。
-4. **設定 → デバイスとサービス → 統合を追加**（Add integration）で「LifeSmart」を検索します。
+4. **設定 → デバイスとサービス → 統合を追加**（Add integration）で **LifeSmart IoT** を検索します。
 
-[![HACSで追加](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
-[![インテグレーションを追加](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart)
+[![Marketplaceで開く](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
+[![インテグレーションを追加](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart_iot)
+
+### `lifesmart`（`v2027.01.1` 以前）からの移行
+
+既存の HACS インテグレーションとの競合を避けるため、ドメインを `lifesmart` から `lifesmart_iot`（`custom_components/lifesmart_iot`）へ変更しました。
+
+1. `v2027.01.2` へ更新し、Home Assistant を再起動します。
+2. 旧 `lifesmart` のエントリーを削除し、**LifeSmart IoT**（`lifesmart_iot`）を追加し直します。
+3. オートメーションやスクリプトのアクション名を `lifesmart.*` から `lifesmart_iot.*` に変更します。
 
 ---
 
@@ -151,11 +159,12 @@ LifeSmart for Home Assistant は、LifeSmart のハブとそのデバイスを H
 - **例外は `press_switch` だけです。** 代わりにスイッチエンティティを指定します。
 - **使えるアクションは接続方式によって異なります。** 3 方式すべてで使えるものが 5 個（`trigger_scene`、`send_ir_keys`、`send_ackeys`、`send_ir_codes`、`press_switch`）、クラウドのみが 10 個、クラウドとローカル Web が 16 個（`set_device_attrs` を含む）、ローカル Web のみが 31 個です。対応していない接続で実行するとエラーになります。
 - **アクションが失敗するとスクリプトが止まります。** 失敗してもよいステップには `continue_on_error: true` を追加してください。
+- **40 個の機密アクションは管理者権限が必要です。** ドアロック/キーパッド、セキュリティエリア、ハブ管理、生コマンドは管理者専用で、応答から平文のキーや PIN を除去します。
 
 赤外線キーを送信する例：
 
 ```yaml
-action: lifesmart.send_ir_keys
+action: lifesmart_iot.send_ir_keys
 data:
   config_entry_id: "YOUR_CONFIG_ENTRY_ID" # 必須
   agt: "_xXXXXXXXXXXXXXXXXX"
@@ -169,7 +178,7 @@ data:
 スイッチを 1 秒間だけオンにする例：
 
 ```yaml
-action: lifesmart.press_switch
+action: lifesmart_iot.press_switch
 target:
   entity_id: switch.your_switch
 data:
@@ -207,7 +216,7 @@ data:
 - SUBLIME CoTP コンポーネント（`V_COTP`、37 個の `modelKey`）は、`modelKey` と報告された IO に応じて動的に認識するため、表には載せていません。
 - ドアロックは、ロックエンティティではなくセンサーとバイナリセンサーとして表示されます。遠隔解錠は、ローカル Web 接続のアクションで行えます。
 
-すべての定義は[デバイス仕様](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart/core/config/specs)をご覧ください。
+すべての定義は[デバイス仕様](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs)をご覧ください。
 
 ---
 
@@ -222,7 +231,7 @@ data:
 | **2026.8.0**（最低バージョン） | 3.14 | ✅ `14,731 passed / 0 failed` |
 | **2026.10.4**（テスト時の最新） | 3.14 | ✅ `14,731 passed / 0 failed` |
 
-`v2027.01.1` の CI で検証済みです。
+`v2027.01.2` の CI で検証済みです。
 
 ### 実機での検証
 
@@ -259,9 +268,9 @@ pip install flake8 black
 ### テスト
 
 ```bash
-PYTHONPATH=. pytest -v custom_components/lifesmart/tests/  # テスト実行
-flake8 custom_components/lifesmart                         # リント
-black custom_components/lifesmart/                         # コードフォーマット
+PYTHONPATH=. pytest -v custom_components/lifesmart_iot/tests/  # テスト実行
+flake8 custom_components/lifesmart_iot                         # リント
+black custom_components/lifesmart_iot/                         # コードフォーマット
 ```
 
 ### コントリビューションガイドライン

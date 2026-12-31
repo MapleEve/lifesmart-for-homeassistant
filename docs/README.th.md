@@ -81,17 +81,25 @@ LifeSmart for Home Assistant ช่วยเชื่อมต่อฮับแ
 
 ## การติดตั้ง
 
-<img src="./assets/th/installation.gif" alt="การติดตั้งผ่าน HACS" width="100%" />
+<img src="./assets/th/installation.gif" alt="การติดตั้งผ่าน Marketplace (HACS)" width="100%" />
 
-### ติดตั้งผ่าน HACS
+### ติดตั้งผ่าน Marketplace (HACS)
 
-1. เปิด **HACS** ใน Home Assistant ค้นหา "LifeSmart" แล้วเปิดหน้ารีโพสิทอรี
-2. คลิก **Download** เพื่อติดตั้งเวอร์ชันล่าสุด (`v2027.01.1`)
+1. เปิด **Settings → Marketplace** ใน Home Assistant `2026.11+` (หรือเปิด **HACS** บน `2026.8–2026.10`) ค้นหา **LifeSmart IoT** แล้วเปิดหน้ารีโพสิทอรี
+2. คลิก **Install** (หรือ **Download** ใน HACS) เพื่อติดตั้ง `v2027.01.2`
 3. รีสตาร์ท Home Assistant
-4. ไปที่ **Settings → Devices & services → Add integration** แล้วค้นหา "LifeSmart"
+4. ไปที่ **Settings → Devices & services → Add integration** แล้วค้นหา **LifeSmart IoT**
 
-[![เพิ่มผ่าน HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
-[![เพิ่มอินทิเกรชัน](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart)
+[![เปิดใน Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
+[![เพิ่มอินทิเกรชัน](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart_iot)
+
+### การย้ายจาก `lifesmart` (`v2027.01.1` และก่อนหน้า)
+
+เพื่อหลีกเลี่ยงการชนกับอินทิเกรชันที่มีอยู่ใน HACS โดเมนถูกเปลี่ยนจาก `lifesmart` เป็น `lifesmart_iot` (`custom_components/lifesmart_iot`)
+
+1. อัปเดตเป็น `v2027.01.2` แล้วรีสตาร์ท Home Assistant
+2. ลบรายการ `lifesmart` เดิม แล้วเพิ่ม **LifeSmart IoT** (`lifesmart_iot`) ใหม่อีกครั้ง
+3. เปลี่ยนคำนำหน้าแอ็กชันในออโตเมชัน/สคริปต์จาก `lifesmart.*` เป็น `lifesmart_iot.*`
 
 ---
 
@@ -148,11 +156,12 @@ LifeSmart for Home Assistant ช่วยเชื่อมต่อฮับแ
 - **`press_switch` เป็นข้อยกเว้นเพียงตัวเดียว** โดยสามารถเลือกเป้าหมายเป็นเอนทิตีสวิตช์ได้โดยตรง
 - **แอ็กชันที่ใช้ได้ขึ้นอยู่กับประเภทการเชื่อมต่อ**: 5 แอ็กชันใช้ได้ทั้งสามรูปแบบ (`trigger_scene`, `send_ir_keys`, `send_ackeys`, `send_ir_codes`, `press_switch`), 10 แอ็กชันใช้ได้เฉพาะ Cloud, 16 แอ็กชันใช้ได้ทั้ง Cloud และ Local Web และ 31 แอ็กชันใช้ได้เฉพาะ Local Web (รวม 62 แอ็กชัน) หากเรียกใช้แอ็กชันที่การเชื่อมต่อนั้นไม่รองรับ ระบบจะคืนค่าข้อผิดพลาด
 - **หากแอ็กชันล้มเหลว สคริปต์จะหยุดทำงาน** สำหรับขั้นตอนที่ยอมให้ล้มเหลวได้ให้เพิ่ม `continue_on_error: true`
+- **40 แอ็กชันที่อ่อนไหวต้องใช้สิทธิ์ผู้ดูแลระบบ** แอ็กชันกลอนประตู/แป้นพิมพ์ พื้นที่ความปลอดภัย การจัดการฮับ และคำสั่งดิบจำกัดเฉพาะผู้ดูแลระบบ และจะตัดคีย์/PIN แบบข้อความธรรมดาออกจากผลลัพธ์
 
 ส่งปุ่มกดอินฟราเรด:
 
 ```yaml
-action: lifesmart.send_ir_keys
+action: lifesmart_iot.send_ir_keys
 data:
   config_entry_id: "YOUR_CONFIG_ENTRY_ID" # จำเป็น
   agt: "_xXXXXXXXXXXXXXXXXX"
@@ -166,7 +175,7 @@ data:
 กดสวิตช์ค้างไว้ 1 วินาที:
 
 ```yaml
-action: lifesmart.press_switch
+action: lifesmart_iot.press_switch
 target:
   entity_id: switch.your_switch
 data:
@@ -204,7 +213,7 @@ data:
 - อุปกรณ์ SUBLIME CoTP (`V_COTP`) จะถูกจดจำแบบไดนามิกตาม `modelKey` ทั้ง 37 รายการ จึงไม่ได้แสดงแยกทีละรายการไว้ในตารางนี้
 - กลอนประตูจะแสดงเป็นเอนทิตีเซนเซอร์และไบนารีเซนเซอร์ ไม่ใช่เอนทิตี `lock` ส่วนการปลดล็อกจากระยะไกลสามารถสั่งผ่านแอ็กชันเมื่อเชื่อมต่อแบบ Local Web
 
-ดูคำนิยามทั้งหมดได้ที่[ข้อกำหนดอุปกรณ์](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart/core/config/specs)
+ดูคำนิยามทั้งหมดได้ที่[ข้อกำหนดอุปกรณ์](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs)
 
 ---
 
@@ -218,6 +227,8 @@ data:
 |----------------|--------|------------|
 | **2026.8.0** (ขั้นต่ำ) | 3.14 | ✅ `14,731 passed / 0 failed` |
 | **2026.10.4** (ล่าสุดขณะทดสอบ) | 3.14 | ✅ `14,731 passed / 0 failed` |
+
+ตรวจสอบแล้วบน CI ของ `v2027.01.2` ทั้งสองสายเวอร์ชันของ Home Assistant
 
 ### การทดสอบบนฮาร์ดแวร์จริง
 
@@ -254,9 +265,9 @@ pip install flake8 black
 ### การรันทดสอบ
 
 ```bash
-PYTHONPATH=. pytest -v custom_components/lifesmart/tests/  # รันชุดทดสอบ
-flake8 custom_components/lifesmart                         # ตรวจสอบโค้ด
-black custom_components/lifesmart/                         # จัดรูปแบบโค้ด
+PYTHONPATH=. pytest -v custom_components/lifesmart_iot/tests/  # รันชุดทดสอบ
+flake8 custom_components/lifesmart_iot                         # ตรวจสอบโค้ด
+black custom_components/lifesmart_iot/                         # จัดรูปแบบโค้ด
 ```
 
 ### แนวทางการมีส่วนร่วม

@@ -1,5 +1,18 @@
 # Changelog
 
+## v2027.01.2
+
+HACS catalog review compliance release.
+
+Breaking changes:
+- **Integration domain renamed from `lifesmart` to `lifesmart_iot`** (`custom_components/lifesmart_iot/`) to avoid conflicting with an existing HACS integration (`iKaew/hass-lifesmart-addon`).
+  - Migration steps: (1) upgrade to `v2027.01.2` and restart Home Assistant; (2) remove the old `lifesmart` entry and add **LifeSmart IoT** (`lifesmart_iot`) again; (3) update automation/script calls from `lifesmart.*` to `lifesmart_iot.*`.
+- **40 sensitive actions now require Home Assistant administrator privileges** via `async_register_admin_service`, including door lock/keypad credential, security area, hub management, ZigBee, raw command, AI/favorite mutation, and IR remote mutation actions (`query_keypad_users`, `operate_keypad_user`, `get_door_lock_users`, `unlock_door`, `set_door_lock_temp_password`, `control_door_lock_v3`, `control_door_lock_swifte`, `zigbee_*`, `ep_cmd`, `ep_set_var`, `add_gateway`, `add_device`, `remove_device`, `add_smart_device`, `add_idev`, etc.).
+- **Plaintext credential fields stripped from service responses**: `query_keypad_users`, `operate_keypad_user`, `get_door_lock_users`, `set_door_lock_temp_password`, `control_door_lock_v3`, `control_door_lock_swifte`, and `zigbee_door_lock_command` recursively remove plaintext keys/PINs/passwords/tokens before returning.
+
+Security fixes:
+- Cloud setup, reauthentication, reconfigure, and options forms now use `password_selector()` for `appkey`, `apptoken`, and `usertoken` with zero visible prefill. Leaving `appkey` or `apptoken` blank during reauth/reconfigure retains the stored value without displaying it.
+
 ## v2027.01.1
 
 First formal monthly CalVer release (`vYYYY.MM.N`; pre-release candidates use `vYYYY.MM.DD-rc.N`). Back up Home Assistant before upgrading from `v2026.05.4`. If you need Home Assistant older than `2026.8.0`, stay on `v2026.05.4`.

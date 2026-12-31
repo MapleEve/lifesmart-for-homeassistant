@@ -95,7 +95,7 @@ jobs:
 
           MANIFEST_VERSION="$(python3 - <<'PY'
           import json
-          with open('custom_components/lifesmart/manifest.json', encoding='utf-8') as f:
+          with open('custom_components/lifesmart_iot/manifest.json', encoding='utf-8') as f:
               print(json.load(f).get('version', ''))
           PY
           )"
@@ -113,12 +113,12 @@ jobs:
           import json
           from pathlib import Path
 
-          manifest_path = Path('custom_components/lifesmart/manifest.json')
+          manifest_path = Path('custom_components/lifesmart_iot/manifest.json')
           hacs_path = Path('hacs.json')
           required_files = [
               manifest_path,
-              Path('custom_components/lifesmart/__init__.py'),
-              Path('custom_components/lifesmart/config_flow.py'),
+              Path('custom_components/lifesmart_iot/__init__.py'),
+              Path('custom_components/lifesmart_iot/config_flow.py'),
               hacs_path,
           ]
 
@@ -129,14 +129,14 @@ jobs:
           for path in required_files:
               if not path.exists():
                   errors.append(f'missing required source-archive file: {path}')
-          if manifest.get('domain') != 'lifesmart':
-              errors.append(f"manifest domain must be lifesmart, got {manifest.get('domain')!r}")
+          if manifest.get('domain') != 'lifesmart_iot':
+              errors.append(f"manifest domain must be lifesmart_iot, got {manifest.get('domain')!r}")
           if manifest.get('config_flow') is not True:
               errors.append('manifest config_flow must be true')
           if not manifest.get('version'):
               errors.append('manifest version is missing')
           if hacs.get('content_in_root') is not False:
-              errors.append('hacs.json content_in_root must remain false for custom_components/lifesmart source-archive layout')
+              errors.append('hacs.json content_in_root must remain false for custom_components/lifesmart_iot source-archive layout')
           if 'zip_release' in hacs:
               errors.append('hacs.json must not contain zip_release in source-archive mode')
           if 'filename' in hacs:

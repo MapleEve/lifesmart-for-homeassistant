@@ -22,6 +22,6 @@ exclude =
     deps,
     .venv,
     venv,
-    custom_components/lifesmart/tests
+    custom_components/lifesmart_iot/tests
 
 # 如果你想对测试目录也进行检查，但使用不同的规则，可以稍后配置，
