@@ -1,5 +1,36 @@
 # Changelog
 
+## v2027.01.1
+
+First formal monthly CalVer release (`vYYYY.MM.N`; pre-release candidates use `vYYYY.MM.DD-rc.N`). Back up Home Assistant before upgrading from `v2026.05.4`. If you need Home Assistant older than `2026.8.0`, stay on `v2026.05.4`.
+
+Breaking changes:
+- Home Assistant `2026.8.0` or later and Python `3.14` or later are required.
+- 61 of the 62 actions now require `config_entry_id`. The only exception is `press_switch`, which targets a switch entity.
+- Failed actions raise an error instead of only writing a log line.
+- Some entities are removed or replaced compared to `v2026.05.4` (for example, `SL_P_V2` is now one cover and `SL_SC_BB_V2` buttons are event entities).
+- Entities no longer carry the `agt`, `me`, and `devtype` attributes.
+- Color temperature is no longer reversed on `SL_LI_WW`, `SL_SW_WW`, and `SL_LI_IR`. Re-save affected automations and scenes.
+- The two "include in Scenes" options are removed.
+
+Release scope:
+- Device Specification v2.33: 165 documented device models — 128 static models (119 across 10 category modules + 9 unsplit) plus 37 SUBLIME CoTP (`V_COTP`) official `modelKey` devices under `SL_COLW`, dynamic ZigBee recognition, and `V_SI` gateway status indicator (per DEFED Local Web PDF §2.5 p.15-16).
+- Cloud OpenAPI v1.40 full update: Middle East (`MIDEAST`) region (API and WebSocket endpoints), cloud and local Web `EpSetAttrs` / `EpGetAttrs` (`attrMetas`), `EpCmd` optional `needDetailed=1` response, cloud-only `EpSetVar`, and cloud-only read-only `EpConfigAgt` (strictly 9 allowlisted query actions; responses redacted in logs).
+- Three connection types (Cloud OpenAPI + WS, Local TCP `8888`, Local Web HTTP `8008` + TCP `8083` push) and 15 platforms.
+- 62 actions (5 all three channels, 10 cloud-only, 16 cloud and Local Web, 31 Local Web-only).
+- Automatic IR remote discovery and stateful A/C climate entities, plus dual-version `native_*` climate temperature API support (no HA `2027.11` deprecation warnings).
+- Restored the original official LifeSmart brand assets (`icon.png`, `icon@2x.png`, `logo.png`, `logo@2x.png`) from `home-assistant/brands`.
+- 7 Home Assistant UI languages (`en`, `zh-Hans`, `ja`, `ko`, `ru`, `ar`, `th`), matching 7-language documentation and animated diagrams.
+- Renamed HACS display name in `hacs.json` to `LifeSmart IoT` for `hacs/default` compliance (kept `homeassistant: "2026.8.0"`, no `country` restriction, source-archive mode with no custom release asset).
+- Hardened reconnect backoff, recovery full sync, per-entry `agt+me` isolation, and log/diagnostic redaction.
+- Fixed legacy URL region parsing so `api.mideast.ilifesmart.com` is not misclassified (only `mideast.api.ilifesmart.com` maps to `mideast`).
+- Updated `.github/workflows/release.yml` tag validation to accept `vYYYY.MM.N` and `vYYYY.MM.DD-rc.N`.
+
+Validation notes:
+- Gate 2 CI run `52811820770` (and Gate 3 release prep CI): `14,731 passed, 0 failed` on both Home Assistant `2026.8.0` and `2026.10.4` with Python `3.14`; Flake8 0 errors; HassFest passed with 0 `[WARNING] [BRAND_IMAGES]`; HACS validation passed `10/10`.
+- Production hardware verification remains one hub and one `SL_LK_YL_V1` door lock; appendix-only codes without official IO tables (`SL_SC_CV`, `LSSSMINIV1`, `V_HG_L`, `V_HG_XX`) remain known unverified gaps.
+- No custom release asset is uploaded; HACS installs from the GitHub source archive.
+
 ## v2026.12.25-rc.1 - Gen2 release candidate
 
 This is a pre-release with breaking changes. Back up Home Assistant before you upgrade. If you need a stable version, stay on `v2026.05.4`.
