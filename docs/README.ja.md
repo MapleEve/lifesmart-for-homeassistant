@@ -1,14 +1,13 @@
-<sub>🌐 <a href="../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <b>日本語</b> · <a href="README.ko.md">한국어</a> · <a href="README.ru.md">Русский</a></sub>
+<sub>🌐 <a href="../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <b>日本語</b> · <a href="README.ko.md">한국어</a> · <a href="README.ru.md">Русский</a> · <a href="README.ar.md">العربية</a> · <a href="README.th.md">ไทย</a></sub>
 
 > [!WARNING]
-> **`v2026.12.25-rc.1` は破壊的変更（Breaking Changes）を含む Gen2 のプレリリースです。**
+> **`v2027.01.1` は破壊的変更（Breaking Changes）を含む Gen2 の正式リリースです。**
 >
 > 1. **先にバックアップ**：アップグレードの前に、Home Assistant の完全バックアップを作成してください。
 > 2. **バージョンを確認**：Home Assistant `2026.8.0+` と Python `3.14+` が必要です。Home Assistant OS と Container には Python が含まれています。
-> 3. **HACS で Beta を有効化**：このリポジトリのプレリリース用スイッチエンティティ（初期状態は無効）をオンにするか、**Redownload（再ダウンロード）→ Need a different version?** でこのバージョンを選択してください。
-> 4. **オートメーションを更新**：60 個のアクションのうち 59 個で `config_entry_id` が必須になりました。一部のエンティティも変わっています。
+> 3. **オートメーションを更新**：62 個のアクションのうち 61 個で `config_entry_id` が必須になりました。一部のエンティティも変わっています。
 >
-> 変更点の一覧は[リリースノート](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2026.12.25-rc.1)をご覧ください。安定版が必要な場合は、`v2026.05.4` のままお使いください。
+> 変更点の一覧は[リリースノート](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2027.01.1)をご覧ください。古いバージョンの Home Assistant をお使いの場合は、`v2026.05.4` のままお使いください。
 
 <div align="center">
 
@@ -31,8 +30,8 @@
 <br>
 
 LifeSmart のスマートホームデバイスを、クラウドまたはローカルネットワーク経由で Home Assistant に接続します。<br>
-3 種類の接続方式、15 プラットフォーム、60 アクション、127 機種に対応しています。<br>
-14,612 件の自動テストが、Home Assistant 2026.8.0 と 2026.10.4 ですべて成功しています。
+3 種類の接続方式、15 プラットフォーム、62 アクション、128 機種（静的モデル）に対応しています。<br>
+14,731 件の自動テストが、Home Assistant 2026.8.0 と 2026.10.4 ですべて成功しています。
 
 
 <br>
@@ -57,12 +56,12 @@ LifeSmart for Home Assistant は、LifeSmart のハブとそのデバイスを H
 
 - **クラウドとローカル**：3 種類の接続方式（下の表を参照）
 - **15 プラットフォーム**：`alarm_control_panel`、`binary_sensor`、`button`、`climate`、`cover`、`event`、`light`、`lock`、`number`、`remote`、`scene`、`select`、`sensor`、`siren`、`switch`。カメラと給湯器には対応していません
-- **60 アクション**：シーン、赤外線・エアコンのリモコン、ZigBee、LifeSmart のオートメーション、セキュリティ、ドアロック
-- **127 機種**：このほか、ZigBee の機種を動的に認識します
+- **62 アクション**：シーン、赤外線・エアコンのリモコン、ZigBee、LifeSmart のオートメーション、セキュリティ、ドアロック
+- **128 機種（静的モデル）**：公式デバイス仕様 v2.33 に準拠し、ZigBee および SUBLIME CoTP（`V_COTP`、37 個の `modelKey`）を動的に認識します
 - **自動復旧**：切断されると自動で再接続し、復旧後に全体を同期します
 - **認証情報のマスク**：ログと診断ファイルでは、パスワードとトークンが伏せられます
-- **画面で設定**：YAML は不要です。設定画面は英語と簡体字中国語に対応しています
-- **サーバー地域**：中国、北米、欧州、日本、アジア太平洋、または自動選択
+- **画面で設定**：YAML は不要です。設定画面は 7 言語（英語、簡体字中国語、アラビア語、タイ語、日本語、韓国語、ロシア語）に対応しています
+- **サーバー地域**：中国、北米、欧州、日本、アジア太平洋、中東（`MIDEAST`）、または自動選択
 
 ### 接続方式
 
@@ -76,9 +75,13 @@ LifeSmart for Home Assistant は、LifeSmart のハブとそのデバイスを H
 
 ### Gen2 の変更点
 
-- **デバイス対応を全面刷新**：公式デバイス仕様 v2.32 に基づいています
+- **デバイス対応を全面刷新**：公式デバイス仕様 v2.33 に基づいています（128 静的モデルに加え、ZigBee および SUBLIME CoTP `V_COTP` の 37 個の `modelKey` を動的認識）
 - **ローカル Web API を追加**：3 つ目の接続方式です
+- **クラウド OpenAPI v1.40 に対応**：中東（`MIDEAST`）サーバー地域、`EpSetAttrs` / `EpGetAttrs`（`attrMetas`）、`EpCmd` の任意 `needDetailed` 応答、クラウド専用 `EpSetVar`、クラウド専用の読み取り専用 `EpConfigAgt`（許可された 9 アクション）を追加
 - **8 つのプラットフォームを追加**：`alarm_control_panel`、`button`、`event`、`lock`、`number`、`scene`、`select`、`siren`
+- **SPOT 赤外線の自動検出と空調エンティティ**：SPOT 機器からの赤外線リモコン自動検出および `climate` エンティティに対応
+- **`V_SI` ゲートウェイ状態インジケーター**：ゲートウェイ状態の診断エンティティに対応
+- **`native_*` 空調 API のデュアルバージョン対応**：Home Assistant `2026.8.0` と `2026.10.4` の `native_*` 空調 API に対応
 - **わかりやすいエラー**：アクションが失敗するとエラーになり、ログインに失敗するとサーバーが返した理由が表示されます
 - **安定した更新**：接続は自動で復旧し、複数のハブが互いに影響しません
 
@@ -93,7 +96,7 @@ LifeSmart for Home Assistant は、LifeSmart のハブとそのデバイスを H
 ### HACS からのインストール
 
 1. Home Assistant で **HACS** を開き、「LifeSmart」を検索してリポジトリを開きます。
-2. **ダウンロード**（Download）をクリックします。このプレリリースを使う場合は、**Need a different version?**（別のバージョン）で `v2026.12.25-rc.1` を選択します。
+2. **ダウンロード**（Download）をクリックします。
 3. Home Assistant を再起動します。
 4. **設定 → デバイスとサービス → 統合を追加**（Add integration）で「LifeSmart」を検索します。
 
@@ -103,9 +106,9 @@ LifeSmart for Home Assistant は、LifeSmart のハブとそのデバイスを H
 ### v2026.05.x からのアップグレード
 
 1. Home Assistant の完全バックアップを作成し、別のデバイスにもコピーを保存します。
-2. HACS で LifeSmart の ⋮ メニューを開いて **Redownload**（再ダウンロード）を選び、**Need a different version?** で `v2026.12.25-rc.1` を選択します。
+2. HACS で LifeSmart を **`v2027.01.1`** に更新します。
 3. Home Assistant を再起動し、**設定 → システム → 修復**（Repairs）とログを確認します。
-4. オートメーションとスクリプトに `config_entry_id` を追加し、[リリースノート](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2026.12.25-rc.1)に記載されたエンティティを置き換えます。
+4. オートメーションとスクリプトに `config_entry_id` を追加し、[リリースノート](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2027.01.1)に記載されたエンティティを置き換えます。
 
 zip 版（`v2026.05.0`～`v2026.05.2`）を使っていた場合は、手順 2 の前に `/config/custom_components/lifesmart` フォルダーを削除してください。インテグレーションの設定は残ります。元に戻すときは、手順 1 のバックアップを復元してください。
 
@@ -123,22 +126,22 @@ zip 版（`v2026.05.0`～`v2026.05.2`）を使っていた場合は、手順 2 �
 
 ### 設定手順
 
-設定画面に日本語表示はないため、選択肢は英語で記載しています。
+設定画面は日本語を含む 7 言語に対応しています（参照しやすいよう、英語のラベルも併記しています）。
 
 #### クラウド
 
-1. **Cloud connection** を選択します。
+1. **クラウド接続**（Cloud connection）を選択します。
 2. App Key、App Token、User ID を入力し、サーバー地域と認証方法を選択します。
-3. ユーザートークン（User Token）またはアプリのパスワード（App account password）を入力します。トークンは自動で更新されます。
+3. **User Token** または**アプリアカウントのパスワード**（App account password）を入力します。トークンは自動で更新されます。
 
 #### ローカル
 
-1. **Local connection** を選択します。
+1. **ローカル接続**（Local connection）を選択します。
 2. ハブの IP アドレス、ポート、ユーザー名、パスワードを入力します。
 
 #### ローカル Web
 
-1. **Local Web connection** を選択します。
+1. **ローカル Web 接続**（Local Web connection）を選択します。
 2. ネットワーク上で見つかったゲートウェイを選ぶか、IP アドレスを入力します。続けて、ポート、ユーザー名、パスワードを入力します。
 
 ログイン情報を後から変更するには、インテグレーションの ⋮ メニューで**再設定**（Reconfigure）を選びます。デバイスの除外やリモコンの追加は、**設定**（Configure、⚙️）から行います。
@@ -155,16 +158,16 @@ zip 版（`v2026.05.0`～`v2026.05.2`）を使っていた場合は、手順 2 �
 
 | 分類 | 数 | 主なアクション |
 |------|----|--------------|
-| デバイスとシーン | 17 | `trigger_scene`、`batch_set`、`get_device_attrs`、`add_device`、`ep_cmd` |
+| デバイスとシーン | 19 | `trigger_scene`、`batch_set`、`get_device_attrs`、`set_device_attrs`、`add_device`、`ep_cmd`、`ep_set_var`、`query_hub_config` |
 | 赤外線リモコン | 14 | `send_ir_keys`、`send_ackeys`、`send_ir_codes`、`learn_ir_code` |
 | ZigBee | 4 | `zigbee_set_command`、`zigbee_door_lock_command`、`zigbee_refresh_node_info` |
 | LifeSmart のオートメーションとお気に入り | 11 | `get_all_ais`、`create_ai`、`control_ai`、`get_all_favorites` |
 | セキュリティとドアロック | 13 | `get_security_area`、`query_keypad_users`、`rf4ce_shutter_command`、`unlock_door` |
 | スイッチ | 1 | `press_switch` |
 
-- **59 個のアクションで `config_entry_id` が必須です。** どの LifeSmart 接続を使うかを指定します。**開発者ツール → アクション**でアクションと LifeSmart のエントリを選び、YAML モードに切り替えると確認できます。
+- **61 個のアクションで `config_entry_id` が必須です。** どの LifeSmart 接続を使うかを指定します。**開発者ツール → アクション**でアクションと LifeSmart のエントリを選び、YAML モードに切り替えると確認できます。
 - **例外は `press_switch` だけです。** 代わりにスイッチエンティティを指定します。
-- **使えるアクションは接続方式によって異なります。** 3 方式すべてで使えるものが 5 個（`trigger_scene`、`send_ir_keys`、`send_ackeys`、`send_ir_codes`、`press_switch`）、クラウドのみが 8 個、クラウドとローカル Web が 15 個、ローカル Web のみが 32 個です。対応していない接続で実行するとエラーになります。
+- **使えるアクションは接続方式によって異なります。** 3 方式すべてで使えるものが 5 個（`trigger_scene`、`send_ir_keys`、`send_ackeys`、`send_ir_codes`、`press_switch`）、クラウドのみが 10 個、クラウドとローカル Web が 16 個（`set_device_attrs` を含む）、ローカル Web のみが 31 個です。対応していない接続で実行するとエラーになります。
 - **アクションが失敗するとスクリプトが止まります。** 失敗してもよいステップには `continue_on_error: true` を追加してください。
 
 赤外線キーを送信する例：
@@ -199,7 +202,7 @@ data:
 
 <img src="./assets/ja/devices.gif" alt="対応デバイス" width="100%" />
 
-対応する 127 機種の一覧です。
+対応する 128 機種（静的モデル）の一覧です。
 
 | カテゴリ | 機種 |
 |---------|------|
@@ -213,11 +216,12 @@ data:
 | **ドアロック** | SL_LK_LS、SL_LK_GTM、SL_LK_AG、SL_LK_SG、SL_LK_YL、SL_LK_SWIFTE、SL_LK_TY、SL_LK_DJ、SL_P_BDLK、OD_JIUWANLI_LOCK1、V_DUNJIA_P |
 | **セキュリティ** | SL_DF_GG、SL_DF_MM、SL_DF_SR、SL_DF_BB、SL_DF_KP、V_SI、SL_ALM |
 | **SPOT と赤外線** | MSL_IRCTL、OD_WE_IRCTL、SL_SPOT、SL_P_IR |
-| **コントローラー** | SL_P、SL_JEMA、V_485_P |
+| **コントローラー** | SL_P、SL_JEMA、V_485_P、SL_COLW |
 | **音声** | SL_SC_CV（認識しますが、まだエンティティは作成されません） |
 
 - バージョン付きの型番は、表に個別の記載がなければ基本型番として扱います。たとえば `SL_LK_YL_V1` は、表の SL_LK_YL に当たります。
 - ZigBee の機種は公式の命名規則に従って動的に認識するため、表には載せていません。
+- SUBLIME CoTP コンポーネント（`V_COTP`、37 個の `modelKey`）は、`modelKey` と報告された IO に応じて動的に認識するため、表には載せていません。
 - ドアロックは、ロックエンティティではなくセンサーとバイナリセンサーとして表示されます。遠隔解錠は、ローカル Web 接続のアクションで行えます。
 
 すべての定義は[デバイス仕様](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart/core/config/specs)をご覧ください。
@@ -232,10 +236,10 @@ data:
 
 | Home Assistant | Python | テスト結果 |
 |----------------|--------|----------|
-| **2026.8.0**（最低バージョン） | 3.14 | ✅ `14,612 passed / 0 failed` |
-| **2026.10.4**（テスト時の最新） | 3.14 | ✅ `14,612 passed / 0 failed` |
+| **2026.8.0**（最低バージョン） | 3.14 | ✅ `14,731 passed / 0 failed` |
+| **2026.10.4**（テスト時の最新） | 3.14 | ✅ `14,731 passed / 0 failed` |
 
-コミット `88fc48d` に対する [CI Run 51983681766](https://github.com/MapleEve/lifesmart-for-homeassistant/actions/runs/51983681766) の結果です。
+`v2027.01.1` の CI で検証済みです。
 
 ### 実機での検証
 
