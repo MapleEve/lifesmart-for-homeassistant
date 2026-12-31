@@ -143,7 +143,7 @@ jobs:
 
             // Intentionally matches uppercase production keys (DEVICE_SPECS_DATA: 128 models, excluding lowercase "cam").
             const staticDevtypes = new Set();
-            const specsDir = path.join("custom_components", "lifesmart", "core", "config", "specs");
+            const specsDir = path.join("custom_components", "lifesmart_iot", "core", "config", "specs");
             if (fs.existsSync(specsDir)) {
               for (const fname of fs.readdirSync(specsDir).filter((f) => f.endsWith(".py"))) {
                 const txt = fs.readFileSync(path.join(specsDir, fname), "utf8");
@@ -156,7 +156,7 @@ jobs:
                 }
               }
             }
-            const deviceSpecsPath = path.join("custom_components", "lifesmart", "core", "config", "device_specs.py");
+            const deviceSpecsPath = path.join("custom_components", "lifesmart_iot", "core", "config", "device_specs.py");
             if (fs.existsSync(deviceSpecsPath)) {
               const txt = fs.readFileSync(deviceSpecsPath, "utf8");
               const unsplitMatch = txt.match(/\n_UNSPLIT_DEVICES\b[\s\S]*?\n\}/);
@@ -167,7 +167,7 @@ jobs:
               }
             }
             const cotpModelKeys = [];
-            const cotpPath = path.join("custom_components", "lifesmart", "core", "resolver", "cotp_resolver.py");
+            const cotpPath = path.join("custom_components", "lifesmart_iot", "core", "resolver", "cotp_resolver.py");
             if (fs.existsSync(cotpPath)) {
               const txt = fs.readFileSync(cotpPath, "utf8");
               const mapMatch = txt.match(/COTP_MODEL_KEY_MAP[\s\S]*?\n\}/);
