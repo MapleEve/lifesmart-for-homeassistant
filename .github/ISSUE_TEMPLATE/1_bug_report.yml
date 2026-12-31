@@ -86,7 +86,7 @@ body:
       label: '📝 Diagnostics & Logs'
       description: |
         **📊 Diagnostics Data (Highly Recommended):**
-        Credentials and sensitive tokens are automatically redacted in HA diagnostics downloads.
+        Most credentials and tokens are automatically redacted in HA diagnostics downloads (except default local credentials literally equal to `admin`, which are kept to help diagnose default setups). Please briefly inspect the downloaded file before uploading.
         1. Go to Settings → Devices & Services → **LifeSmart IoT** (or **LifeSmart Smart Home**)
         2. Click **"Download diagnostics"**
         3. Upload the `.json` file here or paste the relevant section

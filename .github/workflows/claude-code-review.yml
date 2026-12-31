@@ -383,10 +383,15 @@ jobs:
                 .replace(/\]\(/g, "] (")
                 .slice(0, 4000);
             const marker = "<!-- claude-approved-pr-review -->";
+            const cleanSummary = sanitize(parsed.summary).trim();
+            const isPlainClean =
+              !cleanSummary || /^no blocking issues found\.?$/i.test(cleanSummary);
             const body =
               parsed.has_findings === true
-                ? [marker, "### Claude Review (Blocking findings)", "", sanitize(parsed.summary)].join("\n")
-                : [marker, "### Claude Review — No blocking issues found."].join("\n");
+                ? [marker, "### Claude Review (Blocking findings)", "", cleanSummary].join("\n")
+                : isPlainClean
+                  ? [marker, "### Claude Review — No blocking issues found."].join("\n")
+                  : [marker, "### Claude Review — No blocking issues found.", "", cleanSummary].join("\n");
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner: context.repo.owner,
               repo: context.repo.repo,
