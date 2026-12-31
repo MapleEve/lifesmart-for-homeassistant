@@ -1,14 +1,5 @@
 <sub>🌐 <a href="../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <b>日本語</b> · <a href="README.ko.md">한국어</a> · <a href="README.ru.md">Русский</a> · <a href="README.ar.md">العربية</a> · <a href="README.th.md">ไทย</a></sub>
 
-> [!WARNING]
-> **`v2027.01.1` は破壊的変更（Breaking Changes）を含む Gen2 の正式リリースです。**
->
-> 1. **先にバックアップ**：アップグレードの前に、Home Assistant の完全バックアップを作成してください。
-> 2. **バージョンを確認**：Home Assistant `2026.8.0+` と Python `3.14+` が必要です。Home Assistant OS と Container には Python が含まれています。
-> 3. **オートメーションを更新**：62 個のアクションのうち 61 個で `config_entry_id` が必須になりました。一部のエンティティも変わっています。
->
-> 変更点の一覧は[リリースノート](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2027.01.1)をご覧ください。古いバージョンの Home Assistant をお使いの場合は、`v2026.05.4` のままお使いください。
-
 <div align="center">
 
 # LifeSmart IoT Home Assistant インテグレーション
@@ -73,7 +64,7 @@ LifeSmart for Home Assistant は、LifeSmart のハブとそのデバイスを H
 
 ローカル Web では、セキュリティパネル、キーパッド、RF4CE シャッター、ドアロックの管理も利用できます。
 
-### Gen2 の変更点
+### 主な特長
 
 - **デバイス対応を全面刷新**：公式デバイス仕様 v2.33 に基づいています（128 静的モデルに加え、ZigBee および SUBLIME CoTP `V_COTP` の 37 個の `modelKey` を動的認識）
 - **ローカル Web API を追加**：3 つ目の接続方式です
@@ -102,15 +93,6 @@ LifeSmart for Home Assistant は、LifeSmart のハブとそのデバイスを H
 
 [![HACSで追加](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
 [![インテグレーションを追加](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart)
-
-### v2026.05.x からのアップグレード
-
-1. Home Assistant の完全バックアップを作成し、別のデバイスにもコピーを保存します。
-2. HACS で LifeSmart を **`v2027.01.1`** に更新します。
-3. Home Assistant を再起動し、**設定 → システム → 修復**（Repairs）とログを確認します。
-4. オートメーションとスクリプトに `config_entry_id` を追加し、[リリースノート](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2027.01.1)に記載されたエンティティを置き換えます。
-
-zip 版（`v2026.05.0`～`v2026.05.2`）を使っていた場合は、手順 2 の前に `/config/custom_components/lifesmart` フォルダーを削除してください。インテグレーションの設定は残ります。元に戻すときは、手順 1 のバックアップを復元してください。
 
 ---
 

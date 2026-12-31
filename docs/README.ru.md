@@ -1,14 +1,5 @@
 <sub>🌐 <a href="../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <b>Русский</b> · <a href="README.ar.md">العربية</a> · <a href="README.th.md">ไทย</a></sub>
 
-> [!WARNING]
-> **`v2027.01.1` — стабильный выпуск Gen2 с несовместимыми изменениями (Breaking Changes).**
->
-> 1. **Сначала сделайте резервную копию.** Перед обновлением создайте полную резервную копию Home Assistant.
-> 2. **Проверьте версии.** Нужны Home Assistant `2026.8.0+` и Python `3.14+`. В Home Assistant OS и Container Python уже есть.
-> 3. **Обновите автоматизации.** Для 61 из 62 действий теперь обязателен `config_entry_id`, изменились и некоторые объекты.
->
-> Полный список изменений — в [примечаниях к выпуску](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2027.01.1). Если у вас более старая версия Home Assistant, оставайтесь на `v2026.05.4`.
-
 <div align="center">
 
 # LifeSmart IoT Интеграция для Home Assistant
@@ -73,7 +64,7 @@ LifeSmart для Home Assistant подключает хабы LifeSmart и их 
 
 Локальный Web также даёт доступ к охранным панелям, клавиатурам, рулонным воротам RF4CE и управлению дверными замками.
 
-### Что нового в Gen2
+### Ключевые возможности
 
 - **Переработана поддержка устройств** на основе официальной спецификации v2.33: 128 статических моделей, включая `SL_COLW`, а также динамическое распознавание ZigBee и компонентов SUBLIME CoTP (`V_COTP`, 37 `modelKey`)
 - **Облачный OpenAPI v1.40**: добавлен регион Ближний Восток (`MIDEAST`), `EpSetAttrs` / `EpGetAttrs` (`attrMetas`), необязательный подробный ответ `EpCmd` (`needDetailed`), облачный `EpSetVar` и облачный `EpConfigAgt` только для чтения (9 разрешённых запросов)
@@ -102,15 +93,6 @@ LifeSmart для Home Assistant подключает хабы LifeSmart и их 
 
 [![Добавить через HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
 [![Добавить интеграцию](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart)
-
-### Обновление с v2026.05.x
-
-1. Создайте полную резервную копию Home Assistant и сохраните её ещё на одном устройстве.
-2. В HACS откройте меню ⋮ для LifeSmart и выберите **Update** (или **Redownload**), чтобы обновиться до `v2027.01.1`.
-3. Перезапустите Home Assistant, затем проверьте **Настройки → Система → Исправления** (Repairs) и журнал.
-4. Добавьте `config_entry_id` в автоматизации и скрипты и замените объекты, перечисленные в [примечаниях к выпуску](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2027.01.1).
-
-Если вы устанавливали zip-сборку (`v2026.05.0`–`v2026.05.2`), перед шагом 2 удалите папку `/config/custom_components/lifesmart`. Настройки интеграции сохранятся. Чтобы вернуться назад, восстановите резервную копию из шага 1.
 
 ---
 

@@ -1,14 +1,5 @@
 <sub>🌐 <a href="../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.ru.md">Русский</a> · <b>العربية</b> · <a href="README.th.md">ไทย</a></sub>
 
-> [!WARNING]
-> **`v2027.01.1` هو الإصدار الرسمي من الجيل الثاني (Gen2) ويتضمن تغييرات جذرية (Breaking Changes).**
->
-> 1. **أنشئ نسخة احتياطية أولًا.** خذ نسخة احتياطية كاملة من Home Assistant قبل الترقية.
-> 2. **تحقق من إصداراتك.** يتطلب هذا الإصدار Home Assistant `2026.8.0+` وPython `3.14+`. يتضمن كل من Home Assistant OS وContainer بيئة Python بالفعل.
-> 3. **حدّث الأتمتة الخاصة بك.** يتطلب 61 إجراءً من أصل 62 تحديد `config_entry_id` الآن، كما تغيرت بعض الكيانات.
->
-> راجع [ملاحظات الإصدار](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2027.01.1) للاطلاع على القائمة الكاملة. إذا كنت تستخدم إصدارًا أقدم من Home Assistant، فابقَ على `v2026.05.4`.
-
 <div align="center">
 
 # تكامل LifeSmart IoT لمنصة Home Assistant
@@ -72,7 +63,7 @@
 
 يضيف اتصال Web المحلي أيضًا لوحات الأمان، ولوحات المفاتيح، وأبواب RF4CE الدوارة، وإدارة أقفال الأبواب.
 
-### الجديد في الجيل الثاني (Gen2)
+### أبرز المزايا
 
 - **إعادة بناء دعم الأجهزة**: وفق مواصفات الأجهزة الرسمية v2.33، مع 128 طرازًا ثابتًا تشمل `SL_COLW` والتعرف الديناميكي على أجهزة SUBLIME CoTP (`V_COTP` عبر 37 قيمة `modelKey`)
 - **واجهة Web المحلية (Local Web API)**: كنوع اتصال ثالث
@@ -101,15 +92,6 @@
 
 [![إضافة عبر HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
 [![إضافة تكامل](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart)
-
-### الترقية من v2026.05.x
-
-1. أنشئ نسخة احتياطية كاملة من Home Assistant واحتفظ بنسخة على جهاز آخر.
-2. في HACS، افتح قائمة ⋮ الخاصة بتكامل LifeSmart، واختر **إعادة التنزيل** (**Redownload**)، ثم ثبّت `v2027.01.1`.
-3. أعد تشغيل Home Assistant، ثم تحقق من **الإعدادات → النظام → الإصلاحات** (**Settings → System → Repairs**) ومن السجل.
-4. أضف `config_entry_id` إلى الأتمتة والسكربتات الخاصة بك، واستبدل الكيانات المذكورة في [ملاحظات الإصدار](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2027.01.1).
-
-إذا كنت قد ثبّتّ نسخة من ملف مضغوط (`v2026.05.0`–`v2026.05.2`)، فاحذف المجلد `/config/custom_components/lifesmart` قبل الخطوة 2. ستبقى إعدادات التكامل محفوظة. وللرجوع إلى الإصدار السابق، استعد النسخة الاحتياطية من الخطوة 1.
 
 ---
 

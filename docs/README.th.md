@@ -1,14 +1,5 @@
 <sub>🌐 <a href="../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.ru.md">Русский</a> · <a href="README.ar.md">العربية</a> · <b>ไทย</b></sub>
 
-> [!WARNING]
-> **`v2027.01.1` เป็นเวอร์ชันเสถียรของ Gen2 ที่มีการเปลี่ยนแปลงที่อาจกระทบระบบเดิม (Breaking Changes)**
->
-> 1. **สำรองข้อมูลก่อนอัปเกรด** ควรสำรองข้อมูล Home Assistant แบบเต็มรูปแบบเก็บไว้ก่อนเริ่มอัปเกรด
-> 2. **ตรวจสอบเวอร์ชันระบบ** ต้องใช้ Home Assistant `2026.8.0+` และ Python `3.14+` (สำหรับ Home Assistant OS และ Container มี Python มาให้พร้อมอยู่แล้ว)
-> 3. **อัปเดตระบบอัตโนมัติ (Automations)** 61 จาก 62 แอ็กชันจำเป็นต้องระบุ `config_entry_id` และเอนทิตีบางรายการมีการเปลี่ยนแปลง
->
-> ดูรายละเอียดทั้งหมดได้ใน[บันทึกการเผยแพร่ `v2027.01.1`](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2027.01.1) หากยังใช้ Home Assistant เวอร์ชันเก่ากว่า `2026.8.0` โปรดใช้เวอร์ชัน `v2026.05.4` ต่อไป
-
 <div align="center">
 
 # อินทิเกรชัน LifeSmart IoT สำหรับ Home Assistant
@@ -72,7 +63,7 @@ LifeSmart for Home Assistant ช่วยเชื่อมต่อฮับแ
 
 การเชื่อมต่อแบบ Local Web ยังเพิ่มการรองรับแผงควบคุมความปลอดภัย แป้นกดรหัส ประตูม้วน RF4CE และการจัดการกลอนประตูอีกด้วย
 
-### สิ่งใหม่ใน Gen2
+### จุดเด่นหลัก
 
 - **ออกแบบการรองรับอุปกรณ์ใหม่ทั้งหมด** อิงตามเอกสารข้อมูลจำเพาะอุปกรณ์อย่างเป็นทางการ v2.33 รวม 128 รุ่นคงที่ พร้อมรองรับ ZigBee แบบไดนามิก และ SUBLIME CoTP (`SL_COLW` / `V_COTP` ที่มี 37 `modelKey`)
 - **เพิ่ม Local Web API** เป็นช่องทางการเชื่อมต่อแบบที่ 3
@@ -101,15 +92,6 @@ LifeSmart for Home Assistant ช่วยเชื่อมต่อฮับแ
 
 [![เพิ่มผ่าน HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
 [![เพิ่มอินทิเกรชัน](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart)
-
-### อัปเกรดจาก v2026.05.x
-
-1. สำรองข้อมูล Home Assistant แบบเต็มรูปแบบ และเก็บสำเนาไว้อีกอุปกรณ์หนึ่ง
-2. ใน HACS เปิดเมนู ⋮ ของ LifeSmart เลือก **Redownload** แล้วอัปเกรดเป็น `v2027.01.1`
-3. รีสตาร์ท Home Assistant จากนั้นตรวจสอบ **Settings → System → Repairs** และไฟล์ล็อก
-4. เพิ่ม `config_entry_id` ในระบบอัตโนมัติและสคริปต์ของคุณ พร้อมอัปเดตเอนทิตีที่เปลี่ยนไปตามรายการใน[บันทึกการเผยแพร่ `v2027.01.1`](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2027.01.1)
-
-หากเคยติดตั้งแบบไฟล์ zip (`v2026.05.0`–`v2026.05.2`) ให้ลบโฟลเดอร์ `/config/custom_components/lifesmart` ก่อนทำขั้นตอนที่ 2 การตั้งค่าอินทิเกรชันเดิมจะยังคงอยู่ และหากต้องการย้อนกลับสามารถกู้คืนจากไฟล์สำรองในขั้นตอนที่ 1 ได้
 
 ---
 

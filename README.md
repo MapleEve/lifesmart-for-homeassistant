@@ -1,15 +1,5 @@
 <sub>🌐 <b>English</b> · <a href="docs/README.zh-CN.md">简体中文</a> · <a href="docs/README.ja.md">日本語</a> · <a href="docs/README.ko.md">한국어</a> · <a href="docs/README.ru.md">Русский</a> · <a href="docs/README.ar.md">العربية</a> · <a href="docs/README.th.md">ไทย</a></sub>
 
-> [!WARNING]
-> **`v2027.01.1` is a Gen2 formal release with Breaking Changes.**
->
-> 1. **Back up first.** Make a full Home Assistant backup before you upgrade.
-> 2. **Check your versions.** You need Home Assistant `2026.8.0+` and Python `3.14+`. Home Assistant OS and Container already include Python.
-> 3. **Update via HACS.** Download `v2027.01.1` directly from HACS and restart Home Assistant.
-> 4. **Update your automations.** 61 of the 62 actions now require `config_entry_id`, and some entities have changed.
->
-> See the [release notes](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2027.01.1) for the full list. If you run an older Home Assistant version, stay on `v2026.05.4`.
-
 <div align="center">
 
 # LifeSmart IoT Integration for Home Assistant
@@ -73,7 +63,7 @@ LifeSmart for Home Assistant connects LifeSmart hubs and their devices to Home A
 
 Local Web also adds security panels, keypads, RF4CE roller doors and door lock management.
 
-### What's New in Gen2
+### Highlights
 
 - **Rebuilt device support**, aligned with official device specification **v2.33** (including SUBLIME `SL_COLW` & dynamic `V_COTP`)
 - **Cloud OpenAPI v1.40**: added Middle East (`MIDEAST`) region, `EpSetAttrs` / `EpGetAttrs` (`attrMetas`), `EpCmd` (`needDetailed`), cloud-only `EpSetVar`, and cloud-only read-only `EpConfigAgt` (9 allowlisted query actions)
@@ -100,15 +90,6 @@ For details, see [CHANGELOG.md](./CHANGELOG.md).
 
 [![Add via HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
 [![Add Integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart)
-
-### Upgrade from v2026.05.x
-
-1. Make a full Home Assistant backup and keep a copy on another device.
-2. In HACS, update LifeSmart to `v2027.01.1` (or open the ⋮ menu and choose **Redownload**).
-3. Restart Home Assistant, then check **Settings → System → Repairs** and the log.
-4. Add `config_entry_id` to your automations and scripts, and replace the entities listed in the [release notes](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2027.01.1).
-
-If you installed a zip build (`v2026.05.0`–`v2026.05.2`), delete the `/config/custom_components/lifesmart` folder before step 2. Your integration settings are kept. To go back, restore the backup from step 1.
 
 ---
 

@@ -1,14 +1,5 @@
 <sub>🌐 <a href="../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <b>한국어</b> · <a href="README.ru.md">Русский</a> · <a href="README.ar.md">العربية</a> · <a href="README.th.md">ไทย</a></sub>
 
-> [!WARNING]
-> **`v2027.01.1`은 호환되지 않는 변경 사항(Breaking Changes)이 포함된 Gen2 정식 릴리스입니다.**
->
-> 1. **먼저 백업하세요.** 업그레이드하기 전에 Home Assistant 전체 백업을 만드세요.
-> 2. **버전을 확인하세요.** Home Assistant `2026.8.0+`와 Python `3.14+`가 필요합니다. Home Assistant OS와 Container에는 Python이 포함되어 있습니다.
-> 3. **자동화를 수정하세요.** 액션 62개 중 61개에 `config_entry_id`가 필수이며, 일부 엔티티도 바뀌었습니다.
->
-> 전체 변경 사항은 [릴리스 노트](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2027.01.1)를 참조하세요. 이전 버전의 Home Assistant를 사용 중이라면 `v2026.05.4`를 계속 사용하세요.
-
 <div align="center">
 
 # LifeSmart IoT Home Assistant 통합
@@ -73,7 +64,7 @@ LifeSmart for Home Assistant는 LifeSmart 허브와 기기를 Home Assistant에 
 
 로컬 Web에서는 보안 패널, 키패드, RF4CE 롤러 도어, 도어록 관리도 사용할 수 있습니다.
 
-### Gen2의 변경 사항
+### 주요 특징
 
 - **기기 지원 전면 개편**: 공식 기기 사양 v2.33을 기준으로 다시 구현했습니다
 - **로컬 Web API 추가**: 세 번째 연결 방식입니다
@@ -102,15 +93,6 @@ LifeSmart for Home Assistant는 LifeSmart 허브와 기기를 Home Assistant에 
 
 [![HACS로 추가](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
 [![통합 추가](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart)
-
-### v2026.05.x에서 업그레이드
-
-1. Home Assistant 전체 백업을 만들고 다른 기기에도 사본을 보관합니다.
-2. HACS에서 LifeSmart의 ⋮ 메뉴를 열고 **Redownload**(다시 다운로드)를 선택한 다음 `v2027.01.1`로 업데이트합니다.
-3. Home Assistant를 다시 시작한 뒤 **설정 → 시스템 → 복구**(Repairs)와 로그를 확인합니다.
-4. 자동화와 스크립트에 `config_entry_id`를 추가하고, [릴리스 노트](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2027.01.1)에 나온 엔티티를 교체합니다.
-
-zip 버전(`v2026.05.0`–`v2026.05.2`)을 설치했다면 2단계 전에 `/config/custom_components/lifesmart` 폴더를 삭제하세요. 통합 설정은 유지됩니다. 이전 상태로 되돌리려면 1단계에서 만든 백업을 복원하세요.
 
 ---
 

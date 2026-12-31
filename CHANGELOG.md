@@ -1,8 +1,8 @@
 # Changelog
 
-## v2027.01.1 - Gen2 formal release
+## v2027.01.1
 
-First formal Gen2 release under the monthly CalVer policy (`vYYYY.MM.N`; pre-release candidates use `vYYYY.MM.DD-rc.N`). Back up Home Assistant before upgrading from `v2026.05.4`. If you need Home Assistant older than `2026.8.0`, stay on `v2026.05.4`.
+First formal monthly CalVer release (`vYYYY.MM.N`; pre-release candidates use `vYYYY.MM.DD-rc.N`). Back up Home Assistant before upgrading from `v2026.05.4`. If you need Home Assistant older than `2026.8.0`, stay on `v2026.05.4`.
 
 Breaking changes:
 - Home Assistant `2026.8.0` or later and Python `3.14` or later are required.

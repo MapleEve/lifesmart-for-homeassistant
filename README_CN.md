@@ -1,15 +1,5 @@
 <sub>🌐 <a href="README.md">English</a> · <b>简体中文</b> · <a href="docs/README.ja.md">日本語</a> · <a href="docs/README.ko.md">한국어</a> · <a href="docs/README.ru.md">Русский</a> · <a href="docs/README.ar.md">العربية</a> · <a href="docs/README.th.md">ไทย</a></sub>
 
-> [!WARNING]
-> **`v2027.01.1` 是 Gen2 正式版，包含破坏性变更（Breaking Changes）。**
->
-> 1. **先备份**：升级前完整备份 Home Assistant。
-> 2. **检查版本**：需要 Home Assistant `2026.8.0+` 和 Python `3.14+`。Home Assistant OS 与 Container 已自带 Python。
-> 3. **通过 HACS 更新**：在 HACS 中直接更新至 `v2027.01.1` 并重启 Home Assistant。
-> 4. **修改自动化**：62 个服务中有 61 个必须填写 `config_entry_id`，部分实体也有变化。
->
-> 完整清单见[发布说明](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2027.01.1)。需要停留在旧版 Home Assistant 请继续使用 `v2026.05.4`。
-
 <div align="center">
 
 # LifeSmart 智能家居 Home Assistant 集成
@@ -73,7 +63,7 @@ LifeSmart for Home Assistant 把 LifeSmart 中枢及其设备接入 Home Assista
 
 本地 Web 还支持安防面板、云防键盘、RF4CE 卷帘门和门锁管理。
 
-### Gen2 的变化
+### 核心能力与更新
 
 - **设备支持重写**：对齐官方设备规格 **v2.33**（含 SUBLIME 系列 `SL_COLW` 与动态 `V_COTP`）
 - **云平台 API v1.40**：新增中东服务器区域（`MIDEAST`）、云端与本地 Web `EpSetAttrs` / `EpGetAttrs`（支持 `attrMetas`）、`EpCmd` 可选 `needDetailed` 返回、仅云端 `EpSetVar` 与仅云端只读 `EpConfigAgt`（9 个只读白名单动作）
@@ -100,15 +90,6 @@ LifeSmart for Home Assistant 把 LifeSmart 中枢及其设备接入 Home Assista
 
 [![通过 HACS 添加](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MapleEve&repository=lifesmart-for-homeassistant&category=integration)
 [![添加集成](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start?domain=lifesmart)
-
-### 从 v2026.05.x 升级
-
-1. 完整备份 Home Assistant，并保存一份到其他设备。
-2. 在 HACS 中将 LifeSmart 更新至 `v2027.01.1`（或在 ⋮ 菜单中选择「重新下载」）。
-3. 重启 Home Assistant，然后查看**设置 → 系统 → 修复**和日志。
-4. 给自动化和脚本补上 `config_entry_id`，并按[发布说明](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/tag/v2027.01.1)替换有变化的实体。
-
-如果装过 zip 版本（`v2026.05.0`–`v2026.05.2`），请在第 2 步之前删除 `/config/custom_components/lifesmart` 文件夹，集成配置不会丢失。需要回退时，恢复第 1 步的备份。
 
 ---
 
