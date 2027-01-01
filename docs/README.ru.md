@@ -21,8 +21,8 @@
 <br>
 
 Подключайте устройства умного дома LifeSmart к Home Assistant через облако или локальную сеть.<br>
-3 способа подключения, 15 платформ, 62 действия и 162 моделей устройств (125 статических + 37 SUBLIME CoTP, плюс динамический ZigBee).<br>
-14 705 автоматический тест успешно проходит на Home Assistant 2026.8.0 и 2026.10.4.
+3 способа подключения, 15 платформ, 62 действия и 158 моделей устройств (121 статическая + 37 SUBLIME CoTP, плюс динамический ZigBee).<br>
+14 705 автоматических тестов успешно проходят на Home Assistant 2026.8.0 и 2026.10.4.
 
 
 <br>
@@ -48,7 +48,7 @@ LifeSmart для Home Assistant подключает хабы LifeSmart и их 
 - **Облако и локальная сеть**: 3 способа подключения (см. таблицу ниже)
 - **15 платформ**: `alarm_control_panel`, `binary_sensor`, `button`, `climate`, `cover`, `event`, `light`, `lock`, `number`, `remote`, `scene`, `select`, `sensor`, `siren`, `switch`. Камеры и водонагреватели не поддерживаются
 - **62 действия**: сцены, ИК-пульты и кондиционеры, ZigBee, автоматизации LifeSmart, охрана и дверные замки
-- **162 моделей устройств**: 125 статических (119 в 10 модулях + 6 без разбивки) + 37 SUBLIME CoTP (`V_COTP` `modelKey`) и динамический ZigBee
+- **158 моделей устройств**: 121 статическая (119 в 10 модулях + 2 из официальных дополнений) + 37 SUBLIME CoTP (`V_COTP` `modelKey`) и динамический ZigBee
 - **Автоматическое восстановление**: интеграция сама переподключается, а затем полностью синхронизирует состояния
 - **Скрытие учётных данных**: пароли и токены скрыты в журналах и файлах диагностики
 - **Настройка через интерфейс**: YAML не нужен. Интерфейс доступен на 7 языках: английском, упрощённом китайском, арабском, тайском, японском, корейском и русском
@@ -66,7 +66,7 @@ LifeSmart для Home Assistant подключает хабы LifeSmart и их 
 
 ### Ключевые возможности
 
-- **Переработана поддержка устройств** на основе официальной спецификации v2.33: 162 моделей (125 статических, включая `SL_COLW`, + 37 динамических `V_COTP`) и динамический ZigBee
+- **Переработана поддержка устройств** на основе официальной спецификации v2.33: 158 моделей (121 статическая, включая `SL_COLW`, + 37 динамических `V_COTP`) и динамический ZigBee
 - **Облачный OpenAPI v1.40**: добавлен регион Ближний Восток (`MIDEAST`), `EpSetAttrs` / `EpGetAttrs` (`attrMetas`), необязательный подробный ответ `EpCmd` (`needDetailed`), облачный `EpSetVar` и облачный `EpConfigAgt` только для чтения (9 разрешённых запросов)
 - **Добавлен Local Web API** — третий способ подключения
 - **8 новых платформ**: `alarm_control_panel`, `button`, `event`, `lock`, `number`, `scene`, `select`, `siren`
@@ -87,7 +87,7 @@ LifeSmart для Home Assistant подключает хабы LifeSmart и их 
 ### Установка через Marketplace (HACS)
 
 1. В Home Assistant `2026.11+` откройте **Настройки → Магазин** (Marketplace) (в `2026.8–2026.10` — **HACS**), найдите **LifeSmart IoT** и откройте репозиторий.
-2. Нажмите **Install** (Установить; в HACS — **Download**), чтобы установить `v2027.01.2`.
+2. Нажмите **Install** (Установить; в HACS — **Download**), чтобы установить `v2027.01.3`.
 3. Перезапустите Home Assistant.
 4. Откройте **Настройки → Устройства и службы → Добавить интеграцию** и найдите **LifeSmart IoT**.
 
@@ -98,7 +98,7 @@ LifeSmart для Home Assistant подключает хабы LifeSmart и их 
 
 Чтобы избежать конфликта с уже существующей интеграцией в HACS, домен изменён с `lifesmart` на `lifesmart_iot` (`custom_components/lifesmart_iot`).
 
-1. Обновитесь до `v2027.01.2` и перезапустите Home Assistant.
+1. Обновитесь до `v2027.01.3` и перезапустите Home Assistant.
 2. Удалите старую запись `lifesmart`, затем заново добавьте **LifeSmart IoT** (`lifesmart_iot`).
 3. Обновите префикс действий в автоматизациях и скриптах с `lifesmart.*` на `lifesmart_iot.*`.
 
@@ -193,28 +193,33 @@ data:
 
 <img src="./assets/ru/devices.gif" alt="Поддерживаемые устройства" width="100%" />
 
-Все 162 моделей устройств (125 статических + 37 SUBLIME CoTP `V_COTP`):
+Все 158 моделей устройств (121 статическая + 37 SUBLIME CoTP `V_COTP`):
 
 | Категория | Кол-во | Модели |
 |------|------|------|
-| **Выключатели и диммеры** | 37 | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S |
+| **Выключатели и диммеры** | 36 | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW |
 | **SUBLIME CoTP (`V_COTP`)** | 37 | `V_COTP` для `SL_COLW`: URA, SRA, URB, SRB, URC, SRC, URD, SRD, URE, SRE, URF, SRF, URG, SRG, UYA, SYA, UFA, UFB, UAU, UOA, ULA, UM1, US3, US6, UB4, US4, UD3, AA1, AA2, AM1, AB1, AB2, AB3, AB4, ABV, AC4, AC8, AL2, AL3, BC1, BY1, BY2, BY4, BE1, BE2 |
-| **Датчики** | 20 | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, ELIQ_EM, V_DLT645_P |
+| **Датчики** | 19 | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, ELIQ_EM, V_DLT645_P |
 | **Климат и вентиляция** | 13 | SL_NATURE, SL_FCU, V_AIR_P, SL_UACCB, SL_CP_AIR, SL_CP_DN, SL_DN, SL_CP_VL, V_T8600_P, SL_TR_ACIPM, V_FRESH_P, V_SZJSXR_P, OD_MFRESH_M8088 |
 | **Дверные замки** | 11 | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_LK_SWIFTE, SL_LK_TY, SL_LK_DJ, SL_P_BDLK, OD_JIUWANLI_LOCK1, V_DUNJIA_P |
 | **Розетки** | 10 | SL_OL, SL_OL_3C, SL_OL_DE, SL_OL_UK, SL_OL_UL, SL_OL_W, SL_OE_3C, SL_OE_DE, SL_OE_W, OD_WE_OT1 |
 | **Освещение** | 8 | SL_LI_WW, SL_LI_RGBW, SL_CT_RGBW, SL_SC_RGB, OD_WE_QUAN, SL_LI_GD1, SL_LI_UG1, SL_LI_IR |
 | **Охрана** | 7 | SL_DF_GG, SL_DF_MM, SL_DF_SR, SL_DF_BB, SL_DF_KP, V_SI, SL_ALM |
 | **Шторы и гаражные ворота** | 6 | SL_SW_WIN, SL_CN_IF, SL_CN_FE, SL_DOOYA, SL_P_V2, SL_ETDOOR |
-| **Кнопки и сценарные панели** | 4 | SL_SC_BB, SL_SC_BB_V2, SL_P_B, SL_SW_NS6 |
+| **Кнопки и сценарные панели** | 3 | SL_SC_BB, SL_SC_BB_V2, SL_SW_NS6 |
 | **SPOT и ИК** | 4 | MSL_IRCTL, OD_WE_IRCTL, SL_SPOT, SL_P_IR |
 | **Контроллеры** | 4 | SL_P, SL_JEMA, V_485_P, SL_COLW |
-| **Голос** | 1 | SL_SC_CV (распознаётся, сущности пока не создаются) |
 
 - Код с суффиксом версии относится к базовой модели, если он не указан в таблице отдельно. Например, `SL_LK_YL_V1` соответствует SL_LK_YL в таблице.
 - Модели ZigBee распознаются динамически по официальным правилам именования, поэтому в таблице их нет.
 - Компоненты SUBLIME CoTP (`V_COTP`, 37 `modelKey`) распознаются динамически согласно спецификации v2.33, поэтому в таблице их нет.
 - Дверные замки представлены датчиками и бинарными датчиками, а не объектами замка. Удалённое открытие доступно как действие при подключении через локальный Web.
+
+**Происхождение официальных спецификаций.** Все сопоставления устройств основаны на официальных документах LifeSmart: *Smart Device Specification* v2.33 (2025-09-15), *Cloud Platform OpenAPI* v1.40 (2025-12-12), *Local Web API* v2.1 и его официальных дополнениях (DEFED, DEFED Keypad, Door Lock, SPOT/IR), а также *ZigBee API* (облако v2.4 / локальный v1.0). Имена IO, кодирование значений и типы команд следуют этим документам и ссылаются на разделы и страницы в [`core/config/specs`](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs).
+
+- **Только чтение, если команда не указана.** Если официальный документ помечает IO как записываемый, но не указывает команду, интеграция предоставляет его только для чтения и ничего не отправляет. Это относится к `SL_P`/`SL_JEMA` `P1`, `OD_MFRESH_M8088` `RM`, `SL_CP_AIR` `P4`, `SL_CP_DN` `P2` и `SL_TR_ACIPM` `P3`. (`SL_P` `P2–P4` остаются записываемыми согласно примечанию v2.33 стр. 62–63 и существующему использованию реле.)
+- **Замки, упомянутые только в приложении.** `SL_LK_SWIFTE`, `OD_JIUWANLI_LOCK1`, `SL_P_BDLK` и `V_DUNJIA_P` указаны в приложении только по имени; они используют общую таблицу замков (§2.8.1) и работают строго только для чтения.
+- **Подтверждено спецификацией ≠ проверено на оборудовании.** Наличие в списке означает соответствие официальным документам и покрытие автотестами; на реальном оборудовании пока проверены один хаб и один замок `SL_LK_YL_V1` (см. [Проверка на реальных устройствах](#проверка-на-реальных-устройствах)).
 
 Полные определения см. в [спецификациях устройств](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs).
 
@@ -231,7 +236,7 @@ data:
 | **2026.8.0** (минимальная) | 3.14 | ✅ `14,705 passed / 0 failed` |
 | **2026.10.4** (последняя на момент тестов) | 3.14 | ✅ `14,705 passed / 0 failed` |
 
-Проверено в CI для выпуска `v2027.01.2`.
+Проверено в CI для выпуска `v2027.01.3`.
 
 ### Проверка на реальных устройствах
 

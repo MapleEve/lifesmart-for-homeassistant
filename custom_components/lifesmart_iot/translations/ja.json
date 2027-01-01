@@ -1837,9 +1837,6 @@
       "alarm_volume": {
         "name": "アラーム音量"
       },
-      "voc_setpoint": {
-        "name": "VOC 設定値"
-      },
       "temperature_limit": {
         "name": "温度上限"
       },
@@ -2114,132 +2111,8 @@
       }
     },
     "sensor": {
-      "knob_enable": {
-        "name": "ノブ",
-        "state": {
-          "disabled": "無効",
-          "enabled": "有効"
-        }
-      },
-      "fan_speed": {
-        "name": "風量",
-        "state": {
-          "off": "停止",
-          "low": "弱",
-          "medium": "中",
-          "high": "強",
-          "auto": "自動"
-        }
-      },
       "battery_voltage": {
         "name": "バッテリー電圧（12V 給電時は無効）"
-      },
-      "gateway_battery_voltage": {
-        "name": "バッテリー電圧"
-      },
-      "panel_type": {
-        "name": "パネル種別",
-        "state": {
-          "switch_panel": "スイッチパネル",
-          "poe_panel": "PoE パネル",
-          "thermostat_panel": "サーモスタットパネル"
-        }
-      },
-      "rs485_value": {
-        "name": "値"
-      },
-      "rs485_energy": {
-        "name": "電力量"
-      },
-      "rs485_energy_indexed": {
-        "name": "電力量 {index}"
-      },
-      "rs485_power": {
-        "name": "電力"
-      },
-      "rs485_power_indexed": {
-        "name": "電力 {index}"
-      },
-      "rs485_power_factor": {
-        "name": "力率"
-      },
-      "rs485_power_factor_indexed": {
-        "name": "力率 {index}"
-      },
-      "rs485_frequency": {
-        "name": "交流周波数"
-      },
-      "rs485_frequency_indexed": {
-        "name": "交流周波数 {index}"
-      },
-      "rs485_current": {
-        "name": "電流"
-      },
-      "rs485_current_indexed": {
-        "name": "電流 {index}"
-      },
-      "rs485_voltage": {
-        "name": "電圧"
-      },
-      "rs485_voltage_indexed": {
-        "name": "電圧 {index}"
-      },
-      "rs485_temperature": {
-        "name": "温度"
-      },
-      "rs485_humidity": {
-        "name": "湿度"
-      },
-      "rs485_pm25": {
-        "name": "PM2.5"
-      },
-      "rs485_pm10": {
-        "name": "PM10"
-      },
-      "rs485_co": {
-        "name": "一酸化炭素"
-      },
-      "rs485_co2": {
-        "name": "二酸化炭素"
-      },
-      "rs485_ch2o": {
-        "name": "ホルムアルデヒド"
-      },
-      "rs485_o2": {
-        "name": "酸素"
-      },
-      "rs485_nh3": {
-        "name": "アンモニア"
-      },
-      "rs485_h2s": {
-        "name": "硫化水素"
-      },
-      "rs485_tvoc": {
-        "name": "TVOC"
-      },
-      "rs485_noise": {
-        "name": "騒音"
-      },
-      "rs485_smoke": {
-        "name": "煙"
-      },
-      "controller_work_mode": {
-        "name": "動作モード",
-        "state": {
-          "free": "フリー",
-          "two_wire_curtain": "2 線式カーテン",
-          "three_wire_curtain": "3 線式カーテン",
-          "dc_motor": "DC モーター",
-          "three_switch": "3 連スイッチ",
-          "three_switch_momentary": "3 連スイッチ（自動復帰）"
-        }
-      },
-      "controller_switch_action": {
-        "name": "スイッチ動作",
-        "state": {
-          "latching": "ラッチ（保持）",
-          "momentary": "モーメンタリ"
-        }
       },
       "controller_auto_off_1": {
         "name": "自動オフ 1",
@@ -2265,6 +2138,52 @@
       "controller_auto_off_delay": {
         "name": "自動オフ遅延"
       },
+      "controller_switch_action": {
+        "name": "スイッチ動作",
+        "state": {
+          "latching": "ラッチ（保持）",
+          "momentary": "モーメンタリ"
+        }
+      },
+      "controller_work_mode": {
+        "name": "動作モード",
+        "state": {
+          "free": "フリー",
+          "two_wire_curtain": "2 線式カーテン",
+          "three_wire_curtain": "3 線式カーテン",
+          "dc_motor": "DC モーター",
+          "three_switch": "3 連スイッチ",
+          "three_switch_momentary": "3 連スイッチ（自動復帰）"
+        }
+      },
+      "fan_speed": {
+        "name": "風量",
+        "state": {
+          "off": "停止",
+          "low": "弱",
+          "medium": "中",
+          "high": "強",
+          "auto": "自動"
+        }
+      },
+      "gateway_battery_voltage": {
+        "name": "バッテリー電圧"
+      },
+      "knob_enable": {
+        "name": "ノブ",
+        "state": {
+          "disabled": "無効",
+          "enabled": "有効"
+        }
+      },
+      "panel_type": {
+        "name": "パネル種別",
+        "state": {
+          "switch_panel": "スイッチパネル",
+          "poe_panel": "PoE パネル",
+          "thermostat_panel": "サーモスタットパネル"
+        }
+      },
       "purifier_mode": {
         "name": "モード",
         "state": {
@@ -2275,6 +2194,87 @@
           "fan_max": "最大風量",
           "sleep": "スリープ"
         }
+      },
+      "rs485_ch2o": {
+        "name": "ホルムアルデヒド"
+      },
+      "rs485_co": {
+        "name": "一酸化炭素"
+      },
+      "rs485_co2": {
+        "name": "二酸化炭素"
+      },
+      "rs485_current": {
+        "name": "電流"
+      },
+      "rs485_current_indexed": {
+        "name": "電流 {index}"
+      },
+      "rs485_energy": {
+        "name": "電力量"
+      },
+      "rs485_energy_indexed": {
+        "name": "電力量 {index}"
+      },
+      "rs485_frequency": {
+        "name": "交流周波数"
+      },
+      "rs485_frequency_indexed": {
+        "name": "交流周波数 {index}"
+      },
+      "rs485_h2s": {
+        "name": "硫化水素"
+      },
+      "rs485_humidity": {
+        "name": "湿度"
+      },
+      "rs485_nh3": {
+        "name": "アンモニア"
+      },
+      "rs485_noise": {
+        "name": "騒音"
+      },
+      "rs485_o2": {
+        "name": "酸素"
+      },
+      "rs485_pm10": {
+        "name": "PM10"
+      },
+      "rs485_pm25": {
+        "name": "PM2.5"
+      },
+      "rs485_power": {
+        "name": "電力"
+      },
+      "rs485_power_factor": {
+        "name": "力率"
+      },
+      "rs485_power_factor_indexed": {
+        "name": "力率 {index}"
+      },
+      "rs485_power_indexed": {
+        "name": "電力 {index}"
+      },
+      "rs485_smoke": {
+        "name": "煙"
+      },
+      "rs485_temperature": {
+        "name": "温度"
+      },
+      "rs485_tvoc": {
+        "name": "TVOC"
+      },
+      "rs485_value": {
+        "name": "値"
+      },
+      "rs485_voltage": {
+        "name": "電圧"
+      },
+      "rs485_voltage_indexed": {
+        "name": "電圧 {index}"
+      },
+      "voc_setpoint": {
+        "name": "VOC 設定値"
       }
     },
     "switch": {

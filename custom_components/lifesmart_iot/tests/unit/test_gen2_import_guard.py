@@ -355,7 +355,7 @@ def test_device_specs_loads_as_pure_python_data_without_homeassistant(
     assert Path(specs_package.__file__).parent == SPECS_ROOT
     assert set(specs_package.CATEGORY_DEVICES) <= set(module.DEVICE_SPECS_DATA)
 
-    assert module.TOTAL_DEVICES == 125
+    assert module.TOTAL_DEVICES == 121
     assert "VIRTUAL_TEST" not in module.DEVICE_SPECS_DATA
     assert "VIRTUAL_TEST" in module.TEST_DEVICE_SPECS_DATA
     assert module.VIRTUAL_TEST_DEVICE_SPEC is module._RAW_DEVICE_DATA["VIRTUAL_TEST"]

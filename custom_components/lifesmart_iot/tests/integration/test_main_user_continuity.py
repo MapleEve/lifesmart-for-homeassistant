@@ -141,6 +141,18 @@ KNOWN_DIFFERENCES: tuple[KnownDifference, ...] = (
             "8888 SL_P_V2 mode8": "switch:P2 switch:P3 switch:P4",
         },
     ),
+    KnownDifference(
+        handling="无法保留：V_IND_S 不在官方规格 PDF 及分册中，已从支持列表移除",
+        pdf="无（规格 PDF v2.33 及分册均无此型号）",
+        batch="说明",
+        lost={"cloud V_IND_S": "switch:L1 switch:L2 switch:L3 switch:P1"},
+    ),
+    KnownDifference(
+        handling="无法保留：SL_SC_B1 不在官方规格 PDF 及分册中，已从支持列表移除",
+        pdf="无（规格 PDF v2.33 及分册均无此型号）",
+        batch="说明",
+        lost={"cloud SL_SC_B1": "sensor:H sensor:T sensor:V"},
+    ),
 )
 
 

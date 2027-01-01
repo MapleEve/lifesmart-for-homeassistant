@@ -1,15 +1,11 @@
 """
-规格 PDF v2.32 没有 IO 表的型号（D1-9）。
+规格 PDF v2.33 没有主表 IO 表的型号（D1-9）。
 
 依据：
 - SL_DF_KP：DEFED Keypad 键盘 PDF 第 5 页 2.1.1 的 IO 表；
 - V_SI：DEFED 本地 Web 接口 PDF 第 15 页 2.5.1 的 IO 表（P 属性不做）；
-- V_IND_S：没有规格依据，依据是 main 的行为（L 口与 P 口开关，命令 0x81/1、0x80/0，
-  点动 0x89、val 为时长除以 100 毫秒）；issue #137 的设备清单里有这个型号，但没有
-  IO 数据；
-- SL_SC_B1、SL_P_B：规格 PDF 没有 IO 表，只核对已声明的口取 v；
-- V_HG_L、V_HG_XX、LSSSMINIV1：规格 PDF 没有 IO 表，不支持：不在规格里、不建实体、
-  不下发命令。
+- V_IND_S、SL_SC_B1、SL_P_B、SL_SC_CV、V_HG_L、V_HG_XX、LSSSMINIV1：
+  无官方 IO 表，不支持：不在规格里、不建实体、不下发命令。
 """
 
 import logging
@@ -18,14 +14,12 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
+from homeassistant.components.event import DOMAIN as EVENT_DOMAIN
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     EntityCategory,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
@@ -297,101 +291,16 @@ class TestGatewayStatusIndicator:
 
 
 @pytest.mark.usefixtures("mock_hub_for_testing")
-class TestIndustrialSwitches:
-    """V_IND_S：按上报的 L 口与 P 口建开关。"""
-
-    @staticmethod
-    def _ind() -> dict:
-        data = {f"P{i}": {"type": "0x80", "val": 0} for i in range(1, 9)}
-        data["P2"] = {"type": "0x81", "val": 1}
-        data.update({f"L{i}": {"type": "0x80", "val": 0} for i in range(1, 4)})
-        data["L2"] = {"type": "0x81", "val": 1}
-        return _device("V_IND_S", data)
-
-    async def test_reported_ports_become_switches(self, hass: HomeAssistant):
-        device = self._ind()
-        async with _loaded(hass, [device]):
-            for index in range(1, 9):
-                expected = STATE_ON if index == 2 else STATE_OFF
-                assert _state(hass, SWITCH_DOMAIN, device, f"P{index}") == expected
-            assert _entity_id(hass, SWITCH_DOMAIN, device, "P9") is None
-            assert _entity_id(hass, SENSOR_DOMAIN, device, "P1") is None
-            for index in range(1, 4):
-                expected = STATE_ON if index == 2 else STATE_OFF
-                assert _state(hass, SWITCH_DOMAIN, device, f"L{index}") == expected
-            assert _entity_id(hass, SWITCH_DOMAIN, device, "L4") is None
-
-    async def test_unreported_ports_are_not_created(self, hass: HomeAssistant):
-        device = _device("V_IND_S", {"L1": {"type": 0x80, "val": 0}})
-        async with _loaded(hass, [device]):
-            assert _state(hass, SWITCH_DOMAIN, device, "L1") == STATE_OFF
-            for io_key in ("L2", "L3", "P1"):
-                assert _entity_id(hass, SWITCH_DOMAIN, device, io_key) is None
-
-    @pytest.mark.parametrize("io_key", ["L1", "P4"])
-    @pytest.mark.parametrize(
-        "service_data", [{"duration": 1000}, {}], ids=["1000ms", "default"]
-    )
-    async def test_press(
-        self, hass: HomeAssistant, io_key: str, service_data: dict
-    ):
-        """点动没有规格依据，依据是 main 的行为；缺省时长为 1000 毫秒。"""
-        device = self._ind()
-        async with _loaded(hass, [device]) as (_, client):
-            await hass.services.async_call(
-                DOMAIN,
-                "press_switch",
-                {ATTR_ENTITY_ID: _entity_id(hass, SWITCH_DOMAIN, device, io_key)}
-                | service_data,
-                blocking=True,
-            )
-            client.async_send_single_command.assert_called_once_with(
-                AGT, device["me"], io_key, 0x89, 10
-            )
-
-    async def test_commands_and_push(self, hass: HomeAssistant):
-        device = self._ind()
-        async with _loaded(hass, [device]) as (entry_id, client):
-            entity_id = _entity_id(hass, SWITCH_DOMAIN, device, "P4")
-
-            for service, command in (
-                (SERVICE_TURN_ON, (0x81, 1)),
-                (SERVICE_TURN_OFF, (0x80, 0)),
-            ):
-                await hass.services.async_call(
-                    SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True
-                )
-                client.async_send_single_command.assert_called_with(
-                    AGT, device["me"], "P4", *command
-                )
-
-            await _push(hass, entry_id, device, "P4", {"type": "0x81", "val": "x"})
-            assert hass.states.get(entity_id).state == STATE_ON
-            await _push(hass, entry_id, device, "P4", {"val": 1})
-            assert hass.states.get(entity_id).state == STATE_UNKNOWN
-
-
-@pytest.mark.usefixtures("mock_hub_for_testing")
-async def test_devices_without_table_take_v(hass: HomeAssistant):
-    """声明取 v 的口以 v 为准；电量没有 v 时未知。"""
-    env = _device(
-        "SL_SC_B1",
-        {"CO2": {"type": 0, "val": 1, "v": 800}, "V": {"val": 95, "v": 80}},
-    )
-    button = _device("SL_P_B", {"V": {"val": 3000, "v": 60}})
-    async with _loaded(hass, [env, button]):
-        assert float(_state(hass, SENSOR_DOMAIN, env, "CO2")) == 800
-        assert float(_state(hass, SENSOR_DOMAIN, env, "V")) == 80
-        assert float(_state(hass, SENSOR_DOMAIN, button, "V")) == 60
-
-
-@pytest.mark.usefixtures("mock_hub_for_testing")
 @pytest.mark.parametrize(
     ("devtype", "io_keys"),
     [
         ("V_HG_L", ("L1", "L2", "L3")),
         ("V_HG_XX", ("P1",)),
         ("LSSSMINIV1", ("P1", "P2", "P3", "P4")),
+        ("V_IND_S", ("L1", "P1")),
+        ("SL_SC_B1", ("T", "H", "CO2", "V")),
+        ("SL_P_B", ("B", "V")),
+        ("SL_SC_CV", ("P1",)),
     ],
 )
 async def test_unsupported_models_create_no_entities(
@@ -403,6 +312,7 @@ async def test_unsupported_models_create_no_entities(
     async with _loaded(hass, [device]) as (_, client):
         for platform in (
             BINARY_SENSOR_DOMAIN,
+            EVENT_DOMAIN,
             LIGHT_DOMAIN,
             SENSOR_DOMAIN,
             SWITCH_DOMAIN,

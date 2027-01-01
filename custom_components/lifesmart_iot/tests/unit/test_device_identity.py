@@ -82,7 +82,8 @@ from custom_components.lifesmart_iot.core.resolver import get_device_resolver
         ),
         # 型号里本来就有 V 的不误判
         pytest.param({"devtype": "LSSSMINIV1"}, None, id="unsupported-model"),
-        pytest.param({"devtype": "V_IND_S"}, ("V_IND_S", None), id="v-prefix"),
+        pytest.param({"devtype": "V_IND_S"}, None, id="unsupported-v-prefix"),
+        pytest.param({"devtype": "V_SI"}, ("V_SI", None), id="v-prefix"),
         # 前缀相同的型号互不匹配
         pytest.param(
             {"devtype": "SL_P", "fullCls": "SL_P_IR_V2"},

@@ -605,9 +605,9 @@ class TestStateParsingLogic:
 class TestButtonEventHandling:
     """Active strict assertions for devices migrated from binary_sensor to event."""
 
-    @pytest.mark.parametrize("devtype", ["SL_SC_BB", "SL_P_B"])
+    @pytest.mark.parametrize("devtype", ["SL_SC_BB"])
     def test_button_devices_are_not_binary_sensor_platforms(self, devtype: str):
-        """SL_SC_BB/SL_P_B must resolve to event only, with no binary/button fallback."""
+        """SL_SC_BB must resolve to event only, with no binary/button fallback."""
         from custom_components.lifesmart_iot.core.platform.platform_detection import (
             get_device_platform_mapping,
         )
@@ -626,7 +626,7 @@ class TestButtonEventHandling:
             "binary_sensor" not in platforms
         ), f"{devtype} button IOs must not be exposed as binary_sensor entities"
 
-    @pytest.mark.parametrize("devtype", ["SL_SC_BB", "SL_P_B"])
+    @pytest.mark.parametrize("devtype", ["SL_SC_BB"])
     def test_button_unique_ids_have_no_binary_registry_entry(
         self,
         hass: HomeAssistant,

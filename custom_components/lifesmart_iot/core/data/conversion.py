@@ -32,7 +32,7 @@ def normalize_io_type(raw_type: Any) -> int | None:
     """
     把 IO 的 type 归一为整数。
 
-    规格书第 86 页规定 type 是 8 位数字，但云端实际返回过 "0x80" 这样的字符串。
+    规格书 v2.33 第 89 页规定 type 是 8 位数字，但云端实际返回过 "0x80" 这样的字符串。
 
     Args:
         raw_type: IO 数据里的 type，可能缺失（None）
@@ -58,7 +58,7 @@ def is_invalid_io_type(io_type: int) -> bool:
     """
     判断 IO 类型是否为「无效数据，用来表示异常」。
 
-    规格书第 86 页：type 的 bit6-1 为 001111 时 VAL 长度为 0。bit7（流向）与
+    规格书 v2.33 第 89 页：type 的 bit6-1 为 001111 时 VAL 长度为 0。bit7（流向）与
     bit0（开关）不参与判定，所以 0x1E、0x1F、0x9E、0x9F 都是无效数据。
 
     Args:
@@ -98,7 +98,7 @@ def get_io_precision(io_type: int) -> int:
         ``(io_type & 0x78) == 0x08`` 的类型返回 1
 
     Reference:
-        规格基线附录 3.5.1 Java 样例 getIoValPrecision（p.88）：
+        规格基线 v2.33 附录 3.5.1 Java 样例 getIoValPrecision（p.91）：
         ``(ioType & 0x78) == 0x08`` 时精度为 ``10 ** (((ioType & 0x06) / 2) + 1)``
     """
     if not isinstance(io_type, int) or isinstance(io_type, bool):
@@ -119,7 +119,7 @@ def convert_ieee754_float(io_val: int) -> float:
         转换后的浮点数值；io_val 超出 32 位时抛 struct.error
 
     Reference:
-        官方文档附录3.4 IO值浮点类型说明（第 84-85 页），第 31 位是符号位
+        官方文档 v2.33 附录3.4 IO值浮点类型说明（第 87-88 页），第 31 位是符号位
         例如：1024913643表示的是浮点值：0.03685085
     """
     # 8888 协议用正数传输大于 0x7FFFFFFF 的值，负浮点数会以无符号写法到达
@@ -140,7 +140,7 @@ def get_io_friendly_val(io_type: int, io_val: int) -> float | None:
         由调用方按需过滤。
 
     Reference:
-        规格基线附录 3.5.1 Java 样例 getIoFriendVal（p.88）
+        规格基线 v2.33 附录 3.5.1 Java 样例 getIoFriendVal（p.91）
     """
     if (
         not isinstance(io_type, int)
@@ -150,7 +150,7 @@ def get_io_friendly_val(io_type: int, io_val: int) -> float | None:
     ):
         return None
 
-    # 附录：if (ioType == 0x1E) return null; 判定范围按第 86 页 TYPE 定义取 bit6-1
+    # 附录：if (ioType == 0x1E) return null; 判定范围按 v2.33 第 89 页 TYPE 定义取 bit6-1
     if is_invalid_io_type(io_type):
         return None
 

@@ -1,5 +1,22 @@
 # Changelog
 
+## v2027.01.3
+
+HACS catalog review compliance release (follow-up to `v2027.01.2`). Published as a new version so Home Assistant / HACS users receive the update automatically.
+
+Breaking changes:
+- **`SL_CP_AIR` `P4` target temperature is now read-only.** Because LifeSmart's *Smart Device Specification* v2.33 (§2.9.4, p.57) leaves the command column blank, `climate.set_temperature` is no longer supported on `SL_CP_AIR`. The current target temperature remains visible as a read-only attribute.
+- **`SL_CP_DN` `P2` relay is now a read-only diagnostic `binary_sensor` (`device_class: running`).** Because v2.33 (§2.9.3, p.55) leaves the command column blank, the previous writable `switch` entity is replaced; delete the unavailable orphan `switch` entity manually in the entity registry after upgrading.
+- **`SL_TR_ACIPM` `P3` VOC setpoint is now a read-only diagnostic `sensor` (`ppm`).** Because v2.33 (§2.9.2, p.55) gives only scaling without specifying the command `type`, the previous writable `number` entity is replaced; delete the unavailable orphan `number` entity manually in the entity registry after upgrading.
+- **Removed models without official IO tables: `V_IND_S`, `SL_SC_B1`, `SL_P_B`, and `SL_SC_CV`.** None of these models have an IO specification table in LifeSmart's official PDFs (`SL_SC_CV` only appears by name in the appendix and created zero entities). Delete any unavailable orphan entities manually in the entity registry after upgrading.
+
+Other changes:
+- **Official specification provenance documented** across all 8 READMEs, citing LifeSmart *Smart Device Specification* v2.33 (2025-09-15), *Cloud Platform OpenAPI* v1.40 (2025-12-12), *Local Web API* v2.1 and its official add-ons (DEFED, DEFED Keypad, Door Lock, SPOT/IR), and *ZigBee API* (cloud v2.4 / local v1.0). The 4 appendix-only door locks (`SL_LK_SWIFTE`, `OD_JIUWANLI_LOCK1`, `SL_P_BDLK`, `V_DUNJIA_P`) remain read-only per §2.8.1 and are explicitly noted.
+- Kept `SL_P` `P2–P4` writable to preserve existing relay users (corrected misleading comments to cite v2.33 p.62–63 Note).
+- Updated stale v2.32 appendix page citations (+3 offset in v2.33) and UI temperature clamp comments in `specs/`.
+- Updated supported model counts: 158 documented device models (121 static + 37 SUBLIME CoTP `V_COTP`) across 12 categories.
+- Fixed the Russian README pluralization after the CI test count.
+
 ## v2027.01.2
 
 HACS catalog review compliance release.

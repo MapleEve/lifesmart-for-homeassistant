@@ -1837,9 +1837,6 @@
       "alarm_volume": {
         "name": "ระดับเสียงแจ้งเตือน"
       },
-      "voc_setpoint": {
-        "name": "ค่าที่ตั้งไว้ VOC"
-      },
       "temperature_limit": {
         "name": "ขีดจำกัดอุณหภูมิ"
       },
@@ -2114,132 +2111,8 @@
       }
     },
     "sensor": {
-      "knob_enable": {
-        "name": "ปุ่มหมุน",
-        "state": {
-          "disabled": "ปิดใช้งาน",
-          "enabled": "เปิดใช้งาน"
-        }
-      },
-      "fan_speed": {
-        "name": "ความเร็วพัดลม",
-        "state": {
-          "off": "หยุด",
-          "low": "ต่ำ",
-          "medium": "ปานกลาง",
-          "high": "สูง",
-          "auto": "อัตโนมัติ"
-        }
-      },
       "battery_voltage": {
         "name": "แรงดันแบตเตอรี่ (ไม่ถูกต้องเมื่อใช้ไฟเลี้ยง 12 V)"
-      },
-      "gateway_battery_voltage": {
-        "name": "แรงดันแบตเตอรี่"
-      },
-      "panel_type": {
-        "name": "ประเภทแผง",
-        "state": {
-          "switch_panel": "แผงสวิตช์",
-          "poe_panel": "แผง PoE",
-          "thermostat_panel": "แผงเทอร์โมสตัท"
-        }
-      },
-      "rs485_value": {
-        "name": "ค่า"
-      },
-      "rs485_energy": {
-        "name": "พลังงานไฟฟ้า"
-      },
-      "rs485_energy_indexed": {
-        "name": "พลังงานไฟฟ้า {index}"
-      },
-      "rs485_power": {
-        "name": "กำลังไฟฟ้า"
-      },
-      "rs485_power_indexed": {
-        "name": "กำลังไฟฟ้า {index}"
-      },
-      "rs485_power_factor": {
-        "name": "ตัวประกอบกำลังไฟฟ้า"
-      },
-      "rs485_power_factor_indexed": {
-        "name": "ตัวประกอบกำลังไฟฟ้า {index}"
-      },
-      "rs485_frequency": {
-        "name": "ความถี่กระแสสลับ"
-      },
-      "rs485_frequency_indexed": {
-        "name": "ความถี่กระแสสลับ {index}"
-      },
-      "rs485_current": {
-        "name": "กระแสไฟฟ้า"
-      },
-      "rs485_current_indexed": {
-        "name": "กระแสไฟฟ้า {index}"
-      },
-      "rs485_voltage": {
-        "name": "แรงดันไฟฟ้า"
-      },
-      "rs485_voltage_indexed": {
-        "name": "แรงดันไฟฟ้า {index}"
-      },
-      "rs485_temperature": {
-        "name": "อุณหภูมิ"
-      },
-      "rs485_humidity": {
-        "name": "ความชื้น"
-      },
-      "rs485_pm25": {
-        "name": "PM2.5"
-      },
-      "rs485_pm10": {
-        "name": "PM10"
-      },
-      "rs485_co": {
-        "name": "คาร์บอนมอนอกไซด์"
-      },
-      "rs485_co2": {
-        "name": "คาร์บอนไดออกไซด์"
-      },
-      "rs485_ch2o": {
-        "name": "ฟอร์มาลดีไฮด์"
-      },
-      "rs485_o2": {
-        "name": "ออกซิเจน"
-      },
-      "rs485_nh3": {
-        "name": "แอมโมเนีย"
-      },
-      "rs485_h2s": {
-        "name": "ไฮโดรเจนซัลไฟด์"
-      },
-      "rs485_tvoc": {
-        "name": "TVOC"
-      },
-      "rs485_noise": {
-        "name": "เสียงรบกวน"
-      },
-      "rs485_smoke": {
-        "name": "ควัน"
-      },
-      "controller_work_mode": {
-        "name": "โหมดการทำงาน",
-        "state": {
-          "free": "อิสระ",
-          "two_wire_curtain": "ม่านแบบสองสาย",
-          "three_wire_curtain": "ม่านแบบสามสาย",
-          "dc_motor": "มอเตอร์ DC",
-          "three_switch": "สวิตช์สามช่อง",
-          "three_switch_momentary": "สวิตช์สามช่อง (รีเซ็ตอัตโนมัติ)"
-        }
-      },
-      "controller_switch_action": {
-        "name": "การทำงานของสวิตช์",
-        "state": {
-          "latching": "แบบค้างสถานะ",
-          "momentary": "แบบชั่วขณะ"
-        }
       },
       "controller_auto_off_1": {
         "name": "ปิดอัตโนมัติ 1",
@@ -2265,6 +2138,52 @@
       "controller_auto_off_delay": {
         "name": "หน่วงเวลาปิดอัตโนมัติ"
       },
+      "controller_switch_action": {
+        "name": "การทำงานของสวิตช์",
+        "state": {
+          "latching": "แบบค้างสถานะ",
+          "momentary": "แบบชั่วขณะ"
+        }
+      },
+      "controller_work_mode": {
+        "name": "โหมดการทำงาน",
+        "state": {
+          "free": "อิสระ",
+          "two_wire_curtain": "ม่านแบบสองสาย",
+          "three_wire_curtain": "ม่านแบบสามสาย",
+          "dc_motor": "มอเตอร์ DC",
+          "three_switch": "สวิตช์สามช่อง",
+          "three_switch_momentary": "สวิตช์สามช่อง (รีเซ็ตอัตโนมัติ)"
+        }
+      },
+      "fan_speed": {
+        "name": "ความเร็วพัดลม",
+        "state": {
+          "off": "หยุด",
+          "low": "ต่ำ",
+          "medium": "ปานกลาง",
+          "high": "สูง",
+          "auto": "อัตโนมัติ"
+        }
+      },
+      "gateway_battery_voltage": {
+        "name": "แรงดันแบตเตอรี่"
+      },
+      "knob_enable": {
+        "name": "ปุ่มหมุน",
+        "state": {
+          "disabled": "ปิดใช้งาน",
+          "enabled": "เปิดใช้งาน"
+        }
+      },
+      "panel_type": {
+        "name": "ประเภทแผง",
+        "state": {
+          "switch_panel": "แผงสวิตช์",
+          "poe_panel": "แผง PoE",
+          "thermostat_panel": "แผงเทอร์โมสตัท"
+        }
+      },
       "purifier_mode": {
         "name": "โหมด",
         "state": {
@@ -2275,6 +2194,87 @@
           "fan_max": "ความเร็วพัดลมสูงสุด",
           "sleep": "นอนหลับ"
         }
+      },
+      "rs485_ch2o": {
+        "name": "ฟอร์มาลดีไฮด์"
+      },
+      "rs485_co": {
+        "name": "คาร์บอนมอนอกไซด์"
+      },
+      "rs485_co2": {
+        "name": "คาร์บอนไดออกไซด์"
+      },
+      "rs485_current": {
+        "name": "กระแสไฟฟ้า"
+      },
+      "rs485_current_indexed": {
+        "name": "กระแสไฟฟ้า {index}"
+      },
+      "rs485_energy": {
+        "name": "พลังงานไฟฟ้า"
+      },
+      "rs485_energy_indexed": {
+        "name": "พลังงานไฟฟ้า {index}"
+      },
+      "rs485_frequency": {
+        "name": "ความถี่กระแสสลับ"
+      },
+      "rs485_frequency_indexed": {
+        "name": "ความถี่กระแสสลับ {index}"
+      },
+      "rs485_h2s": {
+        "name": "ไฮโดรเจนซัลไฟด์"
+      },
+      "rs485_humidity": {
+        "name": "ความชื้น"
+      },
+      "rs485_nh3": {
+        "name": "แอมโมเนีย"
+      },
+      "rs485_noise": {
+        "name": "เสียงรบกวน"
+      },
+      "rs485_o2": {
+        "name": "ออกซิเจน"
+      },
+      "rs485_pm10": {
+        "name": "PM10"
+      },
+      "rs485_pm25": {
+        "name": "PM2.5"
+      },
+      "rs485_power": {
+        "name": "กำลังไฟฟ้า"
+      },
+      "rs485_power_factor": {
+        "name": "ตัวประกอบกำลังไฟฟ้า"
+      },
+      "rs485_power_factor_indexed": {
+        "name": "ตัวประกอบกำลังไฟฟ้า {index}"
+      },
+      "rs485_power_indexed": {
+        "name": "กำลังไฟฟ้า {index}"
+      },
+      "rs485_smoke": {
+        "name": "ควัน"
+      },
+      "rs485_temperature": {
+        "name": "อุณหภูมิ"
+      },
+      "rs485_tvoc": {
+        "name": "TVOC"
+      },
+      "rs485_value": {
+        "name": "ค่า"
+      },
+      "rs485_voltage": {
+        "name": "แรงดันไฟฟ้า"
+      },
+      "rs485_voltage_indexed": {
+        "name": "แรงดันไฟฟ้า {index}"
+      },
+      "voc_setpoint": {
+        "name": "ค่าที่ตั้งไว้ VOC"
       }
     },
     "switch": {

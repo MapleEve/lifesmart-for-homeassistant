@@ -197,7 +197,8 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                             "P6": _status_io(),
                             "P7": _status_io(),
                         },
-                        # PDF p.62：P2~P4 为 Ctrl1~Ctrl3，RW，没有工作模式限制
+                        # PDF v2.33 p.62-63 Note：P1 决定 P2~P4 工作模式；窗帘/开关模式引用 §2.3/§2.2，
+                        # 自由模式保留开关控制以兼容既有继电器用户（命令栏为空）
                         switch={
                             "P2": switch_io(),
                             "P3": switch_io(),
@@ -273,7 +274,8 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                             "P6": _status_io(),
                             "P7": _status_io(),
                         },
-                        # PDF p.63-64：P2~P4 为 Ctrl1~Ctrl3，RW，没有工作模式限制
+                        # PDF v2.33 p.63-64 Note：P1 决定 P2~P4 工作模式；
+                        # P2~P4 与 P8~P10 命令显式给出 0x81/0x80
                         switch={
                             "P2": switch_io(),
                             "P3": switch_io(),
@@ -543,18 +545,18 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
         "category": "controller",
         "platforms": {},
     },
-    # ================= PDF v2.32 §3.6 第三方设备通过控制器接入列表 =================
-    # PDF v2.32 §3.6（p.90-91）对 V_SZJSXR_P、V_T8600_P 标注「该规格属性参考
+    # ================= PDF v2.33 §3.6 第三方设备通过控制器接入列表 =================
+    # PDF v2.33 §3.6（p.93-94）对 V_SZJSXR_P、V_T8600_P 标注「该规格属性参考
     # V_AIR_P」，二者的 climate 配置与 §2.9.1 的 V_AIR_P 结构一致，每台设备各自
     # 构造全新的 dict。命令 type 与温度范围的依据同 §2.9.1。
-    # PDF v2.32 §3.6 SZJSXR新风（p.90）
+    # PDF v2.33 §3.6 SZJSXR新风（p.93）
     "V_SZJSXR_P": {
         "name": "SZJSXR新风",
         "category": "climate",
         "climate_config": build_v_air_p_climate_config(),
         "platforms": {"climate": {"io_configs": build_v_air_p_climate_ios()}},
     },
-    # PDF v2.32 §3.6 YORK温控器T8600（p.90-91）
+    # PDF v2.33 §3.6 YORK温控器T8600（p.93-94）
     "V_T8600_P": {
         "name": "YORK温控器T8600",
         "category": "climate",

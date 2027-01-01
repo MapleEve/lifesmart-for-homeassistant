@@ -532,7 +532,7 @@ class TestBuildClimateDescription:
             "SL_UACCB": {"P2": 0xCE, "P3": 0x88, "P4": 0xCE},
             "SL_TR_ACIPM": {"P1": None, "P2": None},
             "SL_CP_DN": {"P1": None, "P3": None},
-            "SL_CP_AIR": {"P1": None, "P4": None},
+            "SL_CP_AIR": {"P1": None},
             "SL_CP_VL": {"P1": None, "P3": None},
             "V_FRESH_P": {"MODE": None, "F1": None},
             "SL_DN": {"P8": None},
@@ -1654,10 +1654,11 @@ class TestClimateIntegrationContracts:
             | ClimateEntityFeature.TURN_OFF
         )
         no_fan = full & ~ClimateEntityFeature.FAN_MODE
+        no_target = full & ~ClimateEntityFeature.TARGET_TEMPERATURE
         expected = (
             (nature, HVACMode.COOL, full, {"current_temperature": 22.5}),
             (dn, HVACMode.AUTO, no_fan, {"current_temperature": 21.5}),
-            (air, HVACMode.HEAT, full, {"fan_mode": FAN_LOW, "temperature": 25.0}),
+            (air, HVACMode.HEAT, no_target, {"fan_mode": FAN_LOW, "temperature": 25.0}),
         )
 
         async with _loaded_entry(hass, [nature, dn, air]):

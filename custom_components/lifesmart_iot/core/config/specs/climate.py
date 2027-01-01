@@ -79,10 +79,10 @@ def _bit_switch(description: str, bit: int, io: str = "P1") -> dict[str, Any]:
 
 
 DEVICES: Final[dict[str, dict[str, Any]]] = {
-    # ================= PDF v2.32 §2.9.1 智控器空调面板 =================
-    # PDF v2.32 §2.9.1 智控器空调面板（Central AIR Board，p.54）：
+    # ================= PDF v2.33 §2.9.1 智控器空调面板 =================
+    # PDF v2.33 §2.9.1 智控器空调面板（Central AIR Board，p.54）：
     # MODE、F、tT 下发时 type 保持原样，当前 type 未知时用同页写明的
-    # 0xCE、0xCE、0x88。PDF 没有给目标温度范围，沿用 main 的 10 至 35。
+    # 0xCE、0xCE、0x88。PDF 未给目标温度范围，仅用于 HA UI 范围（10 至 35）。
     "V_AIR_P": {
         "name": "智控器空调面板",
         "category": "climate",
@@ -93,11 +93,12 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
             },
         },
     },
-    # ================= PDF v2.32 §2.9.2 新风系统 =================
-    # PDF v2.32 §2.9.2 新风系统（Fresh Air System，p.54-55）：
+    # ================= PDF v2.33 §2.9.2 新风系统 =================
+    # PDF v2.33 §2.9.2 新风系统（Fresh Air System，p.54-55）：
     # P1 的 bit13-14 是工作模式（自动、手动、定时），开关机看 type 最低位；
-    # 风速只在手动模式下设置有效。P1、P2 下发配置时 type 保持当前值，P3 没有
-    # 写明 type，同样取当前值。P3 取值范围上限取附录 3.5 的 16 位有符号数。
+    # 风速只在手动模式下设置有效。P1、P2 下发配置时 type 保持当前值。
+    # P3 设置 VOC 标为 RW，但第 55 页下发命令栏只给出换算关系、未写明 type，
+    # 按只读诊断传感器暴露。
     "SL_TR_ACIPM": {
         "name": "新风系统",
         "category": "climate",
@@ -156,27 +157,18 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     },
                 },
             },
-            "number": {
+            "sensor": {
                 "io_configs": {
+                    # PDF v2.33 §2.9.2 p.55：P3 设置 VOC 标为 RW，但命令栏未写明 type，按只读诊断传感器暴露
                     "P3": {
                         "description": "set_VOC",
                         "data_type": "voc_concentration",
                         "processor_type": "val_div_10",
                         "device_class": "volatile_organic_compounds_parts",
                         "unit_of_measurement": "ppm",
-                        "scale": 0.1,
-                        "min": 0,
-                        "max": 3276.7,
-                        "step": 0.1,
-                        "mode": "box",
-                        "entity_category": "config",
+                        "entity_category": "diagnostic",
                         "translation_key": "voc_setpoint",
-                        "commands": {"set_value": {"type_from_state": True}},
                     },
-                },
-            },
-            "sensor": {
-                "io_configs": {
                     "P4": {
                         "description": "VOC",
                         "data_type": "voc_concentration",
@@ -198,12 +190,12 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
             },
         },
     },
-    # ================= PDF v2.32 §2.9.3 地暖温控器 =================
-    # PDF v2.32 §2.9.3 地暖温控器（Thermostat，p.55-56 表 2-17-1）：
+    # ================= PDF v2.33 §2.9.3 地暖温控器 =================
+    # PDF v2.33 §2.9.3 地暖温控器（Thermostat，p.55-56 表 2-17-1）：
     # 开关机看 P1 的 type 最低位，P1 的 val 按位段存放配置，修改时 type 保持
     # 当前值、其余位保留。bit18-17 控温模式与 bit16-15 时段模式只有名称、没有
-    # 取值定义，不建实体。P2 继电器开关标为 RW，但第 55 页的下发命令一栏是空的；
-    # 命令按附录 3.5（第 86 页）的开关量定义推定为 0x81/1 与 0x80/0，待真机确认。
+    # 取值定义，不建实体。P2 继电器开关标为 RW，但第 55 页的下发命令一栏是空的，
+    # 按只读诊断二元传感器暴露，不下发命令。
     "SL_CP_DN": {
         "name": "地暖温控器",
         "category": "climate",
@@ -249,10 +241,20 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     },
                 },
             },
+            "binary_sensor": {
+                "io_configs": {
+                    # PDF v2.33 §2.9.3 p.55：P2 继电器开关标为 RW，但下发命令栏为空，按只读诊断暴露
+                    "P2": {
+                        "description": "relay",
+                        "data_type": "binary_switch",
+                        "processor_type": "type_bit_0_switch",
+                        "device_class": "running",
+                        "entity_category": "diagnostic",
+                    },
+                },
+            },
             "switch": {
                 "io_configs": {
-                    # 推定值，待真机确认（见上方 §2.9.3 说明）
-                    "P2": switch_io(),
                     "P1_anti_freeze": _bit_switch("anti_freeze", 2),
                     "P1_power_restore": _bit_switch("power_restore", 1),
                     "P1_backlight": _bit_switch("backlight", 0),
@@ -282,11 +284,11 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
             },
         },
     },
-    # ================= PDF v2.32 §2.9.4 风机盘管 =================
-    # PDF v2.32 §2.9.4 风机盘管（Fan Coil Unit，p.57 表 2-18-1）：
+    # ================= PDF v2.33 §2.9.4 风机盘管 =================
+    # PDF v2.33 §2.9.4 风机盘管（Fan Coil Unit，p.57 表 2-18-1）：
     # 开关机看 P1 的 type 最低位，P1 的 val 按位段存放模式、风速与配置，修改时
-    # type 保持当前值、其余位保留。P4 没有写明下发 type，取当前上报值
-    # （附录 3.5：0xCE 只表示 8 位数据，放不下 25.5 度以上的温度）。
+    # type 保持当前值、其余位保留。P4 目标温度标为 RW，但第 57 页下发命令栏
+    # 为空，不在 climate 下发写入命令，仅保留只读 target_temperature 显示。
     "SL_CP_AIR": {
         "name": "风机盘管",
         "category": "climate",
@@ -338,9 +340,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "data_type": "temperature",
                         "processor_type": "val_div_10",
                         "unit_of_measurement": "°C",
-                        "commands": {
-                            "set_temperature": {"type_from_state": True},
-                        },
                     },
                 },
             },
@@ -381,10 +380,10 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
             },
         },
     },
-    # ================= PDF v2.32 §2.9.5 空调控制面板 =================
-    # PDF v2.32 §2.9.5 空调控制面板（AIR Board，p.58）：
+    # ================= PDF v2.33 §2.9.5 空调控制面板 =================
+    # PDF v2.33 §2.9.5 空调控制面板（AIR Board，p.58）：
     # P2、P3、P4 下发时 type 保持原样，当前 type 未知时用同页写明的
-    # 0xCE、0x88、0xCE。PDF 没有给目标温度范围，沿用 main 的 10 至 35。
+    # 0xCE、0x88、0xCE。PDF 未给目标温度范围，仅用于 HA UI 范围（10 至 35）。
     "SL_UACCB": {
         "name": "空调控制面板",
         "category": "climate",
@@ -458,11 +457,11 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
             },
         },
     },
-    # ================= PDF v2.32 §2.9.6 温控阀门 =================
-    # PDF v2.32 §2.9.6 温控阀门（Thermostat Valve，p.58-59 表 2-19-1）：
+    # ================= PDF v2.33 §2.9.6 温控阀门 =================
+    # PDF v2.33 §2.9.6 温控阀门（Thermostat Valve，p.58-59 表 2-19-1）：
     # 开关机看 P1 的 type 最低位，val 的 bit2-1 为模式（手动、节能、自动），
     # bit0 为儿童锁。P1、P3 下发时 type 保持当前值，PDF 没有给出数值，未知时
-    # 不下发。目标温度范围沿用 main 的 5 至 35。
+    # 不下发。PDF 未给目标温度范围，仅用于 HA UI 范围（5 至 35）。
     "SL_CP_VL": {
         "name": "温控阀门",
         "category": "climate",
