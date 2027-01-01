@@ -1837,9 +1837,6 @@
       "alarm_volume": {
         "name": "مستوى صوت الإنذار"
       },
-      "voc_setpoint": {
-        "name": "القيمة المضبوطة لـ VOC"
-      },
       "temperature_limit": {
         "name": "حد درجة الحرارة"
       },
@@ -2114,132 +2111,8 @@
       }
     },
     "sensor": {
-      "knob_enable": {
-        "name": "المقبض الدوّار",
-        "state": {
-          "disabled": "معطّل",
-          "enabled": "مفعّل"
-        }
-      },
-      "fan_speed": {
-        "name": "سرعة المروحة",
-        "state": {
-          "off": "إيقاف",
-          "low": "منخفضة",
-          "medium": "متوسطة",
-          "high": "عالية",
-          "auto": "تلقائي"
-        }
-      },
       "battery_voltage": {
         "name": "جهد البطارية (غير صالح مع مصدر 12 فولت)"
-      },
-      "gateway_battery_voltage": {
-        "name": "جهد البطارية"
-      },
-      "panel_type": {
-        "name": "نوع اللوحة",
-        "state": {
-          "switch_panel": "لوحة مفاتيح",
-          "poe_panel": "لوحة PoE",
-          "thermostat_panel": "لوحة منظم حرارة"
-        }
-      },
-      "rs485_value": {
-        "name": "القيمة"
-      },
-      "rs485_energy": {
-        "name": "الطاقة"
-      },
-      "rs485_energy_indexed": {
-        "name": "الطاقة {index}"
-      },
-      "rs485_power": {
-        "name": "القدرة"
-      },
-      "rs485_power_indexed": {
-        "name": "القدرة {index}"
-      },
-      "rs485_power_factor": {
-        "name": "معامل القدرة"
-      },
-      "rs485_power_factor_indexed": {
-        "name": "معامل القدرة {index}"
-      },
-      "rs485_frequency": {
-        "name": "تردد التيار المتردد"
-      },
-      "rs485_frequency_indexed": {
-        "name": "تردد التيار المتردد {index}"
-      },
-      "rs485_current": {
-        "name": "التيار"
-      },
-      "rs485_current_indexed": {
-        "name": "التيار {index}"
-      },
-      "rs485_voltage": {
-        "name": "الجهد"
-      },
-      "rs485_voltage_indexed": {
-        "name": "الجهد {index}"
-      },
-      "rs485_temperature": {
-        "name": "درجة الحرارة"
-      },
-      "rs485_humidity": {
-        "name": "الرطوبة"
-      },
-      "rs485_pm25": {
-        "name": "PM2.5"
-      },
-      "rs485_pm10": {
-        "name": "PM10"
-      },
-      "rs485_co": {
-        "name": "أول أكسيد الكربون"
-      },
-      "rs485_co2": {
-        "name": "ثاني أكسيد الكربون"
-      },
-      "rs485_ch2o": {
-        "name": "الفورمالديهايد"
-      },
-      "rs485_o2": {
-        "name": "الأكسجين"
-      },
-      "rs485_nh3": {
-        "name": "الأمونيا"
-      },
-      "rs485_h2s": {
-        "name": "كبريتيد الهيدروجين"
-      },
-      "rs485_tvoc": {
-        "name": "TVOC"
-      },
-      "rs485_noise": {
-        "name": "الضوضاء"
-      },
-      "rs485_smoke": {
-        "name": "الدخان"
-      },
-      "controller_work_mode": {
-        "name": "وضع العمل",
-        "state": {
-          "free": "حر",
-          "two_wire_curtain": "ستارة بسلكين",
-          "three_wire_curtain": "ستارة بثلاثة أسلاك",
-          "dc_motor": "محرك DC",
-          "three_switch": "ثلاثة مفاتيح",
-          "three_switch_momentary": "ثلاثة مفاتيح (إعادة ضبط ذاتية)"
-        }
-      },
-      "controller_switch_action": {
-        "name": "إجراء المفتاح",
-        "state": {
-          "latching": "تثبيت",
-          "momentary": "لحظي"
-        }
       },
       "controller_auto_off_1": {
         "name": "إيقاف تلقائي 1",
@@ -2265,6 +2138,52 @@
       "controller_auto_off_delay": {
         "name": "تأخير الإيقاف التلقائي"
       },
+      "controller_switch_action": {
+        "name": "إجراء المفتاح",
+        "state": {
+          "latching": "تثبيت",
+          "momentary": "لحظي"
+        }
+      },
+      "controller_work_mode": {
+        "name": "وضع العمل",
+        "state": {
+          "free": "حر",
+          "two_wire_curtain": "ستارة بسلكين",
+          "three_wire_curtain": "ستارة بثلاثة أسلاك",
+          "dc_motor": "محرك DC",
+          "three_switch": "ثلاثة مفاتيح",
+          "three_switch_momentary": "ثلاثة مفاتيح (إعادة ضبط ذاتية)"
+        }
+      },
+      "fan_speed": {
+        "name": "سرعة المروحة",
+        "state": {
+          "off": "إيقاف",
+          "low": "منخفضة",
+          "medium": "متوسطة",
+          "high": "عالية",
+          "auto": "تلقائي"
+        }
+      },
+      "gateway_battery_voltage": {
+        "name": "جهد البطارية"
+      },
+      "knob_enable": {
+        "name": "المقبض الدوّار",
+        "state": {
+          "disabled": "معطّل",
+          "enabled": "مفعّل"
+        }
+      },
+      "panel_type": {
+        "name": "نوع اللوحة",
+        "state": {
+          "switch_panel": "لوحة مفاتيح",
+          "poe_panel": "لوحة PoE",
+          "thermostat_panel": "لوحة منظم حرارة"
+        }
+      },
       "purifier_mode": {
         "name": "الوضع",
         "state": {
@@ -2275,6 +2194,90 @@
           "fan_max": "أقصى سرعة للمروحة",
           "sleep": "النوم"
         }
+      },
+      "rs485_ch2o": {
+        "name": "الفورمالديهايد"
+      },
+      "rs485_co": {
+        "name": "أول أكسيد الكربون"
+      },
+      "rs485_co2": {
+        "name": "ثاني أكسيد الكربون"
+      },
+      "rs485_current": {
+        "name": "التيار"
+      },
+      "rs485_current_indexed": {
+        "name": "التيار {index}"
+      },
+      "rs485_energy": {
+        "name": "الطاقة"
+      },
+      "rs485_energy_indexed": {
+        "name": "الطاقة {index}"
+      },
+      "rs485_frequency": {
+        "name": "تردد التيار المتردد"
+      },
+      "rs485_frequency_indexed": {
+        "name": "تردد التيار المتردد {index}"
+      },
+      "rs485_h2s": {
+        "name": "كبريتيد الهيدروجين"
+      },
+      "rs485_humidity": {
+        "name": "الرطوبة"
+      },
+      "rs485_nh3": {
+        "name": "الأمونيا"
+      },
+      "rs485_noise": {
+        "name": "الضوضاء"
+      },
+      "rs485_o2": {
+        "name": "الأكسجين"
+      },
+      "rs485_pm10": {
+        "name": "PM10"
+      },
+      "rs485_pm25": {
+        "name": "PM2.5"
+      },
+      "rs485_power": {
+        "name": "القدرة"
+      },
+      "rs485_power_factor": {
+        "name": "معامل القدرة"
+      },
+      "rs485_power_factor_indexed": {
+        "name": "معامل القدرة {index}"
+      },
+      "rs485_power_indexed": {
+        "name": "القدرة {index}"
+      },
+      "rs485_smoke": {
+        "name": "الدخان"
+      },
+      "rs485_temperature": {
+        "name": "درجة الحرارة"
+      },
+      "rs485_tvoc": {
+        "name": "TVOC"
+      },
+      "rs485_value": {
+        "name": "القيمة"
+      },
+      "rs485_voltage": {
+        "name": "الجهد"
+      },
+      "rs485_voltage_indexed": {
+        "name": "الجهد {index}"
+      },
+      "target_temperature": {
+        "name": "درجة الحرارة المستهدفة"
+      },
+      "voc_setpoint": {
+        "name": "القيمة المضبوطة لـ VOC"
       }
     },
     "switch": {

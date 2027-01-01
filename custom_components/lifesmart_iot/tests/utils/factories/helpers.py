@@ -429,9 +429,6 @@ GEN2_DEVICE_FACTORIES = {
         "Button Switch",
         {"B": {"type": 1, "val": 1}, "V": {"val": 95, "v": 80}},
     ),
-    "SL_P_B": lambda: _device(
-        "SL_P_B", "SL_P_B", "Button", {"B": {"val": 1}, "V": {"val": 95}}
-    ),
     "SL_DOOYA": create_curtain_motor,
     "SL_ETDOOR": lambda: _device(
         "SL_ETDOOR",

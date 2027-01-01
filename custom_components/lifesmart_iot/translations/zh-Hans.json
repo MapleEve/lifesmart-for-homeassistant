@@ -1837,9 +1837,6 @@
       "alarm_volume": {
         "name": "报警音量"
       },
-      "voc_setpoint": {
-        "name": "VOC 设定值"
-      },
       "temperature_limit": {
         "name": "限温值"
       },
@@ -2114,132 +2111,8 @@
       }
     },
     "sensor": {
-      "knob_enable": {
-        "name": "旋钮使能",
-        "state": {
-          "disabled": "关闭",
-          "enabled": "启用"
-        }
-      },
-      "fan_speed": {
-        "name": "当前风速",
-        "state": {
-          "off": "停止",
-          "low": "低档",
-          "medium": "中档",
-          "high": "高档",
-          "auto": "自动"
-        }
-      },
       "battery_voltage": {
         "name": "电池电压（外接 12V 时无效）"
-      },
-      "gateway_battery_voltage": {
-        "name": "电池电压"
-      },
-      "panel_type": {
-        "name": "设备种类",
-        "state": {
-          "switch_panel": "开关面板",
-          "poe_panel": "POE 面板",
-          "thermostat_panel": "温控面板"
-        }
-      },
-      "rs485_value": {
-        "name": "值"
-      },
-      "rs485_energy": {
-        "name": "用电量"
-      },
-      "rs485_energy_indexed": {
-        "name": "用电量 {index}"
-      },
-      "rs485_power": {
-        "name": "功率"
-      },
-      "rs485_power_indexed": {
-        "name": "功率 {index}"
-      },
-      "rs485_power_factor": {
-        "name": "功率因数"
-      },
-      "rs485_power_factor_indexed": {
-        "name": "功率因数 {index}"
-      },
-      "rs485_frequency": {
-        "name": "交流电频率"
-      },
-      "rs485_frequency_indexed": {
-        "name": "交流电频率 {index}"
-      },
-      "rs485_current": {
-        "name": "电流"
-      },
-      "rs485_current_indexed": {
-        "name": "电流 {index}"
-      },
-      "rs485_voltage": {
-        "name": "电压"
-      },
-      "rs485_voltage_indexed": {
-        "name": "电压 {index}"
-      },
-      "rs485_temperature": {
-        "name": "温度"
-      },
-      "rs485_humidity": {
-        "name": "湿度"
-      },
-      "rs485_pm25": {
-        "name": "PM2.5"
-      },
-      "rs485_pm10": {
-        "name": "PM10"
-      },
-      "rs485_co": {
-        "name": "一氧化碳"
-      },
-      "rs485_co2": {
-        "name": "二氧化碳"
-      },
-      "rs485_ch2o": {
-        "name": "甲醛"
-      },
-      "rs485_o2": {
-        "name": "氧气"
-      },
-      "rs485_nh3": {
-        "name": "氨气"
-      },
-      "rs485_h2s": {
-        "name": "硫化氢"
-      },
-      "rs485_tvoc": {
-        "name": "TVOC"
-      },
-      "rs485_noise": {
-        "name": "噪音"
-      },
-      "rs485_smoke": {
-        "name": "烟雾"
-      },
-      "controller_work_mode": {
-        "name": "工作模式",
-        "state": {
-          "free": "自由模式",
-          "two_wire_curtain": "二线窗帘",
-          "three_wire_curtain": "三线窗帘",
-          "dc_motor": "直流电机",
-          "three_switch": "三路开关",
-          "three_switch_momentary": "三路开关（自复位）"
-        }
-      },
-      "controller_switch_action": {
-        "name": "点动或保持",
-        "state": {
-          "latching": "保持",
-          "momentary": "点动"
-        }
       },
       "controller_auto_off_1": {
         "name": "第 1 路延迟关闭",
@@ -2265,6 +2138,52 @@
       "controller_auto_off_delay": {
         "name": "延迟关闭秒数"
       },
+      "controller_switch_action": {
+        "name": "点动或保持",
+        "state": {
+          "latching": "保持",
+          "momentary": "点动"
+        }
+      },
+      "controller_work_mode": {
+        "name": "工作模式",
+        "state": {
+          "free": "自由模式",
+          "two_wire_curtain": "二线窗帘",
+          "three_wire_curtain": "三线窗帘",
+          "dc_motor": "直流电机",
+          "three_switch": "三路开关",
+          "three_switch_momentary": "三路开关（自复位）"
+        }
+      },
+      "fan_speed": {
+        "name": "当前风速",
+        "state": {
+          "off": "停止",
+          "low": "低档",
+          "medium": "中档",
+          "high": "高档",
+          "auto": "自动"
+        }
+      },
+      "gateway_battery_voltage": {
+        "name": "电池电压"
+      },
+      "knob_enable": {
+        "name": "旋钮使能",
+        "state": {
+          "disabled": "关闭",
+          "enabled": "启用"
+        }
+      },
+      "panel_type": {
+        "name": "设备种类",
+        "state": {
+          "switch_panel": "开关面板",
+          "poe_panel": "POE 面板",
+          "thermostat_panel": "温控面板"
+        }
+      },
       "purifier_mode": {
         "name": "运行模式",
         "state": {
@@ -2275,6 +2194,90 @@
           "fan_max": "风量最大",
           "sleep": "睡眠"
         }
+      },
+      "rs485_ch2o": {
+        "name": "甲醛"
+      },
+      "rs485_co": {
+        "name": "一氧化碳"
+      },
+      "rs485_co2": {
+        "name": "二氧化碳"
+      },
+      "rs485_current": {
+        "name": "电流"
+      },
+      "rs485_current_indexed": {
+        "name": "电流 {index}"
+      },
+      "rs485_energy": {
+        "name": "用电量"
+      },
+      "rs485_energy_indexed": {
+        "name": "用电量 {index}"
+      },
+      "rs485_frequency": {
+        "name": "交流电频率"
+      },
+      "rs485_frequency_indexed": {
+        "name": "交流电频率 {index}"
+      },
+      "rs485_h2s": {
+        "name": "硫化氢"
+      },
+      "rs485_humidity": {
+        "name": "湿度"
+      },
+      "rs485_nh3": {
+        "name": "氨气"
+      },
+      "rs485_noise": {
+        "name": "噪音"
+      },
+      "rs485_o2": {
+        "name": "氧气"
+      },
+      "rs485_pm10": {
+        "name": "PM10"
+      },
+      "rs485_pm25": {
+        "name": "PM2.5"
+      },
+      "rs485_power": {
+        "name": "功率"
+      },
+      "rs485_power_factor": {
+        "name": "功率因数"
+      },
+      "rs485_power_factor_indexed": {
+        "name": "功率因数 {index}"
+      },
+      "rs485_power_indexed": {
+        "name": "功率 {index}"
+      },
+      "rs485_smoke": {
+        "name": "烟雾"
+      },
+      "rs485_temperature": {
+        "name": "温度"
+      },
+      "rs485_tvoc": {
+        "name": "TVOC"
+      },
+      "rs485_value": {
+        "name": "值"
+      },
+      "rs485_voltage": {
+        "name": "电压"
+      },
+      "rs485_voltage_indexed": {
+        "name": "电压 {index}"
+      },
+      "target_temperature": {
+        "name": "目标温度"
+      },
+      "voc_setpoint": {
+        "name": "VOC 设定值"
       }
     },
     "switch": {

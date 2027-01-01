@@ -141,7 +141,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
             },
         },
     },
-    # PDF v2.32 §2.5 红外模块 / 超级碗（Mini版）（p.35、p.80）
+    # PDF v2.33 §2.5 红外模块 / 超级碗（Mini版）（p.35、p.83）
     "SL_P_IR": {
         "name": "红外模块",
         "category": "remote",
@@ -151,7 +151,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
         # 2. 922 射频版本的超级碗(Mini版)用 P2 指示配对按钮状态：
         #    P2.type%2==1 按下，P2.type%2==0 松开（PDF 原文 P2 前多印一个波浪号，
         #    为印刷笔误）；仅指示按钮是否按下，不指示当前是否处于配对状态。
-        # PDF p.80：fullCls 带 V2 的是超级碗（Mini版）
+        # PDF v2.33 p.83：fullCls 带 V2 的是超级碗（Mini版）
         "version_required": False,
         "version_modes": {"V2": {"name": "超级碗（Mini版）"}},
         "platforms": {

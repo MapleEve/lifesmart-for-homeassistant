@@ -459,9 +459,11 @@ class TestBuildClimateDescription:
             FAN_MEDIUM: 2,
             FAN_HIGH: 3,
         }
+        assert description.target_temp_io is None
         assert description.current_temp_io == "P5"
-        assert description.temp_step == 0.5
+        assert description.temp_step == 0.1
         assert "P5" in description.ios
+        assert "P4" not in description.ios
 
     def test_tr_acipm_is_fresh_air_without_cool_heat_or_temperature(self):
         """规格书第 54-55 页：开机为通风（与 main 一致），自动、手动、定时是工作模式；
@@ -532,7 +534,7 @@ class TestBuildClimateDescription:
             "SL_UACCB": {"P2": 0xCE, "P3": 0x88, "P4": 0xCE},
             "SL_TR_ACIPM": {"P1": None, "P2": None},
             "SL_CP_DN": {"P1": None, "P3": None},
-            "SL_CP_AIR": {"P1": None, "P4": None},
+            "SL_CP_AIR": {"P1": None},
             "SL_CP_VL": {"P1": None, "P3": None},
             "V_FRESH_P": {"MODE": None, "F1": None},
             "SL_DN": {"P8": None},
@@ -849,7 +851,7 @@ class TestClimateStateDecoding:
         climate, _ = _unit_climate(_factory("SL_CP_AIR"))
         assert climate.hvac_mode == HVACMode.HEAT
         assert climate.fan_mode == FAN_LOW
-        assert _target_temp(climate) == 25.0
+        assert _target_temp(climate) is None
         assert _current_temp(climate) == 23.5
 
         climate._update_from_push(
@@ -1201,21 +1203,21 @@ class TestClimateCommands:
     @pytest.mark.asyncio
     async def test_set_temperature_checks_mode_before_sending(self):
         """温度与模式一起设置：模式不可选时，温度也不下发。"""
-        device = _cp_air()
+        device = _cp_dn()
         climate, client = _unit_climate(device)
 
         with pytest.raises(ServiceValidationError):
             await climate.async_set_temperature(
-                **{ATTR_TEMPERATURE: 22.0, ATTR_HVAC_MODE: HVACMode.AUTO}
+                **{ATTR_TEMPERATURE: 22.0, ATTR_HVAC_MODE: HVACMode.COOL}
             )
         client.async_send_single_command.assert_not_awaited()
 
         await climate.async_set_temperature(
-            **{ATTR_TEMPERATURE: 22.0, ATTR_HVAC_MODE: HVACMode.COOL}
+            **{ATTR_TEMPERATURE: 22.0, ATTR_HVAC_MODE: HVACMode.HEAT}
         )
         assert client.async_send_single_command.await_args_list == [
-            _sent(device, "P1", 0xE1, 1 << 15),
-            _sent(device, "P4", 0x88, 220),
+            _sent(device, "P1", 0xFF, 1),
+            _sent(device, "P3", 0x88, 220),
         ]
 
     @pytest.mark.asyncio
@@ -1654,10 +1656,16 @@ class TestClimateIntegrationContracts:
             | ClimateEntityFeature.TURN_OFF
         )
         no_fan = full & ~ClimateEntityFeature.FAN_MODE
+        no_target = full & ~ClimateEntityFeature.TARGET_TEMPERATURE
         expected = (
             (nature, HVACMode.COOL, full, {"current_temperature": 22.5}),
             (dn, HVACMode.AUTO, no_fan, {"current_temperature": 21.5}),
-            (air, HVACMode.HEAT, full, {"fan_mode": FAN_LOW, "temperature": 25.0}),
+            (
+                air,
+                HVACMode.HEAT,
+                no_target,
+                {"fan_mode": FAN_LOW, "current_temperature": 23.5},
+            ),
         )
 
         async with _loaded_entry(hass, [nature, dn, air]):
@@ -1672,6 +1680,7 @@ class TestClimateIntegrationContracts:
             assert nature_state.attributes["fan_mode"] == FAN_MEDIUM
             assert nature_state.attributes["temperature"] == 24.0
             air_state = hass.states.get(_entity_id(hass, air))
+            assert "temperature" not in air_state.attributes
             assert HVACMode.AUTO not in air_state.attributes["hvac_modes"]
 
     @pytest.mark.asyncio

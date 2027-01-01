@@ -21,8 +21,8 @@
 <br>
 
 通过云端或局域网，把 LifeSmart 智能家居设备接入 Home Assistant。<br>
-3 种连接方式、15 个平台、62 个服务、162 个设备型号（125 个静态 + 37 个 SUBLIME CoTP，另支持 ZigBee 动态识别）。<br>
-14,705 个自动化测试在 Home Assistant 2026.8.0 与 2026.10.4 上全部通过。
+3 种连接方式、15 个平台、62 个服务、158 个设备型号（121 个静态 + 37 个 SUBLIME CoTP，另支持 ZigBee 动态识别）。<br>
+14,688 个自动化测试在 Home Assistant 2026.8.0 与 2026.10.4 上全部通过。
 
 <br>
 
@@ -47,7 +47,7 @@ LifeSmart for Home Assistant 把 LifeSmart 中枢及其设备接入 Home Assista
 - **云端与本地**：3 种连接方式，见下表
 - **15 个平台**：`alarm_control_panel`、`binary_sensor`、`button`、`climate`、`cover`、`event`、`light`、`lock`、`number`、`remote`、`scene`、`select`、`sensor`、`siren`、`switch`。不支持摄像头和热水器
 - **62 个服务**：场景、红外与空调遥控、ZigBee、LifeSmart 自动化、安防和门锁
-- **162 个设备型号**：125 个静态（10 个品类模块 119 个 + 未拆分 6 个）+ 37 个 SUBLIME CoTP（`V_COTP` `modelKey`），另支持 ZigBee 动态识别
+- **158 个设备型号**：121 个静态（10 个品类模块 119 个 + 官方分册 2 个）+ 37 个 SUBLIME CoTP（`V_COTP` `modelKey`），另支持 ZigBee 动态识别
 - **断线自动恢复**：自动重连，恢复后立即全量同步
 - **凭据遮盖**：日志和诊断文件中的密码与令牌会被遮盖
 - **界面配置**：不需要写 YAML，界面提供 7 种语言：英文、简体中文、阿拉伯语、泰语、日语、韩语、俄语
@@ -65,7 +65,7 @@ LifeSmart for Home Assistant 把 LifeSmart 中枢及其设备接入 Home Assista
 
 ### 核心能力与更新
 
-- **设备支持重写**：对齐官方设备规格 **v2.33**（162 个型号：125 个静态含 `SL_COLW` + 37 个动态 `V_COTP`）
+- **设备支持重写**：对齐官方设备规格 **v2.33**（158 个型号：121 个静态含 `SL_COLW` + 37 个动态 `V_COTP`）
 - **云平台 API v1.40**：新增中东服务器区域（`MIDEAST`）、云端与本地 Web `EpSetAttrs` / `EpGetAttrs`（支持 `attrMetas`）、`EpCmd` 可选 `needDetailed` 返回、仅云端 `EpSetVar` 与仅云端只读 `EpConfigAgt`（9 个只读白名单动作）
 - **新增本地 Web API**：第三种连接方式，并支持 `V_SI` 网关状态指示
 - **超级碗红外遥控器自动发现与空调实体**，并完成气候实体 `native_*` 温度 API 双版本适配
@@ -84,7 +84,7 @@ LifeSmart for Home Assistant 把 LifeSmart 中枢及其设备接入 Home Assista
 ### 通过市场（HACS）安装
 
 1. 在 Home Assistant `2026.11+` 中打开**设置 → 市场**（`2026.8–2026.10` 打开 **HACS**），搜索 **LifeSmart IoT** 并进入仓库页面。
-2. 点击**安装**（HACS 中为**下载**）安装 `v2027.01.2`。
+2. 点击**安装**（HACS 中为**下载**）安装 `v2027.01.3`。
 3. 重启 Home Assistant。
 4. 进入**设置 → 设备与服务 → 添加集成**，搜索 **LifeSmart IoT**。
 
@@ -95,7 +95,7 @@ LifeSmart for Home Assistant 把 LifeSmart 中枢及其设备接入 Home Assista
 
 为避免与 HACS 目录中既有集成冲突，集成域名已从 `lifesmart` 变更为 `lifesmart_iot`（目录 `custom_components/lifesmart_iot`）：
 
-1. 升级到 `v2027.01.2` 并重启 Home Assistant。
+1. 升级到 `v2027.01.3` 并重启 Home Assistant。
 2. 删除旧的 `lifesmart` 集成条目，然后重新添加 **LifeSmart IoT**（`lifesmart_iot`）。
 3. 将自动化与脚本中的动作前缀从 `lifesmart.*` 替换为 `lifesmart_iot.*`。
 
@@ -188,28 +188,33 @@ data:
 
 <img src="./docs/assets/zh-CN/devices.gif" alt="支持的设备" width="100%" />
 
-全部 162 个设备型号（125 个静态 + 37 个 SUBLIME CoTP `V_COTP`）：
+全部 158 个设备型号（121 个静态 + 37 个 SUBLIME CoTP `V_COTP`）：
 
 | 分类 | 数量 | 型号 |
 |------|------|------|
-| **开关与调光** | 37 | SL_SW_RC、SL_SW_RC1/2/3、SL_SF_RC、SL_SW_IF1/2/3、SL_SF_IF1/2/3、SL_SW_CP1/2/3、SL_SW_FE1/2、SL_SW_ND1/2/3、SL_MC_ND1/2/3、SL_SW_NS1/2/3、SL_SW_BS1/2/3、SL_SW_MJ1/2/3、SL_SW_DM1、SL_SW_WW、SL_SPWM、SL_S、SL_P_SW、V_IND_S |
+| **开关与调光** | 36 | SL_SW_RC、SL_SW_RC1/2/3、SL_SF_RC、SL_SW_IF1/2/3、SL_SF_IF1/2/3、SL_SW_CP1/2/3、SL_SW_FE1/2、SL_SW_ND1/2/3、SL_MC_ND1/2/3、SL_SW_NS1/2/3、SL_SW_BS1/2/3、SL_SW_MJ1/2/3、SL_SW_DM1、SL_SW_WW、SL_SPWM、SL_S、SL_P_SW |
 | **SUBLIME CoTP（`V_COTP`）** | 37 | `SL_COLW` 下 `V_COTP`：URA, SRA, URB, SRB, URC, SRC, URD, SRD, URE, SRE, URF, SRF, URG, SRG, UYA, SYA, UFA, UFB, UAU, UOA, ULA, UM1, US3, US6, UB4, US4, UD3, AA1, AA2, AM1, AB1, AB2, AB3, AB4, ABV, AC4, AC8, AL2, AL3, BC1, BY1, BY2, BY4, BE1, BE2 |
-| **传感器** | 20 | SL_SC_G、SL_SC_BG、SL_SC_GS、SL_SC_MHW、SL_SC_BM、SL_SC_CM、SL_BP_MZ、SL_P_RM、SL_SC_THL、SL_SC_BE、SL_SC_B1、SL_SC_CA、SL_SC_CQ、SL_SC_CH、SL_SC_CP、SL_SC_CN、SL_SC_WA、SL_P_A、ELIQ_EM、V_DLT645_P |
+| **传感器** | 19 | SL_SC_G、SL_SC_BG、SL_SC_GS、SL_SC_MHW、SL_SC_BM、SL_SC_CM、SL_BP_MZ、SL_P_RM、SL_SC_THL、SL_SC_BE、SL_SC_CA、SL_SC_CQ、SL_SC_CH、SL_SC_CP、SL_SC_CN、SL_SC_WA、SL_P_A、ELIQ_EM、V_DLT645_P |
 | **温控与空气** | 13 | SL_NATURE、SL_FCU、V_AIR_P、SL_UACCB、SL_CP_AIR、SL_CP_DN、SL_DN、SL_CP_VL、V_T8600_P、SL_TR_ACIPM、V_FRESH_P、V_SZJSXR_P、OD_MFRESH_M8088 |
 | **门锁** | 11 | SL_LK_LS、SL_LK_GTM、SL_LK_AG、SL_LK_SG、SL_LK_YL、SL_LK_SWIFTE、SL_LK_TY、SL_LK_DJ、SL_P_BDLK、OD_JIUWANLI_LOCK1、V_DUNJIA_P |
 | **插座** | 10 | SL_OL、SL_OL_3C、SL_OL_DE、SL_OL_UK、SL_OL_UL、SL_OL_W、SL_OE_3C、SL_OE_DE、SL_OE_W、OD_WE_OT1 |
 | **灯光** | 8 | SL_LI_WW、SL_LI_RGBW、SL_CT_RGBW、SL_SC_RGB、OD_WE_QUAN、SL_LI_GD1、SL_LI_UG1、SL_LI_IR |
 | **安防** | 7 | SL_DF_GG、SL_DF_MM、SL_DF_SR、SL_DF_BB、SL_DF_KP、V_SI、SL_ALM |
 | **窗帘与车库门** | 6 | SL_SW_WIN、SL_CN_IF、SL_CN_FE、SL_DOOYA、SL_P_V2、SL_ETDOOR |
-| **按键与场景面板** | 4 | SL_SC_BB、SL_SC_BB_V2、SL_P_B、SL_SW_NS6 |
+| **按键与场景面板** | 3 | SL_SC_BB、SL_SC_BB_V2、SL_SW_NS6 |
 | **超级碗与红外** | 4 | MSL_IRCTL、OD_WE_IRCTL、SL_SPOT、SL_P_IR |
 | **控制器** | 4 | SL_P、SL_JEMA、V_485_P、SL_COLW |
-| **语音** | 1 | SL_SC_CV（已识别，暂不创建实体） |
 
 - 带版本后缀的型号如果没有单独列出，就按基础型号处理，例如 `SL_LK_YL_V1` 对应表中的 SL_LK_YL。
 - ZigBee 型号按官方命名规则动态识别，不在表中列出。
 - SUBLIME CoTP 组件设备（`SL_COLW` 下的 `V_COTP`，共 37 个官方 `modelKey`）按上报的 `L`/`O`/`WW` IO 口与 `modelKey` 动态识别。
 - 门锁显示为传感器和二元传感器，没有门锁实体。远程开锁是本地 Web 连接下的服务。
+
+**官方规格资料来源。** 本集成全部设备映射均来自 LifeSmart 官方规格文档：《智慧设备规格属性说明》v2.33（2025-09-15）、《云平台服务接口》v1.40（2025-12-12）、《本地 Web 服务接口》v2.1 及其官方分册（DEFED、DEFED Keypad、门锁、超级碗）以及《ZigBee API》（云端 v2.4 / 本地 v1.0）。IO 名称、数值编码与命令类型均遵循上述文档，并在 [`core/config/specs`](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs) 中标注章节与页码。
+
+- **命令栏为空的项按只读暴露。** 若官方文档将某 IO 标为可写但未定义下发命令，本集成仅作只读暴露且不下发命令。当前涵盖 `SL_P`/`SL_JEMA` `P1`、`OD_MFRESH_M8088` `RM`、`SL_CP_AIR` `P4`、`SL_CP_DN` `P2` 与 `SL_TR_ACIPM` `P3`。（`SL_P` `P2–P4` 依据 v2.33 p.62–63 说明及既有继电器使用情况保留可写。）
+- **仅见附录名称的门锁。** `SL_LK_SWIFTE`、`OD_JIUWANLI_LOCK1`、`SL_P_BDLK` 与 `V_DUNJIA_P` 仅在附录列出名称，其映射的实体按通用智能门锁表（§2.8.1）读取且为只读；独立的仅管理员本地 Web 服务（如 `SL_LK_SWIFTE` 的 `control_door_lock_swifte` 与 `unlock_door`）仍可用。
+- **有规格依据不等于实机已验证。** 上表表示映射遵循官方文档并经自动化测试覆盖；实机目前仅验证过 1 台中枢和 1 把 `SL_LK_YL_V1` 门锁（见[实机验证](#实机验证)）。
 
 完整定义请参见[设备规格配置](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs)。
 
@@ -223,10 +228,10 @@ data:
 
 | Home Assistant | Python | 测试结果 |
 |----------------|--------|---------|
-| **2026.8.0**（最低版本） | 3.14 | ✅ `14,705 passed / 0 failed` |
-| **2026.10.4**（测试时的最新版本） | 3.14 | ✅ `14,705 passed / 0 failed` |
+| **2026.8.0**（最低版本） | 3.14 | ✅ `14,688 passed / 0 failed` |
+| **2026.10.4**（测试时的最新版本） | 3.14 | ✅ `14,688 passed / 0 failed` |
 
-经 `v2027.01.2` CI 在两条 Home Assistant 版本线上验证通过。
+经 `v2027.01.3` CI 在两条 Home Assistant 版本线上验证通过。
 
 ### 实机验证
 

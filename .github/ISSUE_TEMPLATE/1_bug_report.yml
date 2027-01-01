@@ -33,7 +33,7 @@ body:
     id: integration_version
     attributes:
       label: '📌 Integration Version'
-      placeholder: 'e.g. v2027.01.2'
+      placeholder: 'e.g. v2027.01.3'
     validations:
       required: true
 

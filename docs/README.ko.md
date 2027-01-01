@@ -21,8 +21,8 @@
 <br>
 
 LifeSmart 스마트홈 기기를 클라우드 또는 로컬 네트워크로 Home Assistant에 연결합니다.<br>
-연결 방식 3가지, 플랫폼 15개, 액션 62개, 기기 모델 162개(정적 125 + SUBLIME CoTP 37, ZigBee 동적 인식)를 지원합니다.<br>
-14,705개의 자동화 테스트가 Home Assistant 2026.8.0과 2026.10.4에서 모두 통과했습니다.
+연결 방식 3가지, 플랫폼 15개, 액션 62개, 기기 모델 158개(정적 121 + SUBLIME CoTP 37, ZigBee 동적 인식)를 지원합니다.<br>
+14,688개의 자동화 테스트가 Home Assistant 2026.8.0과 2026.10.4에서 모두 통과했습니다.
 
 
 <br>
@@ -48,7 +48,7 @@ LifeSmart for Home Assistant는 LifeSmart 허브와 기기를 Home Assistant에 
 - **클라우드와 로컬**: 3가지 연결 방식(아래 표 참조)
 - **플랫폼 15개**: `alarm_control_panel`, `binary_sensor`, `button`, `climate`, `cover`, `event`, `light`, `lock`, `number`, `remote`, `scene`, `select`, `sensor`, `siren`, `switch`. 카메라와 온수기는 지원하지 않습니다
 - **액션 62개**: 장면, 적외선 및 에어컨 리모컨, ZigBee, LifeSmart 자동화, 보안, 도어록
-- **기기 모델 162개**: 정적 125개(10개 모듈 119 + 미분류 6) + SUBLIME CoTP(`V_COTP`) 37개 `modelKey`, ZigBee 동적 인식 포함
+- **기기 모델 158개**: 정적 121개(10개 모듈 119 + 공식 부속 문서 2) + SUBLIME CoTP(`V_COTP`) 37개 `modelKey`, ZigBee 동적 인식 포함
 - **자동 복구**: 연결이 끊기면 자동으로 다시 연결하고, 복구 후 전체 상태를 동기화합니다
 - **인증 정보 가림**: 로그와 진단 파일에서 비밀번호와 토큰이 가려집니다
 - **UI에서 설정**: YAML이 필요 없습니다. 설정 화면은 7개 언어(영어, 중국어 간체, 아랍어, 태국어, 일본어, 한국어, 러시아어)로 제공됩니다
@@ -87,7 +87,7 @@ LifeSmart for Home Assistant는 LifeSmart 허브와 기기를 Home Assistant에 
 ### Marketplace(HACS)를 통한 설치
 
 1. Home Assistant `2026.11+`에서 **설정 → 마켓플레이스**(Marketplace)(`2026.8–2026.10`에서는 **HACS**)를 열고 **LifeSmart IoT**를 검색한 뒤 저장소를 엽니다.
-2. **설치**(HACS에서는 **다운로드**)를 클릭해 `v2027.01.2`을 설치합니다.
+2. **설치**(HACS에서는 **다운로드**)를 클릭해 `v2027.01.3`을 설치합니다.
 3. Home Assistant를 다시 시작합니다.
 4. **설정 → 기기 및 서비스 → 통합 추가**(Add integration)에서 **LifeSmart IoT**를 검색합니다.
 
@@ -98,7 +98,7 @@ LifeSmart for Home Assistant는 LifeSmart 허브와 기기를 Home Assistant에 
 
 기존 HACS 통합과의 충돌을 피하기 위해 도메인이 `lifesmart`에서 `lifesmart_iot`(`custom_components/lifesmart_iot`)로 변경되었습니다.
 
-1. `v2027.01.2`로 업데이트한 뒤 Home Assistant를 재시작합니다.
+1. `v2027.01.3`으로 업데이트한 뒤 Home Assistant를 재시작합니다.
 2. 기존 `lifesmart` 항목을 삭제하고 **LifeSmart IoT**(`lifesmart_iot`)를 다시 추가합니다.
 3. 자동화·스크립트의 액션 접두사를 `lifesmart.*`에서 `lifesmart_iot.*`로 변경합니다.
 
@@ -193,28 +193,33 @@ data:
 
 <img src="./assets/ko/devices.gif" alt="지원 기기" width="100%" />
 
-지원하는 기기 모델 162개(정적 125 + SUBLIME CoTP `V_COTP` 37)의 전체 목록입니다.
+지원하는 기기 모델 158개(정적 121 + SUBLIME CoTP `V_COTP` 37)의 전체 목록입니다.
 
 | 분류 | 개수 | 모델 |
 |------|------|------|
-| **스위치 및 디머** | 37 | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S |
+| **스위치 및 디머** | 36 | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW |
 | **SUBLIME CoTP(`V_COTP`)** | 37 | `SL_COLW` 하위 `V_COTP`: URA, SRA, URB, SRB, URC, SRC, URD, SRD, URE, SRE, URF, SRF, URG, SRG, UYA, SYA, UFA, UFB, UAU, UOA, ULA, UM1, US3, US6, UB4, US4, UD3, AA1, AA2, AM1, AB1, AB2, AB3, AB4, ABV, AC4, AC8, AL2, AL3, BC1, BY1, BY2, BY4, BE1, BE2 |
-| **센서** | 20 | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, ELIQ_EM, V_DLT645_P |
+| **센서** | 19 | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, ELIQ_EM, V_DLT645_P |
 | **냉난방 및 환기** | 13 | SL_NATURE, SL_FCU, V_AIR_P, SL_UACCB, SL_CP_AIR, SL_CP_DN, SL_DN, SL_CP_VL, V_T8600_P, SL_TR_ACIPM, V_FRESH_P, V_SZJSXR_P, OD_MFRESH_M8088 |
 | **도어록** | 11 | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_LK_SWIFTE, SL_LK_TY, SL_LK_DJ, SL_P_BDLK, OD_JIUWANLI_LOCK1, V_DUNJIA_P |
 | **콘센트** | 10 | SL_OL, SL_OL_3C, SL_OL_DE, SL_OL_UK, SL_OL_UL, SL_OL_W, SL_OE_3C, SL_OE_DE, SL_OE_W, OD_WE_OT1 |
 | **조명** | 8 | SL_LI_WW, SL_LI_RGBW, SL_CT_RGBW, SL_SC_RGB, OD_WE_QUAN, SL_LI_GD1, SL_LI_UG1, SL_LI_IR |
 | **보안** | 7 | SL_DF_GG, SL_DF_MM, SL_DF_SR, SL_DF_BB, SL_DF_KP, V_SI, SL_ALM |
 | **커튼 및 차고문** | 6 | SL_SW_WIN, SL_CN_IF, SL_CN_FE, SL_DOOYA, SL_P_V2, SL_ETDOOR |
-| **버튼 및 장면 패널** | 4 | SL_SC_BB, SL_SC_BB_V2, SL_P_B, SL_SW_NS6 |
+| **버튼 및 장면 패널** | 3 | SL_SC_BB, SL_SC_BB_V2, SL_SW_NS6 |
 | **SPOT 및 적외선** | 4 | MSL_IRCTL, OD_WE_IRCTL, SL_SPOT, SL_P_IR |
 | **컨트롤러** | 4 | SL_P, SL_JEMA, V_485_P, SL_COLW |
-| **음성** | 1 | SL_SC_CV (인식됨, 아직 엔티티 없음) |
 
 - 버전이 붙은 모델명은 표에 따로 없으면 기본 모델로 처리합니다. 예를 들어 `SL_LK_YL_V1`은 표의 SL_LK_YL에 해당합니다.
 - ZigBee 모델은 공식 명명 규칙에 따라 동적으로 인식하므로 표에 넣지 않았습니다.
 - SUBLIME CoTP(`V_COTP`) 기기는 `modelKey` 37개를 기준으로 동적으로 인식합니다.
 - 도어록은 잠금 엔티티가 아니라 센서와 이진 센서로 표시됩니다. 원격 잠금 해제는 로컬 Web 연결의 액션으로 할 수 있습니다.
+
+**공식 사양 출처.** 이 통합의 모든 기기 매핑은 LifeSmart 공식 사양 문서를 근거로 합니다: *Smart Device Specification* v2.33(2025-09-15), *Cloud Platform OpenAPI* v1.40(2025-12-12), *Local Web API* v2.1 및 공식 부속 문서(DEFED, DEFED Keypad, 도어록, SPOT/IR), *ZigBee API*(클라우드 v2.4 / 로컬 v1.0). IO 이름, 값 인코딩, 명령 `type`은 해당 문서를 따르며 [`core/config/specs`](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs)에 절과 쪽수를 명시했습니다.
+
+- **명령이 비어 있는 항목은 읽기 전용으로 제공.** 공식 문서에 쓰기 가능으로 표시되어 있으나 전송할 명령이 명시되지 않은 IO는 읽기 전용으로만 노출하며 아무 명령도 보내지 않습니다. 해당 항목은 `SL_P`/`SL_JEMA` `P1`, `OD_MFRESH_M8088` `RM`, `SL_CP_AIR` `P4`, `SL_CP_DN` `P2`, `SL_TR_ACIPM` `P3`입니다(`SL_P` `P2–P4`는 v2.33 p.62–63 주석 및 기존 릴레이 사용을 위해 쓰기 가능 유지).
+- **부록에 이름만 있는 도어록.** `SL_LK_SWIFTE`, `OD_JIUWANLI_LOCK1`, `SL_P_BDLK`, `V_DUNJIA_P`는 부록에 이름만 있으며, 공용 도어록 표(§2.8.1)로 매핑된 엔티티는 읽기 전용입니다. 별도의 관리자 전용 로컬 Web 액션(`SL_LK_SWIFTE`용 `control_door_lock_swifte`, `unlock_door` 등)은 계속 사용할 수 있습니다.
+- **사양 근거와 실기기 검증은 다름.** 목록에 있다는 것은 공식 문서와 자동화 테스트를 따른다는 의미이며, 실기기에서는 현재 허브 1대와 `SL_LK_YL_V1` 도어록 1대만 검증되었습니다([실제 기기 검증](#실제-기기-검증) 참조).
 
 전체 정의는 [기기 사양](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs)을 참조하세요.
 
@@ -228,10 +233,10 @@ data:
 
 | Home Assistant | Python | 테스트 결과 |
 |----------------|--------|-----------|
-| **2026.8.0**(최소 버전) | 3.14 | ✅ `14,705 passed / 0 failed` |
-| **2026.10.4**(테스트 당시 최신 버전) | 3.14 | ✅ `14,705 passed / 0 failed` |
+| **2026.8.0**(최소 버전) | 3.14 | ✅ `14,688 passed / 0 failed` |
+| **2026.10.4**(테스트 당시 최신 버전) | 3.14 | ✅ `14,688 passed / 0 failed` |
 
-`v2027.01.2` CI 검증 결과입니다.
+`v2027.01.3` CI 검증 결과입니다.
 
 ### 실제 기기 검증
 

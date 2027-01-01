@@ -4,8 +4,8 @@
 - §2.8.1 智能门锁（Smart Door Lock）（5 个正表型号 + 附录 §3.1 4 个型号，共 9 个）
 - §2.8.2 C100/C200 门锁（Smart Door Lock C100/C200）（2 个型号）
 
-附录 3.1 的门锁 SL_LK_SWIFTE、OD_JIUWANLI_LOCK1、SL_P_BDLK、V_DUNJIA_P（PDF v2.32
-第 82 页）无独立 IO 表，按 PM 2026-12-21 裁定沿用 §2.8.1 门锁规格，排在
+附录 3.1 的门锁 SL_LK_SWIFTE、OD_JIUWANLI_LOCK1、SL_P_BDLK、V_DUNJIA_P（PDF v2.33
+第 85 页）无独立 IO 表，按 PM 2026-12-21 裁定沿用 §2.8.1 门锁规格，排在
 ``DOOR_LOCK_2_8_1_DEVTYPES`` 末尾。
 """
 
@@ -281,13 +281,13 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     "SL_LK_SG": _lock_2_8_1("思哥智能门锁"),
     # PDF v2.32 §2.8.1 Yale/Gateman门锁模块
     "SL_LK_YL": _lock_2_8_1("Yale/Gateman门锁模块"),
-    # PDF v2.32 §2.8.1 / 附录 §3.1（p.82）SWIFTE门锁模块
+    # PDF v2.33 §2.8.1 / 附录 §3.1（p.85）SWIFTE门锁模块
     "SL_LK_SWIFTE": _lock_2_8_1("SWIFTE门锁模块"),
-    # PDF v2.32 §2.8.1 / 附录 §3.1（p.82）九万里门锁
+    # PDF v2.33 §2.8.1 / 附录 §3.1（p.85）九万里门锁
     "OD_JIUWANLI_LOCK1": _lock_2_8_1("九万里门锁"),
-    # PDF v2.32 §2.8.1 / 附录 §3.1（p.82）必达门锁模块
+    # PDF v2.33 §2.8.1 / 附录 §3.1（p.85）必达门锁模块
     "SL_P_BDLK": _lock_2_8_1("必达门锁模块"),
-    # PDF v2.32 §2.8.1 / 附录 §3.1（p.82）X100人脸识别可视门锁
+    # PDF v2.33 §2.8.1 / 附录 §3.1（p.85）X100人脸识别可视门锁
     "V_DUNJIA_P": _lock_2_8_1("X100人脸识别可视门锁"),
     # ================= PDF v2.32 §2.8.2 C100/C200门锁 =================
     # PDF v2.32 §2.8.2 智能门锁C100
@@ -297,8 +297,8 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
         "lock_features": build_lock_features(),
         "platforms": _c_series_platforms(),
     },
-    # PDF v2.32 §2.8.2 智能门锁C200
-    # 附录（p.82）另列 SL_LK_DJ_V1（C210）与 SL_LK_DJ_V2（C200），没有各自的规格表，
+    # PDF v2.33 §2.8.2 智能门锁C200
+    # 附录（p.85）另列 SL_LK_DJ_V1（C210）与 SL_LK_DJ_V2（C200），没有各自的规格表，
     # 两个版本共用这一张；没有版本信息时按基础型号解析。
     "SL_LK_DJ": {
         "name": "智能门锁C200",

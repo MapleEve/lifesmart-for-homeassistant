@@ -1837,9 +1837,6 @@
       "alarm_volume": {
         "name": "경보 볼륨"
       },
-      "voc_setpoint": {
-        "name": "VOC 설정값"
-      },
       "temperature_limit": {
         "name": "온도 제한"
       },
@@ -2114,132 +2111,8 @@
       }
     },
     "sensor": {
-      "knob_enable": {
-        "name": "노브",
-        "state": {
-          "disabled": "비활성화",
-          "enabled": "활성화"
-        }
-      },
-      "fan_speed": {
-        "name": "풍량",
-        "state": {
-          "off": "정지",
-          "low": "약",
-          "medium": "중",
-          "high": "강",
-          "auto": "자동"
-        }
-      },
       "battery_voltage": {
         "name": "배터리 전압 (12 V 전원 시 무효)"
-      },
-      "gateway_battery_voltage": {
-        "name": "배터리 전압"
-      },
-      "panel_type": {
-        "name": "패널 유형",
-        "state": {
-          "switch_panel": "스위치 패널",
-          "poe_panel": "PoE 패널",
-          "thermostat_panel": "온도 조절기 패널"
-        }
-      },
-      "rs485_value": {
-        "name": "값"
-      },
-      "rs485_energy": {
-        "name": "전력량"
-      },
-      "rs485_energy_indexed": {
-        "name": "전력량 {index}"
-      },
-      "rs485_power": {
-        "name": "전력"
-      },
-      "rs485_power_indexed": {
-        "name": "전력 {index}"
-      },
-      "rs485_power_factor": {
-        "name": "역률"
-      },
-      "rs485_power_factor_indexed": {
-        "name": "역률 {index}"
-      },
-      "rs485_frequency": {
-        "name": "AC 주파수"
-      },
-      "rs485_frequency_indexed": {
-        "name": "AC 주파수 {index}"
-      },
-      "rs485_current": {
-        "name": "전류"
-      },
-      "rs485_current_indexed": {
-        "name": "전류 {index}"
-      },
-      "rs485_voltage": {
-        "name": "전압"
-      },
-      "rs485_voltage_indexed": {
-        "name": "전압 {index}"
-      },
-      "rs485_temperature": {
-        "name": "온도"
-      },
-      "rs485_humidity": {
-        "name": "습도"
-      },
-      "rs485_pm25": {
-        "name": "PM2.5"
-      },
-      "rs485_pm10": {
-        "name": "PM10"
-      },
-      "rs485_co": {
-        "name": "일산화탄소"
-      },
-      "rs485_co2": {
-        "name": "이산화탄소"
-      },
-      "rs485_ch2o": {
-        "name": "포름알데히드"
-      },
-      "rs485_o2": {
-        "name": "산소"
-      },
-      "rs485_nh3": {
-        "name": "암모니아"
-      },
-      "rs485_h2s": {
-        "name": "황화수소"
-      },
-      "rs485_tvoc": {
-        "name": "TVOC"
-      },
-      "rs485_noise": {
-        "name": "소음"
-      },
-      "rs485_smoke": {
-        "name": "연기"
-      },
-      "controller_work_mode": {
-        "name": "작동 모드",
-        "state": {
-          "free": "자유 모드",
-          "two_wire_curtain": "2선식 커튼",
-          "three_wire_curtain": "3선식 커튼",
-          "dc_motor": "DC 모터",
-          "three_switch": "3구 스위치",
-          "three_switch_momentary": "3구 스위치 (자동 복귀)"
-        }
-      },
-      "controller_switch_action": {
-        "name": "스위치 동작",
-        "state": {
-          "latching": "유지형",
-          "momentary": "모멘터리"
-        }
       },
       "controller_auto_off_1": {
         "name": "자동 꺼짐 1",
@@ -2265,6 +2138,52 @@
       "controller_auto_off_delay": {
         "name": "자동 꺼짐 지연"
       },
+      "controller_switch_action": {
+        "name": "스위치 동작",
+        "state": {
+          "latching": "유지형",
+          "momentary": "모멘터리"
+        }
+      },
+      "controller_work_mode": {
+        "name": "작동 모드",
+        "state": {
+          "free": "자유 모드",
+          "two_wire_curtain": "2선식 커튼",
+          "three_wire_curtain": "3선식 커튼",
+          "dc_motor": "DC 모터",
+          "three_switch": "3구 스위치",
+          "three_switch_momentary": "3구 스위치 (자동 복귀)"
+        }
+      },
+      "fan_speed": {
+        "name": "풍량",
+        "state": {
+          "off": "정지",
+          "low": "약",
+          "medium": "중",
+          "high": "강",
+          "auto": "자동"
+        }
+      },
+      "gateway_battery_voltage": {
+        "name": "배터리 전압"
+      },
+      "knob_enable": {
+        "name": "노브",
+        "state": {
+          "disabled": "비활성화",
+          "enabled": "활성화"
+        }
+      },
+      "panel_type": {
+        "name": "패널 유형",
+        "state": {
+          "switch_panel": "스위치 패널",
+          "poe_panel": "PoE 패널",
+          "thermostat_panel": "온도 조절기 패널"
+        }
+      },
       "purifier_mode": {
         "name": "모드",
         "state": {
@@ -2275,6 +2194,90 @@
           "fan_max": "최대 풍량",
           "sleep": "수면"
         }
+      },
+      "rs485_ch2o": {
+        "name": "포름알데히드"
+      },
+      "rs485_co": {
+        "name": "일산화탄소"
+      },
+      "rs485_co2": {
+        "name": "이산화탄소"
+      },
+      "rs485_current": {
+        "name": "전류"
+      },
+      "rs485_current_indexed": {
+        "name": "전류 {index}"
+      },
+      "rs485_energy": {
+        "name": "전력량"
+      },
+      "rs485_energy_indexed": {
+        "name": "전력량 {index}"
+      },
+      "rs485_frequency": {
+        "name": "AC 주파수"
+      },
+      "rs485_frequency_indexed": {
+        "name": "AC 주파수 {index}"
+      },
+      "rs485_h2s": {
+        "name": "황화수소"
+      },
+      "rs485_humidity": {
+        "name": "습도"
+      },
+      "rs485_nh3": {
+        "name": "암모니아"
+      },
+      "rs485_noise": {
+        "name": "소음"
+      },
+      "rs485_o2": {
+        "name": "산소"
+      },
+      "rs485_pm10": {
+        "name": "PM10"
+      },
+      "rs485_pm25": {
+        "name": "PM2.5"
+      },
+      "rs485_power": {
+        "name": "전력"
+      },
+      "rs485_power_factor": {
+        "name": "역률"
+      },
+      "rs485_power_factor_indexed": {
+        "name": "역률 {index}"
+      },
+      "rs485_power_indexed": {
+        "name": "전력 {index}"
+      },
+      "rs485_smoke": {
+        "name": "연기"
+      },
+      "rs485_temperature": {
+        "name": "온도"
+      },
+      "rs485_tvoc": {
+        "name": "TVOC"
+      },
+      "rs485_value": {
+        "name": "값"
+      },
+      "rs485_voltage": {
+        "name": "전압"
+      },
+      "rs485_voltage_indexed": {
+        "name": "전압 {index}"
+      },
+      "target_temperature": {
+        "name": "목표 온도"
+      },
+      "voc_setpoint": {
+        "name": "VOC 설정값"
       }
     },
     "switch": {

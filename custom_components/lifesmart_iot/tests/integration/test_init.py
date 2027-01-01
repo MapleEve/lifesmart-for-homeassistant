@@ -2043,6 +2043,8 @@ class TestSpecProcessorTypePlatformLoading:
 GEN2_ENTITY_BASELINE = {
     "binary_sensor": {
         "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single_p2",
+        # PDF v2.33 p.55：P2 继电器开关命令栏为空，改只读诊断二元传感器
+        "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p2",
         "sl_li_gd1_a3eaaabgaewqrzmonjg1na_wall_dimmer_light_p2",
         "sl_li_ug1_a3eaaabgaewqrzmonjg1na_outdoor_light_p3",
         "sl_lk_ls_f8jfffglej1vwzrtrok6sf_sl_lk_ls_alm",
@@ -2077,7 +2079,6 @@ GEN2_ENTITY_BASELINE = {
         "sl_sw_win_a3eaaabgaewqrzmonjg1na_sl_sw_win_op",
     },
     "event": {
-        "sl_p_b_a3eaaabgaewqrzmonjg1na_sl_p_b_b",
         "sl_sc_bb_a3eaaabgaewqrzmonjg1na_sl_sc_bb_b",
     },
     "light": {
@@ -2173,6 +2174,8 @@ GEN2_ENTITY_BASELINE = {
     },
     "sensor": {
         "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single_p3",
+        # PDF v2.33 p.57：P4 目标温度命令栏为空，改只读诊断传感器
+        "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single_p4",
         "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single_p5",
         "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p4",
         "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p5",
@@ -2203,7 +2206,6 @@ GEN2_ENTITY_BASELINE = {
         "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p1_auto_off_3",
         "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p1_auto_off_delay",
         "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p1_switch_action",
-        "sl_p_b_a3eaaabgaewqrzmonjg1na_sl_p_b_v",
         "sl_sc_bb_a3eaaabgaewqrzmonjg1na_sl_sc_bb_v",
         "sl_sc_g_f8jfffglej1vwzrtrok6sf_sl_sc_g_v",
         "sl_sc_mhw_a3eaaabgaewqrzmonjg1na_sl_sc_mhw_v",
@@ -2219,9 +2221,7 @@ GEN2_ENTITY_BASELINE = {
         "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single_p1_fan_fn",
         "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single_p1_backlight",
         "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single_p1_power_restore",
-        # PDF p55-56：P2 继电器开关（RW）；P1 位 0 背光、位 1 停电后状态、位 2 防冻。
-        # main 从未给本型号建 P2 实体（utils/main_entity_baseline 只有 climate）
-        "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p2",
+        # PDF v2.33 p.55-56：P1 位 0 背光、位 1 停电后状态、位 2 防冻（P2 现为只读诊断 binary_sensor）。
         "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p1_anti_freeze",
         "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p1_power_restore",
         "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p1_backlight",

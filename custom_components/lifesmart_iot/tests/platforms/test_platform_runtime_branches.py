@@ -20,7 +20,7 @@ from homeassistant.components.cover import (
 from homeassistant.components.number import NumberMode
 from homeassistant.components.switch import SwitchDeviceClass
 from homeassistant.const import ATTR_TEMPERATURE
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from custom_components.lifesmart_iot.core.const import (
     CMD_TYPE_OFF,
@@ -243,8 +243,8 @@ class TestBatch6ClimateRuntimeBranches:
     async def test_climate_command_dispatch_uses_cached_values_and_clamps_temperature(
         self,
     ):
-        """规格书第 57 页：P1 改配置时 type 保持当前值，已开机不再先发开机；第 86 页：
-        P4 的 type 用当前上报值（0xCE 只有 8 位，放不下 35.0 度的 350）。"""
+        """规格书 v2.33 第 57 页：P1 改配置时 type 保持当前值，已开机不再先发开机；
+        P4 命令栏为空，目标温度只读，下发抛 command_not_supported。"""
         client = SimpleNamespace(async_send_single_command=AsyncMock(return_value=0))
         data = {
             "P1": {"type": 0xE1, "val": 12345},
@@ -265,10 +265,10 @@ class TestBatch6ClimateRuntimeBranches:
         )
 
         client.async_send_single_command.reset_mock()
-        await climate.async_set_temperature(**{ATTR_TEMPERATURE: 99})
-        client.async_send_single_command.assert_awaited_once_with(
-            "hub1", "dev1", "P4", 0x88, 350
-        )
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await climate.async_set_temperature(**{ATTR_TEMPERATURE: 99})
+        assert exc_info.value.translation_key == "command_not_supported"
+        client.async_send_single_command.assert_not_awaited()
 
 
 class TestBatch6CoverRuntimeBranches:

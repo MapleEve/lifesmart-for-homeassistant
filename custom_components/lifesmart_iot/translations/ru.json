@@ -1837,9 +1837,6 @@
       "alarm_volume": {
         "name": "Громкость тревоги"
       },
-      "voc_setpoint": {
-        "name": "Уставка VOC"
-      },
       "temperature_limit": {
         "name": "Предел температуры"
       },
@@ -2114,132 +2111,8 @@
       }
     },
     "sensor": {
-      "knob_enable": {
-        "name": "Регулятор",
-        "state": {
-          "disabled": "Выключено",
-          "enabled": "Включено"
-        }
-      },
-      "fan_speed": {
-        "name": "Скорость вентилятора",
-        "state": {
-          "off": "Стоп",
-          "low": "Низкая",
-          "medium": "Средняя",
-          "high": "Высокая",
-          "auto": "Авто"
-        }
-      },
       "battery_voltage": {
         "name": "Напряжение батареи (недействительно при питании 12 В)"
-      },
-      "gateway_battery_voltage": {
-        "name": "Напряжение батареи"
-      },
-      "panel_type": {
-        "name": "Тип панели",
-        "state": {
-          "switch_panel": "Панель выключателей",
-          "poe_panel": "Панель PoE",
-          "thermostat_panel": "Панель термостата"
-        }
-      },
-      "rs485_value": {
-        "name": "Значение"
-      },
-      "rs485_energy": {
-        "name": "Энергия"
-      },
-      "rs485_energy_indexed": {
-        "name": "Энергия {index}"
-      },
-      "rs485_power": {
-        "name": "Мощность"
-      },
-      "rs485_power_indexed": {
-        "name": "Мощность {index}"
-      },
-      "rs485_power_factor": {
-        "name": "Коэффициент мощности"
-      },
-      "rs485_power_factor_indexed": {
-        "name": "Коэффициент мощности {index}"
-      },
-      "rs485_frequency": {
-        "name": "Частота сети"
-      },
-      "rs485_frequency_indexed": {
-        "name": "Частота сети {index}"
-      },
-      "rs485_current": {
-        "name": "Ток"
-      },
-      "rs485_current_indexed": {
-        "name": "Ток {index}"
-      },
-      "rs485_voltage": {
-        "name": "Напряжение"
-      },
-      "rs485_voltage_indexed": {
-        "name": "Напряжение {index}"
-      },
-      "rs485_temperature": {
-        "name": "Температура"
-      },
-      "rs485_humidity": {
-        "name": "Влажность"
-      },
-      "rs485_pm25": {
-        "name": "PM2.5"
-      },
-      "rs485_pm10": {
-        "name": "PM10"
-      },
-      "rs485_co": {
-        "name": "Угарный газ"
-      },
-      "rs485_co2": {
-        "name": "Углекислый газ"
-      },
-      "rs485_ch2o": {
-        "name": "Формальдегид"
-      },
-      "rs485_o2": {
-        "name": "Кислород"
-      },
-      "rs485_nh3": {
-        "name": "Аммиак"
-      },
-      "rs485_h2s": {
-        "name": "Сероводород"
-      },
-      "rs485_tvoc": {
-        "name": "TVOC"
-      },
-      "rs485_noise": {
-        "name": "Шум"
-      },
-      "rs485_smoke": {
-        "name": "Дым"
-      },
-      "controller_work_mode": {
-        "name": "Режим работы",
-        "state": {
-          "free": "Свободный",
-          "two_wire_curtain": "Двухпроводные шторы",
-          "three_wire_curtain": "Трёхпроводные шторы",
-          "dc_motor": "Двигатель постоянного тока",
-          "three_switch": "Три выключателя",
-          "three_switch_momentary": "Три выключателя (самовозврат)"
-        }
-      },
-      "controller_switch_action": {
-        "name": "Действие выключателя",
-        "state": {
-          "latching": "С фиксацией",
-          "momentary": "Без фиксации"
-        }
       },
       "controller_auto_off_1": {
         "name": "Автовыключение 1",
@@ -2265,6 +2138,52 @@
       "controller_auto_off_delay": {
         "name": "Задержка автовыключения"
       },
+      "controller_switch_action": {
+        "name": "Действие выключателя",
+        "state": {
+          "latching": "С фиксацией",
+          "momentary": "Без фиксации"
+        }
+      },
+      "controller_work_mode": {
+        "name": "Режим работы",
+        "state": {
+          "free": "Свободный",
+          "two_wire_curtain": "Двухпроводные шторы",
+          "three_wire_curtain": "Трёхпроводные шторы",
+          "dc_motor": "Двигатель постоянного тока",
+          "three_switch": "Три выключателя",
+          "three_switch_momentary": "Три выключателя (самовозврат)"
+        }
+      },
+      "fan_speed": {
+        "name": "Скорость вентилятора",
+        "state": {
+          "off": "Стоп",
+          "low": "Низкая",
+          "medium": "Средняя",
+          "high": "Высокая",
+          "auto": "Авто"
+        }
+      },
+      "gateway_battery_voltage": {
+        "name": "Напряжение батареи"
+      },
+      "knob_enable": {
+        "name": "Регулятор",
+        "state": {
+          "disabled": "Выключено",
+          "enabled": "Включено"
+        }
+      },
+      "panel_type": {
+        "name": "Тип панели",
+        "state": {
+          "switch_panel": "Панель выключателей",
+          "poe_panel": "Панель PoE",
+          "thermostat_panel": "Панель термостата"
+        }
+      },
       "purifier_mode": {
         "name": "Режим",
         "state": {
@@ -2275,6 +2194,90 @@
           "fan_max": "Максимальная скорость",
           "sleep": "Сон"
         }
+      },
+      "rs485_ch2o": {
+        "name": "Формальдегид"
+      },
+      "rs485_co": {
+        "name": "Угарный газ"
+      },
+      "rs485_co2": {
+        "name": "Углекислый газ"
+      },
+      "rs485_current": {
+        "name": "Ток"
+      },
+      "rs485_current_indexed": {
+        "name": "Ток {index}"
+      },
+      "rs485_energy": {
+        "name": "Энергия"
+      },
+      "rs485_energy_indexed": {
+        "name": "Энергия {index}"
+      },
+      "rs485_frequency": {
+        "name": "Частота сети"
+      },
+      "rs485_frequency_indexed": {
+        "name": "Частота сети {index}"
+      },
+      "rs485_h2s": {
+        "name": "Сероводород"
+      },
+      "rs485_humidity": {
+        "name": "Влажность"
+      },
+      "rs485_nh3": {
+        "name": "Аммиак"
+      },
+      "rs485_noise": {
+        "name": "Шум"
+      },
+      "rs485_o2": {
+        "name": "Кислород"
+      },
+      "rs485_pm10": {
+        "name": "PM10"
+      },
+      "rs485_pm25": {
+        "name": "PM2.5"
+      },
+      "rs485_power": {
+        "name": "Мощность"
+      },
+      "rs485_power_factor": {
+        "name": "Коэффициент мощности"
+      },
+      "rs485_power_factor_indexed": {
+        "name": "Коэффициент мощности {index}"
+      },
+      "rs485_power_indexed": {
+        "name": "Мощность {index}"
+      },
+      "rs485_smoke": {
+        "name": "Дым"
+      },
+      "rs485_temperature": {
+        "name": "Температура"
+      },
+      "rs485_tvoc": {
+        "name": "TVOC"
+      },
+      "rs485_value": {
+        "name": "Значение"
+      },
+      "rs485_voltage": {
+        "name": "Напряжение"
+      },
+      "rs485_voltage_indexed": {
+        "name": "Напряжение {index}"
+      },
+      "target_temperature": {
+        "name": "Целевая температура"
+      },
+      "voc_setpoint": {
+        "name": "Уставка VOC"
       }
     },
     "switch": {

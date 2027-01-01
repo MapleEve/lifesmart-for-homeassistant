@@ -732,7 +732,7 @@ class TestSubdeviceLogicParametrized:
             ("SL_P_A", "P1", True),  # 烟雾传感器
             ("SL_P_RM", "P1", True),  # 雷达传感器
             ("SL_SC_BB_V2", "P1", False),  # strict Gen2 按显式binary_sensor配置判断
-            ("SL_CP_DN", "P2", False),  # PDF p.55：P2 继电器开关是 RW，为开关实体
+            ("SL_CP_DN", "P2", True),  # PDF v2.33 p.55：P2 命令栏为空，为只读诊断二元传感器
             ("SL_CP_AIR", "P2", True),  # PDF p.57：P2 阀门状态是 R
             ("SL_DF_GG", "A", True),  # 云防门窗感应器
             ("SL_SC_G", "INVALID", False),  # 无效子设备
@@ -1162,9 +1162,9 @@ class TestHelpersCoverageEnhancement:
         # 测试地暖温控器的特殊子设备
         assert is_sensor_subdevice("SL_CP_DN", "P5") is True, "地暖温控器P5应该是传感器"
         assert (
-            is_binary_sensor_subdevice("SL_CP_DN", "P2") is False
-        ), "地暖温控器P2是RW继电器开关，不是二元传感器（PDF p.55）"
-        assert is_switch_subdevice("SL_CP_DN", "P2") is True, "地暖温控器P2应该是开关"
+            is_binary_sensor_subdevice("SL_CP_DN", "P2") is True
+        ), "地暖温控器P2命令栏为空，应为只读诊断二元传感器（PDF v2.33 p.55）"
+        assert is_switch_subdevice("SL_CP_DN", "P2") is False, "地暖温控器P2不再是开关"
 
         # 测试温控阀门的特殊子设备
         assert is_sensor_subdevice("SL_CP_VL", "P6") is True, "温控阀门P6应该是传感器"
@@ -1173,6 +1173,12 @@ class TestHelpersCoverageEnhancement:
         ), "温控阀门P5应该是二元传感器"
 
         # 测试新风系统传感器
+        assert (
+            is_sensor_subdevice("SL_TR_ACIPM", "P3") is True
+        ), "新风系统P3命令栏未写明type，应为只读诊断传感器（PDF v2.33 p.55）"
+        assert (
+            is_sensor_subdevice("SL_CP_AIR", "P4") is True
+        ), "风机盘管P4命令栏为空，应为只读诊断传感器（PDF v2.33 p.57）"
         assert (
             is_sensor_subdevice("SL_TR_ACIPM", "P4") is True
         ), "新风系统P4应该是传感器"
@@ -2277,10 +2283,10 @@ class TestDeviceTypeClassificationComprehensive:
                     "devtype": "SL_CP_DN",
                     "data": {"P1": {"type": 1, "val": 2147483648}, "P3": {"v": 25.0}},
                 },
-                True,  # P2 继电器开关与 P1 的配置位是开关（PDF p.55-56）
+                True,  # P1 的配置位是开关（PDF v2.33 p.55-56）
                 False,
                 False,
-                False,
+                True,  # P2 继电器命令栏为空，改为只读诊断 binary_sensor（PDF v2.33 p.55）
                 True,  # SL_CP_DN在DEVICE_SPECS_DATA中有sensor配置(P4,P5)
                 True,
             ),

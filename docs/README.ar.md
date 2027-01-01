@@ -21,8 +21,8 @@
 <br>
 
 اربط أجهزة LifeSmart للمنزل الذكي بمنصة Home Assistant عبر السحابة أو شبكتك المحلية.<br>
-3 أنواع للاتصال، و15 منصة، و62 إجراءً، و162 طرازًا من الأجهزة (125 ثابتًا + 37 SUBLIME CoTP، بالإضافة إلى ZigBee الديناميكي).<br>
-اجتياز 14,705 اختبارًا مؤتمتًا على Home Assistant 2026.8.0 و2026.10.4.
+3 أنواع للاتصال، و15 منصة، و62 إجراءً، و158 طرازًا من الأجهزة (121 ثابتًا + 37 SUBLIME CoTP، بالإضافة إلى ZigBee الديناميكي).<br>
+اجتياز 14,688 اختبارًا مؤتمتًا على Home Assistant 2026.8.0 و2026.10.4.
 
 <br>
 
@@ -47,7 +47,7 @@
 - **السحابة والمحلي**: 3 أنواع للاتصال، موضحة في الجدول أدناه
 - **15 منصة**: `alarm_control_panel`، `binary_sensor`، `button`، `climate`، `cover`، `event`، `light`، `lock`، `number`، `remote`، `scene`، `select`، `sensor`، `siren`، `switch`. الكاميرات وسخانات المياه غير مدعومة
 - **62 إجراءً**: المشاهد، وأجهزة التحكم بالأشعة تحت الحمراء والمكيفات، وZigBee، وأتمتة LifeSmart، والأمان، وأقفال الأبواب
-- **162 طرازًا من الأجهزة**: 125 ثابتًا (119 في 10 وحدات + 6 غير مقسمة) + 37 SUBLIME CoTP (`V_COTP` `modelKey`)، بالإضافة إلى ZigBee الديناميكي
+- **158 طرازًا من الأجهزة**: 121 ثابتًا (119 في 10 وحدات + 2 من الملاحق الرسمية) + 37 SUBLIME CoTP (`V_COTP` `modelKey`)، بالإضافة إلى ZigBee الديناميكي
 - **الاستعادة التلقائية**: يعيد الاتصال تلقائيًا عند الانقطاع ثم يجري مزامنة كاملة
 - **إخفاء بيانات الاعتماد**: تُحجب كلمات المرور والرموز في السجلات وملفات التشخيص
 - **الإعداد عبر الواجهة**: لا حاجة إلى كتابة YAML. تدعم الواجهة 7 لغات (الإنجليزية، والصينية المبسطة، والعربية، والتايلاندية، واليابانية، والكورية، والروسية)
@@ -65,7 +65,7 @@
 
 ### أبرز المزايا
 
-- **إعادة بناء دعم الأجهزة**: وفق مواصفات الأجهزة الرسمية v2.33، بإجمالي 162 طرازًا (125 ثابتًا تشمل `SL_COLW` + 37 `V_COTP` ديناميكيًا) مع ZigBee الديناميكي
+- **إعادة بناء دعم الأجهزة**: وفق مواصفات الأجهزة الرسمية v2.33، بإجمالي 158 طرازًا (121 ثابتًا تشمل `SL_COLW` + 37 `V_COTP` ديناميكيًا) مع ZigBee الديناميكي
 - **واجهة Web المحلية (Local Web API)**: كنوع اتصال ثالث
 - **8 منصات جديدة**: `alarm_control_panel`، `button`، `event`، `lock`، `number`، `scene`، `select`، `siren`
 - **تحديث السحابة OpenAPI v1.40**: إضافة منطقة الشرق الأوسط (`MIDEAST`)، ودعم `EpSetAttrs` و`EpGetAttrs` (`attrMetas`)، واستجابة `EpCmd` الاختيارية (`needDetailed`)، و`EpSetVar` السحابي فقط، و`EpConfigAgt` السحابي للقراءة فقط (9 إجراءات استعلام مسموح بها)
@@ -86,7 +86,7 @@
 ### التثبيت عبر Marketplace (HACS)
 
 1. افتح **الإعدادات → Marketplace** (Settings → Marketplace) في Home Assistant `2026.11+` (أو افتح **HACS** في `2026.8–2026.10`)، وابحث عن **LifeSmart IoT**، ثم افتح المستودع.
-2. انقر على **تثبيت** (**Install**؛ أو **Download** في HACS) لتثبيت `v2027.01.2`.
+2. انقر على **تثبيت** (**Install**؛ أو **Download** في HACS) لتثبيت `v2027.01.3`.
 3. أعد تشغيل Home Assistant.
 4. انتقل إلى **الإعدادات → الأجهزة والخدمات → إضافة تكامل** (**Settings → Devices & services → Add integration**) وابحث عن **LifeSmart IoT**.
 
@@ -97,7 +97,7 @@
 
 لتفادي التعارض مع تكامل آخر موجود في HACS، تم تغيير النطاق من `lifesmart` إلى `lifesmart_iot` (`custom_components/lifesmart_iot`).
 
-1. حدّث إلى `v2027.01.2` وأعد تشغيل Home Assistant.
+1. حدّث إلى `v2027.01.3` وأعد تشغيل Home Assistant.
 2. احذف إدخال `lifesmart` القديم ثم أضف **LifeSmart IoT** (`lifesmart_iot`) مجددًا.
 3. حدّث بادئة الإجراءات في الأتمتة والسكربتات من `lifesmart.*` إلى `lifesmart_iot.*`.
 
@@ -190,28 +190,33 @@ data:
 
 <img src="./assets/ar/devices.gif" alt="الأجهزة المدعومة" width="100%" />
 
-جميع الطرازات الـ 162 (125 ثابتًا + 37 SUBLIME CoTP `V_COTP`، المواصفة v2.33):
+جميع الطرازات الـ 158 (121 ثابتًا + 37 SUBLIME CoTP `V_COTP`، المواصفة v2.33):
 
 | الفئة | العدد | الطرازات |
 |------|------|------|
-| **المفاتيح ومخفتات الإضاءة** | 37 | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S |
+| **المفاتيح ومخفتات الإضاءة** | 36 | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW |
 | **SUBLIME CoTP (`V_COTP`)** | 37 | `V_COTP` ضمن `SL_COLW`: URA, SRA, URB, SRB, URC, SRC, URD, SRD, URE, SRE, URF, SRF, URG, SRG, UYA, SYA, UFA, UFB, UAU, UOA, ULA, UM1, US3, US6, UB4, US4, UD3, AA1, AA2, AM1, AB1, AB2, AB3, AB4, ABV, AC4, AC8, AL2, AL3, BC1, BY1, BY2, BY4, BE1, BE2 |
-| **المستشعرات** | 20 | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, ELIQ_EM, V_DLT645_P |
+| **المستشعرات** | 19 | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, ELIQ_EM, V_DLT645_P |
 | **التكييف والهواء** | 13 | SL_NATURE, SL_FCU, V_AIR_P, SL_UACCB, SL_CP_AIR, SL_CP_DN, SL_DN, SL_CP_VL, V_T8600_P, SL_TR_ACIPM, V_FRESH_P, V_SZJSXR_P, OD_MFRESH_M8088 |
 | **أقفال الأبواب** | 11 | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_LK_SWIFTE, SL_LK_TY, SL_LK_DJ, SL_P_BDLK, OD_JIUWANLI_LOCK1, V_DUNJIA_P |
 | **المقابس** | 10 | SL_OL, SL_OL_3C, SL_OL_DE, SL_OL_UK, SL_OL_UL, SL_OL_W, SL_OE_3C, SL_OE_DE, SL_OE_W, OD_WE_OT1 |
 | **الإضاءة** | 8 | SL_LI_WW, SL_LI_RGBW, SL_CT_RGBW, SL_SC_RGB, OD_WE_QUAN, SL_LI_GD1, SL_LI_UG1, SL_LI_IR |
 | **الأمان** | 7 | SL_DF_GG, SL_DF_MM, SL_DF_SR, SL_DF_BB, SL_DF_KP, V_SI, SL_ALM |
 | **الستائر وأبواب المرآب** | 6 | SL_SW_WIN, SL_CN_IF, SL_CN_FE, SL_DOOYA, SL_P_V2, SL_ETDOOR |
-| **الأزرار ولوحات المشاهد** | 4 | SL_SC_BB, SL_SC_BB_V2, SL_P_B, SL_SW_NS6 |
+| **الأزرار ولوحات المشاهد** | 3 | SL_SC_BB, SL_SC_BB_V2, SL_SW_NS6 |
 | **SPOT والأشعة تحت الحمراء** | 4 | MSL_IRCTL, OD_WE_IRCTL, SL_SPOT, SL_P_IR |
 | **وحدات التحكم** | 4 | SL_P, SL_JEMA, V_485_P, SL_COLW |
-| **الصوت** | 1 | SL_SC_CV (يُتعرَّف عليه دون إنشاء كيانات حاليًا) |
 
 - تستخدم الرموز ذات لاحقة الإصدار الطراز الأساسي ما لم تُدرج بشكل منفصل. فعلى سبيل المثال، يُدرج `SL_LK_YL_V1` تحت SL_LK_YL.
 - يُتعرَّف على طرازات ZigBee ديناميكيًا وفق قواعد التسمية الرسمية، لذلك لا تُدرج في هذا الجدول.
 - يُتعرَّف على أجهزة SUBLIME CoTP (`V_COTP`) ديناميكيًا عبر 37 قيمة `modelKey` ضمن وحدة تحكم شبكة CoTP الفرعية `SL_COLW`، ولا تُدرج بشكل منفصل في هذا الجدول.
 - تظهر أقفال الأبواب كمستشعرات ومستشعرات ثنائية، لا ككيانات قفل (`lock`). يتوفر فتح القفل عن بُعد كإجراء عبر اتصال Web المحلي.
+
+**مصدر المواصفات الرسمية.** جميع تعريفات الأجهزة في هذا التكامل مأخوذة من مستندات LifeSmart الرسمية: *Smart Device Specification* v2.33 (2025-09-15)، و*Cloud Platform OpenAPI* v1.40 (2025-12-12)، و*Local Web API* v2.1 وملاحقه الرسمية (DEFED، DEFED Keypad، Door Lock، SPOT/IR)، و*ZigBee API* (السحابة v2.4 / المحلي v1.0). تتبع أسماء IO وترميزات القيم وأنواع الأوامر تلك المستندات مع الإشارة إلى الأقسام والصفحات داخل [`core/config/specs`](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs).
+
+- **للقراءة فقط عند غياب الأمر.** إذا عرّف المستند الرسمي مدخل IO كقابل للكتابة دون تحديد الأمر المطلوب إرساله، يُعرض للقراءة فقط دون إرسال أي أمر. ينطبق ذلك على `SL_P`/`SL_JEMA` `P1`، و`OD_MFRESH_M8088` `RM`، و`SL_CP_AIR` `P4`، و`SL_CP_DN` `P2`، و`SL_TR_ACIPM` `P3`. (تبقى `SL_P` `P2–P4` قابلة للكتابة وفق ملاحظة v2.33 ص 62–63 والاستخدام الحالي للمرحّل.)
+- **أقفال الملحق فقط.** تظهر `SL_LK_SWIFTE` و`OD_JIUWANLI_LOCK1` و`SL_P_BDLK` و`V_DUNJIA_P` بالاسم فقط في الملحق، والكيانات المشتقة من جدول الأقفال العام (§2.8.1) للقراءة فقط، بينما تظل إجراءات Local Web المستقلة المخصصة للمسؤولين (مثل `control_door_lock_swifte` لـ `SL_LK_SWIFTE` و`unlock_door`) متاحة.
+- **مستند إلى المواصفات ≠ مُختبر على أجهزة فعلية.** يعني الإدراج هنا التوافق مع المستندات الرسمية والاختبارات المؤتمتة؛ أما على الأجهزة الحقيقية فقد جرى التحقق حتى الآن من مركز واحد وقفل باب واحد `SL_LK_YL_V1` فقط (راجع [الاختبار على أجهزة حقيقية](#الاختبار-على-أجهزة-حقيقية)).
 
 للاطلاع على التعريفات الكاملة، راجع [مواصفات الأجهزة](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs).
 
@@ -225,10 +230,10 @@ data:
 
 | Home Assistant | Python | نتيجة الاختبار |
 |----------------|--------|----------------|
-| **2026.8.0** (الحد الأدنى) | 3.14 | ✅ `14,705 passed / 0 failed` |
-| **2026.10.4** (الأحدث عند الاختبار) | 3.14 | ✅ `14,705 passed / 0 failed` |
+| **2026.8.0** (الحد الأدنى) | 3.14 | ✅ `14,688 passed / 0 failed` |
+| **2026.10.4** (الأحدث عند الاختبار) | 3.14 | ✅ `14,688 passed / 0 failed` |
 
-تم التحقق عبر CI لإصدار `v2027.01.2` على فرعي إصدارات Home Assistant.
+تم التحقق عبر CI لإصدار `v2027.01.3` على فرعي إصدارات Home Assistant.
 
 ### الاختبار على أجهزة حقيقية
 

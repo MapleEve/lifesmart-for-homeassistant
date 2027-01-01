@@ -322,7 +322,10 @@ def test_production_platform_io_processor_type_migration_ledger_is_exact():
     # 删除无 IO 表型号：V_HG_L -3、V_HG_XX -1、LSSSMINIV1 -4；SL_P、SL_JEMA 的 P1
     # 由 6 个配置实体改为 1 个只读传感器（附加传感器不单独计数），根级与每个模式
     # 共 5 份、两个型号，-50，合计 814
-    assert scanned == 814
+    # v2027.01.3 移除无官方文档型号：SL_SC_B1 -5、SL_P_B -2、V_IND_S -2（SL_SC_CV 0）；
+    # SL_CP_DN P2 switch→binary_sensor 0，SL_TR_ACIPM P3 number→sensor 0，
+    # SL_CP_AIR P4 climate→sensor 0，合计 805
+    assert scanned == 805
     assert missing == EXPECTED_PLATFORM_IO_PROCESSOR_TYPE_MISSING
     assert pending_registry_types == PENDING_PROCESSOR_REGISTRY_TYPES
 
@@ -511,7 +514,7 @@ def test_all_strict_devices_resolve_and_preserve_declared_io_contract_fields():
 def test_strict_write_capable_command_metadata_is_complete_and_button_events_are_not_buttons():
     """Strict write-capable release-positive platforms must carry commands.
 
-    Button-like event sensors (for example SL_SC_BB/SL_P_B) must not appear on
+    Button-like event sensors (for example SL_SC_BB) must not appear on
     the HA button platform unless they are command-capable buttons. Fan/valve/
     siren are intentionally excluded from this release-positive completeness
     contract until the strict corpus declares those platforms.

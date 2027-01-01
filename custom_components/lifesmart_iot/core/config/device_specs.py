@@ -2,158 +2,22 @@
 LifeSmart 设备规格汇总入口
 由 @MapleEve 初始创建和维护
 
-已归类整理的规格来自 specs/ 的 10 个设备品类模块，其余是未见官方 IO 表的余量；
-本模块把两者合成为 _RAW_DEVICE_DATA，并导出生产与测试使用的全部规格名字。
+已归类整理的规格来自 specs/ 的 10 个设备品类模块，其余为官方本地 Web 分册
+（DEFED Keypad / DEFED）给出的型号；本模块把两者合成为 _RAW_DEVICE_DATA，
+并导出生产与测试使用的全部规格名字。
 规格是纯 Python 数据，不依赖 Home Assistant。
 """
 
 from typing import Dict, Any
 
 from .specs import CATEGORY_DEVICES
-from .specs.command_types import (
-    CMD_TYPE_OFF,
-    CMD_TYPE_ON,
-    CMD_TYPE_PRESS,
-)
 
 # 总设备数量
-TOTAL_DEVICES = 125
+TOTAL_DEVICES = 121
 
-# 余量按规格章节顺序排列，各章节批迁出到 specs/。
+# 余量按官方分册顺序排列（均来自官方本地 Web 附加规格 PDF）。
 _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
-    # ================= 2.2 开关系列 (Switch Series) =================
-    # 2.2.3.5 环境传感器 B1 系列 (Environmental Sensor B1 Series)
-    # 规格 PDF（v2.32）没有这个型号的 IO 表，以下配置没有规格依据，不计为已验收。
-    "SL_SC_B1": {
-        "name": "高级环境传感器",
-        "category": "sensor",
-        "platforms": {
-            "sensor": {
-                "io_configs": {
-                    "T": {
-                        "description": "temperature",
-                        "data_type": "temperature",
-                        "conversion": "val_div_10",
-                                      "processor_type": "val_div_10",
-                        "device_class": "temperature",
-                        "unit_of_measurement": "°C",
-                        "state_class": "measurement",
-                    },
-                    "H": {
-                        "description": "humidity",
-                        "data_type": "humidity",
-                        "conversion": "val_div_10",
-                                      "processor_type": "val_div_10",
-                        "device_class": "humidity",
-                        "unit_of_measurement": "%",
-                        "state_class": "measurement",
-                    },
-                    "CO2": {
-                        "description": "co2_concentration",
-                        "data_type": "co2_concentration",
-                        "processor_type": "v_field",
-                        "device_class": "carbon_dioxide",
-                        "unit_of_measurement": "ppm",
-                        "state_class": "measurement",
-                    },
-                    "TVOC": {
-                        "description": "tvoc_concentration",
-                        "data_type": "tvoc_concentration",
-                        "conversion": "val_div_1000",
-                                      "processor_type": "val_div_1000",
-                        "device_class": "volatile_organic_compounds",
-                        "unit_of_measurement": "mg/m³",
-                        "state_class": "measurement",
-                    },
-                    "V": {
-                        "description": "energy",
-                        "data_type": "battery",
-                        "processor_type": "battery_percentage",
-                        "device_class": "battery",
-                        "unit_of_measurement": "%",
-                        "state_class": "measurement",
-                    },
-                },
-            },
-        },
-    },
-    # 2.2.4 随心开关按钮系列 (Button Switch Series)
-    # 规格 PDF（v2.32）没有这个型号的 IO 表，以下配置没有规格依据，不计为已验收。
-    "SL_P_B": {
-        "name": "随心按键",
-        "category": "button",
-        "platforms": {
-            "event": {
-                "io_configs": {
-                    "B": {
-                        "description": "button_event",
-                        "data_type": "button_state",
-                        "conversion": "direct_value",
-                                      "processor_type": "direct_value",
-                        "device_class": "button",
-                        "event_types": ["button_press"],
-                        "event_value_map": {1: "button_press"},
-                    },
-                },
-            },
-            "sensor": {
-                "io_configs": {
-                    "V": {
-                        "description": "battery",
-                        "data_type": "battery",
-                        "processor_type": "battery_percentage",
-                        "device_class": "battery",
-                        "unit_of_measurement": "%",
-                        "state_class": "measurement",
-                    },
-                },
-            },
-        },
-    },
-    "SL_SC_CV": {
-        "name": "语音小Q",
-        "official_name": "语音小Q",
-        "category": "voice_assistant",
-        # 官方文档仅在附录索引列出设备名称，未给出可映射到HA平台的IO属性表；不得保留旧的未溯源P1 switch。
-        "platforms": {},
-    },
-    # ================= 第三方设备 (Third-party Devices) =================
-    # 规格 PDF（v2.32）没有这个型号，以下没有规格依据，依据是 main 的行为；
-    # issue #137 的设备清单里有这个型号，但没有 IO 数据。
-    # 按设备实际上报的 L 口与 P 口建开关，状态看 type 奇偶，开、关、点动命令与 main 一致，
-    # 点动的 val 在运行时按时长覆盖。
-    "V_IND_S": {
-        "name": "工业传感器",
-        "official_name": "工业传感器",
-        "category": "switch",
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "L*": {
-                        "description": "switch",
-                        "data_type": "binary_switch",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {"type": CMD_TYPE_ON, "val": 1},
-                            "off": {"type": CMD_TYPE_OFF, "val": 0},
-                            "press": {"type": CMD_TYPE_PRESS, "val": 2},
-                        },
-                    },
-                    "P*": {
-                        "description": "switch",
-                        "data_type": "binary_switch",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {"type": CMD_TYPE_ON, "val": 1},
-                            "off": {"type": CMD_TYPE_OFF, "val": 0},
-                            "press": {"type": CMD_TYPE_PRESS, "val": 2},
-                        },
-                    },
-                },
-            },
-        },
-    },
-    # 依据 DEFED Keypad 键盘 PDF 第 5 页 2.1.1 的 IO 表（名称见规格 PDF 第 81 页）。
+    # 依据 DEFED Keypad 键盘 PDF 第 5 页 2.1.1 的 IO 表（名称见规格 PDF v2.33 第 84 页）。
     # 同页起 2.1.2 的 9 个 P 属性（心跳、设备配置等）本集成不做。
     "SL_DF_KP": {
         "name": "云防KeyPad（DEFED KeyPad）",

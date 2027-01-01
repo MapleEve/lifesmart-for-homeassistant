@@ -29,8 +29,8 @@
   2 手动、3 定时），修改配置时 type 保持当前值；〔配置〕开机状态为 fan_only（与 main
   一致），工作模式放进 preset_mode；写模式时保留 val 的其余位；
 - 〔基线〕SL_TR_ACIPM 的 P2 的 val 为 0 关闭、1 至 3 为 1 至 3 档，只有手动模式下设置
-  有效；P3 为设置 VOC（RW），是数值实体，下发值为真实值乘 10；P4 为 VOC、P5 为 PM2.5、
-  P6 为当前温度，均为只读；
+  有效；P3 为设置 VOC（RW，但 v2.33 p55 命令栏未写明 type），按只读诊断传感器暴露；
+  P4 为 VOC、P5 为 PM2.5、P6 为当前温度，均为只读；
 - 〔推论〕PDF p55 的 PM2.5 单位写作 vg/m³，本集成用 HA 的标准写法，单位前缀为希腊
   字母 mu（U+03BC）。
 """
@@ -48,10 +48,6 @@ from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
     ClimateEntityFeature,
     HVACMode,
-)
-from homeassistant.components.number import (
-    DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
 )
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigEntry
@@ -124,7 +120,7 @@ SPEC_ENTITIES: dict[str, tuple[tuple[str, str | None], ...]] = {
     AIR: ((CLIMATE_DOMAIN, None),),
     FRESH: (
         (CLIMATE_DOMAIN, None),
-        (NUMBER_DOMAIN, "P3"),
+        (SENSOR_DOMAIN, "P3"),
         (SENSOR_DOMAIN, "P4"),
         (SENSOR_DOMAIN, "P5"),
         (SENSOR_DOMAIN, "P6"),
@@ -202,7 +198,7 @@ AVAIL_PUSH: dict[tuple[str, str, str | None], tuple[str, dict[str, Any], Any]] =
         {"type": TYPE_OFF, "val": 0},
         HVACMode.OFF,
     ),
-    (FRESH, NUMBER_DOMAIN, "P3"): ("P3", {"type": 0x88, "val": 55}, 5.5),
+    (FRESH, SENSOR_DOMAIN, "P3"): ("P3", {"type": 0x88, "val": 55}, 5.5),
     (FRESH, SENSOR_DOMAIN, "P4"): ("P4", {"type": 0x08, "val": 125}, 12.5),
     (FRESH, SENSOR_DOMAIN, "P5"): ("P5", {"type": 0, "val": 10, "v": 88}, 88.0),
     (FRESH, SENSOR_DOMAIN, "P6"): ("P6", {"type": 0x08, "val": 198}, 19.8),
@@ -223,7 +219,7 @@ REFRESHED_IOS: dict[str, dict[str, dict[str, Any]]] = {
 REFRESHED_STATES: dict[tuple[str, str, str | None], Any] = {
     (AIR, CLIMATE_DOMAIN, None): HVACMode.HEAT,
     (FRESH, CLIMATE_DOMAIN, None): HVACMode.FAN_ONLY,
-    (FRESH, NUMBER_DOMAIN, "P3"): 8.0,
+    (FRESH, SENSOR_DOMAIN, "P3"): 8.0,
     (FRESH, SENSOR_DOMAIN, "P4"): 9.9,
     (FRESH, SENSOR_DOMAIN, "P5"): 11.0,
     (FRESH, SENSOR_DOMAIN, "P6"): 15.0,
@@ -473,9 +469,9 @@ class TestDeviceLevel:
         self, hass: HomeAssistant, devices: list[dict[str, Any]], devtype: str
     ):
         """G1 实体注册表集合恰为 SPEC_ENTITIES：V_AIR_P 为 1 个 climate；
-        SL_TR_ACIPM 为 1 个 climate、number P3 加 sensor P4、P5、P6 共 5 个，不多不少。
+        SL_TR_ACIPM 为 1 个 climate 加 sensor P3、P4、P5、P6 共 5 个，不多不少。
 
-        〔基线〕p54-p55 IO idx 列，P3（设置 VOC）为 RW；平台归属〔配置〕。
+        〔基线〕v2.33 p54-p55 IO idx 列，P3 命令栏未写明 type，按只读诊断传感器暴露。
         """
         device = _find_device(devices, devtype)
         expected = {
@@ -1806,35 +1802,32 @@ class TestFreshClimateFan:
 
 
 # ============================================================================
-# === SL_TR_ACIPM number：P3 设置 VOC ===
+# === SL_TR_ACIPM sensor：P3 设置 VOC（只读诊断） ===
 # ============================================================================
 
 
 @pytest.mark.usefixtures("setup_integration_thermostats_2_9")
 class TestFreshVocSetpoint:
-    """P3 设置 VOC（RW）：val 减小 10 倍为真实值，v 为实际值；下发真实值乘 10。"""
+    """P3 设置 VOC：v2.33 p55 命令栏未写明 type，按只读诊断传感器暴露。"""
 
     async def test_v1_metadata_and_initial_value(
         self, hass: HomeAssistant, fresh_device: dict[str, Any]
     ):
-        """V1 配置类数值实体，单位 ppm，步长 0.1，范围 0 至 3276.7；工厂 v 10.0。
-
-        〔基线〕p55 单位 ppm；〔附录〕3.5 的 16 位有符号数上限 32767 除以 10；其余〔配置〕。
-        """
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, fresh_device, "P3")
+        """V1 诊断传感器实体，单位 ppm，工厂 v 10.0；不注册 number 实体。"""
+        entity_id = _entity_id(hass, SENSOR_DOMAIN, fresh_device, "P3")
+        reg_entry = er.async_get(hass).async_get(entity_id)
         attributes = _state(hass, entity_id).attributes
 
         assert _float_state(hass, entity_id) == 10.0
         assert attributes[ATTR_UNIT_OF_MEASUREMENT] == "ppm"
         assert attributes["device_class"] == "volatile_organic_compounds_parts"
-        assert (attributes["min"], attributes["max"], attributes["step"]) == (
-            0,
-            3276.7,
-            0.1,
-        )
+        assert reg_entry.entity_category is EntityCategory.DIAGNOSTIC
+        assert reg_entry.translation_key == "voc_setpoint"
         assert (
-            er.async_get(hass).async_get(entity_id).entity_category
-            is EntityCategory.CONFIG
+            er.async_get(hass).async_get_entity_id(
+                "number", DOMAIN, _unique_id(fresh_device, "P3")
+            )
+            is None
         )
 
     @pytest.mark.parametrize(
@@ -1853,78 +1846,12 @@ class TestFreshVocSetpoint:
         io_data: dict[str, Any],
         expected: float,
     ):
-        """V2 有 v 取 v，没有 v 时 val 除以 10。〔基线〕p55 P3 属性值描述。"""
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, fresh_device, "P3")
+        """V2 有 v 取 v，没有 v 时 val 除以 10。〔基线〕v2.33 p55 P3 属性值描述。"""
+        entity_id = _entity_id(hass, SENSOR_DOMAIN, fresh_device, "P3")
 
         await _push_entity_update(hass, fresh_device, "P3", io_data)
 
         assert _float_state(hass, entity_id) == expected
-
-    @pytest.mark.parametrize(
-        ("value", "val"), [(0.3, 3), (12.5, 125), (3276.7, 32767)], ids=str
-    )
-    async def test_v3_set_value_sends_times_ten_with_current_type(
-        self,
-        hass: HomeAssistant,
-        fresh_device: dict[str, Any],
-        mock_client: AsyncMock,
-        value: float,
-        val: int,
-    ):
-        """V3 number.set_value：下发 (P3, 当前 type 0x88, 真实值乘 10)，状态随之更新。
-
-        〔基线〕p55 设置 VOC 值时需要将真实值扩大 10 倍；没有写 type，用当前上报值。
-        """
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, fresh_device, "P3")
-        await _push_entity_update(
-            hass, fresh_device, "P3", {"type": 0x88, "val": 77, "v": 7.7}
-        )
-
-        await hass.services.async_call(
-            NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
-            {ATTR_ENTITY_ID: entity_id, "value": value},
-            blocking=True,
-        )
-
-        _assert_commands(mock_client, fresh_device, [("P3", 0x88, val)])
-        assert _float_state(hass, entity_id) == value
-
-    @pytest.mark.parametrize(
-        ("io_data", "return_value", "key"),
-        [
-            ({"val": 77}, 0, "io_state_unknown"),
-            ({"type": 0x88, "val": 77}, 1, "command_failed"),
-        ],
-        ids=["type-unknown", "command-failed"],
-    )
-    async def test_v4_not_sent_or_failed_keeps_state(
-        self,
-        hass: HomeAssistant,
-        fresh_device: dict[str, Any],
-        mock_client: AsyncMock,
-        io_data: dict[str, Any],
-        return_value: int,
-        key: str,
-    ):
-        """V4 当前 type 未知时不下发；命令返回非 0 时抛错；两种情况状态都不变。"""
-        entity_id = _entity_id(hass, NUMBER_DOMAIN, fresh_device, "P3")
-        await _push_entity_update(hass, fresh_device, "P3", io_data)
-        mock_client.async_send_single_command.return_value = return_value
-
-        with pytest.raises(HomeAssistantError) as exc_info:
-            await hass.services.async_call(
-                NUMBER_DOMAIN,
-                SERVICE_SET_VALUE,
-                {ATTR_ENTITY_ID: entity_id, "value": 1.0},
-                blocking=True,
-            )
-
-        assert exc_info.value.translation_key == key
-        assert mock_client.async_send_single_command.await_count == (
-            0 if key == "io_state_unknown" else 1
-        )
-        assert _float_state(hass, entity_id) == 7.7
 
 
 # ============================================================================
