@@ -2283,10 +2283,10 @@ class TestDeviceTypeClassificationComprehensive:
                     "devtype": "SL_CP_DN",
                     "data": {"P1": {"type": 1, "val": 2147483648}, "P3": {"v": 25.0}},
                 },
-                True,  # P2 继电器开关与 P1 的配置位是开关（PDF p.55-56）
+                True,  # P1 的配置位是开关（PDF v2.33 p.55-56）
                 False,
                 False,
-                False,
+                True,  # P2 继电器命令栏为空，改为只读诊断 binary_sensor（PDF v2.33 p.55）
                 True,  # SL_CP_DN在DEVICE_SPECS_DATA中有sensor配置(P4,P5)
                 True,
             ),

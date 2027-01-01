@@ -22,7 +22,7 @@
 
 Connect LifeSmart smart home devices to Home Assistant over the cloud or your local network.<br>
 3 connection types, 15 platforms, 62 actions and 158 device models (121 static + 37 SUBLIME CoTP, plus dynamic ZigBee).<br>
-14,705 automated tests pass on Home Assistant 2026.8.0 and 2026.10.4.
+14,688 automated tests pass on Home Assistant 2026.8.0 and 2026.10.4.
 
 <br>
 
@@ -228,8 +228,8 @@ For the full definitions, see the [device specifications](https://github.com/Map
 
 | Home Assistant | Python | Test result |
 |----------------|--------|-------------|
-| **2026.8.0** (minimum) | 3.14 | ✅ `14,705 passed / 0 failed` |
-| **2026.10.4** (latest when tested) | 3.14 | ✅ `14,705 passed / 0 failed` |
+| **2026.8.0** (minimum) | 3.14 | ✅ `14,688 passed / 0 failed` |
+| **2026.10.4** (latest when tested) | 3.14 | ✅ `14,688 passed / 0 failed` |
 
 Verified on `v2027.01.3` CI across both Home Assistant lines.
 

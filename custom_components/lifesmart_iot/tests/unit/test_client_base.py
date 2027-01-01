@@ -253,28 +253,37 @@ class TestLifeSmartClientBase:
 
         mock_client._send_single_command.reset_mock()
 
-        # 规格书第 57 页没有写 P4 的下发 type，用当前上报值；未知时不下发
-        with pytest.raises(HomeAssistantError, match="no reported type"):
+        # PDF v2.33 第 57 页 SL_CP_AIR P4 命令栏为空，无温度写入命令
+        with pytest.raises(HomeAssistantError, match="no Gen2 temperature command"):
             await mock_client.async_set_climate_temperature(
                 CLIENT_BASE_TEST_VALUES["command_agt_1"],
                 CLIENT_BASE_TEST_VALUES["command_device_1"],
                 device,
                 24.5,
             )
+        # 仍可写入目标温度的 SL_CP_DN P3 缺少当前上报 type 时拒绝下发
+        floor_device = create_gen2_devices(["SL_CP_DN"])[0]
+        with pytest.raises(HomeAssistantError, match="no reported type"):
+            await mock_client.async_set_climate_temperature(
+                CLIENT_BASE_TEST_VALUES["command_agt_1"],
+                CLIENT_BASE_TEST_VALUES["command_device_1"],
+                floor_device,
+                24.5,
+            )
         mock_client._send_single_command.assert_not_called()
 
-        device["data"]["P4"]["type"] = CMD_TYPE_SET_TEMP_DECIMAL
+        floor_device["data"]["P3"]["type"] = CMD_TYPE_SET_TEMP_DECIMAL
         result = await mock_client.async_set_climate_temperature(
             CLIENT_BASE_TEST_VALUES["command_agt_1"],
             CLIENT_BASE_TEST_VALUES["command_device_1"],
-            device,
+            floor_device,
             24.5,
         )
         assert result == 0
         mock_client._send_single_command.assert_called_with(
             CLIENT_BASE_TEST_VALUES["command_agt_1"],
             CLIENT_BASE_TEST_VALUES["command_device_1"],
-            "P4",
+            "P3",
             CMD_TYPE_SET_TEMP_DECIMAL,
             245,
         )

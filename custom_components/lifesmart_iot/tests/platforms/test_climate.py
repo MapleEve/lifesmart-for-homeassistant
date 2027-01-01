@@ -1203,21 +1203,21 @@ class TestClimateCommands:
     @pytest.mark.asyncio
     async def test_set_temperature_checks_mode_before_sending(self):
         """温度与模式一起设置：模式不可选时，温度也不下发。"""
-        device = _cp_air()
+        device = _cp_dn()
         climate, client = _unit_climate(device)
 
         with pytest.raises(ServiceValidationError):
             await climate.async_set_temperature(
-                **{ATTR_TEMPERATURE: 22.0, ATTR_HVAC_MODE: HVACMode.AUTO}
+                **{ATTR_TEMPERATURE: 22.0, ATTR_HVAC_MODE: HVACMode.COOL}
             )
         client.async_send_single_command.assert_not_awaited()
 
         await climate.async_set_temperature(
-            **{ATTR_TEMPERATURE: 22.0, ATTR_HVAC_MODE: HVACMode.COOL}
+            **{ATTR_TEMPERATURE: 22.0, ATTR_HVAC_MODE: HVACMode.HEAT}
         )
         assert client.async_send_single_command.await_args_list == [
-            _sent(device, "P1", 0xE1, 1 << 15),
-            _sent(device, "P4", 0x88, 220),
+            _sent(device, "P1", 0xFF, 1),
+            _sent(device, "P3", 0x88, 220),
         ]
 
     @pytest.mark.asyncio
@@ -1660,7 +1660,12 @@ class TestClimateIntegrationContracts:
         expected = (
             (nature, HVACMode.COOL, full, {"current_temperature": 22.5}),
             (dn, HVACMode.AUTO, no_fan, {"current_temperature": 21.5}),
-            (air, HVACMode.HEAT, no_target, {"fan_mode": FAN_LOW, "current_temperature": 23.5}),
+            (
+                air,
+                HVACMode.HEAT,
+                no_target,
+                {"fan_mode": FAN_LOW, "current_temperature": 23.5},
+            ),
         )
 
         async with _loaded_entry(hass, [nature, dn, air]):
