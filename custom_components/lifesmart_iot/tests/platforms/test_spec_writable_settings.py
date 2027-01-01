@@ -1,10 +1,10 @@
 """
 可写设置逐项读写测试：指示灯、调光与联动、面板按键、夜灯、动态感应、警铃、噪音、
-净化器模式、智能报警器。
+智能报警器。
 
 依据：规格基线 PDF v2.32 p14-17（SL_SW_DM1）、p24（SL_SW_NS6）、p35（SL_LI_IR、
-SL_P_IR）、p42（SL_P_RM）、p44（SL_DF_SR）、p46-47（SL_SC_CN）、p49
-（OD_MFRESH_M8088）、p70（SL_ALM）、p80（超级碗 Mini 版名称）。
+SL_P_IR）、p42（SL_P_RM）、p44（SL_DF_SR）、p46-47（SL_SC_CN）、p70（SL_ALM）、
+p80（超级碗 Mini 版名称）。
 
 下发值一律按 PDF 的位定义手算，不引用本集成的配置。每条命令都从 HA 服务触发。
 """
@@ -95,7 +95,6 @@ def _devices() -> list[dict[str, Any]]:
                 "P3": {"type": 0x80, "val": NOISE_ALARM_VAL},
             },
         ),
-        _device("OD_MFRESH_M8088", {"RM": {"type": 0x80, "val": 0}}),
         _device(
             "SL_ALM",
             {
@@ -221,9 +220,6 @@ WRITE_CASES = [
     ("SL_SC_CN", NUMBER_DOMAIN, "P3_volume", "P3", 0, 0x80, (100 << 16) | 1, False),
     ("SL_SC_CN", SELECT_DOMAIN, "P3_tone", "P3", "test", 0x80, (100 << 16) | (50 << 8) | 0x7F, False),
     ("SL_SC_CN", SELECT_DOMAIN, "P3_tone", "P3", "custom", 0x80, (100 << 16) | (50 << 8) | 0xE0, False),
-    # p49
-    ("OD_MFRESH_M8088", SELECT_DOMAIN, "RM", "RM", "sleep", 0xCF, 5, False),
-    ("OD_MFRESH_M8088", SELECT_DOMAIN, "RM", "RM", "fan_max", 0xCF, 4, False),
     # p70
     ("SL_ALM", SELECT_DOMAIN, "P1_duration_mode", "P1", "count", 0x80, ALARM_VAL | (1 << 31), False),
     ("SL_ALM", NUMBER_DOMAIN, "P1_duration", "P1", 20, 0x80, (20 << 16) | (0x50 << 8) | 3, False),
@@ -269,8 +265,8 @@ class TestSettingWrites:
 
     @pytest.mark.parametrize(
         ("devtype", "domain", "key", "io_key"),
-        # 整值写入的两项不依赖当前 val
-        [c for c in ENTITY_CASES if c[0] not in ("SL_LI_IR", "OD_MFRESH_M8088")],
+        # 整值写入的项不依赖当前 val
+        [c for c in ENTITY_CASES if c[0] != "SL_LI_IR"],
     )
     async def test_unknown_current_value_is_refused(
         self,

@@ -1837,9 +1837,6 @@
       "alarm_volume": {
         "name": "ระดับเสียงแจ้งเตือน"
       },
-      "controller_auto_off_delay": {
-        "name": "หน่วงเวลาปิดอัตโนมัติ"
-      },
       "voc_setpoint": {
         "name": "ค่าที่ตั้งไว้ VOC"
       },
@@ -2079,35 +2076,6 @@
           "count": "ตามจำนวนรอบที่เล่นซ้ำ"
         }
       },
-      "purifier_mode": {
-        "name": "โหมด",
-        "state": {
-          "auto": "อัตโนมัติ",
-          "fan_1": "ความเร็วพัดลม 1",
-          "fan_2": "ความเร็วพัดลม 2",
-          "fan_3": "ความเร็วพัดลม 3",
-          "fan_max": "ความเร็วพัดลมสูงสุด",
-          "sleep": "นอนหลับ"
-        }
-      },
-      "controller_work_mode": {
-        "name": "โหมดการทำงาน",
-        "state": {
-          "free": "อิสระ",
-          "two_wire_curtain": "ม่านแบบสองสาย",
-          "three_wire_curtain": "ม่านแบบสามสาย",
-          "dc_motor": "มอเตอร์ DC",
-          "three_switch": "สวิตช์สามช่อง",
-          "three_switch_momentary": "สวิตช์สามช่อง (รีเซ็ตอัตโนมัติ)"
-        }
-      },
-      "controller_switch_action": {
-        "name": "การทำงานของสวิตช์",
-        "state": {
-          "latching": "แบบค้างสถานะ",
-          "momentary": "แบบชั่วขณะ"
-        }
-      },
       "exhaust_fan_speed": {
         "name": "พัดลมดูดอากาศ",
         "state": {
@@ -2254,18 +2222,62 @@
       },
       "rs485_smoke": {
         "name": "ควัน"
+      },
+      "controller_work_mode": {
+        "name": "โหมดการทำงาน",
+        "state": {
+          "free": "อิสระ",
+          "two_wire_curtain": "ม่านแบบสองสาย",
+          "three_wire_curtain": "ม่านแบบสามสาย",
+          "dc_motor": "มอเตอร์ DC",
+          "three_switch": "สวิตช์สามช่อง",
+          "three_switch_momentary": "สวิตช์สามช่อง (รีเซ็ตอัตโนมัติ)"
+        }
+      },
+      "controller_switch_action": {
+        "name": "การทำงานของสวิตช์",
+        "state": {
+          "latching": "แบบค้างสถานะ",
+          "momentary": "แบบชั่วขณะ"
+        }
+      },
+      "controller_auto_off_1": {
+        "name": "ปิดอัตโนมัติ 1",
+        "state": {
+          "disabled": "ปิดใช้งาน",
+          "enabled": "เปิดใช้งาน"
+        }
+      },
+      "controller_auto_off_2": {
+        "name": "ปิดอัตโนมัติ 2",
+        "state": {
+          "disabled": "ปิดใช้งาน",
+          "enabled": "เปิดใช้งาน"
+        }
+      },
+      "controller_auto_off_3": {
+        "name": "ปิดอัตโนมัติ 3",
+        "state": {
+          "disabled": "ปิดใช้งาน",
+          "enabled": "เปิดใช้งาน"
+        }
+      },
+      "controller_auto_off_delay": {
+        "name": "หน่วงเวลาปิดอัตโนมัติ"
+      },
+      "purifier_mode": {
+        "name": "โหมด",
+        "state": {
+          "auto": "อัตโนมัติ",
+          "fan_1": "ความเร็วพัดลม 1",
+          "fan_2": "ความเร็วพัดลม 2",
+          "fan_3": "ความเร็วพัดลม 3",
+          "fan_max": "ความเร็วพัดลมสูงสุด",
+          "sleep": "นอนหลับ"
+        }
       }
     },
     "switch": {
-      "controller_auto_off_1": {
-        "name": "ปิดอัตโนมัติ 1"
-      },
-      "controller_auto_off_2": {
-        "name": "ปิดอัตโนมัติ 2"
-      },
-      "controller_auto_off_3": {
-        "name": "ปิดอัตโนมัติ 3"
-      },
       "anti_freeze": {
         "name": "ป้องกันน้ำแข็งเกาะ"
       },

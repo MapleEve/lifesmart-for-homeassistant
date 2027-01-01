@@ -6,7 +6,7 @@
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Default-orange.svg)](https://github.com/hacs/integration)
 ![GitHub License](https://img.shields.io/github/license/MapleEve/lifesmart-for-homeassistant)
-[![version](https://img.shields.io/github/manifest-json/v/MapleEve/lifesmart-for-homeassistant?filename=custom_components%2Flifesmart%2Fmanifest.json)](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/latest)
+[![version](https://img.shields.io/github/manifest-json/v/MapleEve/lifesmart-for-homeassistant?filename=custom_components%2Flifesmart_iot%2Fmanifest.json)](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/latest)
 [![stars](https://img.shields.io/github/stars/MapleEve/lifesmart-for-homeassistant)](https://github.com/MapleEve/lifesmart-for-homeassistant/stargazers)
 [![issues](https://img.shields.io/github/issues/MapleEve/lifesmart-for-homeassistant)](https://github.com/MapleEve/lifesmart-for-homeassistant/issues)
 ![haasfestworkflow](https://github.com/MapleEve/lifesmart-for-homeassistant/actions/workflows/haas-vali.yml/badge.svg)
@@ -21,7 +21,7 @@
 <br>
 
 LifeSmart 스마트홈 기기를 클라우드 또는 로컬 네트워크로 Home Assistant에 연결합니다.<br>
-연결 방식 3가지, 플랫폼 15개, 액션 62개, 기기 모델 165개(정적 128 + SUBLIME CoTP 37, ZigBee 동적 인식)를 지원합니다.<br>
+연결 방식 3가지, 플랫폼 15개, 액션 62개, 기기 모델 162개(정적 125 + SUBLIME CoTP 37, ZigBee 동적 인식)를 지원합니다.<br>
 14,731개의 자동화 테스트가 Home Assistant 2026.8.0과 2026.10.4에서 모두 통과했습니다.
 
 
@@ -48,7 +48,7 @@ LifeSmart for Home Assistant는 LifeSmart 허브와 기기를 Home Assistant에 
 - **클라우드와 로컬**: 3가지 연결 방식(아래 표 참조)
 - **플랫폼 15개**: `alarm_control_panel`, `binary_sensor`, `button`, `climate`, `cover`, `event`, `light`, `lock`, `number`, `remote`, `scene`, `select`, `sensor`, `siren`, `switch`. 카메라와 온수기는 지원하지 않습니다
 - **액션 62개**: 장면, 적외선 및 에어컨 리모컨, ZigBee, LifeSmart 자동화, 보안, 도어록
-- **기기 모델 165개**: 정적 128개(10개 모듈 119 + 미분류 9) + SUBLIME CoTP(`V_COTP`) 37개 `modelKey`, ZigBee 동적 인식 포함
+- **기기 모델 162개**: 정적 125개(10개 모듈 119 + 미분류 6) + SUBLIME CoTP(`V_COTP`) 37개 `modelKey`, ZigBee 동적 인식 포함
 - **자동 복구**: 연결이 끊기면 자동으로 다시 연결하고, 복구 후 전체 상태를 동기화합니다
 - **인증 정보 가림**: 로그와 진단 파일에서 비밀번호와 토큰이 가려집니다
 - **UI에서 설정**: YAML이 필요 없습니다. 설정 화면은 7개 언어(영어, 중국어 간체, 아랍어, 태국어, 일본어, 한국어, 러시아어)로 제공됩니다
@@ -87,7 +87,7 @@ LifeSmart for Home Assistant는 LifeSmart 허브와 기기를 Home Assistant에 
 ### Marketplace(HACS)를 통한 설치
 
 1. Home Assistant `2026.11+`에서 **설정 → 마켓플레이스**(Marketplace)(`2026.8–2026.10`에서는 **HACS**)를 열고 **LifeSmart IoT**를 검색한 뒤 저장소를 엽니다.
-2. **설치**(HACS에서는 **다운로드**)를 클릭해 `v2027.01.2`을 설치합니다.
+2. **설치**(HACS에서는 **다운로드**)를 클릭해 `v2027.01.3`을 설치합니다.
 3. Home Assistant를 다시 시작합니다.
 4. **설정 → 기기 및 서비스 → 통합 추가**(Add integration)에서 **LifeSmart IoT**를 검색합니다.
 
@@ -98,7 +98,7 @@ LifeSmart for Home Assistant는 LifeSmart 허브와 기기를 Home Assistant에 
 
 기존 HACS 통합과의 충돌을 피하기 위해 도메인이 `lifesmart`에서 `lifesmart_iot`(`custom_components/lifesmart_iot`)로 변경되었습니다.
 
-1. `v2027.01.2`로 업데이트한 뒤 Home Assistant를 재시작합니다.
+1. `v2027.01.3`로 업데이트한 뒤 Home Assistant를 재시작합니다.
 2. 기존 `lifesmart` 항목을 삭제하고 **LifeSmart IoT**(`lifesmart_iot`)를 다시 추가합니다.
 3. 자동화·스크립트의 액션 접두사를 `lifesmart.*`에서 `lifesmart_iot.*`로 변경합니다.
 
@@ -193,13 +193,13 @@ data:
 
 <img src="./assets/ko/devices.gif" alt="지원 기기" width="100%" />
 
-지원하는 기기 모델 165개(정적 128 + SUBLIME CoTP `V_COTP` 37)의 전체 목록입니다.
+지원하는 기기 모델 162개(정적 125 + SUBLIME CoTP `V_COTP` 37)의 전체 목록입니다.
 
 | 분류 | 개수 | 모델 |
 |------|------|------|
-| **스위치 및 디머** | 39 | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S, V_HG_L, V_HG_XX |
+| **스위치 및 디머** | 37 | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S |
 | **SUBLIME CoTP(`V_COTP`)** | 37 | `SL_COLW` 하위 `V_COTP`: URA, SRA, URB, SRB, URC, SRC, URD, SRD, URE, SRE, URF, SRF, URG, SRG, UYA, SYA, UFA, UFB, UAU, UOA, ULA, UM1, US3, US6, UB4, US4, UD3, AA1, AA2, AM1, AB1, AB2, AB3, AB4, ABV, AC4, AC8, AL2, AL3, BC1, BY1, BY2, BY4, BE1, BE2 |
-| **센서** | 21 | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, LSSSMINIV1, ELIQ_EM, V_DLT645_P |
+| **센서** | 20 | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, ELIQ_EM, V_DLT645_P |
 | **냉난방 및 환기** | 13 | SL_NATURE, SL_FCU, V_AIR_P, SL_UACCB, SL_CP_AIR, SL_CP_DN, SL_DN, SL_CP_VL, V_T8600_P, SL_TR_ACIPM, V_FRESH_P, V_SZJSXR_P, OD_MFRESH_M8088 |
 | **도어록** | 11 | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_LK_SWIFTE, SL_LK_TY, SL_LK_DJ, SL_P_BDLK, OD_JIUWANLI_LOCK1, V_DUNJIA_P |
 | **콘센트** | 10 | SL_OL, SL_OL_3C, SL_OL_DE, SL_OL_UK, SL_OL_UL, SL_OL_W, SL_OE_3C, SL_OE_DE, SL_OE_W, OD_WE_OT1 |
@@ -231,7 +231,7 @@ data:
 | **2026.8.0**(최소 버전) | 3.14 | ✅ `14,731 passed / 0 failed` |
 | **2026.10.4**(테스트 당시 최신 버전) | 3.14 | ✅ `14,731 passed / 0 failed` |
 
-`v2027.01.2` CI 검증 결과입니다.
+`v2027.01.3` CI 검증 결과입니다.
 
 ### 실제 기기 검증
 

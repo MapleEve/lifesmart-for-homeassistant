@@ -40,13 +40,14 @@ REDACTED = "**REDACTED**"
 # 凭据恰为此值时不遮，以便看出用户是否仍在用缺省密码
 VENDOR_DEFAULT_PASSWORD = "admin"
 
-# 凭据键名（小写），整体相等才算；sign 由凭据算出；
+# 凭据键名（小写），整体相等才算；appkey 与 apptoken 是应用凭据对；sign 由凭据算出；
 # 覆盖 ZigBee 门锁 command_data、本地门锁临时密码 pw、DEFED 键盘明文密钥 tk/tks，
 # 以及常见门锁 PIN 键名（绝不加入通用返回码键 code 或通用设备数据键 data）
 _CREDENTIAL_KEYS = frozenset(
     {
         "usertoken",
         "apptoken",
+        "appkey",
         "token",
         "sign",
         "password",

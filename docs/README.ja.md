@@ -6,7 +6,7 @@
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Default-orange.svg)](https://github.com/hacs/integration)
 ![GitHub License](https://img.shields.io/github/license/MapleEve/lifesmart-for-homeassistant)
-[![version](https://img.shields.io/github/manifest-json/v/MapleEve/lifesmart-for-homeassistant?filename=custom_components%2Flifesmart%2Fmanifest.json)](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/latest)
+[![version](https://img.shields.io/github/manifest-json/v/MapleEve/lifesmart-for-homeassistant?filename=custom_components%2Flifesmart_iot%2Fmanifest.json)](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/latest)
 [![stars](https://img.shields.io/github/stars/MapleEve/lifesmart-for-homeassistant)](https://github.com/MapleEve/lifesmart-for-homeassistant/stargazers)
 [![issues](https://img.shields.io/github/issues/MapleEve/lifesmart-for-homeassistant)](https://github.com/MapleEve/lifesmart-for-homeassistant/issues)
 ![haasfestworkflow](https://github.com/MapleEve/lifesmart-for-homeassistant/actions/workflows/haas-vali.yml/badge.svg)
@@ -21,7 +21,7 @@
 <br>
 
 LifeSmart のスマートホームデバイスを、クラウドまたはローカルネットワーク経由で Home Assistant に接続します。<br>
-3 種類の接続方式、15 プラットフォーム、62 アクション、165 機種（静的 128 + SUBLIME CoTP 37、ZigBee 動的認識）に対応しています。<br>
+3 種類の接続方式、15 プラットフォーム、62 アクション、162 機種（静的 125 + SUBLIME CoTP 37、ZigBee 動的認識）に対応しています。<br>
 14,731 件の自動テストが、Home Assistant 2026.8.0 と 2026.10.4 ですべて成功しています。
 
 
@@ -48,7 +48,7 @@ LifeSmart for Home Assistant は、LifeSmart のハブとそのデバイスを H
 - **クラウドとローカル**：3 種類の接続方式（下の表を参照）
 - **15 プラットフォーム**：`alarm_control_panel`、`binary_sensor`、`button`、`climate`、`cover`、`event`、`light`、`lock`、`number`、`remote`、`scene`、`select`、`sensor`、`siren`、`switch`。カメラと給湯器には対応していません
 - **62 アクション**：シーン、赤外線・エアコンのリモコン、ZigBee、LifeSmart のオートメーション、セキュリティ、ドアロック
-- **165 機種**：静的 128 モデル（10 モジュール 119 + 未分割 9）+ SUBLIME CoTP（`V_COTP`）37 `modelKey`、さらに ZigBee を動的に認識します
+- **162 機種**：静的 125 モデル（10 モジュール 119 + 未分割 6）+ SUBLIME CoTP（`V_COTP`）37 `modelKey`、さらに ZigBee を動的に認識します
 - **自動復旧**：切断されると自動で再接続し、復旧後に全体を同期します
 - **認証情報のマスク**：ログと診断ファイルでは、パスワードとトークンが伏せられます
 - **画面で設定**：YAML は不要です。設定画面は 7 言語（英語、簡体字中国語、アラビア語、タイ語、日本語、韓国語、ロシア語）に対応しています
@@ -66,7 +66,7 @@ LifeSmart for Home Assistant は、LifeSmart のハブとそのデバイスを H
 
 ### 主な特長
 
-- **デバイス対応を全面刷新**：公式デバイス仕様 v2.33 に基づいています（165 機種：静的 128 + 動的 `V_COTP` 37、さらに ZigBee を動的認識）
+- **デバイス対応を全面刷新**：公式デバイス仕様 v2.33 に基づいています（162 機種：静的 125 + 動的 `V_COTP` 37、さらに ZigBee を動的認識）
 - **ローカル Web API を追加**：3 つ目の接続方式です
 - **クラウド OpenAPI v1.40 に対応**：中東（`MIDEAST`）サーバー地域、`EpSetAttrs` / `EpGetAttrs`（`attrMetas`）、`EpCmd` の任意 `needDetailed` 応答、クラウド専用 `EpSetVar`、クラウド専用の読み取り専用 `EpConfigAgt`（許可された 9 アクション）を追加
 - **8 つのプラットフォームを追加**：`alarm_control_panel`、`button`、`event`、`lock`、`number`、`scene`、`select`、`siren`
@@ -87,7 +87,7 @@ LifeSmart for Home Assistant は、LifeSmart のハブとそのデバイスを H
 ### Marketplace（HACS）からのインストール
 
 1. Home Assistant `2026.11+` では**設定 → マーケットプレイス**（Marketplace）（`2026.8–2026.10` では **HACS**）を開き、**LifeSmart IoT** を検索してリポジトリを開きます。
-2. **インストール**（HACS では**ダウンロード**）をクリックし、`v2027.01.2` を導入します。
+2. **インストール**（HACS では**ダウンロード**）をクリックし、`v2027.01.3` を導入します。
 3. Home Assistant を再起動します。
 4. **設定 → デバイスとサービス → 統合を追加**（Add integration）で **LifeSmart IoT** を検索します。
 
@@ -98,7 +98,7 @@ LifeSmart for Home Assistant は、LifeSmart のハブとそのデバイスを H
 
 既存の HACS インテグレーションとの競合を避けるため、ドメインを `lifesmart` から `lifesmart_iot`（`custom_components/lifesmart_iot`）へ変更しました。
 
-1. `v2027.01.2` へ更新し、Home Assistant を再起動します。
+1. `v2027.01.3` へ更新し、Home Assistant を再起動します。
 2. 旧 `lifesmart` のエントリーを削除し、**LifeSmart IoT**（`lifesmart_iot`）を追加し直します。
 3. オートメーションやスクリプトのアクション名を `lifesmart.*` から `lifesmart_iot.*` に変更します。
 
@@ -193,13 +193,13 @@ data:
 
 <img src="./assets/ja/devices.gif" alt="対応デバイス" width="100%" />
 
-対応する 165 機種（静的 128 + SUBLIME CoTP `V_COTP` 37）の一覧です。
+対応する 162 機種（静的 125 + SUBLIME CoTP `V_COTP` 37）の一覧です。
 
 | カテゴリ | 件数 | モデル |
 |------|------|------|
-| **スイッチと調光** | 39 | SL_SW_RC、SL_SW_RC1/2/3、SL_SF_RC、SL_SW_IF1/2/3、SL_SF_IF1/2/3、SL_SW_CP1/2/3、SL_SW_FE1/2、SL_SW_ND1/2/3、SL_MC_ND1/2/3、SL_SW_NS1/2/3、SL_SW_BS1/2/3、SL_SW_MJ1/2/3、SL_SW_DM1、SL_SW_WW、SL_SPWM、SL_S、SL_P_SW、V_IND_S、V_HG_L、V_HG_XX |
+| **スイッチと調光** | 37 | SL_SW_RC、SL_SW_RC1/2/3、SL_SF_RC、SL_SW_IF1/2/3、SL_SF_IF1/2/3、SL_SW_CP1/2/3、SL_SW_FE1/2、SL_SW_ND1/2/3、SL_MC_ND1/2/3、SL_SW_NS1/2/3、SL_SW_BS1/2/3、SL_SW_MJ1/2/3、SL_SW_DM1、SL_SW_WW、SL_SPWM、SL_S、SL_P_SW、V_IND_S |
 | **SUBLIME CoTP（`V_COTP`）** | 37 | `SL_COLW` 配下 `V_COTP`：URA, SRA, URB, SRB, URC, SRC, URD, SRD, URE, SRE, URF, SRF, URG, SRG, UYA, SYA, UFA, UFB, UAU, UOA, ULA, UM1, US3, US6, UB4, US4, UD3, AA1, AA2, AM1, AB1, AB2, AB3, AB4, ABV, AC4, AC8, AL2, AL3, BC1, BY1, BY2, BY4, BE1, BE2 |
-| **センサー** | 21 | SL_SC_G、SL_SC_BG、SL_SC_GS、SL_SC_MHW、SL_SC_BM、SL_SC_CM、SL_BP_MZ、SL_P_RM、SL_SC_THL、SL_SC_BE、SL_SC_B1、SL_SC_CA、SL_SC_CQ、SL_SC_CH、SL_SC_CP、SL_SC_CN、SL_SC_WA、SL_P_A、LSSSMINIV1、ELIQ_EM、V_DLT645_P |
+| **センサー** | 20 | SL_SC_G、SL_SC_BG、SL_SC_GS、SL_SC_MHW、SL_SC_BM、SL_SC_CM、SL_BP_MZ、SL_P_RM、SL_SC_THL、SL_SC_BE、SL_SC_B1、SL_SC_CA、SL_SC_CQ、SL_SC_CH、SL_SC_CP、SL_SC_CN、SL_SC_WA、SL_P_A、ELIQ_EM、V_DLT645_P |
 | **空調と換気** | 13 | SL_NATURE、SL_FCU、V_AIR_P、SL_UACCB、SL_CP_AIR、SL_CP_DN、SL_DN、SL_CP_VL、V_T8600_P、SL_TR_ACIPM、V_FRESH_P、V_SZJSXR_P、OD_MFRESH_M8088 |
 | **ドアロック** | 11 | SL_LK_LS、SL_LK_GTM、SL_LK_AG、SL_LK_SG、SL_LK_YL、SL_LK_SWIFTE、SL_LK_TY、SL_LK_DJ、SL_P_BDLK、OD_JIUWANLI_LOCK1、V_DUNJIA_P |
 | **コンセント** | 10 | SL_OL、SL_OL_3C、SL_OL_DE、SL_OL_UK、SL_OL_UL、SL_OL_W、SL_OE_3C、SL_OE_DE、SL_OE_W、OD_WE_OT1 |
@@ -231,7 +231,7 @@ data:
 | **2026.8.0**（最低バージョン） | 3.14 | ✅ `14,731 passed / 0 failed` |
 | **2026.10.4**（テスト時の最新） | 3.14 | ✅ `14,731 passed / 0 failed` |
 
-`v2027.01.2` の CI で検証済みです。
+`v2027.01.3` の CI で検証済みです。
 
 ### 実機での検証
 

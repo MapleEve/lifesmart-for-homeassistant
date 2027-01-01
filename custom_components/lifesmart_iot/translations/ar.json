@@ -1837,9 +1837,6 @@
       "alarm_volume": {
         "name": "مستوى صوت الإنذار"
       },
-      "controller_auto_off_delay": {
-        "name": "تأخير الإيقاف التلقائي"
-      },
       "voc_setpoint": {
         "name": "القيمة المضبوطة لـ VOC"
       },
@@ -2079,35 +2076,6 @@
           "count": "حسب عدد التكرارات"
         }
       },
-      "purifier_mode": {
-        "name": "الوضع",
-        "state": {
-          "auto": "تلقائي",
-          "fan_1": "سرعة المروحة 1",
-          "fan_2": "سرعة المروحة 2",
-          "fan_3": "سرعة المروحة 3",
-          "fan_max": "أقصى سرعة للمروحة",
-          "sleep": "النوم"
-        }
-      },
-      "controller_work_mode": {
-        "name": "وضع العمل",
-        "state": {
-          "free": "حر",
-          "two_wire_curtain": "ستارة بسلكين",
-          "three_wire_curtain": "ستارة بثلاثة أسلاك",
-          "dc_motor": "محرك DC",
-          "three_switch": "ثلاثة مفاتيح",
-          "three_switch_momentary": "ثلاثة مفاتيح (إعادة ضبط ذاتية)"
-        }
-      },
-      "controller_switch_action": {
-        "name": "إجراء المفتاح",
-        "state": {
-          "latching": "تثبيت",
-          "momentary": "لحظي"
-        }
-      },
       "exhaust_fan_speed": {
         "name": "مروحة الشفط",
         "state": {
@@ -2254,18 +2222,62 @@
       },
       "rs485_smoke": {
         "name": "الدخان"
+      },
+      "controller_work_mode": {
+        "name": "وضع العمل",
+        "state": {
+          "free": "حر",
+          "two_wire_curtain": "ستارة بسلكين",
+          "three_wire_curtain": "ستارة بثلاثة أسلاك",
+          "dc_motor": "محرك DC",
+          "three_switch": "ثلاثة مفاتيح",
+          "three_switch_momentary": "ثلاثة مفاتيح (إعادة ضبط ذاتية)"
+        }
+      },
+      "controller_switch_action": {
+        "name": "إجراء المفتاح",
+        "state": {
+          "latching": "تثبيت",
+          "momentary": "لحظي"
+        }
+      },
+      "controller_auto_off_1": {
+        "name": "إيقاف تلقائي 1",
+        "state": {
+          "disabled": "معطّل",
+          "enabled": "مفعّل"
+        }
+      },
+      "controller_auto_off_2": {
+        "name": "إيقاف تلقائي 2",
+        "state": {
+          "disabled": "معطّل",
+          "enabled": "مفعّل"
+        }
+      },
+      "controller_auto_off_3": {
+        "name": "إيقاف تلقائي 3",
+        "state": {
+          "disabled": "معطّل",
+          "enabled": "مفعّل"
+        }
+      },
+      "controller_auto_off_delay": {
+        "name": "تأخير الإيقاف التلقائي"
+      },
+      "purifier_mode": {
+        "name": "الوضع",
+        "state": {
+          "auto": "تلقائي",
+          "fan_1": "سرعة المروحة 1",
+          "fan_2": "سرعة المروحة 2",
+          "fan_3": "سرعة المروحة 3",
+          "fan_max": "أقصى سرعة للمروحة",
+          "sleep": "النوم"
+        }
       }
     },
     "switch": {
-      "controller_auto_off_1": {
-        "name": "إيقاف تلقائي 1"
-      },
-      "controller_auto_off_2": {
-        "name": "إيقاف تلقائي 2"
-      },
-      "controller_auto_off_3": {
-        "name": "إيقاف تلقائي 3"
-      },
       "anti_freeze": {
         "name": "مقاومة التجمّد"
       },

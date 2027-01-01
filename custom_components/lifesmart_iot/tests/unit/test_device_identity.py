@@ -81,7 +81,7 @@ from custom_components.lifesmart_iot.core.resolver import get_device_resolver
             id="two-digit-version",
         ),
         # 型号里本来就有 V 的不误判
-        pytest.param({"devtype": "LSSSMINIV1"}, ("LSSSMINIV1", None), id="v-in-name"),
+        pytest.param({"devtype": "LSSSMINIV1"}, None, id="unsupported-model"),
         pytest.param({"devtype": "V_IND_S"}, ("V_IND_S", None), id="v-prefix"),
         # 前缀相同的型号互不匹配
         pytest.param(

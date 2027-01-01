@@ -1,5 +1,21 @@
 # Changelog
 
+## v2027.01.3
+
+Follow-up to the HACS catalog review.
+
+Breaking changes:
+- **Removed support for `V_HG_L`, `V_HG_XX`, and `LSSSMINIV1`.** These models appear only in the specification appendix and have no official IO table. If you upgrade from `v2027.01.1` or `v2027.01.2`, their entities may remain as unavailable orphans; delete them manually in the entity registry.
+- **`SL_P` / `SL_JEMA` `P1` configuration fields are now read-only.** Work mode, switch action, auto-off 1–3, and auto-off delay are diagnostic `sensor` entities instead of writable `select`, `switch`, and `number` entities, because the official specification leaves the command column empty. Update any automation that wrote to the old entities. The previous writable `select`, `switch`, and `number` entities may remain as unavailable orphans in the entity registry after upgrading and can be deleted manually.
+- **`OD_MFRESH_M8088` `RM` mode is now a read-only enum `sensor`** instead of a `select`, for the same reason. The previous `select` entity may remain as an unavailable orphan in the entity registry after upgrading and can be deleted manually.
+
+Security fixes:
+- `appkey` is now redacted in debug logs.
+
+Other changes:
+- Fixed the README version badge to read `custom_components/lifesmart_iot/manifest.json`.
+- Supported model counts: 162 documented device models (125 static plus 37 SUBLIME CoTP).
+
 ## v2027.01.2
 
 HACS catalog review compliance release.

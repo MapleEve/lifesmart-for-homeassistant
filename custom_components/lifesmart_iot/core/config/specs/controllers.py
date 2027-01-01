@@ -18,9 +18,6 @@ from ._builders import (
 )
 from .command_types import CMD_TYPE_ON
 
-# PDF p.62：SL_P 的 bit31 为 0 时工作模式只由拨码决定
-_SL_P_WRITE_ENABLE_BIT: Final = 31
-
 
 def _status_io() -> dict[str, Any]:
     """§2.10.1 / §2.10.2 P5/P6/P7 状态触发 IO；每次调用返回全新的 dict。"""
@@ -41,106 +38,90 @@ def _curtain_io(description: str, action: str) -> dict[str, Any]:
     }
 
 
-def _config_io(translation_key: str, **extra: Any) -> dict[str, Any]:
-    """§2.10.1 / §2.10.2 P1 位段实体的公共部分；每次调用返回全新的 dict。"""
+def _p1_sensor_io(translation_key: str, **extra: Any) -> dict[str, Any]:
+    """§2.10.1 / §2.10.2 P1 位段只读传感器的公共部分；每次调用返回全新的 dict。"""
     return {
         "description": translation_key,
         "data_type": "control_config",
         "processor_type": "direct_value",
-        "io": "P1",
-        "entity_category": "config",
+        "entity_category": "diagnostic",
         "translation_key": translation_key,
         **extra,
     }
 
 
-def _config_command() -> dict[str, Any]:
-    """P1 写入命令：type 取当前上报值（p.62-65 未写，待真机确认）。"""
-    return {"type_from_state": True}
-
-
-def _work_mode_select(write_enable_bit: int | None) -> dict[str, Any]:
-    """工作模式 bit25-27；write_enable_bit 为 0 时设备只认拨码，不下发。"""
-    extra: dict[str, Any] = {
-        "bit_shift": 25,
-        "bit_mask": 0x7,
-        "options": {
-            0: "free",
-            1: "two_wire_curtain",
-            2: "three_wire_curtain",
-            3: "dc_motor",
-            4: "three_switch",
-            5: "three_switch_momentary",
-        },
-        "commands": {"set_config": _config_command()},
-    }
-    if write_enable_bit is not None:
-        extra["write_enable_bit"] = write_enable_bit
-    return _config_io("controller_work_mode", **extra)
-
-
-def _auto_off_switch(channel: int) -> dict[str, Any]:
-    """第 channel 路开关的延迟关闭使能，bit16-18。"""
-    return _config_io(
-        f"controller_auto_off_{channel}",
-        bit=15 + channel,
-        commands={"on": _config_command(), "off": _config_command()},
+def _p1_enum_io(
+    translation_key: str, shift: int, mask: int, value_map: dict[int, str]
+) -> dict[str, Any]:
+    """P1 的枚举位段。"""
+    return _p1_sensor_io(
+        translation_key,
+        bit_shift=shift,
+        bit_mask=mask,
+        device_class="enum",
+        value_map=value_map,
     )
 
 
-def _config_platforms(
-    write_enable_bit: int | None,
-) -> dict[str, dict[str, dict[str, Any]]]:
-    """P1 拆出的配置实体，按平台分组；每个工作模式下都存在。"""
+def _work_mode_sensor() -> dict[str, Any]:
+    """工作模式 bit25-27；P1 的其余位段作为同一 IO 的附加传感器。"""
     return {
-        "select": {
-            "P1_work_mode": _work_mode_select(write_enable_bit),
-            "P1_switch_action": _config_io(
-                "controller_switch_action",
-                bit_shift=24,
-                bit_mask=0x1,
-                options={0: "latching", 1: "momentary"},
-                commands={"set_config": _config_command()},
+        **_p1_enum_io(
+            "controller_work_mode",
+            25,
+            0x7,
+            {
+                0: "free",
+                1: "two_wire_curtain",
+                2: "three_wire_curtain",
+                3: "dc_motor",
+                4: "three_switch",
+                5: "three_switch_momentary",
+            },
+        ),
+        "extra_sensors": {
+            "switch_action": _p1_enum_io(
+                "controller_switch_action", 24, 0x1, {0: "latching", 1: "momentary"}
             ),
-        },
-        "switch": {
-            f"P1_auto_off_{channel}": _auto_off_switch(channel)
-            for channel in (1, 2, 3)
-        },
-        "number": {
-            "P1_auto_off_delay": _config_io(
+            # 三路开关打开后延迟关闭使能，bit16-18
+            **{
+                f"auto_off_{channel}": _p1_enum_io(
+                    f"controller_auto_off_{channel}",
+                    15 + channel,
+                    0x1,
+                    {0: "disabled", 1: "enabled"},
+                )
+                for channel in (1, 2, 3)
+            },
+            "auto_off_delay": _p1_sensor_io(
                 "controller_auto_off_delay",
                 bit_shift=0,
                 bit_mask=0xFFFF,
-                min_value=0,
-                max_value=0xFFFF,
-                step=1,
-                mode="box",
                 device_class="duration",
                 unit_of_measurement="s",
-                commands={"set_config": _config_command()},
             ),
         },
     }
 
 
-def _mode_platforms(
-    write_enable_bit: int | None, **platforms: dict[str, Any]
-) -> dict[str, Any]:
-    """一个工作模式的平台集合：模式自身的 IO 加 P1 配置实体。"""
-    merged = _config_platforms(write_enable_bit)
+def _config_platforms() -> dict[str, dict[str, dict[str, Any]]]:
+    """P1 拆出的只读配置传感器，按平台分组；每个工作模式下都存在。"""
+    return {"sensor": {"P1": _work_mode_sensor()}}
+
+
+def _mode_platforms(**platforms: dict[str, Any]) -> dict[str, Any]:
+    """一个工作模式的平台集合：模式自身的 IO 加 P1 配置传感器。"""
+    merged = _config_platforms()
     for platform, ios in platforms.items():
         merged[platform] = {**ios, **merged.get(platform, {})}
     return merged
 
 
-def _root_platforms(
-    write_enable_bit: int | None, **platforms: dict[str, Any]
-) -> dict[str, Any]:
+def _root_platforms(**platforms: dict[str, Any]) -> dict[str, Any]:
     """根级 platforms：全部 IO 的元数据。"""
     return {
         platform: {"io_configs": ios}
-        for platform, ios in _mode_platforms(write_enable_bit, **platforms).items()
+        for platform, ios in _mode_platforms(**platforms).items()
     }
 
 
@@ -194,8 +175,9 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     # PDF v2.32 §2.10.1 通用控制器（General Controller，p.62-63）：
     # P1（32 位）：bit31 为 1 时可由软件设置工作模式（只读位）；bit25-27 工作模式
     # （(val>>24)&0xE 取 0、2、4、6、8、10，12、14 没有定义）；bit24 点动或保持；
-    # bit16-18 三路开关打开后延迟关闭使能；bit0-15 延迟秒数。修改时保留其他位。
-    # p.62-65 没有写 P1 的下发 type，这里取当前上报值，待真机确认。
+    # bit16-18 三路开关打开后延迟关闭使能；bit0-15 延迟秒数。
+    # PDF p.62-65 定义了 P1 的位段布局，但没有写下发命令的 type，所以 P1 只读，
+    # 各位段出为诊断传感器。
     "SL_P": {
         "name": "通用控制器",
         "category": "cover",
@@ -210,7 +192,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     # PDF 未定义 P1 缺失；按自由模式解析，保住老用户已有的 P5~P7
                     "default_when_missing": True,
                     **_mode_platforms(
-                        _SL_P_WRITE_ENABLE_BIT,
                         binary_sensor={
                             "P5": _status_io(),
                             "P6": _status_io(),
@@ -227,7 +208,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                 "cover_mode": {
                     "condition": "(P1>>24)&0xe in [2,4,6]",
                     **_mode_platforms(
-                        _SL_P_WRITE_ENABLE_BIT,
                         cover={
                             "P2": _curtain_io("open_curtain", "open"),
                             "P3": _curtain_io("close_curtain", "close"),
@@ -238,7 +218,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                 "switch_mode": {
                     "condition": "(P1>>24)&0xe in [8,10]",
                     **_mode_platforms(
-                        _SL_P_WRITE_ENABLE_BIT,
                         switch={
                             "P2": switch_io(),
                             "P3": switch_io(),
@@ -246,15 +225,14 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         },
                     ),
                 },
-                # PDF 没有定义 12、14：只保留配置实体，工作模式显示未知
+                # PDF 没有定义 12、14：只保留配置传感器，工作模式显示未知
                 "reserved_mode": {
                     "condition": "(P1>>24)&0xe in [12,14]",
-                    **_mode_platforms(_SL_P_WRITE_ENABLE_BIT),
+                    **_mode_platforms(),
                 },
             },
         },
         "platforms": _root_platforms(
-            _SL_P_WRITE_ENABLE_BIT,
             cover={
                 "P2": _curtain_io("open_curtain", "open"),
                 "P3": _curtain_io("close_curtain", "close"),
@@ -274,7 +252,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     },
     # ================= PDF v2.32 §2.10.2 通用控制器(HA) =================
     # PDF v2.32 §2.10.2 通用控制器(HA)（HA Interface Adapter，p.63-65）：
-    # P1 位定义与 §2.10.1 相同，bit31 对本型号一直为 1，工作模式总是可写。
+    # P1 位定义与 §2.10.1 相同（bit31 对本型号一直为 1），同样只读。
     # P8~P10 是独立的 HA 开关，不受工作模式影响。
     "SL_JEMA": {
         "name": "通用控制器(HA)",
@@ -290,7 +268,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     # PDF 未定义 P1 缺失；按自由模式解析，保住老用户已有的 P5~P7
                     "default_when_missing": True,
                     **_mode_platforms(
-                        None,
                         binary_sensor={
                             "P5": _status_io(),
                             "P6": _status_io(),
@@ -308,7 +285,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                 "cover_mode": {
                     "condition": "(P1>>24)&0xe in [2,4,6]",
                     **_mode_platforms(
-                        None,
                         cover={
                             "P2": _curtain_io("curtain", "open"),
                             "P3": _curtain_io("curtain", "close"),
@@ -320,7 +296,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                 "switch_mode": {
                     "condition": "(P1>>24)&0xe in [8,10]",
                     **_mode_platforms(
-                        None,
                         switch={
                             "P2": switch_io(),
                             "P3": switch_io(),
@@ -329,15 +304,14 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         },
                     ),
                 },
-                # PDF 没有定义 12、14：只保留配置实体与 HA 开关
+                # PDF 没有定义 12、14：只保留配置传感器与 HA 开关
                 "reserved_mode": {
                     "condition": "(P1>>24)&0xe in [12,14]",
-                    **_mode_platforms(None, switch=_ha_switches()),
+                    **_mode_platforms(switch=_ha_switches()),
                 },
             },
         },
         "platforms": _root_platforms(
-            None,
             cover={
                 "P2": _curtain_io("curtain", "open"),
                 "P3": _curtain_io("curtain", "close"),

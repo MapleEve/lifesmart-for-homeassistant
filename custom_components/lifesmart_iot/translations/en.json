@@ -1837,9 +1837,6 @@
       "alarm_volume": {
         "name": "Alarm volume"
       },
-      "controller_auto_off_delay": {
-        "name": "Auto-off delay"
-      },
       "voc_setpoint": {
         "name": "VOC setpoint"
       },
@@ -2079,35 +2076,6 @@
           "count": "By repeat count"
         }
       },
-      "purifier_mode": {
-        "name": "Mode",
-        "state": {
-          "auto": "Auto",
-          "fan_1": "Fan speed 1",
-          "fan_2": "Fan speed 2",
-          "fan_3": "Fan speed 3",
-          "fan_max": "Maximum fan speed",
-          "sleep": "Sleep"
-        }
-      },
-      "controller_work_mode": {
-        "name": "Work mode",
-        "state": {
-          "free": "Free",
-          "two_wire_curtain": "Two-wire curtain",
-          "three_wire_curtain": "Three-wire curtain",
-          "dc_motor": "DC motor",
-          "three_switch": "Three switches",
-          "three_switch_momentary": "Three switches (self-reset)"
-        }
-      },
-      "controller_switch_action": {
-        "name": "Switch action",
-        "state": {
-          "latching": "Latching",
-          "momentary": "Momentary"
-        }
-      },
       "exhaust_fan_speed": {
         "name": "Exhaust fan",
         "state": {
@@ -2254,18 +2222,62 @@
       },
       "rs485_smoke": {
         "name": "Smoke"
+      },
+      "controller_work_mode": {
+        "name": "Work mode",
+        "state": {
+          "free": "Free",
+          "two_wire_curtain": "Two-wire curtain",
+          "three_wire_curtain": "Three-wire curtain",
+          "dc_motor": "DC motor",
+          "three_switch": "Three switches",
+          "three_switch_momentary": "Three switches (self-reset)"
+        }
+      },
+      "controller_switch_action": {
+        "name": "Switch action",
+        "state": {
+          "latching": "Latching",
+          "momentary": "Momentary"
+        }
+      },
+      "controller_auto_off_1": {
+        "name": "Auto-off 1",
+        "state": {
+          "disabled": "Disabled",
+          "enabled": "Enabled"
+        }
+      },
+      "controller_auto_off_2": {
+        "name": "Auto-off 2",
+        "state": {
+          "disabled": "Disabled",
+          "enabled": "Enabled"
+        }
+      },
+      "controller_auto_off_3": {
+        "name": "Auto-off 3",
+        "state": {
+          "disabled": "Disabled",
+          "enabled": "Enabled"
+        }
+      },
+      "controller_auto_off_delay": {
+        "name": "Auto-off delay"
+      },
+      "purifier_mode": {
+        "name": "Mode",
+        "state": {
+          "auto": "Auto",
+          "fan_1": "Fan speed 1",
+          "fan_2": "Fan speed 2",
+          "fan_3": "Fan speed 3",
+          "fan_max": "Maximum fan speed",
+          "sleep": "Sleep"
+        }
       }
     },
     "switch": {
-      "controller_auto_off_1": {
-        "name": "Auto-off 1"
-      },
-      "controller_auto_off_2": {
-        "name": "Auto-off 2"
-      },
-      "controller_auto_off_3": {
-        "name": "Auto-off 3"
-      },
       "anti_freeze": {
         "name": "Anti-freeze"
       },

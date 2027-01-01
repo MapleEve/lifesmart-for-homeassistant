@@ -7,8 +7,9 @@
 - V_IND_S：没有规格依据，依据是 main 的行为（L 口与 P 口开关，命令 0x81/1、0x80/0，
   点动 0x89、val 为时长除以 100 毫秒）；issue #137 的设备清单里有这个型号，但没有
   IO 数据；
-- LSSSMINIV1、SL_SC_B1、SL_P_B：规格 PDF 没有 IO 表，只核对已声明的口取 v，以及
-  LSSSMINIV1 的 P2 移动检测按 motion_sensor 处理。
+- SL_SC_B1、SL_P_B：规格 PDF 没有 IO 表，只核对已声明的口取 v；
+- V_HG_L、V_HG_XX、LSSSMINIV1：规格 PDF 没有 IO 表，不支持：不在规格里、不建实体、
+  不下发命令。
 """
 
 import logging
@@ -17,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.const import (
@@ -33,6 +35,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.lifesmart_iot.core.config.device_specs import DEVICE_SPECS_DATA
 from custom_components.lifesmart_iot.core.const import DOMAIN
 from custom_components.lifesmart_iot.core.helpers import generate_unique_id, push_signal
 
@@ -371,42 +374,39 @@ class TestIndustrialSwitches:
 @pytest.mark.usefixtures("mock_hub_for_testing")
 async def test_devices_without_table_take_v(hass: HomeAssistant):
     """声明取 v 的口以 v 为准；电量没有 v 时未知。"""
-    alarm = _device(
-        "LSSSMINIV1",
-        {"P3": {"type": 0, "val": 1, "v": 120}, "P4": {"type": 0, "val": 3000}},
-    )
     env = _device(
         "SL_SC_B1",
         {"CO2": {"type": 0, "val": 1, "v": 800}, "V": {"val": 95, "v": 80}},
     )
     button = _device("SL_P_B", {"V": {"val": 3000, "v": 60}})
-    async with _loaded(hass, [alarm, env, button]):
-        assert float(_state(hass, SENSOR_DOMAIN, alarm, "P3")) == 120
-        assert _state(hass, SENSOR_DOMAIN, alarm, "P4") == STATE_UNKNOWN
+    async with _loaded(hass, [env, button]):
         assert float(_state(hass, SENSOR_DOMAIN, env, "CO2")) == 800
         assert float(_state(hass, SENSOR_DOMAIN, env, "V")) == 80
         assert float(_state(hass, SENSOR_DOMAIN, button, "V")) == 60
 
 
 @pytest.mark.usefixtures("mock_hub_for_testing")
-async def test_lsssminiv1_motion_binary_sensor_uses_motion_sensor(
-    hass: HomeAssistant,
+@pytest.mark.parametrize(
+    ("devtype", "io_keys"),
+    [
+        ("V_HG_L", ("L1", "L2", "L3")),
+        ("V_HG_XX", ("P1",)),
+        ("LSSSMINIV1", ("P1", "P2", "P3", "P4")),
+    ],
+)
+async def test_unsupported_models_create_no_entities(
+    hass: HomeAssistant, devtype: str, io_keys: tuple[str, ...]
 ):
-    """P2 移动检测：val 非 0 为 on；非数值与无效数据 type 为 unknown。"""
-    device = _device("LSSSMINIV1", {"P2": {"type": 0, "val": 0}})
-    async with _loaded(hass, [device]) as (entry_id, _):
-        entity_id = _entity_id(hass, BINARY_SENSOR_DOMAIN, device, "P2")
-        entity = hass.data["entity_components"][BINARY_SENSOR_DOMAIN].get_entity(
-            entity_id
-        )
-        assert entity.entity_description.ios["P2"].processor_type == "motion_sensor"
-        assert hass.states.get(entity_id).state == STATE_OFF
-
-        for io_data, expected in (
-            ({"type": 0, "val": 1}, STATE_ON),
-            ({"type": 0, "val": "bad"}, STATE_UNKNOWN),
-            ({"type": 0, "val": 0}, STATE_OFF),
-            ({"type": 0x1E, "val": 1}, STATE_UNKNOWN),
+    """没有官方 IO 表的型号：上报了 IO 也不建实体、不下发命令。"""
+    assert devtype not in DEVICE_SPECS_DATA
+    device = _device(devtype, {io_key: {"type": 0x81, "val": 1} for io_key in io_keys})
+    async with _loaded(hass, [device]) as (_, client):
+        for platform in (
+            BINARY_SENSOR_DOMAIN,
+            LIGHT_DOMAIN,
+            SENSOR_DOMAIN,
+            SWITCH_DOMAIN,
         ):
-            await _push(hass, entry_id, device, "P2", io_data)
-            assert hass.states.get(entity_id).state == expected, io_data
+            for io_key in io_keys:
+                assert _entity_id(hass, platform, device, io_key) is None
+        client.async_send_single_command.assert_not_called()

@@ -6,7 +6,7 @@
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Default-orange.svg)](https://github.com/hacs/integration)
 ![GitHub License](https://img.shields.io/github/license/MapleEve/lifesmart-for-homeassistant)
-[![version](https://img.shields.io/github/manifest-json/v/MapleEve/lifesmart-for-homeassistant?filename=custom_components%2Flifesmart%2Fmanifest.json)](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/latest)
+[![version](https://img.shields.io/github/manifest-json/v/MapleEve/lifesmart-for-homeassistant?filename=custom_components%2Flifesmart_iot%2Fmanifest.json)](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/latest)
 [![stars](https://img.shields.io/github/stars/MapleEve/lifesmart-for-homeassistant)](https://github.com/MapleEve/lifesmart-for-homeassistant/stargazers)
 [![issues](https://img.shields.io/github/issues/MapleEve/lifesmart-for-homeassistant)](https://github.com/MapleEve/lifesmart-for-homeassistant/issues)
 ![haasfestworkflow](https://github.com/MapleEve/lifesmart-for-homeassistant/actions/workflows/haas-vali.yml/badge.svg)
@@ -21,7 +21,7 @@
 <br>
 
 Connect LifeSmart smart home devices to Home Assistant over the cloud or your local network.<br>
-3 connection types, 15 platforms, 62 actions and 165 device models (128 static + 37 SUBLIME CoTP, plus dynamic ZigBee).<br>
+3 connection types, 15 platforms, 62 actions and 162 device models (125 static + 37 SUBLIME CoTP, plus dynamic ZigBee).<br>
 14,731 automated tests pass on Home Assistant 2026.8.0 and 2026.10.4.
 
 <br>
@@ -47,7 +47,7 @@ LifeSmart for Home Assistant connects LifeSmart hubs and their devices to Home A
 - **Cloud and local**: 3 connection types, listed below
 - **15 platforms**: `alarm_control_panel`, `binary_sensor`, `button`, `climate`, `cover`, `event`, `light`, `lock`, `number`, `remote`, `scene`, `select`, `sensor`, `siren`, `switch`. Cameras and water heaters are not supported
 - **62 actions**: scenes, IR and A/C remotes, ZigBee, LifeSmart automations, security and door locks
-- **165 device models**: 128 static (119 in 10 spec modules + 9 unsplit) plus 37 SUBLIME CoTP (`V_COTP` `modelKey`s) and dynamic ZigBee
+- **162 device models**: 125 static (119 in 10 spec modules + 6 unsplit) plus 37 SUBLIME CoTP (`V_COTP` `modelKey`s) and dynamic ZigBee
 - **Automatic recovery**: reconnects by itself, then does a full sync
 - **Masked credentials**: passwords and tokens are hidden in logs and diagnostics
 - **Set up in the UI**: no YAML needed. The interface is available in 7 languages: English, Simplified Chinese, Arabic, Thai, Japanese, Korean, and Russian
@@ -65,7 +65,7 @@ Local Web also adds security panels, keypads, RF4CE roller doors and door lock m
 
 ### Highlights
 
-- **Rebuilt device support**, aligned with official device specification **v2.33** (165 models: 128 static incl. `SL_COLW` + 37 dynamic `V_COTP`)
+- **Rebuilt device support**, aligned with official device specification **v2.33** (162 models: 125 static incl. `SL_COLW` + 37 dynamic `V_COTP`)
 - **Cloud OpenAPI v1.40**: added Middle East (`MIDEAST`) region, `EpSetAttrs` / `EpGetAttrs` (`attrMetas`), `EpCmd` (`needDetailed`), cloud-only `EpSetVar`, and cloud-only read-only `EpConfigAgt` (9 allowlisted query actions)
 - **Local Web API** as a third connection type, plus `V_SI` gateway status indicator support
 - **SPOT IR auto-discovery & climate entities**, plus dual-version HA `native_*` climate temperature API support
@@ -84,7 +84,7 @@ For details, see [CHANGELOG.md](./CHANGELOG.md).
 ### Install via Marketplace (HACS)
 
 1. Open **Settings → Marketplace** in Home Assistant `2026.11+` (or open **HACS** on Home Assistant `2026.8–2026.10`), search for **LifeSmart IoT**, and open the repository.
-2. Click **Install** (or **Download** in HACS) to install `v2027.01.2`.
+2. Click **Install** (or **Download** in HACS) to install `v2027.01.3`.
 3. Restart Home Assistant.
 4. Go to **Settings → Devices & services → Add integration** and search for **LifeSmart IoT**.
 
@@ -95,7 +95,7 @@ For details, see [CHANGELOG.md](./CHANGELOG.md).
 
 The integration domain changed from `lifesmart` to `lifesmart_iot` (`custom_components/lifesmart_iot`) to avoid colliding with an existing HACS integration:
 
-1. Upgrade to `v2027.01.2` and restart Home Assistant.
+1. Upgrade to `v2027.01.3` and restart Home Assistant.
 2. Remove the old `lifesmart` integration entry, then add **LifeSmart IoT** (`lifesmart_iot`) again.
 3. Update automation/script action calls from `lifesmart.*` to `lifesmart_iot.*`.
 
@@ -188,13 +188,13 @@ Something not working? See the [troubleshooting guide](./troubleshooting.md).
 
 <img src="./docs/assets/en/devices.gif" alt="Supported Devices" width="100%" />
 
-All 165 documented device models (128 static + 37 SUBLIME CoTP `V_COTP`):
+All 162 documented device models (125 static + 37 SUBLIME CoTP `V_COTP`):
 
 | Category | Count | Models |
 |------|------|------|
-| **Switches and dimmers** | 39 | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S, V_HG_L, V_HG_XX |
+| **Switches and dimmers** | 37 | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S |
 | **SUBLIME CoTP (`V_COTP`)** | 37 | `V_COTP` under `SL_COLW`: URA, SRA, URB, SRB, URC, SRC, URD, SRD, URE, SRE, URF, SRF, URG, SRG, UYA, SYA, UFA, UFB, UAU, UOA, ULA, UM1, US3, US6, UB4, US4, UD3, AA1, AA2, AM1, AB1, AB2, AB3, AB4, ABV, AC4, AC8, AL2, AL3, BC1, BY1, BY2, BY4, BE1, BE2 |
-| **Sensors** | 21 | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, LSSSMINIV1, ELIQ_EM, V_DLT645_P |
+| **Sensors** | 20 | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, ELIQ_EM, V_DLT645_P |
 | **Climate and air** | 13 | SL_NATURE, SL_FCU, V_AIR_P, SL_UACCB, SL_CP_AIR, SL_CP_DN, SL_DN, SL_CP_VL, V_T8600_P, SL_TR_ACIPM, V_FRESH_P, V_SZJSXR_P, OD_MFRESH_M8088 |
 | **Door locks** | 11 | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_LK_SWIFTE, SL_LK_TY, SL_LK_DJ, SL_P_BDLK, OD_JIUWANLI_LOCK1, V_DUNJIA_P |
 | **Outlets** | 10 | SL_OL, SL_OL_3C, SL_OL_DE, SL_OL_UK, SL_OL_UL, SL_OL_W, SL_OE_3C, SL_OE_DE, SL_OE_W, OD_WE_OT1 |
@@ -226,7 +226,7 @@ For the full definitions, see the [device specifications](https://github.com/Map
 | **2026.8.0** (minimum) | 3.14 | ✅ `14,731 passed / 0 failed` |
 | **2026.10.4** (latest when tested) | 3.14 | ✅ `14,731 passed / 0 failed` |
 
-Verified on `v2027.01.2` CI across both Home Assistant lines.
+Verified on `v2027.01.3` CI across both Home Assistant lines.
 
 ### Tested on Real Hardware
 

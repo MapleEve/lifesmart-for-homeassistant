@@ -313,23 +313,17 @@ class TestDeviceTypeCheckers:
         # 模式2: 二线窗帘 - 应该是窗帘
         base_device["data"]["P1"]["val"] = 2 << 24
         assert is_cover(base_device) is True
-        # P2~P4 归窗帘，开关只剩 P1 bit16-18 的延迟关闭使能（PDF p.62）
-        assert get_switch_subdevices(base_device) == [
-            "P1_auto_off_1",
-            "P1_auto_off_2",
-            "P1_auto_off_3",
-        ]
+        # P2~P4 归窗帘，没有开关；P1 位段只读，出为传感器（PDF p.62）
+        assert get_switch_subdevices(base_device) == []
+        assert get_sensor_subdevices(base_device) == ["P1"]
         assert is_binary_sensor(base_device) is False
 
         # 模式4: 三线窗帘 - 应该是窗帘
         base_device["data"]["P1"]["val"] = 4 << 24
         assert is_cover(base_device) is True
-        # P2~P4 归窗帘，开关只剩 P1 bit16-18 的延迟关闭使能（PDF p.62）
-        assert get_switch_subdevices(base_device) == [
-            "P1_auto_off_1",
-            "P1_auto_off_2",
-            "P1_auto_off_3",
-        ]
+        # P2~P4 归窗帘，没有开关；P1 位段只读，出为传感器（PDF p.62）
+        assert get_switch_subdevices(base_device) == []
+        assert get_sensor_subdevices(base_device) == ["P1"]
         assert is_binary_sensor(base_device) is False
 
         # 模式8: 三路开关 - 应该是开关
@@ -447,15 +441,8 @@ class TestSwitchSubdeviceAndGetters:
         # Current Gen2 generic controller fixture exposes switch IOs P2/P3/P4.
         generic_switch = find_test_device(switch_devices, "SL_P")
         subdevices = get_switch_subdevices(generic_switch)
-        # fixture 是自由模式：P2~P4 加 P1 bit16-18 的延迟关闭使能（PDF p.62）
-        assert subdevices == [
-            "P2",
-            "P3",
-            "P4",
-            "P1_auto_off_1",
-            "P1_auto_off_2",
-            "P1_auto_off_3",
-        ]
+        # fixture 是自由模式：开关只有 P2~P4，P1 只读不出开关（PDF p.62）
+        assert subdevices == ["P2", "P3", "P4"]
 
     def test_get_switch_subdevices_nature_panel(self):
         """测试超能面板的开关子设备获取。"""
@@ -1052,14 +1039,12 @@ class TestDeviceTypeAdvancedScenarios:
             device = {"devtype": "SL_P", "data": {"P1": {"val": mode << 24}}}
             assert is_switch(device) is True, f"工作模式{mode}应该是开关"
 
-        # 窗帘模式下 P2~P4 不是开关，只剩 P1 bit16-18 的延迟关闭使能（PDF p.62）
+        # 窗帘模式下 P2~P4 不是开关，P1 只读，所以没有开关（PDF p.62）
         for mode in [2, 4, 6]:
             device = {"devtype": "SL_P", "data": {"P1": {"val": mode << 24}}}
-            assert get_switch_subdevices(device) == [
-                "P1_auto_off_1",
-                "P1_auto_off_2",
-                "P1_auto_off_3",
-            ], f"工作模式{mode}的 P2~P4 不应该是开关"
+            assert (
+                get_switch_subdevices(device) == []
+            ), f"工作模式{mode}的 P2~P4 不应该是开关"
 
     def test_nature_panel_edge_cases(self):
         """测试超能面板的边界情况。"""
@@ -1376,14 +1361,7 @@ class TestHelpersCoverageEnhancement:
         }
 
         subdevices = get_switch_subdevices(generic_switch)
-        assert subdevices == [
-            "P2",
-            "P3",
-            "P4",
-            "P1_auto_off_1",
-            "P1_auto_off_2",
-            "P1_auto_off_3",
-        ], "开关模式通用控制器应该有P2/P3/P4与三个延迟关闭使能开关"
+        assert subdevices == ["P2", "P3", "P4"], "开关模式通用控制器应该有P2/P3/P4开关"
 
     def test_safe_get_return_path_optimization(self):
         """测试 safe_get 的返回路径优化。"""
@@ -1700,21 +1678,15 @@ class TestHelpersCoverageEnhancement:
         generic_mode_6 = {"devtype": "SL_P", "data": {"P1": {"val": 6 << 24}}}
         assert is_binary_sensor(generic_mode_6) is False, "工作模式6不应该是二元传感器"
         assert is_cover(generic_mode_6) is True, "工作模式6(直流电机)应该是窗帘"
-        assert get_switch_subdevices(generic_mode_6) == [
-            "P1_auto_off_1",
-            "P1_auto_off_2",
-            "P1_auto_off_3",
-        ], "模式6只有 P1 bit16-18 的延迟关闭使能开关（PDF p.62）"
+        assert get_switch_subdevices(generic_mode_6) == [], "模式6没有开关"
+        assert get_sensor_subdevices(generic_mode_6) == ["P1"], "P1 只读传感器"
 
         # 工作模式12不在 PDF 的 0/2/4/6/8/10 之内，不匹配任何功能
         generic_mode_12 = {"devtype": "SL_P", "data": {"P1": {"val": 12 << 24}}}
         assert is_binary_sensor(generic_mode_12) is False, "未定义模式不应是二元传感器"
         assert is_cover(generic_mode_12) is False, "未定义模式不应该是窗帘"
-        assert get_switch_subdevices(generic_mode_12) == [
-            "P1_auto_off_1",
-            "P1_auto_off_2",
-            "P1_auto_off_3",
-        ], "模式12只有 P1 bit16-18 的延迟关闭使能开关（PDF p.62）"
+        assert get_switch_subdevices(generic_mode_12) == [], "模式12没有开关"
+        assert get_sensor_subdevices(generic_mode_12) == ["P1"], "P1 只读传感器"
 
         # 测试边界值（高位数据）
         generic_with_high_bits = {

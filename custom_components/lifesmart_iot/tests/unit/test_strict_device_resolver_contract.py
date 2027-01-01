@@ -318,8 +318,11 @@ def test_production_platform_io_processor_type_migration_ledger_is_exact():
     # P5/P6 两个整数换成数值 4、选项 7、旋钮传感器 1）、p24 SL_SW_NS6 +5、
     # p35 SL_P_IR +2（根级与 V2 的配对按钮）、p42 SL_P_RM +1、p44 SL_DF_SR +3、
     # p46-47 SL_SC_CN +6、p70 SL_ALM +5；
-    # DEFED 本地 Web PDF p15：V_SI +11（10 个二元传感器 + 1 个电压传感器）
-    assert scanned == 872
+    # DEFED 本地 Web PDF p15：V_SI +11（10 个二元传感器 + 1 个电压传感器），合计 872
+    # 删除无 IO 表型号：V_HG_L -3、V_HG_XX -1、LSSSMINIV1 -4；SL_P、SL_JEMA 的 P1
+    # 由 6 个配置实体改为 1 个只读传感器（附加传感器不单独计数），根级与每个模式
+    # 共 5 份、两个型号，-50，合计 814
+    assert scanned == 814
     assert missing == EXPECTED_PLATFORM_IO_PROCESSOR_TYPE_MISSING
     assert pending_registry_types == PENDING_PROCESSOR_REGISTRY_TYPES
 
