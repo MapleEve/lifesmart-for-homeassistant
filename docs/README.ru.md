@@ -6,7 +6,7 @@
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Default-orange.svg)](https://github.com/hacs/integration)
 ![GitHub License](https://img.shields.io/github/license/MapleEve/lifesmart-for-homeassistant)
-[![version](https://img.shields.io/github/manifest-json/v/MapleEve/lifesmart-for-homeassistant?filename=custom_components%2Flifesmart%2Fmanifest.json)](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/latest)
+[![version](https://img.shields.io/github/manifest-json/v/MapleEve/lifesmart-for-homeassistant?filename=custom_components%2Flifesmart_iot%2Fmanifest.json)](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/latest)
 [![stars](https://img.shields.io/github/stars/MapleEve/lifesmart-for-homeassistant)](https://github.com/MapleEve/lifesmart-for-homeassistant/stargazers)
 [![issues](https://img.shields.io/github/issues/MapleEve/lifesmart-for-homeassistant)](https://github.com/MapleEve/lifesmart-for-homeassistant/issues)
 ![haasfestworkflow](https://github.com/MapleEve/lifesmart-for-homeassistant/actions/workflows/haas-vali.yml/badge.svg)
@@ -21,8 +21,8 @@
 <br>
 
 Подключайте устройства умного дома LifeSmart к Home Assistant через облако или локальную сеть.<br>
-3 способа подключения, 15 платформ, 62 действия и 165 моделей устройств (128 статических + 37 SUBLIME CoTP, плюс динамический ZigBee).<br>
-14 731 автоматический тест успешно проходит на Home Assistant 2026.8.0 и 2026.10.4.
+3 способа подключения, 15 платформ, 62 действия и 162 моделей устройств (125 статических + 37 SUBLIME CoTP, плюс динамический ZigBee).<br>
+14 705 автоматический тест успешно проходит на Home Assistant 2026.8.0 и 2026.10.4.
 
 
 <br>
@@ -48,7 +48,7 @@ LifeSmart для Home Assistant подключает хабы LifeSmart и их 
 - **Облако и локальная сеть**: 3 способа подключения (см. таблицу ниже)
 - **15 платформ**: `alarm_control_panel`, `binary_sensor`, `button`, `climate`, `cover`, `event`, `light`, `lock`, `number`, `remote`, `scene`, `select`, `sensor`, `siren`, `switch`. Камеры и водонагреватели не поддерживаются
 - **62 действия**: сцены, ИК-пульты и кондиционеры, ZigBee, автоматизации LifeSmart, охрана и дверные замки
-- **165 моделей устройств**: 128 статических (119 в 10 модулях + 9 без разбивки) + 37 SUBLIME CoTP (`V_COTP` `modelKey`) и динамический ZigBee
+- **162 моделей устройств**: 125 статических (119 в 10 модулях + 6 без разбивки) + 37 SUBLIME CoTP (`V_COTP` `modelKey`) и динамический ZigBee
 - **Автоматическое восстановление**: интеграция сама переподключается, а затем полностью синхронизирует состояния
 - **Скрытие учётных данных**: пароли и токены скрыты в журналах и файлах диагностики
 - **Настройка через интерфейс**: YAML не нужен. Интерфейс доступен на 7 языках: английском, упрощённом китайском, арабском, тайском, японском, корейском и русском
@@ -66,7 +66,7 @@ LifeSmart для Home Assistant подключает хабы LifeSmart и их 
 
 ### Ключевые возможности
 
-- **Переработана поддержка устройств** на основе официальной спецификации v2.33: 165 моделей (128 статических, включая `SL_COLW`, + 37 динамических `V_COTP`) и динамический ZigBee
+- **Переработана поддержка устройств** на основе официальной спецификации v2.33: 162 моделей (125 статических, включая `SL_COLW`, + 37 динамических `V_COTP`) и динамический ZigBee
 - **Облачный OpenAPI v1.40**: добавлен регион Ближний Восток (`MIDEAST`), `EpSetAttrs` / `EpGetAttrs` (`attrMetas`), необязательный подробный ответ `EpCmd` (`needDetailed`), облачный `EpSetVar` и облачный `EpConfigAgt` только для чтения (9 разрешённых запросов)
 - **Добавлен Local Web API** — третий способ подключения
 - **8 новых платформ**: `alarm_control_panel`, `button`, `event`, `lock`, `number`, `scene`, `select`, `siren`
@@ -193,13 +193,13 @@ data:
 
 <img src="./assets/ru/devices.gif" alt="Поддерживаемые устройства" width="100%" />
 
-Все 165 моделей устройств (128 статических + 37 SUBLIME CoTP `V_COTP`):
+Все 162 моделей устройств (125 статических + 37 SUBLIME CoTP `V_COTP`):
 
 | Категория | Кол-во | Модели |
 |------|------|------|
-| **Выключатели и диммеры** | 39 | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S, V_HG_L, V_HG_XX |
+| **Выключатели и диммеры** | 37 | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S |
 | **SUBLIME CoTP (`V_COTP`)** | 37 | `V_COTP` для `SL_COLW`: URA, SRA, URB, SRB, URC, SRC, URD, SRD, URE, SRE, URF, SRF, URG, SRG, UYA, SYA, UFA, UFB, UAU, UOA, ULA, UM1, US3, US6, UB4, US4, UD3, AA1, AA2, AM1, AB1, AB2, AB3, AB4, ABV, AC4, AC8, AL2, AL3, BC1, BY1, BY2, BY4, BE1, BE2 |
-| **Датчики** | 21 | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, LSSSMINIV1, ELIQ_EM, V_DLT645_P |
+| **Датчики** | 20 | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, ELIQ_EM, V_DLT645_P |
 | **Климат и вентиляция** | 13 | SL_NATURE, SL_FCU, V_AIR_P, SL_UACCB, SL_CP_AIR, SL_CP_DN, SL_DN, SL_CP_VL, V_T8600_P, SL_TR_ACIPM, V_FRESH_P, V_SZJSXR_P, OD_MFRESH_M8088 |
 | **Дверные замки** | 11 | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_LK_SWIFTE, SL_LK_TY, SL_LK_DJ, SL_P_BDLK, OD_JIUWANLI_LOCK1, V_DUNJIA_P |
 | **Розетки** | 10 | SL_OL, SL_OL_3C, SL_OL_DE, SL_OL_UK, SL_OL_UL, SL_OL_W, SL_OE_3C, SL_OE_DE, SL_OE_W, OD_WE_OT1 |
@@ -228,8 +228,8 @@ data:
 
 | Home Assistant | Python | Результат тестов |
 |----------------|--------|------------------|
-| **2026.8.0** (минимальная) | 3.14 | ✅ `14,731 passed / 0 failed` |
-| **2026.10.4** (последняя на момент тестов) | 3.14 | ✅ `14,731 passed / 0 failed` |
+| **2026.8.0** (минимальная) | 3.14 | ✅ `14,705 passed / 0 failed` |
+| **2026.10.4** (последняя на момент тестов) | 3.14 | ✅ `14,705 passed / 0 failed` |
 
 Проверено в CI для выпуска `v2027.01.2`.
 

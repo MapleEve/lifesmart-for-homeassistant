@@ -1837,9 +1837,6 @@
       "alarm_volume": {
         "name": "Громкость тревоги"
       },
-      "controller_auto_off_delay": {
-        "name": "Задержка автовыключения"
-      },
       "voc_setpoint": {
         "name": "Уставка VOC"
       },
@@ -2079,35 +2076,6 @@
           "count": "По числу повторов"
         }
       },
-      "purifier_mode": {
-        "name": "Режим",
-        "state": {
-          "auto": "Авто",
-          "fan_1": "Скорость 1",
-          "fan_2": "Скорость 2",
-          "fan_3": "Скорость 3",
-          "fan_max": "Максимальная скорость",
-          "sleep": "Сон"
-        }
-      },
-      "controller_work_mode": {
-        "name": "Режим работы",
-        "state": {
-          "free": "Свободный",
-          "two_wire_curtain": "Двухпроводные шторы",
-          "three_wire_curtain": "Трёхпроводные шторы",
-          "dc_motor": "Двигатель постоянного тока",
-          "three_switch": "Три выключателя",
-          "three_switch_momentary": "Три выключателя (самовозврат)"
-        }
-      },
-      "controller_switch_action": {
-        "name": "Действие выключателя",
-        "state": {
-          "latching": "С фиксацией",
-          "momentary": "Без фиксации"
-        }
-      },
       "exhaust_fan_speed": {
         "name": "Вытяжной вентилятор",
         "state": {
@@ -2254,18 +2222,62 @@
       },
       "rs485_smoke": {
         "name": "Дым"
+      },
+      "controller_work_mode": {
+        "name": "Режим работы",
+        "state": {
+          "free": "Свободный",
+          "two_wire_curtain": "Двухпроводные шторы",
+          "three_wire_curtain": "Трёхпроводные шторы",
+          "dc_motor": "Двигатель постоянного тока",
+          "three_switch": "Три выключателя",
+          "three_switch_momentary": "Три выключателя (самовозврат)"
+        }
+      },
+      "controller_switch_action": {
+        "name": "Действие выключателя",
+        "state": {
+          "latching": "С фиксацией",
+          "momentary": "Без фиксации"
+        }
+      },
+      "controller_auto_off_1": {
+        "name": "Автовыключение 1",
+        "state": {
+          "disabled": "Выключено",
+          "enabled": "Включено"
+        }
+      },
+      "controller_auto_off_2": {
+        "name": "Автовыключение 2",
+        "state": {
+          "disabled": "Выключено",
+          "enabled": "Включено"
+        }
+      },
+      "controller_auto_off_3": {
+        "name": "Автовыключение 3",
+        "state": {
+          "disabled": "Выключено",
+          "enabled": "Включено"
+        }
+      },
+      "controller_auto_off_delay": {
+        "name": "Задержка автовыключения"
+      },
+      "purifier_mode": {
+        "name": "Режим",
+        "state": {
+          "auto": "Авто",
+          "fan_1": "Скорость 1",
+          "fan_2": "Скорость 2",
+          "fan_3": "Скорость 3",
+          "fan_max": "Максимальная скорость",
+          "sleep": "Сон"
+        }
       }
     },
     "switch": {
-      "controller_auto_off_1": {
-        "name": "Автовыключение 1"
-      },
-      "controller_auto_off_2": {
-        "name": "Автовыключение 2"
-      },
-      "controller_auto_off_3": {
-        "name": "Автовыключение 3"
-      },
       "anti_freeze": {
         "name": "Защита от замерзания"
       },

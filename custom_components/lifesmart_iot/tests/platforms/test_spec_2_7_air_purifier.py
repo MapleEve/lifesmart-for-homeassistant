@@ -22,11 +22,11 @@
   （HA 服务层会拦截越界值）；switch 的下发走 switch.turn_on 与 switch.turn_off；
 - 下发断言 mock_client 的 async_send_single_command；
 - 〔配置〕设备配置的 category 为 fan，但没有 fan 平台映射，本设备只出 switch、
-  number、sensor 共 7 个实体，不出 fan 实体；
+  sensor 共 7 个实体，不出 fan 实体；
 - 〔推论〕PDF p49 的 PM 单位写作 ug/m³，本集成用 HA 的标准写法，微符号为希腊字母
   mu（U+03BC），不是 U+00B5 的微符号；
-- 〔配置〕PDF p49 的 RM 只写了取值（0 为 auto，1 至 3 为风量 1 至 3，4 为风量最大，5
-  为睡眠模式）、没有写下发命令，本集成按 type 0xCF（设置值）下发。
+- 〔基线〕PDF p49 的 RM 只写了取值（0 为 auto，1 至 3 为风量 1 至 3，4 为风量最大，5
+  为睡眠模式）、没有写下发命令，RM 只读，出为枚举传感器，不下发任何命令。
 """
 
 from __future__ import annotations
@@ -38,7 +38,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.components.number.const import DOMAIN as NUMBER_DOMAIN
-from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import ConfigEntry
@@ -82,7 +81,7 @@ DEVTYPE = "OD_MFRESH_M8088"
 # 实体 (domain, IO 键)。〔基线〕IO idx 列；平台归属与设备类〔配置〕。
 SPEC_ENTITIES: tuple[tuple[str, str], ...] = (
     (SWITCH_DOMAIN, "O"),
-    (SELECT_DOMAIN, "RM"),
+    (SENSOR_DOMAIN, "RM"),
     (SENSOR_DOMAIN, "T"),
     (SENSOR_DOMAIN, "H"),
     (SENSOR_DOMAIN, "PM"),
@@ -90,8 +89,7 @@ SPEC_ENTITIES: tuple[tuple[str, str], ...] = (
     (SENSOR_DOMAIN, "UV"),
 )
 
-# 规格基线下发命令字面值。〔基线〕p49 O 打开 type=0x81,val=1，关闭 type=0x80,val=0；
-# RM 的命令 type 0xCF〔配置〕。
+# 规格基线下发命令字面值。〔基线〕p49 O 打开 type=0x81,val=1，关闭 type=0x80,val=0。
 TYPE_ON = 0x81
 TYPE_OFF = 0x80
 
@@ -324,7 +322,7 @@ class TestAirPurifierDeviceLevel:
     async def test_g1_entity_registry_set(
         self, hass: HomeAssistant, device: dict[str, Any]
     ):
-        """G1 实体注册表集合恰为 SPEC_ENTITIES：switch O、select RM、sensor T、H、PM、FL、UV 共 7 个，不多不少。
+        """G1 实体注册表集合恰为 SPEC_ENTITIES：switch O、sensor RM、T、H、PM、FL、UV 共 7 个，不多不少。
 
         〔基线〕p49 IO idx 列；平台归属〔配置〕。
         """
@@ -347,12 +345,12 @@ class TestAirPurifierDeviceLevel:
         """G3 配置的 category 虽为 fan，没有 fan 平台映射：设备条目下不出 fan 实体，
         状态机里也没有 fan 实体。
 
-        〔配置〕只出 switch、select、sensor 三个平台。
+        〔配置〕只出 switch、sensor 两个平台。
         """
         domains = {domain for domain, _ in _registry_entities(hass, device)}
 
         assert "fan" not in domains
-        assert domains == {SWITCH_DOMAIN, SELECT_DOMAIN, SENSOR_DOMAIN}
+        assert domains == {SWITCH_DOMAIN, SENSOR_DOMAIN}
         assert hass.states.async_entity_ids("fan") == []
 
 
@@ -990,6 +988,65 @@ class TestAirPurifierUvIndex:
 
 
 # ============================================================================
+# === sensor RM：运行模式（只读） ===
+# ============================================================================
+
+
+@pytest.mark.usefixtures("setup_integration_sensors_2_6_7_to_2_7")
+class TestAirPurifierMode:
+    """RM：PDF p49 只写了取值、没有写下发命令，只读枚举传感器。"""
+
+    async def test_m1_description_and_initial_value(
+        self, hass: HomeAssistant, device: dict[str, Any]
+    ):
+        """M1 枚举传感器：6 个选项，翻译键 purifier_mode，工厂 val 0 → auto。"""
+        entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "RM")
+        description = _entity_object(hass, SENSOR_DOMAIN, entity_id).entity_description
+        state = _state(hass, entity_id)
+
+        assert description.translation_key == "purifier_mode"
+        assert state.attributes["device_class"] == "enum"
+        assert state.attributes["options"] == [
+            "auto",
+            "fan_1",
+            "fan_2",
+            "fan_3",
+            "fan_max",
+            "sleep",
+        ]
+        assert state.state == "auto"
+
+    @pytest.mark.parametrize(
+        ("val", "expected"),
+        [
+            (0, "auto"),
+            (1, "fan_1"),
+            (2, "fan_2"),
+            (3, "fan_3"),
+            (4, "fan_max"),
+            (5, "sleep"),
+            (6, STATE_UNKNOWN),
+        ],
+    )
+    async def test_m2_entity_update_maps_value_without_commands(
+        self,
+        hass: HomeAssistant,
+        device: dict[str, Any],
+        mock_client: AsyncMock,
+        val: int,
+        expected: str,
+    ):
+        """M2 val 0 至 5 按 p49 映射，未定义的值为未知；不下发任何命令。"""
+        entity_id = _entity_id(hass, SENSOR_DOMAIN, device, "RM")
+
+        await _push_entity_update(hass, device, "RM", {"val": val})
+
+        assert _state(hass, entity_id).state == expected
+        mock_client.async_send_single_command.assert_not_called()
+        mock_client.async_send_multi_command.assert_not_called()
+
+
+# ============================================================================
 # === 可用性 ===
 # ============================================================================
 
@@ -998,7 +1055,7 @@ class TestAirPurifierUvIndex:
 # PM 推送带 v 的新值，FL 推送 4800，UV 推送 3。
 PUSH_CASES = [
     (SWITCH_DOMAIN, "O", {"type": TYPE_ON, "val": 1}, STATE_ON),
-    (SELECT_DOMAIN, "RM", {"val": 3}, "fan_3"),
+    (SENSOR_DOMAIN, "RM", {"val": 3}, "fan_3"),
     (SENSOR_DOMAIN, "T", {"val": 250, "v": 25.0}, "25.0"),
     (SENSOR_DOMAIN, "H", {"val": 600, "v": 60.0}, "60.0"),
     (SENSOR_DOMAIN, "PM", {"type": 0, "val": 50, "v": 50}, "50"),
@@ -1008,7 +1065,7 @@ PUSH_CASES = [
 AVAILABILITY_CASES = [case[:2] for case in PUSH_CASES]
 AVAILABILITY_IDS = [
     "switch-o",
-    "select-rm",
+    "sensor-rm",
     "sensor-t",
     "sensor-h",
     "sensor-pm",
@@ -1075,7 +1132,7 @@ class TestAirPurifierAvailability:
         await async_return_to_table(hass, table)
 
         actual = _state(hass, entity_id).state
-        if domain in (SENSOR_DOMAIN, NUMBER_DOMAIN):
+        if domain in (SENSOR_DOMAIN, NUMBER_DOMAIN) and io_key != "RM":
             assert float(actual) == float(expected_state)
         else:
             assert actual == expected_state

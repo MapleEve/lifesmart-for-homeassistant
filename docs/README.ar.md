@@ -6,7 +6,7 @@
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Default-orange.svg)](https://github.com/hacs/integration)
 ![GitHub License](https://img.shields.io/github/license/MapleEve/lifesmart-for-homeassistant)
-[![version](https://img.shields.io/github/manifest-json/v/MapleEve/lifesmart-for-homeassistant?filename=custom_components%2Flifesmart%2Fmanifest.json)](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/latest)
+[![version](https://img.shields.io/github/manifest-json/v/MapleEve/lifesmart-for-homeassistant?filename=custom_components%2Flifesmart_iot%2Fmanifest.json)](https://github.com/MapleEve/lifesmart-for-homeassistant/releases/latest)
 [![stars](https://img.shields.io/github/stars/MapleEve/lifesmart-for-homeassistant)](https://github.com/MapleEve/lifesmart-for-homeassistant/stargazers)
 [![issues](https://img.shields.io/github/issues/MapleEve/lifesmart-for-homeassistant)](https://github.com/MapleEve/lifesmart-for-homeassistant/issues)
 ![haasfestworkflow](https://github.com/MapleEve/lifesmart-for-homeassistant/actions/workflows/haas-vali.yml/badge.svg)
@@ -21,8 +21,8 @@
 <br>
 
 اربط أجهزة LifeSmart للمنزل الذكي بمنصة Home Assistant عبر السحابة أو شبكتك المحلية.<br>
-3 أنواع للاتصال، و15 منصة، و62 إجراءً، و165 طرازًا من الأجهزة (128 ثابتًا + 37 SUBLIME CoTP، بالإضافة إلى ZigBee الديناميكي).<br>
-اجتياز 14,731 اختبارًا مؤتمتًا على Home Assistant 2026.8.0 و2026.10.4.
+3 أنواع للاتصال، و15 منصة، و62 إجراءً، و162 طرازًا من الأجهزة (125 ثابتًا + 37 SUBLIME CoTP، بالإضافة إلى ZigBee الديناميكي).<br>
+اجتياز 14,705 اختبارًا مؤتمتًا على Home Assistant 2026.8.0 و2026.10.4.
 
 <br>
 
@@ -47,7 +47,7 @@
 - **السحابة والمحلي**: 3 أنواع للاتصال، موضحة في الجدول أدناه
 - **15 منصة**: `alarm_control_panel`، `binary_sensor`، `button`، `climate`، `cover`، `event`، `light`، `lock`، `number`، `remote`، `scene`، `select`، `sensor`، `siren`، `switch`. الكاميرات وسخانات المياه غير مدعومة
 - **62 إجراءً**: المشاهد، وأجهزة التحكم بالأشعة تحت الحمراء والمكيفات، وZigBee، وأتمتة LifeSmart، والأمان، وأقفال الأبواب
-- **165 طرازًا من الأجهزة**: 128 ثابتًا (119 في 10 وحدات + 9 غير مقسمة) + 37 SUBLIME CoTP (`V_COTP` `modelKey`)، بالإضافة إلى ZigBee الديناميكي
+- **162 طرازًا من الأجهزة**: 125 ثابتًا (119 في 10 وحدات + 6 غير مقسمة) + 37 SUBLIME CoTP (`V_COTP` `modelKey`)، بالإضافة إلى ZigBee الديناميكي
 - **الاستعادة التلقائية**: يعيد الاتصال تلقائيًا عند الانقطاع ثم يجري مزامنة كاملة
 - **إخفاء بيانات الاعتماد**: تُحجب كلمات المرور والرموز في السجلات وملفات التشخيص
 - **الإعداد عبر الواجهة**: لا حاجة إلى كتابة YAML. تدعم الواجهة 7 لغات (الإنجليزية، والصينية المبسطة، والعربية، والتايلاندية، واليابانية، والكورية، والروسية)
@@ -65,7 +65,7 @@
 
 ### أبرز المزايا
 
-- **إعادة بناء دعم الأجهزة**: وفق مواصفات الأجهزة الرسمية v2.33، بإجمالي 165 طرازًا (128 ثابتًا تشمل `SL_COLW` + 37 `V_COTP` ديناميكيًا) مع ZigBee الديناميكي
+- **إعادة بناء دعم الأجهزة**: وفق مواصفات الأجهزة الرسمية v2.33، بإجمالي 162 طرازًا (125 ثابتًا تشمل `SL_COLW` + 37 `V_COTP` ديناميكيًا) مع ZigBee الديناميكي
 - **واجهة Web المحلية (Local Web API)**: كنوع اتصال ثالث
 - **8 منصات جديدة**: `alarm_control_panel`، `button`، `event`، `lock`، `number`، `scene`، `select`، `siren`
 - **تحديث السحابة OpenAPI v1.40**: إضافة منطقة الشرق الأوسط (`MIDEAST`)، ودعم `EpSetAttrs` و`EpGetAttrs` (`attrMetas`)، واستجابة `EpCmd` الاختيارية (`needDetailed`)، و`EpSetVar` السحابي فقط، و`EpConfigAgt` السحابي للقراءة فقط (9 إجراءات استعلام مسموح بها)
@@ -190,13 +190,13 @@ data:
 
 <img src="./assets/ar/devices.gif" alt="الأجهزة المدعومة" width="100%" />
 
-جميع الطرازات الـ 165 (128 ثابتًا + 37 SUBLIME CoTP `V_COTP`، المواصفة v2.33):
+جميع الطرازات الـ 162 (125 ثابتًا + 37 SUBLIME CoTP `V_COTP`، المواصفة v2.33):
 
 | الفئة | العدد | الطرازات |
 |------|------|------|
-| **المفاتيح ومخفتات الإضاءة** | 39 | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S, V_HG_L, V_HG_XX |
+| **المفاتيح ومخفتات الإضاءة** | 37 | SL_SW_RC, SL_SW_RC1/2/3, SL_SF_RC, SL_SW_IF1/2/3, SL_SF_IF1/2/3, SL_SW_CP1/2/3, SL_SW_FE1/2, SL_SW_ND1/2/3, SL_MC_ND1/2/3, SL_SW_NS1/2/3, SL_SW_BS1/2/3, SL_SW_MJ1/2/3, SL_SW_DM1, SL_SW_WW, SL_SPWM, SL_S, SL_P_SW, V_IND_S |
 | **SUBLIME CoTP (`V_COTP`)** | 37 | `V_COTP` ضمن `SL_COLW`: URA, SRA, URB, SRB, URC, SRC, URD, SRD, URE, SRE, URF, SRF, URG, SRG, UYA, SYA, UFA, UFB, UAU, UOA, ULA, UM1, US3, US6, UB4, US4, UD3, AA1, AA2, AM1, AB1, AB2, AB3, AB4, ABV, AC4, AC8, AL2, AL3, BC1, BY1, BY2, BY4, BE1, BE2 |
-| **المستشعرات** | 21 | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, LSSSMINIV1, ELIQ_EM, V_DLT645_P |
+| **المستشعرات** | 20 | SL_SC_G, SL_SC_BG, SL_SC_GS, SL_SC_MHW, SL_SC_BM, SL_SC_CM, SL_BP_MZ, SL_P_RM, SL_SC_THL, SL_SC_BE, SL_SC_B1, SL_SC_CA, SL_SC_CQ, SL_SC_CH, SL_SC_CP, SL_SC_CN, SL_SC_WA, SL_P_A, ELIQ_EM, V_DLT645_P |
 | **التكييف والهواء** | 13 | SL_NATURE, SL_FCU, V_AIR_P, SL_UACCB, SL_CP_AIR, SL_CP_DN, SL_DN, SL_CP_VL, V_T8600_P, SL_TR_ACIPM, V_FRESH_P, V_SZJSXR_P, OD_MFRESH_M8088 |
 | **أقفال الأبواب** | 11 | SL_LK_LS, SL_LK_GTM, SL_LK_AG, SL_LK_SG, SL_LK_YL, SL_LK_SWIFTE, SL_LK_TY, SL_LK_DJ, SL_P_BDLK, OD_JIUWANLI_LOCK1, V_DUNJIA_P |
 | **المقابس** | 10 | SL_OL, SL_OL_3C, SL_OL_DE, SL_OL_UK, SL_OL_UL, SL_OL_W, SL_OE_3C, SL_OE_DE, SL_OE_W, OD_WE_OT1 |
@@ -225,8 +225,8 @@ data:
 
 | Home Assistant | Python | نتيجة الاختبار |
 |----------------|--------|----------------|
-| **2026.8.0** (الحد الأدنى) | 3.14 | ✅ `14,731 passed / 0 failed` |
-| **2026.10.4** (الأحدث عند الاختبار) | 3.14 | ✅ `14,731 passed / 0 failed` |
+| **2026.8.0** (الحد الأدنى) | 3.14 | ✅ `14,705 passed / 0 failed` |
+| **2026.10.4** (الأحدث عند الاختبار) | 3.14 | ✅ `14,705 passed / 0 failed` |
 
 تم التحقق عبر CI لإصدار `v2027.01.2` على فرعي إصدارات Home Assistant.
 

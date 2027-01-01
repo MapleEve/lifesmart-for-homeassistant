@@ -915,24 +915,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     "O": switch_io(),
                 },
             },
-            # PDF p.49：RM 六个模式；命令栏为空，沿用 0xCF
-            "select": {
-                "io_configs": {
-                    "RM": select_field(
-                        "RM",
-                        "purifier_mode",
-                        {"type": CMD_TYPE_SET_VAL},
-                        {
-                            0: "auto",
-                            1: "fan_1",
-                            2: "fan_2",
-                            3: "fan_3",
-                            4: "fan_max",
-                            5: "sleep",
-                        },
-                    ),
-                },
-            },
             "sensor": {
                 "io_configs": {
                     "T": temperature_sensor_io(),
@@ -956,6 +938,22 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "description": "uv_index",
                         "data_type": "generic_value",
                         "processor_type": "direct_value",
+                    },
+                    # PDF p.49 定义了 RM 的六个取值，但命令栏为空，所以 RM 只读
+                    "RM": {
+                        "description": "purifier_mode",
+                        "data_type": "config_bitmask",
+                        "processor_type": "direct_value",
+                        "device_class": "enum",
+                        "value_map": {
+                            0: "auto",
+                            1: "fan_1",
+                            2: "fan_2",
+                            3: "fan_3",
+                            4: "fan_max",
+                            5: "sleep",
+                        },
+                        "translation_key": "purifier_mode",
                     },
                 },
             },

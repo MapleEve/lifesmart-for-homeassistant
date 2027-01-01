@@ -46,11 +46,12 @@ APPTOKEN = "FAKE-apptoken-0003"
 STEP1_TOKEN = "FAKE-steptoken-0004"
 USERID = "FAKE-user-0005"
 APPKEY = "FAKE-appkey-0006"
-SECRETS = (PASSWORD, USERTOKEN, NEW_USERTOKEN, APPTOKEN, STEP1_TOKEN)
+SECRETS = (PASSWORD, USERTOKEN, NEW_USERTOKEN, APPTOKEN, STEP1_TOKEN, APPKEY)
 
 CREDENTIAL_KEYS = (
     "usertoken",
     "apptoken",
+    "appkey",
     "token",
     "sign",
     "password",
@@ -77,7 +78,6 @@ PLAIN_KEYS = (
     "defPwd",
     "passwordN",
     "passwordAdminN",
-    "appkey",
     "user_token",
     "x-token",
     "passwd",
@@ -164,7 +164,6 @@ async def test_login_logs_are_redacted_and_requests_unchanged(client, debug_log)
     # 排障信息保留
     assert f"'uid': '{USERID}'" in debug_log.text
     assert f"'userid': '{USERID}'" in debug_log.text
-    assert APPKEY in debug_log.text
     assert "'expiredtime': 9999999999" in debug_log.text
 
 
@@ -185,7 +184,7 @@ async def test_refresh_logs_are_redacted_and_request_unchanged(client, debug_log
 
     _assert_clean(debug_log.text, expected_sign)
     assert f"生成刷新令牌签名 (sign): {REDACTED}" in debug_log.text
-    assert f"appkey={APPKEY}&time={body['time']}" in debug_log.text
+    assert f"appkey={REDACTED}&time={body['time']}" in debug_log.text
 
 
 async def test_generic_api_logs_are_redacted_and_request_unchanged(client, debug_log):
@@ -393,9 +392,13 @@ def test_structured_args_are_redacted_on_a_copy(probe):
         # 签名原始串
         (
             "method:X,usertoken:FAKE1,appkey:K,apptoken:FAKE2",
-            f"method:X,usertoken:{REDACTED},appkey:K,apptoken:{REDACTED}",
+            f"method:X,usertoken:{REDACTED},appkey:{REDACTED},apptoken:{REDACTED}",
         ),
         ("a=1&apptoken=FAKE&b=2", f"a=1&apptoken={REDACTED}&b=2"),
+        (
+            "签名原始串: method:EpGet,time:1,appkey:K",
+            f"签名原始串: method:EpGet,time:1,appkey:{REDACTED}",
+        ),
         # 自由文本；无引号密码可含空格与逗号
         ("password: FAKE one, two", f"password: {REDACTED}"),
         ("usertoken -> FAKE", f"usertoken -> {REDACTED}"),
@@ -439,7 +442,6 @@ def test_text_forms_are_redacted(text, expected):
 @pytest.mark.parametrize(
     "text",
     [
-        "签名原始串: method:EpGet,time:1,appkey:K",
         "令牌过期时间已设置为: 2030-01-01 00:00:00",
         "获取令牌刷新锁: token_refresh_1",
         "url='https://api.example.invalid/app/auth.refreshtoken', status=401",

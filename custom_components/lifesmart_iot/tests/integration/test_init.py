@@ -2166,14 +2166,9 @@ GEN2_ENTITY_BASELINE = {
         "sl_oe_3c_a3eaaabtaewqrzmonjg5na_sensor_power_plug_p4",
         "sl_oe_de_a3eaaabtaewqrzmonjg5na_oe_de_p4",
         "sl_oe_w_a3eaaabtaewqrzmonjg5na_oe_w_p4",
-        # PDF p62：P1 bit0-15 延迟关闭秒数
-        "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p1_auto_off_delay",
     },
     # PDF p72：P6 (val>>6)&0x7 设备类型，RW
     "select": {
-        # PDF p62：P1 bit25-27 工作模式、bit24 点动或保持
-        "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p1_work_mode",
-        "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p1_switch_action",
         "sl_nature_h0lhhhingl3xyztvtqm8uh_climate_nature_thermo_p6",
     },
     "sensor": {
@@ -2201,6 +2196,13 @@ GEN2_ENTITY_BASELINE = {
         "sl_oe_w_a3eaaabtaewqrzmonjg5na_oe_w_p2",
         "sl_oe_w_a3eaaabtaewqrzmonjg5na_oe_w_p3",
         "sl_oe_w_a3eaaabtaewqrzmonjg5na_oe_w_p4",
+        # PDF p62：P1 只读诊断传感器（工作模式、点动或保持、三路延迟关闭使能、延迟关闭秒数）
+        "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p1",
+        "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p1_auto_off_1",
+        "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p1_auto_off_2",
+        "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p1_auto_off_3",
+        "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p1_auto_off_delay",
+        "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p1_switch_action",
         "sl_p_b_a3eaaabgaewqrzmonjg1na_sl_p_b_v",
         "sl_sc_bb_a3eaaabgaewqrzmonjg1na_sl_sc_bb_v",
         "sl_sc_g_f8jfffglej1vwzrtrok6sf_sl_sc_g_v",
@@ -2236,10 +2238,6 @@ GEN2_ENTITY_BASELINE = {
         "sl_ol_uk_a3eaaabgaewqrzmonjg1na_sw_ol_uk_o",
         "sl_ol_ul_a3eaaabgaewqrzmonjg1na_sw_ol_ul_o",
         "sl_ol_w_a3eaaabtaewqrzmonjg5na_sl_ol_w_l1",
-        # PDF p62：P1 bit16-18 三路延迟关闭使能
-        "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p1_auto_off_1",
-        "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p1_auto_off_2",
-        "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p1_auto_off_3",
         "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p2",
         "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p3",
         "sl_p_a3eaaabgaewqrzmonjg1na_sl_p_p4",

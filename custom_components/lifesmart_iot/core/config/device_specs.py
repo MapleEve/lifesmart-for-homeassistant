@@ -17,7 +17,7 @@ from .specs.command_types import (
 )
 
 # 总设备数量
-TOTAL_DEVICES = 128
+TOTAL_DEVICES = 125
 
 # 余量按规格章节顺序排列，各章节批迁出到 specs/。
 _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
@@ -118,94 +118,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
         "platforms": {},
     },
     # ================= 第三方设备 (Third-party Devices) =================
-    # 规格 PDF 第 82 页只有设备名称，没有 IO 表；以下配置没有规格依据，不计为已验收。
-    "V_HG_L": {
-        "name": "极速开关组",
-        "official_name": "极速开关组",
-        "category": "switch",
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "L1": {
-                        "description": "switch_1",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "L2": {
-                        "description": "switch_2",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                    "L3": {
-                        "description": "switch_3",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                }
-            },
-        },
-    },
-    # 规格 PDF 第 82 页只有设备名称，没有 IO 表；以下配置没有规格依据，不计为已验收。
-    "V_HG_XX": {
-        "name": "极速虚拟设备",
-        "official_name": "极速虚拟设备",
-        "category": "switch",
-        "platforms": {
-            "switch": {
-                "io_configs": {
-                    "P1": {
-                        "description": "switch",
-                        "data_type": "binary_switch",
-                        "conversion": "type_bit_0",
-                        "processor_type": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                }
-            },
-        },
-    },
     # 规格 PDF（v2.32）没有这个型号，以下没有规格依据，依据是 main 的行为；
     # issue #137 的设备清单里有这个型号，但没有 IO 数据。
     # 按设备实际上报的 L 口与 P 口建开关，状态看 type 奇偶，开、关、点动命令与 main 一致，
@@ -238,71 +150,6 @@ _UNSPLIT_DEVICES: dict[str, dict[str, Any]] = {
                         },
                     },
                 },
-            },
-        },
-    },
-    # ================= 2.11 摄像头系列 (Camera Series) =================
-    # 基于官方文档2.13摄像头系列规格
-    # 基础设备类型: cam，通过dev_rt属性区分具体型号
-    # 规格 PDF 第 82 页只有设备名称，没有 IO 表；以下配置没有规格依据，不计为已验收。
-    "LSSSMINIV1": {
-        "name": "多功能报警器",
-        "official_name": "多功能报警器",
-        "category": "light",
-        "platforms": {
-            "light": {
-                "io_configs": {
-                    "P1": {
-                        "description": "control",
-                        "data_type": "infrared_light",
-                        "conversion": "type_bit_0",
-                                      "processor_type": "type_bit_0_switch",
-                        "has_brightness": False,
-                        "has_color": False,
-                        "has_color_temp": False,
-                        "switch_processor": "type_bit_0_switch",
-                        "commands": {
-                            "on": {
-                                "type": CMD_TYPE_ON,
-                                "val": 1,
-                            },
-                            "off": {
-                                "type": CMD_TYPE_OFF,
-                                "val": 0,
-                            },
-                        },
-                    },
-                }
-            },
-            "binary_sensor": {
-                "io_configs": {
-                    "P2": {
-                        "description": "motion",
-                        "data_type": "motion_status",
-                        "processor_type": "motion_sensor",
-                        "device_class": "motion",
-                    },
-                }
-            },
-            "sensor": {
-                "io_configs": {
-                    "P3": {
-                        "description": "illuminance",
-                        "data_type": "illuminance",
-                        "processor_type": "v_field",
-                        "device_class": "illuminance",
-                        "unit_of_measurement": "lx",
-                        "state_class": "measurement",
-                    },
-                    "P4": {
-                        "description": "energy",
-                        "data_type": "battery",
-                        "processor_type": "battery_percentage",
-                        "device_class": "battery",
-                        "unit_of_measurement": "%",
-                        "state_class": "measurement",
-                    },
-                }
             },
         },
     },

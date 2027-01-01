@@ -1837,9 +1837,6 @@
       "alarm_volume": {
         "name": "경보 볼륨"
       },
-      "controller_auto_off_delay": {
-        "name": "자동 꺼짐 지연"
-      },
       "voc_setpoint": {
         "name": "VOC 설정값"
       },
@@ -2079,35 +2076,6 @@
           "count": "반복 횟수 기준"
         }
       },
-      "purifier_mode": {
-        "name": "모드",
-        "state": {
-          "auto": "자동",
-          "fan_1": "풍량 1단",
-          "fan_2": "풍량 2단",
-          "fan_3": "풍량 3단",
-          "fan_max": "최대 풍량",
-          "sleep": "수면"
-        }
-      },
-      "controller_work_mode": {
-        "name": "작동 모드",
-        "state": {
-          "free": "자유 모드",
-          "two_wire_curtain": "2선식 커튼",
-          "three_wire_curtain": "3선식 커튼",
-          "dc_motor": "DC 모터",
-          "three_switch": "3구 스위치",
-          "three_switch_momentary": "3구 스위치 (자동 복귀)"
-        }
-      },
-      "controller_switch_action": {
-        "name": "스위치 동작",
-        "state": {
-          "latching": "유지형",
-          "momentary": "모멘터리"
-        }
-      },
       "exhaust_fan_speed": {
         "name": "배기 팬",
         "state": {
@@ -2254,18 +2222,62 @@
       },
       "rs485_smoke": {
         "name": "연기"
+      },
+      "controller_work_mode": {
+        "name": "작동 모드",
+        "state": {
+          "free": "자유 모드",
+          "two_wire_curtain": "2선식 커튼",
+          "three_wire_curtain": "3선식 커튼",
+          "dc_motor": "DC 모터",
+          "three_switch": "3구 스위치",
+          "three_switch_momentary": "3구 스위치 (자동 복귀)"
+        }
+      },
+      "controller_switch_action": {
+        "name": "스위치 동작",
+        "state": {
+          "latching": "유지형",
+          "momentary": "모멘터리"
+        }
+      },
+      "controller_auto_off_1": {
+        "name": "자동 꺼짐 1",
+        "state": {
+          "disabled": "비활성화",
+          "enabled": "활성화"
+        }
+      },
+      "controller_auto_off_2": {
+        "name": "자동 꺼짐 2",
+        "state": {
+          "disabled": "비활성화",
+          "enabled": "활성화"
+        }
+      },
+      "controller_auto_off_3": {
+        "name": "자동 꺼짐 3",
+        "state": {
+          "disabled": "비활성화",
+          "enabled": "활성화"
+        }
+      },
+      "controller_auto_off_delay": {
+        "name": "자동 꺼짐 지연"
+      },
+      "purifier_mode": {
+        "name": "모드",
+        "state": {
+          "auto": "자동",
+          "fan_1": "풍량 1단",
+          "fan_2": "풍량 2단",
+          "fan_3": "풍량 3단",
+          "fan_max": "최대 풍량",
+          "sleep": "수면"
+        }
       }
     },
     "switch": {
-      "controller_auto_off_1": {
-        "name": "자동 꺼짐 1"
-      },
-      "controller_auto_off_2": {
-        "name": "자동 꺼짐 2"
-      },
-      "controller_auto_off_3": {
-        "name": "자동 꺼짐 3"
-      },
       "anti_freeze": {
         "name": "동파 방지"
       },

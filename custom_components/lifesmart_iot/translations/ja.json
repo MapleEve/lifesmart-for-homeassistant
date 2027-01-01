@@ -1837,9 +1837,6 @@
       "alarm_volume": {
         "name": "アラーム音量"
       },
-      "controller_auto_off_delay": {
-        "name": "自動オフ遅延"
-      },
       "voc_setpoint": {
         "name": "VOC 設定値"
       },
@@ -2079,35 +2076,6 @@
           "count": "繰り返し回数指定"
         }
       },
-      "purifier_mode": {
-        "name": "モード",
-        "state": {
-          "auto": "自動",
-          "fan_1": "風量 1",
-          "fan_2": "風量 2",
-          "fan_3": "風量 3",
-          "fan_max": "最大風量",
-          "sleep": "スリープ"
-        }
-      },
-      "controller_work_mode": {
-        "name": "動作モード",
-        "state": {
-          "free": "フリー",
-          "two_wire_curtain": "2 線式カーテン",
-          "three_wire_curtain": "3 線式カーテン",
-          "dc_motor": "DC モーター",
-          "three_switch": "3 連スイッチ",
-          "three_switch_momentary": "3 連スイッチ（自動復帰）"
-        }
-      },
-      "controller_switch_action": {
-        "name": "スイッチ動作",
-        "state": {
-          "latching": "ラッチ（保持）",
-          "momentary": "モーメンタリ"
-        }
-      },
       "exhaust_fan_speed": {
         "name": "換気扇",
         "state": {
@@ -2254,18 +2222,62 @@
       },
       "rs485_smoke": {
         "name": "煙"
+      },
+      "controller_work_mode": {
+        "name": "動作モード",
+        "state": {
+          "free": "フリー",
+          "two_wire_curtain": "2 線式カーテン",
+          "three_wire_curtain": "3 線式カーテン",
+          "dc_motor": "DC モーター",
+          "three_switch": "3 連スイッチ",
+          "three_switch_momentary": "3 連スイッチ（自動復帰）"
+        }
+      },
+      "controller_switch_action": {
+        "name": "スイッチ動作",
+        "state": {
+          "latching": "ラッチ（保持）",
+          "momentary": "モーメンタリ"
+        }
+      },
+      "controller_auto_off_1": {
+        "name": "自動オフ 1",
+        "state": {
+          "disabled": "無効",
+          "enabled": "有効"
+        }
+      },
+      "controller_auto_off_2": {
+        "name": "自動オフ 2",
+        "state": {
+          "disabled": "無効",
+          "enabled": "有効"
+        }
+      },
+      "controller_auto_off_3": {
+        "name": "自動オフ 3",
+        "state": {
+          "disabled": "無効",
+          "enabled": "有効"
+        }
+      },
+      "controller_auto_off_delay": {
+        "name": "自動オフ遅延"
+      },
+      "purifier_mode": {
+        "name": "モード",
+        "state": {
+          "auto": "自動",
+          "fan_1": "風量 1",
+          "fan_2": "風量 2",
+          "fan_3": "風量 3",
+          "fan_max": "最大風量",
+          "sleep": "スリープ"
+        }
       }
     },
     "switch": {
-      "controller_auto_off_1": {
-        "name": "自動オフ 1"
-      },
-      "controller_auto_off_2": {
-        "name": "自動オフ 2"
-      },
-      "controller_auto_off_3": {
-        "name": "自動オフ 3"
-      },
       "anti_freeze": {
         "name": "凍結防止"
       },
