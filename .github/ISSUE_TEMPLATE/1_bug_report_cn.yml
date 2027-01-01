@@ -33,7 +33,7 @@ body:
     id: integration_version
     attributes:
       label: '📌 集成版本'
-      placeholder: '例如：v2027.01.3'
+      placeholder: '例如：v2027.01.2'
     validations:
       required: true
 

@@ -22,7 +22,7 @@
 
 通过云端或局域网，把 LifeSmart 智能家居设备接入 Home Assistant。<br>
 3 种连接方式、15 个平台、62 个服务、162 个设备型号（125 个静态 + 37 个 SUBLIME CoTP，另支持 ZigBee 动态识别）。<br>
-14,731 个自动化测试在 Home Assistant 2026.8.0 与 2026.10.4 上全部通过。
+14,705 个自动化测试在 Home Assistant 2026.8.0 与 2026.10.4 上全部通过。
 
 <br>
 
@@ -84,7 +84,7 @@ LifeSmart for Home Assistant 把 LifeSmart 中枢及其设备接入 Home Assista
 ### 通过市场（HACS）安装
 
 1. 在 Home Assistant `2026.11+` 中打开**设置 → 市场**（`2026.8–2026.10` 打开 **HACS**），搜索 **LifeSmart IoT** 并进入仓库页面。
-2. 点击**安装**（HACS 中为**下载**）安装 `v2027.01.3`。
+2. 点击**安装**（HACS 中为**下载**）安装 `v2027.01.2`。
 3. 重启 Home Assistant。
 4. 进入**设置 → 设备与服务 → 添加集成**，搜索 **LifeSmart IoT**。
 
@@ -95,7 +95,7 @@ LifeSmart for Home Assistant 把 LifeSmart 中枢及其设备接入 Home Assista
 
 为避免与 HACS 目录中既有集成冲突，集成域名已从 `lifesmart` 变更为 `lifesmart_iot`（目录 `custom_components/lifesmart_iot`）：
 
-1. 升级到 `v2027.01.3` 并重启 Home Assistant。
+1. 升级到 `v2027.01.2` 并重启 Home Assistant。
 2. 删除旧的 `lifesmart` 集成条目，然后重新添加 **LifeSmart IoT**（`lifesmart_iot`）。
 3. 将自动化与脚本中的动作前缀从 `lifesmart.*` 替换为 `lifesmart_iot.*`。
 
@@ -223,10 +223,10 @@ data:
 
 | Home Assistant | Python | 测试结果 |
 |----------------|--------|---------|
-| **2026.8.0**（最低版本） | 3.14 | ✅ `14,731 passed / 0 failed` |
-| **2026.10.4**（测试时的最新版本） | 3.14 | ✅ `14,731 passed / 0 failed` |
+| **2026.8.0**（最低版本） | 3.14 | ✅ `14,705 passed / 0 failed` |
+| **2026.10.4**（测试时的最新版本） | 3.14 | ✅ `14,705 passed / 0 failed` |
 
-经 `v2027.01.3` CI 在两条 Home Assistant 版本线上验证通过。
+经 `v2027.01.2` CI 在两条 Home Assistant 版本线上验证通过。
 
 ### 实机验证
 

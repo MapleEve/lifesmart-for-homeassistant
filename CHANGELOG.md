@@ -1,21 +1,5 @@
 # Changelog
 
-## v2027.01.3
-
-Follow-up to the HACS catalog review.
-
-Breaking changes:
-- **Removed support for `V_HG_L`, `V_HG_XX`, and `LSSSMINIV1`.** These models appear only in the specification appendix and have no official IO table. If you upgrade from `v2027.01.1` or `v2027.01.2`, their entities may remain as unavailable orphans; delete them manually in the entity registry.
-- **`SL_P` / `SL_JEMA` `P1` configuration fields are now read-only.** Work mode, switch action, auto-off 1–3, and auto-off delay are diagnostic `sensor` entities instead of writable `select`, `switch`, and `number` entities, because the official specification leaves the command column empty. Update any automation that wrote to the old entities. The previous writable `select`, `switch`, and `number` entities may remain as unavailable orphans in the entity registry after upgrading and can be deleted manually.
-- **`OD_MFRESH_M8088` `RM` mode is now a read-only enum `sensor`** instead of a `select`, for the same reason. The previous `select` entity may remain as an unavailable orphan in the entity registry after upgrading and can be deleted manually.
-
-Security fixes:
-- `appkey` is now redacted in debug logs.
-
-Other changes:
-- Fixed the README version badge to read `custom_components/lifesmart_iot/manifest.json`.
-- Supported model counts: 162 documented device models (125 static plus 37 SUBLIME CoTP).
-
 ## v2027.01.2
 
 HACS catalog review compliance release.
@@ -25,9 +9,17 @@ Breaking changes:
   - Migration steps: (1) upgrade to `v2027.01.2` and restart Home Assistant; (2) remove the old `lifesmart` entry and add **LifeSmart IoT** (`lifesmart_iot`) again; (3) update automation/script calls from `lifesmart.*` to `lifesmart_iot.*`.
 - **40 sensitive actions now require Home Assistant administrator privileges** via `async_register_admin_service`, including door lock/keypad credential, security area, hub management, ZigBee, raw command, AI/favorite mutation, and IR remote mutation actions (`query_keypad_users`, `operate_keypad_user`, `get_door_lock_users`, `unlock_door`, `set_door_lock_temp_password`, `control_door_lock_v3`, `control_door_lock_swifte`, `zigbee_*`, `ep_cmd`, `ep_set_var`, `add_gateway`, `add_device`, `remove_device`, `add_smart_device`, `add_idev`, etc.).
 - **Plaintext credential fields stripped from service responses**: `query_keypad_users`, `operate_keypad_user`, `get_door_lock_users`, `set_door_lock_temp_password`, `control_door_lock_v3`, `control_door_lock_swifte`, and `zigbee_door_lock_command` recursively remove plaintext keys/PINs/passwords/tokens before returning.
+- **Removed support for `V_HG_L`, `V_HG_XX`, and `LSSSMINIV1`.** These models appear only in the specification appendix and have no official IO table. If you upgrade from `v2027.01.1` (or an earlier `v2027.01.2` build), their entities may remain as unavailable orphans; delete them manually in the entity registry.
+- **`SL_P` / `SL_JEMA` `P1` configuration fields are now read-only.** Work mode, switch action, auto-off 1–3, and auto-off delay are diagnostic `sensor` entities instead of writable `select`, `switch`, and `number` entities, because the official specification leaves the command column empty. Update any automation that wrote to the old entities. The previous writable `select`, `switch`, and `number` entities may remain as unavailable orphans in the entity registry after upgrading from an earlier `v2027.01.2` build and can be deleted manually.
+- **`OD_MFRESH_M8088` `RM` mode is now a read-only enum `sensor`** instead of a `select`, for the same reason. The previous `select` entity may remain as an unavailable orphan in the entity registry after upgrading from an earlier `v2027.01.2` build and can be deleted manually.
 
 Security fixes:
 - Cloud setup, reauthentication, reconfigure, and options forms now use `password_selector()` for `appkey`, `apptoken`, and `usertoken` with zero visible prefill. Leaving `appkey` or `apptoken` blank during reauth/reconfigure retains the stored value without displaying it.
+- `appkey` is now redacted in debug logs.
+
+Other changes:
+- Fixed the README version badge to read `custom_components/lifesmart_iot/manifest.json`.
+- Supported model counts: 162 documented device models (125 static plus 37 SUBLIME CoTP).
 
 ## v2027.01.1
 

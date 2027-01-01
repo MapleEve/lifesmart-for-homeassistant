@@ -2284,7 +2284,7 @@ class TestDeviceTypeClassificationComprehensive:
                 True,  # SL_CP_DN在DEVICE_SPECS_DATA中有sensor配置(P4,P5)
                 True,
             ),
-            # 通用控制器开关模式 (工作模式8) - 注意：SL_P在ALL_SENSOR_TYPES中
+            # 通用控制器开关模式 (工作模式8) - P1 为只读诊断传感器
             (
                 {
                     "devtype": "SL_P",
@@ -2298,10 +2298,10 @@ class TestDeviceTypeClassificationComprehensive:
                 False,
                 False,
                 False,
-                False,
+                True,  # P1 只读诊断传感器（PDF p.62）
                 False,
             ),
-            # 通用控制器窗帘模式 (工作模式2) - 注意：SL_P在ALL_SENSOR_TYPES中
+            # 通用控制器窗帘模式 (工作模式2) - P1 为只读诊断传感器
             (
                 {
                     "devtype": "SL_P",
@@ -2311,14 +2311,14 @@ class TestDeviceTypeClassificationComprehensive:
                         "P3": {"type": CMD_TYPE_OFF},
                     },
                 },
-                True,  # P1 bit16-18 的延迟关闭使能开关（PDF p.62）
+                False,  # P1 改为只读诊断传感器，不再创建延迟关闭使能开关
                 False,
                 True,
                 False,
-                False,
+                True,  # P1 只读诊断传感器（PDF p.62）
                 False,
             ),
-            # 通用控制器自由模式 (工作模式0) - 注意：SL_P在ALL_SENSOR_TYPES中
+            # 通用控制器自由模式 (工作模式0) - P1 为只读诊断传感器
             (
                 {
                     "devtype": "SL_P",
@@ -2332,7 +2332,7 @@ class TestDeviceTypeClassificationComprehensive:
                 False,
                 False,
                 True,
-                False,
+                True,  # P1 只读诊断传感器（PDF p.62）
                 False,
             ),
         ],

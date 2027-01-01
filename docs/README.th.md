@@ -22,7 +22,7 @@
 
 เชื่อมต่ออุปกรณ์สมาร์ทโฮม LifeSmart เข้ากับ Home Assistant ผ่านคลาวด์หรือเครือข่ายภายในบ้าน<br>
 รองรับ 3 รูปแบบการเชื่อมต่อ, 15 แพลตฟอร์ม, 62 แอ็กชัน และอุปกรณ์ 162 รุ่น (คงที่ 125 + SUBLIME CoTP 37 พร้อมจดจำ ZigBee แบบไดนามิก)<br>
-ผ่านการทดสอบอัตโนมัติ 14,731 รายการบน Home Assistant 2026.8.0 และ 2026.10.4
+ผ่านการทดสอบอัตโนมัติ 14,705 รายการบน Home Assistant 2026.8.0 และ 2026.10.4
 
 <br>
 
@@ -86,7 +86,7 @@ LifeSmart for Home Assistant ช่วยเชื่อมต่อฮับแ
 ### ติดตั้งผ่าน Marketplace (HACS)
 
 1. เปิด **Settings → Marketplace** ใน Home Assistant `2026.11+` (หรือเปิด **HACS** บน `2026.8–2026.10`) ค้นหา **LifeSmart IoT** แล้วเปิดหน้ารีโพสิทอรี
-2. คลิก **Install** (หรือ **Download** ใน HACS) เพื่อติดตั้ง `v2027.01.3`
+2. คลิก **Install** (หรือ **Download** ใน HACS) เพื่อติดตั้ง `v2027.01.2`
 3. รีสตาร์ท Home Assistant
 4. ไปที่ **Settings → Devices & services → Add integration** แล้วค้นหา **LifeSmart IoT**
 
@@ -97,7 +97,7 @@ LifeSmart for Home Assistant ช่วยเชื่อมต่อฮับแ
 
 เพื่อหลีกเลี่ยงการชนกับอินทิเกรชันที่มีอยู่ใน HACS โดเมนถูกเปลี่ยนจาก `lifesmart` เป็น `lifesmart_iot` (`custom_components/lifesmart_iot`)
 
-1. อัปเดตเป็น `v2027.01.3` แล้วรีสตาร์ท Home Assistant
+1. อัปเดตเป็น `v2027.01.2` แล้วรีสตาร์ท Home Assistant
 2. ลบรายการ `lifesmart` เดิม แล้วเพิ่ม **LifeSmart IoT** (`lifesmart_iot`) ใหม่อีกครั้ง
 3. เปลี่ยนคำนำหน้าแอ็กชันในออโตเมชัน/สคริปต์จาก `lifesmart.*` เป็น `lifesmart_iot.*`
 
@@ -225,10 +225,10 @@ data:
 
 | Home Assistant | Python | ผลการทดสอบ |
 |----------------|--------|------------|
-| **2026.8.0** (ขั้นต่ำ) | 3.14 | ✅ `14,731 passed / 0 failed` |
-| **2026.10.4** (ล่าสุดขณะทดสอบ) | 3.14 | ✅ `14,731 passed / 0 failed` |
+| **2026.8.0** (ขั้นต่ำ) | 3.14 | ✅ `14,705 passed / 0 failed` |
+| **2026.10.4** (ล่าสุดขณะทดสอบ) | 3.14 | ✅ `14,705 passed / 0 failed` |
 
-ตรวจสอบแล้วบน CI ของ `v2027.01.3` ทั้งสองสายเวอร์ชันของ Home Assistant
+ตรวจสอบแล้วบน CI ของ `v2027.01.2` ทั้งสองสายเวอร์ชันของ Home Assistant
 
 ### การทดสอบบนฮาร์ดแวร์จริง
 

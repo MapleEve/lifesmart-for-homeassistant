@@ -14,5 +14,5 @@
   "iot_class": "cloud_push",
   "issue_tracker": "https://github.com/MapleEve/lifesmart-for-homeassistant/issues",
   "requirements": [],
-  "version": "v2027.01.3"
+  "version": "v2027.01.2"
 }

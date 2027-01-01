@@ -22,7 +22,7 @@
 
 Connect LifeSmart smart home devices to Home Assistant over the cloud or your local network.<br>
 3 connection types, 15 platforms, 62 actions and 162 device models (125 static + 37 SUBLIME CoTP, plus dynamic ZigBee).<br>
-14,731 automated tests pass on Home Assistant 2026.8.0 and 2026.10.4.
+14,705 automated tests pass on Home Assistant 2026.8.0 and 2026.10.4.
 
 <br>
 
@@ -84,7 +84,7 @@ For details, see [CHANGELOG.md](./CHANGELOG.md).
 ### Install via Marketplace (HACS)
 
 1. Open **Settings → Marketplace** in Home Assistant `2026.11+` (or open **HACS** on Home Assistant `2026.8–2026.10`), search for **LifeSmart IoT**, and open the repository.
-2. Click **Install** (or **Download** in HACS) to install `v2027.01.3`.
+2. Click **Install** (or **Download** in HACS) to install `v2027.01.2`.
 3. Restart Home Assistant.
 4. Go to **Settings → Devices & services → Add integration** and search for **LifeSmart IoT**.
 
@@ -95,7 +95,7 @@ For details, see [CHANGELOG.md](./CHANGELOG.md).
 
 The integration domain changed from `lifesmart` to `lifesmart_iot` (`custom_components/lifesmart_iot`) to avoid colliding with an existing HACS integration:
 
-1. Upgrade to `v2027.01.3` and restart Home Assistant.
+1. Upgrade to `v2027.01.2` and restart Home Assistant.
 2. Remove the old `lifesmart` integration entry, then add **LifeSmart IoT** (`lifesmart_iot`) again.
 3. Update automation/script action calls from `lifesmart.*` to `lifesmart_iot.*`.
 
@@ -223,10 +223,10 @@ For the full definitions, see the [device specifications](https://github.com/Map
 
 | Home Assistant | Python | Test result |
 |----------------|--------|-------------|
-| **2026.8.0** (minimum) | 3.14 | ✅ `14,731 passed / 0 failed` |
-| **2026.10.4** (latest when tested) | 3.14 | ✅ `14,731 passed / 0 failed` |
+| **2026.8.0** (minimum) | 3.14 | ✅ `14,705 passed / 0 failed` |
+| **2026.10.4** (latest when tested) | 3.14 | ✅ `14,705 passed / 0 failed` |
 
-Verified on `v2027.01.3` CI across both Home Assistant lines.
+Verified on `v2027.01.2` CI across both Home Assistant lines.
 
 ### Tested on Real Hardware
 

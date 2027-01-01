@@ -22,7 +22,7 @@
 
 LifeSmart のスマートホームデバイスを、クラウドまたはローカルネットワーク経由で Home Assistant に接続します。<br>
 3 種類の接続方式、15 プラットフォーム、62 アクション、162 機種（静的 125 + SUBLIME CoTP 37、ZigBee 動的認識）に対応しています。<br>
-14,731 件の自動テストが、Home Assistant 2026.8.0 と 2026.10.4 ですべて成功しています。
+14,705 件の自動テストが、Home Assistant 2026.8.0 と 2026.10.4 ですべて成功しています。
 
 
 <br>
@@ -87,7 +87,7 @@ LifeSmart for Home Assistant は、LifeSmart のハブとそのデバイスを H
 ### Marketplace（HACS）からのインストール
 
 1. Home Assistant `2026.11+` では**設定 → マーケットプレイス**（Marketplace）（`2026.8–2026.10` では **HACS**）を開き、**LifeSmart IoT** を検索してリポジトリを開きます。
-2. **インストール**（HACS では**ダウンロード**）をクリックし、`v2027.01.3` を導入します。
+2. **インストール**（HACS では**ダウンロード**）をクリックし、`v2027.01.2` を導入します。
 3. Home Assistant を再起動します。
 4. **設定 → デバイスとサービス → 統合を追加**（Add integration）で **LifeSmart IoT** を検索します。
 
@@ -98,7 +98,7 @@ LifeSmart for Home Assistant は、LifeSmart のハブとそのデバイスを H
 
 既存の HACS インテグレーションとの競合を避けるため、ドメインを `lifesmart` から `lifesmart_iot`（`custom_components/lifesmart_iot`）へ変更しました。
 
-1. `v2027.01.3` へ更新し、Home Assistant を再起動します。
+1. `v2027.01.2` へ更新し、Home Assistant を再起動します。
 2. 旧 `lifesmart` のエントリーを削除し、**LifeSmart IoT**（`lifesmart_iot`）を追加し直します。
 3. オートメーションやスクリプトのアクション名を `lifesmart.*` から `lifesmart_iot.*` に変更します。
 
@@ -228,10 +228,10 @@ data:
 
 | Home Assistant | Python | テスト結果 |
 |----------------|--------|----------|
-| **2026.8.0**（最低バージョン） | 3.14 | ✅ `14,731 passed / 0 failed` |
-| **2026.10.4**（テスト時の最新） | 3.14 | ✅ `14,731 passed / 0 failed` |
+| **2026.8.0**（最低バージョン） | 3.14 | ✅ `14,705 passed / 0 failed` |
+| **2026.10.4**（テスト時の最新） | 3.14 | ✅ `14,705 passed / 0 failed` |
 
-`v2027.01.3` の CI で検証済みです。
+`v2027.01.2` の CI で検証済みです。
 
 ### 実機での検証
 

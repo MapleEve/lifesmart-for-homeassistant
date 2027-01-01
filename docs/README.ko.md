@@ -22,7 +22,7 @@
 
 LifeSmart 스마트홈 기기를 클라우드 또는 로컬 네트워크로 Home Assistant에 연결합니다.<br>
 연결 방식 3가지, 플랫폼 15개, 액션 62개, 기기 모델 162개(정적 125 + SUBLIME CoTP 37, ZigBee 동적 인식)를 지원합니다.<br>
-14,731개의 자동화 테스트가 Home Assistant 2026.8.0과 2026.10.4에서 모두 통과했습니다.
+14,705개의 자동화 테스트가 Home Assistant 2026.8.0과 2026.10.4에서 모두 통과했습니다.
 
 
 <br>
@@ -87,7 +87,7 @@ LifeSmart for Home Assistant는 LifeSmart 허브와 기기를 Home Assistant에 
 ### Marketplace(HACS)를 통한 설치
 
 1. Home Assistant `2026.11+`에서 **설정 → 마켓플레이스**(Marketplace)(`2026.8–2026.10`에서는 **HACS**)를 열고 **LifeSmart IoT**를 검색한 뒤 저장소를 엽니다.
-2. **설치**(HACS에서는 **다운로드**)를 클릭해 `v2027.01.3`을 설치합니다.
+2. **설치**(HACS에서는 **다운로드**)를 클릭해 `v2027.01.2`을 설치합니다.
 3. Home Assistant를 다시 시작합니다.
 4. **설정 → 기기 및 서비스 → 통합 추가**(Add integration)에서 **LifeSmart IoT**를 검색합니다.
 
@@ -98,7 +98,7 @@ LifeSmart for Home Assistant는 LifeSmart 허브와 기기를 Home Assistant에 
 
 기존 HACS 통합과의 충돌을 피하기 위해 도메인이 `lifesmart`에서 `lifesmart_iot`(`custom_components/lifesmart_iot`)로 변경되었습니다.
 
-1. `v2027.01.3`로 업데이트한 뒤 Home Assistant를 재시작합니다.
+1. `v2027.01.2`로 업데이트한 뒤 Home Assistant를 재시작합니다.
 2. 기존 `lifesmart` 항목을 삭제하고 **LifeSmart IoT**(`lifesmart_iot`)를 다시 추가합니다.
 3. 자동화·스크립트의 액션 접두사를 `lifesmart.*`에서 `lifesmart_iot.*`로 변경합니다.
 
@@ -228,10 +228,10 @@ data:
 
 | Home Assistant | Python | 테스트 결과 |
 |----------------|--------|-----------|
-| **2026.8.0**(최소 버전) | 3.14 | ✅ `14,731 passed / 0 failed` |
-| **2026.10.4**(테스트 당시 최신 버전) | 3.14 | ✅ `14,731 passed / 0 failed` |
+| **2026.8.0**(최소 버전) | 3.14 | ✅ `14,705 passed / 0 failed` |
+| **2026.10.4**(테스트 당시 최신 버전) | 3.14 | ✅ `14,705 passed / 0 failed` |
 
-`v2027.01.3` CI 검증 결과입니다.
+`v2027.01.2` CI 검증 결과입니다.
 
 ### 실제 기기 검증
 
