@@ -459,9 +459,11 @@ class TestBuildClimateDescription:
             FAN_MEDIUM: 2,
             FAN_HIGH: 3,
         }
+        assert description.target_temp_io is None
         assert description.current_temp_io == "P5"
-        assert description.temp_step == 0.5
+        assert description.temp_step == 0.1
         assert "P5" in description.ios
+        assert "P4" not in description.ios
 
     def test_tr_acipm_is_fresh_air_without_cool_heat_or_temperature(self):
         """规格书第 54-55 页：开机为通风（与 main 一致），自动、手动、定时是工作模式；
@@ -849,7 +851,7 @@ class TestClimateStateDecoding:
         climate, _ = _unit_climate(_factory("SL_CP_AIR"))
         assert climate.hvac_mode == HVACMode.HEAT
         assert climate.fan_mode == FAN_LOW
-        assert _target_temp(climate) == 25.0
+        assert _target_temp(climate) is None
         assert _current_temp(climate) == 23.5
 
         climate._update_from_push(
@@ -1658,7 +1660,7 @@ class TestClimateIntegrationContracts:
         expected = (
             (nature, HVACMode.COOL, full, {"current_temperature": 22.5}),
             (dn, HVACMode.AUTO, no_fan, {"current_temperature": 21.5}),
-            (air, HVACMode.HEAT, no_target, {"fan_mode": FAN_LOW, "temperature": 25.0}),
+            (air, HVACMode.HEAT, no_target, {"fan_mode": FAN_LOW, "current_temperature": 23.5}),
         )
 
         async with _loaded_entry(hass, [nature, dn, air]):
@@ -1673,6 +1675,7 @@ class TestClimateIntegrationContracts:
             assert nature_state.attributes["fan_mode"] == FAN_MEDIUM
             assert nature_state.attributes["temperature"] == 24.0
             air_state = hass.states.get(_entity_id(hass, air))
+            assert "temperature" not in air_state.attributes
             assert HVACMode.AUTO not in air_state.attributes["hvac_modes"]
 
     @pytest.mark.asyncio

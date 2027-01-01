@@ -218,7 +218,7 @@ data:
 **公式仕様の出典。** 本インテグレーションのすべてのデバイスマッピングは LifeSmart の公式仕様書に基づいています。対象は『スマートデバイス仕様書』v2.33（2025-09-15）、『クラウドプラットフォーム OpenAPI』v1.40（2025-12-12）、『ローカル Web API』v2.1 および公式別冊（DEFED、DEFED Keypad、ドアロック、SPOT/IR）、『ZigBee API』（クラウド v2.4 / ローカル v1.0）です。IO 名、値エンコーディング、コマンド type はこれらの文書に従い、[`core/config/specs`](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs) 内に章・ページ番号を明記しています。
 
 - **コマンド未記載の項目は読み取り専用。** 公式文書で書き込み可とされていても送信コマンドが明記されていない IO は、読み取り専用として公開しコマンドを送信しません。該当するのは `SL_P`/`SL_JEMA` `P1`、`OD_MFRESH_M8088` `RM`、`SL_CP_AIR` `P4`、`SL_CP_DN` `P2`、`SL_TR_ACIPM` `P3` です（`SL_P` `P2–P4` は v2.33 p.62–63 の注記および既存リレー利用のため書き込み可を維持）。
-- **付録に名称のみ記載のドアロック。** `SL_LK_SWIFTE`、`OD_JIUWANLI_LOCK1`、`SL_P_BDLK`、`V_DUNJIA_P` は付録に名称のみ掲載されているため、共通のドアロック表（§2.8.1）を用いて読み取り専用で公開しています。
+- **付録に名称のみ記載のドアロック。** `SL_LK_SWIFTE`、`OD_JIUWANLI_LOCK1`、`SL_P_BDLK`、`V_DUNJIA_P` は付録に名称のみ掲載されており、共通ドアロック表（§2.8.1）からマップされるエンティティは読み取り専用です。別途、管理者専用のローカル Web アクション（`SL_LK_SWIFTE` 向けの `control_door_lock_swifte` や `unlock_door` など）は利用可能です。
 - **仕様準拠と実機検証は別。** 一覧への掲載は公式文書と自動テストに基づくことを意味します。実機で検証済みなのはハブ 1 台と `SL_LK_YL_V1` ドアロック 1 台のみです（[実機での検証](#実機での検証)を参照）。
 
 すべての定義は[デバイス仕様](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs)をご覧ください。

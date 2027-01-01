@@ -218,7 +218,7 @@ data:
 **공식 사양 출처.** 이 통합의 모든 기기 매핑은 LifeSmart 공식 사양 문서를 근거로 합니다: *Smart Device Specification* v2.33(2025-09-15), *Cloud Platform OpenAPI* v1.40(2025-12-12), *Local Web API* v2.1 및 공식 부속 문서(DEFED, DEFED Keypad, 도어록, SPOT/IR), *ZigBee API*(클라우드 v2.4 / 로컬 v1.0). IO 이름, 값 인코딩, 명령 `type`은 해당 문서를 따르며 [`core/config/specs`](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs)에 절과 쪽수를 명시했습니다.
 
 - **명령이 비어 있는 항목은 읽기 전용으로 제공.** 공식 문서에 쓰기 가능으로 표시되어 있으나 전송할 명령이 명시되지 않은 IO는 읽기 전용으로만 노출하며 아무 명령도 보내지 않습니다. 해당 항목은 `SL_P`/`SL_JEMA` `P1`, `OD_MFRESH_M8088` `RM`, `SL_CP_AIR` `P4`, `SL_CP_DN` `P2`, `SL_TR_ACIPM` `P3`입니다(`SL_P` `P2–P4`는 v2.33 p.62–63 주석 및 기존 릴레이 사용을 위해 쓰기 가능 유지).
-- **부록에 이름만 있는 도어록.** `SL_LK_SWIFTE`, `OD_JIUWANLI_LOCK1`, `SL_P_BDLK`, `V_DUNJIA_P`는 부록에 이름만 있어 공용 도어록 표(§2.8.1)를 읽기 전용으로 적용합니다.
+- **부록에 이름만 있는 도어록.** `SL_LK_SWIFTE`, `OD_JIUWANLI_LOCK1`, `SL_P_BDLK`, `V_DUNJIA_P`는 부록에 이름만 있으며, 공용 도어록 표(§2.8.1)로 매핑된 엔티티는 읽기 전용입니다. 별도의 관리자 전용 로컬 Web 액션(`SL_LK_SWIFTE`용 `control_door_lock_swifte`, `unlock_door` 등)은 계속 사용할 수 있습니다.
 - **사양 근거와 실기기 검증은 다름.** 목록에 있다는 것은 공식 문서와 자동화 테스트를 따른다는 의미이며, 실기기에서는 현재 허브 1대와 `SL_LK_YL_V1` 도어록 1대만 검증되었습니다([실제 기기 검증](#실제-기기-검증) 참조).
 
 전체 정의는 [기기 사양](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs)을 참조하세요.

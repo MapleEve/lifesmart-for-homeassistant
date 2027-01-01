@@ -1177,6 +1177,9 @@ class TestHelpersCoverageEnhancement:
             is_sensor_subdevice("SL_TR_ACIPM", "P3") is True
         ), "新风系统P3命令栏未写明type，应为只读诊断传感器（PDF v2.33 p.55）"
         assert (
+            is_sensor_subdevice("SL_CP_AIR", "P4") is True
+        ), "风机盘管P4命令栏为空，应为只读诊断传感器（PDF v2.33 p.57）"
+        assert (
             is_sensor_subdevice("SL_TR_ACIPM", "P4") is True
         ), "新风系统P4应该是传感器"
         assert (

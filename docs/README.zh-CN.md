@@ -213,7 +213,7 @@ data:
 **官方规格资料来源。** 本集成全部设备映射均来自 LifeSmart 官方规格文档：《智慧设备规格属性说明》v2.33（2025-09-15）、《云平台服务接口》v1.40（2025-12-12）、《本地 Web 服务接口》v2.1 及其官方分册（DEFED、DEFED Keypad、门锁、超级碗）以及《ZigBee API》（云端 v2.4 / 本地 v1.0）。IO 名称、数值编码与命令类型均遵循上述文档，并在 [`core/config/specs`](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs) 中标注章节与页码。
 
 - **命令栏为空的项按只读暴露。** 若官方文档将某 IO 标为可写但未定义下发命令，本集成仅作只读暴露且不下发命令。当前涵盖 `SL_P`/`SL_JEMA` `P1`、`OD_MFRESH_M8088` `RM`、`SL_CP_AIR` `P4`、`SL_CP_DN` `P2` 与 `SL_TR_ACIPM` `P3`。（`SL_P` `P2–P4` 依据 v2.33 p.62–63 说明及既有继电器使用情况保留可写。）
-- **仅见附录名称的门锁。** `SL_LK_SWIFTE`、`OD_JIUWANLI_LOCK1`、`SL_P_BDLK` 与 `V_DUNJIA_P` 仅在附录列出名称，按通用智能门锁表（§2.8.1）读取且严格只读。
+- **仅见附录名称的门锁。** `SL_LK_SWIFTE`、`OD_JIUWANLI_LOCK1`、`SL_P_BDLK` 与 `V_DUNJIA_P` 仅在附录列出名称，其映射的实体按通用智能门锁表（§2.8.1）读取且为只读；独立的仅管理员本地 Web 服务（如 `SL_LK_SWIFTE` 的 `control_door_lock_swifte` 与 `unlock_door`）仍可用。
 - **有规格依据不等于实机已验证。** 上表表示映射遵循官方文档并经自动化测试覆盖；实机目前仅验证过 1 台中枢和 1 把 `SL_LK_YL_V1` 门锁（见[实机验证](#实机验证)）。
 
 完整定义请参见[设备规格配置](https://github.com/MapleEve/lifesmart-for-homeassistant/tree/main/custom_components/lifesmart_iot/core/config/specs)。

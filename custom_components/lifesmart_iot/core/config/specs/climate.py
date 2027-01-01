@@ -288,7 +288,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
     # PDF v2.33 §2.9.4 风机盘管（Fan Coil Unit，p.57 表 2-18-1）：
     # 开关机看 P1 的 type 最低位，P1 的 val 按位段存放模式、风速与配置，修改时
     # type 保持当前值、其余位保留。P4 目标温度标为 RW，但第 57 页下发命令栏
-    # 为空，不在 climate 下发写入命令，仅保留只读 target_temperature 显示。
+    # 为空，按只读诊断传感器暴露。
     "SL_CP_AIR": {
         "name": "风机盘管",
         "category": "climate",
@@ -315,12 +315,7 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                     3: "high",
                 },
             },
-            "temperature": {
-                "target_io": "P4",
-                "current_io": "P5",
-                "range": [10, 35],
-                "precision": 0.5,
-            },
+            "temperature": {"current_io": "P5"},
         },
         "platforms": {
             "climate": {
@@ -334,12 +329,6 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                             "off": {"type": CMD_TYPE_OFF, "val": 0},
                             "set_config": {"type_from_state": True},
                         },
-                    },
-                    "P4": {
-                        "description": "target_temperature",
-                        "data_type": "temperature",
-                        "processor_type": "val_div_10",
-                        "unit_of_measurement": "°C",
                     },
                 },
             },
@@ -374,6 +363,17 @@ DEVICES: Final[dict[str, dict[str, Any]]] = {
                         "device_class": "enum",
                         "value_map": {0: "auto", 1: "low", 2: "medium", 3: "high"},
                         "translation_key": "fan_speed",
+                    },
+                    # PDF v2.33 §2.9.4 p.57：P4 目标温度标为 RW，但下发命令栏为空，
+                    # 按只读诊断传感器暴露
+                    "P4": {
+                        "description": "target_temperature",
+                        "data_type": "temperature",
+                        "processor_type": "val_div_10",
+                        "device_class": "temperature",
+                        "unit_of_measurement": "°C",
+                        "entity_category": "diagnostic",
+                        "translation_key": "target_temperature",
                     },
                     "P5": temperature_sensor_io(),
                 },

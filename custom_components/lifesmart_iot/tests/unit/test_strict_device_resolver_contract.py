@@ -91,7 +91,6 @@ READ_ONLY_COMMANDLESS_IOS = {
     # Official docs mark these status/current-value IOs as R only: SL_DOOYA P1,
     # V_AIR_P T (and V_SZJSXR_P/V_T8600_P by appendix reference), SL_ETDOOR P2,
     # and SL_NATURE thermostat P4/P5 (P10 is a sensor, PDF p.73).
-    # SL_CP_AIR P4 is RW in v2.33 p.57 with an empty command column, so it is read-only.
     ("SL_DOOYA", "SL_DOOYA.platforms", "cover", "P1"),
     ("V_AIR_P", "V_AIR_P.platforms", "climate", "T"),
     ("V_SZJSXR_P", "V_SZJSXR_P.platforms", "climate", "T"),
@@ -99,7 +98,6 @@ READ_ONLY_COMMANDLESS_IOS = {
     ("SL_ETDOOR", "SL_ETDOOR.platforms", "cover", "P2"),
     ("SL_NATURE", "SL_NATURE.climate_mode", "climate", "P4"),
     ("SL_NATURE", "SL_NATURE.climate_mode", "climate", "P5"),
-    ("SL_CP_AIR", "SL_CP_AIR.platforms", "climate", "P4"),
 }
 
 NUMBER_SET_CAPABLE_COMMANDS = {
@@ -325,7 +323,8 @@ def test_production_platform_io_processor_type_migration_ledger_is_exact():
     # 由 6 个配置实体改为 1 个只读传感器（附加传感器不单独计数），根级与每个模式
     # 共 5 份、两个型号，-50，合计 814
     # v2027.01.3 移除无官方文档型号：SL_SC_B1 -5、SL_P_B -2、V_IND_S -2（SL_SC_CV 0）；
-    # SL_CP_DN P2 switch→binary_sensor 0，SL_TR_ACIPM P3 number→sensor 0，合计 805
+    # SL_CP_DN P2 switch→binary_sensor 0，SL_TR_ACIPM P3 number→sensor 0，
+    # SL_CP_AIR P4 climate→sensor 0，合计 805
     assert scanned == 805
     assert missing == EXPECTED_PLATFORM_IO_PROCESSOR_TYPE_MISSING
     assert pending_registry_types == PENDING_PROCESSOR_REGISTRY_TYPES

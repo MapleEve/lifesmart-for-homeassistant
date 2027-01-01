@@ -2273,6 +2273,9 @@
       "rs485_voltage_indexed": {
         "name": "전압 {index}"
       },
+      "target_temperature": {
+        "name": "목표 온도"
+      },
       "voc_setpoint": {
         "name": "VOC 설정값"
       }

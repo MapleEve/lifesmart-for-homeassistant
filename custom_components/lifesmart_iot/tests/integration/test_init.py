@@ -2174,6 +2174,8 @@ GEN2_ENTITY_BASELINE = {
     },
     "sensor": {
         "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single_p3",
+        # PDF v2.33 p.57：P4 目标温度命令栏为空，改只读诊断传感器
+        "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single_p4",
         "sl_cp_air_a3eaaabgaewqrzmonjg1na_fancoil_single_p5",
         "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p4",
         "sl_cp_dn_a3eaaabgaewqrzmonjg1na_sl_cp_dn_p5",
